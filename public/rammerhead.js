@@ -274,9 +274,8 @@
       return prefix + normalizeCaptchaParams(proto + normalized);
     }
     if (normalized.startsWith('/')) {
-      var baseOrigin = upstreamOrigin || '';
+      var baseOrigin = upstreamOrigin || (typeof getUpstreamUrlObj === 'function' ? getUpstreamUrlObj().origin : '') || 'https://www.google.com';
       if (
-        baseOrigin &&
         normalized.indexOf('/api/rammerhead/') !== 0 &&
         normalized.indexOf('/api/yt-stream') !== 0 &&
         normalized.indexOf('/api/yt-player-fallback') !== 0 &&
@@ -284,16 +283,18 @@
       ) {
         return prefix + normalizeCaptchaParams(baseOrigin + normalized);
       }
-      return url;
+      return prefix + normalizeCaptchaParams(baseOrigin + normalized);
     }
 
     try {
-      var baseRef = upstreamUrl || upstreamOrigin || '';
-      if (baseRef) {
-        var resolved = new URL(normalized, baseRef).href;
-        return prefix + normalizeCaptchaParams(resolved);
-      }
+      var baseRef = upstreamUrl || upstreamOrigin || (typeof getUpstreamUrlObj === 'function' ? getUpstreamUrlObj().href : '') || 'https://www.google.com/';
+      var resolved = new URL(normalized, baseRef).href;
+      return prefix + normalizeCaptchaParams(resolved);
     } catch (e) {}
+    try {
+      var fallbackOrigin = (typeof getUpstreamUrlObj === 'function' ? getUpstreamUrlObj().origin : '') || 'https://www.google.com';
+      return prefix + normalizeCaptchaParams(fallbackOrigin + '/' + normalized.replace(/^\/+/, ''));
+    } catch (e2) {}
     return url;
   }
 
@@ -962,6 +963,48 @@
   });
 
   window.__rh_l = virtualLocation;
+
+  try {
+    var nativeLoc = window.location;
+    var locationProxy = new Proxy(nativeLoc, {
+      get: function (target, prop) {
+        if (prop === 'href') return getUpstreamUrlObj().href;
+        if (prop === 'origin') return getUpstreamUrlObj().origin;
+        if (prop === 'protocol') return getUpstreamUrlObj().protocol;
+        if (prop === 'host') return getUpstreamUrlObj().host;
+        if (prop === 'hostname') return getUpstreamUrlObj().hostname;
+        if (prop === 'port') return getUpstreamUrlObj().port;
+        if (prop === 'pathname') return getUpstreamUrlObj().pathname;
+        if (prop === 'search') return getUpstreamUrlObj().search;
+        if (prop === 'hash') return nativeLoc.hash;
+        if (prop === 'assign') return function (url) { navigateVirtual(url, false); };
+        if (prop === 'replace') return function (url) { navigateVirtual(url, true); };
+        if (prop === 'reload') return function () { nativeLoc.reload(); };
+        if (prop === 'toString' || prop === 'valueOf') return function () { return getUpstreamUrlObj().href; };
+        var val = target[prop];
+        return typeof val === 'function' ? val.bind(target) : val;
+      },
+      set: function (_target, prop, value) {
+        if (prop === 'href' || prop === 'pathname' || prop === 'search' || prop === 'hash') {
+          navigateVirtual(value, false);
+          return true;
+        }
+        return true;
+      },
+    });
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      enumerable: true,
+      get: function () { return locationProxy; },
+      set: function (v) { navigateVirtual(v, false); },
+    });
+    Object.defineProperty(document, 'location', {
+      configurable: true,
+      enumerable: true,
+      get: function () { return locationProxy; },
+      set: function (v) { navigateVirtual(v, false); },
+    });
+  } catch (e) {}
   window.__rh_loc = function (val) {
     if (val === window.location || val === document.location) return virtualLocation;
     try {
@@ -1185,6 +1228,22 @@
         return new OrigEventSource(uStr ? rewriteUrlToRammerhead(uStr) : url, eventSourceInitDict);
       };
       window.EventSource.prototype = OrigEventSource.prototype;
+    }
+  } catch (e) {}
+
+  try {
+    if (typeof window.WebSocket === 'function') {
+      var OrigWebSocket = window.WebSocket;
+      window.WebSocket = function (url, protocols) {
+        var uStr = coerceUrlStr(url);
+        var rewritten = uStr ? rewriteUrlToRammerhead(uStr) : url;
+        return protocols !== undefined ? new OrigWebSocket(rewritten, protocols) : new OrigWebSocket(rewritten);
+      };
+      window.WebSocket.prototype = OrigWebSocket.prototype;
+      window.WebSocket.CONNECTING = OrigWebSocket.CONNECTING;
+      window.WebSocket.OPEN = OrigWebSocket.OPEN;
+      window.WebSocket.CLOSING = OrigWebSocket.CLOSING;
+      window.WebSocket.CLOSED = OrigWebSocket.CLOSED;
     }
   } catch (e) {}
 

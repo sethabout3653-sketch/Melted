@@ -65,7 +65,7 @@ let saveCookiesTimer: NodeJS.Timeout | null = null;
 
 // Rammerhead Config matching user spec (10-year timeout, saveSessions=true, enableIpCheck=false)
 export const RAMMERHEAD_SERVER_CONFIG = {
-  sessionTimeout: 315360000000, // 10 years in ms
+  sessionTimeout: 0, // 0 = never expire / permanent sessions forever
   saveSessions: true,
   enableIpCheck: false,
 };
@@ -139,11 +139,27 @@ export function getOrCreateRammerheadSession(id?: string): RammerheadSession {
   if (cleanId && sessionStore.has(cleanId)) {
     const sess = sessionStore.get(cleanId)!;
     sess.lastUsedAt = Date.now();
-    // Always ensure default persistent cookies are merged cleanly (never reset)
     if (globalCookieStore['default']?.cookies) {
       sess.cookieJar = mergeCookieRecordMap(sess.cookieJar, globalCookieStore['default'].cookies);
     }
     return sess;
+  }
+
+  if (cleanId && !sessionStore.has(cleanId)) {
+    const restoredJar = mergeCookieRecordMap(
+      globalCookieStore['default']?.cookies,
+      mergeCookieRecordMap(globalCookieStore[cleanId]?.cookies, globalCookieStore[cleanId]?.cookies)
+    );
+    const restoredSession: RammerheadSession = {
+      id: cleanId,
+      createdAt: Date.now(),
+      lastUsedAt: Date.now(),
+      cookies: {},
+      cookieJar: restoredJar,
+    };
+    sessionStore.set(cleanId, restoredSession);
+    scheduleSaveSessions();
+    return restoredSession;
   }
 
   const newId = cleanId || generateRammerheadSessionId();

@@ -43,7 +43,7 @@ export default function App() {
 
   const [selectedLibrary, setSelectedLibrary] = useState<GameLibrarySelection>('all');
   const [selectedCategory, setSelectedCategory] = useState<GameCategory>('All');
-  const [sortBy, setSortBy] = useState<'popular' | 'alpha-asc' | 'alpha-desc' | 'random'>('random');
+  const [sortBy, setSortBy] = useState<'popular' | 'alpha-asc' | 'alpha-desc' | 'random'>('popular');
   const [shuffleSeed, setShuffleSeed] = useState<number>(() => Math.floor(Math.random() * 1_000_000_000));
   const [favorites, setFavorites] = useState<number[]>(() => getStoredGameFavorites());
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
