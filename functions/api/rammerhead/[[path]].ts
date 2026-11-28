@@ -17,6 +17,7 @@ import {
   type RammerheadCookieEntry,
 } from '../../../src/utils/rammerheadCore';
 import { enforceSafeSearchOffUrl } from '../../../src/utils/safeSearchOff';
+import { rewriteCspHeader } from '../../../src/utils/cspRewrite';
 
 interface CFContext {
   request: Request;
@@ -267,6 +268,35 @@ export async function onRequest(context: CFContext): Promise<Response> {
     );
     forwardHeaders.set('Accept', request.headers.get('accept') || '*/*');
     forwardHeaders.set('Accept-Language', request.headers.get('accept-language') || 'en-US,en;q=0.9');
+    // v1.3.1 fix: strip zstd from Accept-Encoding so Cloudflare Workers receive decodable gzip/br/deflate bodies
+    const incomingAcceptEnc = request.headers.get('accept-encoding');
+    if (incomingAcceptEnc) {
+      const filteredEnc = incomingAcceptEnc
+        .split(',')
+        .filter((enc) => /^\s*(gzip|deflate|br|identity)\b/i.test(enc))
+        .join(',');
+      forwardHeaders.set('Accept-Encoding', filteredEnc || 'gzip, deflate, br');
+    } else {
+      forwardHeaders.set('Accept-Encoding', 'gzip, deflate, br');
+    }
+
+    // Accurate Sec-Fetch-* metadata based on virtual upstream origin instead of proxy origin
+    const secDest = request.headers.get('sec-fetch-dest');
+    const secMode = request.headers.get('sec-fetch-mode');
+    if (secDest) forwardHeaders.set('Sec-Fetch-Dest', secDest);
+    if (secMode) forwardHeaders.set('Sec-Fetch-Mode', secMode);
+    if (refererInfo?.targetUrl) {
+      try {
+        const refOrigin = new URL(refererInfo.targetUrl).origin;
+        if (refOrigin === parsedTarget.origin) {
+          forwardHeaders.set('Sec-Fetch-Site', 'same-origin');
+        } else {
+          forwardHeaders.set('Sec-Fetch-Site', 'cross-site');
+        }
+      } catch {}
+    } else {
+      forwardHeaders.set('Sec-Fetch-Site', 'none');
+    }
 
     const baseBucket = await readCookieBucket(env, 'default');
     const sessBucket = await readCookieBucket(env, sessionId);
@@ -301,10 +331,17 @@ export async function onRequest(context: CFContext): Promise<Response> {
     const timeoutId = setTimeout(() => controller.abort(), 30000);
 
     const hasBody = request.method !== 'GET' && request.method !== 'HEAD';
+    let bufferedBody: ArrayBuffer | undefined;
+    if (hasBody && request.body) {
+      try {
+        const ab = await request.arrayBuffer();
+        if (ab.byteLength > 0) bufferedBody = ab;
+      } catch {}
+    }
     const upstreamRes = await fetch(parsedTarget.href, {
       method: request.method,
       headers: forwardHeaders,
-      body: hasBody ? request.body : undefined,
+      body: bufferedBody,
       redirect: 'manual',
       signal: controller.signal,
     });
@@ -364,12 +401,37 @@ export async function onRequest(context: CFContext): Promise<Response> {
         contentType.includes('ecmascript') ||
         (!contentType && /\.(?:m?js|cjs)(\?|$)/i.test(pathLower)));
 
+    const cspNonce = Array.from(crypto.getRandomValues(new Uint8Array(12)))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    const cspOptions = {
+      origins: [url.origin],
+      nonce: cspNonce,
+      https: url.protocol === 'https:',
+    };
+    const upstreamCspHeaders: string[] = [];
+
     const resHeaders = new Headers(CORS_HEADERS);
     attachSyncHeaders(resHeaders);
     upstreamRes.headers.forEach((val, key) => {
       const lower = key.toLowerCase();
       // Never leak upstream Set-Cookie onto FrostHub's root origin
       if (lower === 'set-cookie') {
+        return;
+      }
+      if (lower === 'content-security-policy' || lower === 'content-security-policy-report-only') {
+        if (val) {
+          upstreamCspHeaders.push(val);
+          resHeaders.set(key, rewriteCspHeader(val, cspOptions));
+        }
+        return;
+      }
+      if (lower === 'permissions-policy' || lower === 'feature-policy') {
+        if (val) resHeaders.set(key, val.replace(/sync-xhr/g, 'sync-yes'));
+        return;
+      }
+      if (lower === 'referrer-policy') {
+        resHeaders.set(key, 'no-referrer-when-downgrade');
         return;
       }
       if (isHtml || isCss || isJs) {
@@ -396,7 +458,12 @@ export async function onRequest(context: CFContext): Promise<Response> {
       const postMergedJar =
         Object.keys(capturedBatch).length > 0 ? mergeCookieRecordMap(mergedJar, capturedBatch) : mergedJar;
       const hostCookies = extractHostMatchedCookies(postMergedJar, parsedTarget);
-      const rewrittenHtml = rewriteHtmlForRammerhead(rawHtml, sessionId, parsedTarget.href, { hostCookies });
+      const rewrittenHtml = rewriteHtmlForRammerhead(rawHtml, sessionId, parsedTarget.href, {
+        hostCookies,
+        proxyOrigin: url.origin,
+        cspNonce,
+        upstreamCspHeaders,
+      });
       resHeaders.set('Content-Type', 'text/html; charset=utf-8');
       resHeaders.set('Cache-Control', 'no-cache, no-store, must-revalidate');
       return new Response(rewrittenHtml, { status: upstreamRes.status, headers: resHeaders });

@@ -527,6 +527,14 @@ export default function App() {
     theme,
     onToggleTheme: toggleTheme,
     onOpenThemeSelector: handleOpenThemeSelector,
+    googleUser: globalChat.googleUser,
+    isGoogleSignedIn: globalChat.isGoogleSignedIn,
+    isSigningInWithGoogle: globalChat.isSigningInWithGoogle,
+    googleAuthError: globalChat.googleAuthError,
+    googleAuthUnauthorizedDomain: globalChat.googleAuthUnauthorizedDomain,
+    onGoogleSignIn: globalChat.signInWithGoogle,
+    onGoogleSignOut: globalChat.signOutGoogle,
+    onClearGoogleAuthError: globalChat.clearGoogleAuthError,
   };
 
   return (

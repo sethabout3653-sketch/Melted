@@ -1,10 +1,14 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
+  signInWithCredential,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User as FirebaseUser,
+  type UserCredential,
 } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import appletConfig from '../../firebase-applet-config.json';
@@ -43,11 +47,31 @@ export const db = firestoreDatabaseId
   : getFirestore(app);
 export const auth = getAuth(app);
 
+export const FIREBASE_AUTHORIZED_DOMAINS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
+
+const DEFAULT_AUTH_BRIDGE_ORIGINS = [
+  ((import.meta as any)?.env?.VITE_FROSTHUB_AUTH_BRIDGE_ORIGIN as string | undefined) || '',
+  'https://frosted-games-630735569759.us-east1.run.app',
+  'https://ais-pre-b7avrrzc5xochdbk7bzdrj-534577608781.us-west2.run.app',
+];
+
 export interface FrostHubGoogleProfile {
   uid: string;
   email: string;
   displayName: string;
   photoURL: string;
+}
+
+export class FrostHubAuthError extends Error {
+  unauthorizedDomain?: string;
+  canRetryBridge?: boolean;
+
+  constructor(message: string, opts?: { unauthorizedDomain?: string; canRetryBridge?: boolean }) {
+    super(message);
+    this.name = 'FrostHubAuthError';
+    this.unauthorizedDomain = opts?.unauthorizedDomain;
+    this.canRetryBridge = opts?.canRetryBridge;
+  }
 }
 
 export function extractGoogleProfile(user: FirebaseUser | null): FrostHubGoogleProfile | null {
@@ -80,32 +104,289 @@ export function createFrostHubGoogleProvider(): GoogleAuthProvider {
   return provider;
 }
 
-export async function signInToFrostHubWithGoogle(): Promise<FrostHubGoogleProfile> {
+export function isAuthBridgePopup(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('frosthub_auth_bridge') === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function getAuthorizedBridgeOrigins(): string[] {
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of DEFAULT_AUTH_BRIDGE_ORIGINS) {
+    const cleaned = String(raw || '').trim().replace(/\/+$/, '');
+    if (!cleaned || cleaned === currentOrigin) continue;
+    try {
+      const parsed = new URL(cleaned);
+      if (parsed.protocol !== 'https:' && parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1') {
+        continue;
+      }
+      if (!seen.has(parsed.origin)) {
+        seen.add(parsed.origin);
+        out.push(parsed.origin);
+      }
+    } catch {}
+  }
+  return out;
+}
+
+function getBridgeCacheKey(): string {
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+  return `frosthub_auth_bridge_needed:${host}`;
+}
+
+function isHostCachedForBridge(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return sessionStorage.getItem(getBridgeCacheKey()) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markHostNeedsBridge(needed: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (needed) {
+      sessionStorage.setItem(getBridgeCacheKey(), '1');
+    } else {
+      sessionStorage.removeItem(getBridgeCacheKey());
+    }
+  } catch {}
+}
+
+export async function consumeFrostHubRedirectSignIn(): Promise<FrostHubGoogleProfile | null> {
+  try {
+    const result = await getRedirectResult(auth);
+    if (!result?.user || result.user.isAnonymous) return null;
+    return extractGoogleProfile(result.user);
+  } catch {
+    return null;
+  }
+}
+
+export async function completeAuthBridgePopup(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const params = new URLSearchParams(window.location.search);
+  const targetOriginRaw = params.get('targetOrigin') || '';
+  let targetOrigin = '';
+  try {
+    const parsed = new URL(targetOriginRaw);
+    if (
+      parsed.protocol === 'https:' ||
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '127.0.0.1'
+    ) {
+      targetOrigin = parsed.origin;
+    }
+  } catch {}
+
+  if (!targetOrigin || !window.opener) {
+    throw new Error('Missing opener window or valid target origin for FrostHub sign-in.');
+  }
+
+  const provider = createFrostHubGoogleProvider();
+  let result: UserCredential;
+  try {
+    result = await signInWithPopup(auth, provider);
+  } catch (err: any) {
+    try {
+      window.opener.postMessage(
+        {
+          type: 'FROSTHUB_GOOGLE_AUTH_RESULT',
+          ok: false,
+          code: String(err?.code || ''),
+          error: err?.message || 'Google Sign-In failed inside FrostHub bridge.',
+        },
+        targetOrigin
+      );
+    } catch {}
+    throw err;
+  }
+
+  const cred = GoogleAuthProvider.credentialFromResult(result);
+  const idToken = cred?.idToken || '';
+  const accessToken = cred?.accessToken || '';
+
+  if (!idToken && !accessToken) {
+    throw new Error('Google did not return an authentication token.');
+  }
+
+  window.opener.postMessage(
+    {
+      type: 'FROSTHUB_GOOGLE_AUTH_RESULT',
+      ok: true,
+      idToken,
+      accessToken,
+    },
+    targetOrigin
+  );
+  window.close();
+}
+
+export async function signInViaAuthorizedBridge(bridgeOrigin?: string): Promise<FrostHubGoogleProfile> {
+  if (typeof window === 'undefined') {
+    throw new FrostHubAuthError('Google Sign-In is only available in the browser.');
+  }
+  const origins = bridgeOrigin ? [bridgeOrigin] : getAuthorizedBridgeOrigins();
+  const selectedOrigin = origins[0];
+  const currentHost = window.location.hostname;
+
+  if (!selectedOrigin) {
+    throw new FrostHubAuthError(
+      `Domain "${currentHost}" must be added to Firebase Authorized Domains to use Google Sign-In.`,
+      { unauthorizedDomain: currentHost }
+    );
+  }
+
+  const bridgeUrl = `${selectedOrigin}/?frosthub_auth_bridge=1&targetOrigin=${encodeURIComponent(
+    window.location.origin
+  )}`;
+
+  const width = 500;
+  const height = 640;
+  const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - width) / 2));
+  const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - height) / 2));
+  const popup = window.open(
+    bridgeUrl,
+    'frosthub_google_auth_bridge',
+    `popup=yes,width=${width},height=${height},left=${left},top=${top}`
+  );
+
+  if (!popup) {
+    throw new FrostHubAuthError(
+      `Domain "${currentHost}" needs Firebase Authorized Domains or popup permission for the FrostHub sign-in bridge.`,
+      { unauthorizedDomain: currentHost, canRetryBridge: true }
+    );
+  }
+
+  const tokens = await new Promise<{ idToken?: string; accessToken?: string }>((resolve, reject) => {
+    let settled = false;
+
+    const cleanup = () => {
+      window.removeEventListener('message', onMessage);
+      window.clearInterval(closedTimer);
+      window.clearTimeout(timeoutTimer);
+    };
+
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== selectedOrigin) return;
+      const data = event.data;
+      if (!data || data.type !== 'FROSTHUB_GOOGLE_AUTH_RESULT') return;
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        popup.close();
+      } catch {}
+
+      if (data.ok && (data.idToken || data.accessToken)) {
+        resolve({ idToken: data.idToken, accessToken: data.accessToken });
+      } else {
+        reject(
+          new FrostHubAuthError(
+            data.error || `Domain "${currentHost}" could not finish Google Sign-In.`,
+            { unauthorizedDomain: currentHost, canRetryBridge: true }
+          )
+        );
+      }
+    };
+
+    const closedTimer = window.setInterval(() => {
+      if (popup.closed && !settled) {
+        settled = true;
+        cleanup();
+        reject(new FrostHubAuthError('Sign-in window was closed before completing.'));
+      }
+    }, 350);
+
+    const timeoutTimer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        try {
+          popup.close();
+        } catch {}
+        reject(
+          new FrostHubAuthError(
+            `Google Sign-In bridge timed out for "${currentHost}". Add this domain to Firebase Authorized Domains or try again.`,
+            { unauthorizedDomain: currentHost, canRetryBridge: true }
+          )
+        );
+      }
+    }, 120_000);
+
+    window.addEventListener('message', onMessage);
+  });
+
+  const oauthCred = GoogleAuthProvider.credential(tokens.idToken || null, tokens.accessToken || null);
+  const credential = await signInWithCredential(auth, oauthCred);
+  const profile = extractGoogleProfile(credential.user);
+  if (!profile) {
+    throw new FrostHubAuthError('Could not load Google account details.');
+  }
+  return profile;
+}
+
+export async function signInToFrostHubWithGoogle(options?: {
+  forceBridge?: boolean;
+}): Promise<FrostHubGoogleProfile> {
+  if (options?.forceBridge || isHostCachedForBridge()) {
+    return signInViaAuthorizedBridge();
+  }
+
   const provider = createFrostHubGoogleProvider();
   try {
     const credential = await signInWithPopup(auth, provider);
+    markHostNeedsBridge(false);
     const profile = extractGoogleProfile(credential.user);
     if (!profile) {
-      throw new Error('Could not load Google account details.');
+      throw new FrostHubAuthError('Could not load Google account details.');
     }
     return profile;
   } catch (err: any) {
     const code = String(err?.code || '');
+    const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-      throw new Error('Sign-in popup was closed before completing.');
+      throw new FrostHubAuthError('Sign-in popup was closed before completing.');
     }
     if (code === 'auth/popup-blocked') {
-      throw new Error('Your browser blocked the Google sign-in popup. Allow popups for FrostHub and try again.');
+      try {
+        await signInWithRedirect(auth, provider);
+        throw new FrostHubAuthError('Redirecting to Google Sign-In...');
+      } catch (redirectErr: any) {
+        if (String(redirectErr?.code || '') === 'auth/unauthorized-domain') {
+          markHostNeedsBridge(true);
+          return signInViaAuthorizedBridge();
+        }
+        throw new FrostHubAuthError(
+          'Your browser blocked the Google sign-in popup. Allow popups for FrostHub and try again.'
+        );
+      }
     }
-    if (code === 'auth/unauthorized-domain') {
-      throw new Error(
-        `Domain "${typeof window !== 'undefined' ? window.location.hostname : ''}" must be added to Firebase Authorized Domains to use Google Sign-In.`
-      );
+    if (code === 'auth/unauthorized-domain' || code === 'auth/internal-error') {
+      markHostNeedsBridge(true);
+      try {
+        return await signInViaAuthorizedBridge();
+      } catch (bridgeErr: any) {
+        if (bridgeErr instanceof FrostHubAuthError) throw bridgeErr;
+        throw new FrostHubAuthError(
+          `Domain "${currentHost}" must be added to Firebase Authorized Domains to use Google Sign-In.`,
+          { unauthorizedDomain: currentHost, canRetryBridge: true }
+        );
+      }
     }
     if (code === 'auth/operation-not-allowed') {
-      throw new Error('Google Sign-In is not enabled in the Firebase project yet.');
+      throw new FrostHubAuthError('Google Sign-In is not enabled in the Firebase project yet.');
     }
-    throw new Error(err?.message || 'Google Sign-In failed. Please try again.');
+    if (err instanceof FrostHubAuthError) throw err;
+    throw new FrostHubAuthError(err?.message || 'Google Sign-In failed. Please try again.');
   }
 }
 

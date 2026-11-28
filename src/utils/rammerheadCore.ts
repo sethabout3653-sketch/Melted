@@ -3,6 +3,7 @@ import {
   enforceSafeSearchOffCookieString,
   sanitizeSafeSearchSetCookie,
 } from './safeSearchOff';
+import { rewriteCspPolicy } from './cspRewrite';
 
 export interface RammerheadCookieEntry {
   name: string;
@@ -144,14 +145,10 @@ export const STRIPPED_UPSTREAM_HEADERS = new Set([
   'transfer-encoding',
   'connection',
   'keep-alive',
-  'content-security-policy',
-  'content-security-policy-report-only',
   'x-frame-options',
   'cross-origin-opener-policy',
   'cross-origin-embedder-policy',
   'cross-origin-resource-policy',
-  'permissions-policy',
-  'feature-policy',
   'clear-site-data',
   'strict-transport-security',
   'origin-agent-cluster',
@@ -165,14 +162,10 @@ export const STRIPPED_STREAM_HEADERS = new Set([
   'transfer-encoding',
   'connection',
   'keep-alive',
-  'content-security-policy',
-  'content-security-policy-report-only',
   'x-frame-options',
   'cross-origin-opener-policy',
   'cross-origin-embedder-policy',
   'cross-origin-resource-policy',
-  'permissions-policy',
-  'feature-policy',
   'clear-site-data',
   'strict-transport-security',
   'origin-agent-cluster',
@@ -986,6 +979,10 @@ export function rewriteJsForRammerhead(js: string, _sessionId?: string, _upstrea
 
 export interface RewriteHtmlOptions {
   hostCookies?: Record<string, RammerheadCookieEntry>;
+  proxyOrigin?: string;
+  cspNonce?: string;
+  cspHashes?: Record<string, string[]>;
+  upstreamCspHeaders?: string[];
 }
 
 export function rewriteHtmlForRammerhead(
@@ -997,7 +994,32 @@ export function rewriteHtmlForRammerhead(
   const options: RewriteHtmlOptions =
     typeof proxyOriginOrOptions === 'object' && proxyOriginOrOptions !== null
       ? proxyOriginOrOptions
-      : {};
+      : { proxyOrigin: typeof proxyOriginOrOptions === 'string' ? proxyOriginOrOptions : '' };
+
+  const cspNonce =
+    options.cspNonce ||
+    (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function'
+      ? Array.from(crypto.getRandomValues(new Uint8Array(12)))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('')
+      : Math.random().toString(36).slice(2) + Date.now().toString(36));
+
+  const cspOrigins = options.proxyOrigin ? [options.proxyOrigin] : [];
+  const cspPairs: Array<[string, string]> = [];
+  const cspOpts = {
+    origins: cspOrigins,
+    nonce: cspNonce,
+    https: (options.proxyOrigin || '').startsWith('https:') || upstreamUrl.startsWith('https:'),
+    hashes: options.cspHashes,
+  };
+  if (Array.isArray(options.upstreamCspHeaders)) {
+    for (const hdr of options.upstreamCspHeaders) {
+      for (const pol of String(hdr || '').split(',')) {
+        const trimmed = pol.trim();
+        if (trimmed) cspPairs.push([rewriteCspPolicy(trimmed, cspOpts), trimmed]);
+      }
+    }
+  }
 
   let upstreamObj: URL;
   try {
@@ -1058,10 +1080,33 @@ export function rewriteHtmlForRammerhead(
 
   const rewriteSingleTag = (tagHtml: string): string => {
     const lowerTag = tagHtml.toLowerCase();
-    // Remove frame-blocking & CSP meta tags, referrer policy, and <base>
+    // Rewrite <meta http-equiv="content-security-policy"> instead of dropping (v1.3.1 behavior)
     if (
       lowerTag.startsWith('<meta') &&
-      /http-equiv\s*=\s*["']?(?:content-security-policy|x-frame-options)["']?/i.test(tagHtml)
+      /http-equiv\s*=\s*["']?content-security-policy["']?/i.test(tagHtml)
+    ) {
+      return tagHtml.replace(
+        /(\s+content\s*=\s*)(?:"([^"]*)"|'([^']*)')/i,
+        (_m, pre, dVal, sVal) => {
+          const quote = dVal !== undefined ? '"' : "'";
+          const rawPolicy = dVal !== undefined ? dVal : sVal || '';
+          const decodedPolicy = rawPolicy
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'")
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&amp;/g, '&');
+          const rewrittenPol = rewriteCspPolicy(decodedPolicy, cspOpts);
+          if (decodedPolicy.trim()) {
+            cspPairs.push([rewrittenPol, decodedPolicy.trim()]);
+          }
+          return `${pre}${quote}${rewrittenPol.replace(/"/g, '&quot;')}${quote} data-rh-stored-content=${quote}${rawPolicy}${quote}`;
+        }
+      );
+    }
+    if (
+      lowerTag.startsWith('<meta') &&
+      /http-equiv\s*=\s*["']?x-frame-options["']?/i.test(tagHtml)
     ) {
       return '';
     }
@@ -1088,8 +1133,22 @@ export function rewriteHtmlForRammerhead(
       );
     }
 
-    // Strip SRI integrity & nonce attributes
-    out = out.replace(/\s+(?:integrity|nonce)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>`]+)/gi, '');
+    // Strip SRI integrity & preserve allow-same-origin inside <iframe sandbox> (without forcing allow-scripts)
+    out = out.replace(/\s+integrity\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>`]+)/gi, '');
+    if (lowerTag.startsWith('<iframe') && /\bsandbox(?:\s*=|\s|>)/i.test(out)) {
+      if (/\bsandbox\s*=\s*(?:"([^"]*)"|'([^']*)')/i.test(out)) {
+        out = out.replace(/(\s+sandbox\s*=\s*)(?:"([^"]*)"|'([^']*)')/i, (_m, pre, dVal, sVal) => {
+          const val = (dVal !== undefined ? dVal : sVal || '').trim();
+          const tokens = val ? val.split(/\s+/) : [];
+          if (!tokens.some((t: string) => t.toLowerCase() === 'allow-same-origin')) {
+            tokens.push('allow-same-origin');
+          }
+          return `${pre}"${tokens.join(' ')}" data-rh-sandbox="${val.replace(/"/g, '&quot;')}"`;
+        });
+      } else {
+        out = out.replace(/(\s+sandbox)(?=\s|>)/i, '$1="allow-same-origin" data-rh-sandbox=""');
+      }
+    }
 
     // Strip noreferrer from rel="..." so referer context stays intact across Rammerhead pages
     if (lowerTag.startsWith('<a') || lowerTag.startsWith('<form')) {
@@ -1209,16 +1268,27 @@ export function rewriteHtmlForRammerhead(
 
   let rewritten = parts.join('');
 
-  // Inject Rammerhead client script, virtual location bootstrap & server cookies at the start of <head>
+  // Inject Rammerhead client script, virtual location bootstrap, CSP nonce & server cookies at the start of <head>
+  let encodedCspPairs = '';
+  if (cspPairs.length > 0) {
+    try {
+      const jsonPairs = JSON.stringify(cspPairs);
+      encodedCspPairs =
+        typeof btoa === 'function'
+          ? btoa(unescape(encodeURIComponent(jsonPairs)))
+          : Buffer.from(jsonPairs, 'utf8').toString('base64');
+    } catch {}
+  }
+
   const injection = `
-<script>
+<script nonce="${cspNonce}">
 window.__rammerhead_session_id = ${JSON.stringify(sessionId)};
-window.__rammerhead_origin = (window.location.origin && window.location.origin !== 'null') ? window.location.origin : '';
+window.__rammerhead_origin = ${JSON.stringify(options.proxyOrigin || '')} || ((window.location.origin && window.location.origin !== 'null') ? window.location.origin : '');
 window.__rammerhead_upstream_url = ${JSON.stringify(upstreamUrl)};
 window.__rammerhead_upstream_origin = ${JSON.stringify(upstreamOrigin)};
 window.__rh_host_cookies = ${JSON.stringify(options.hostCookies || {})};
 </script>
-<script src="/rammerhead.js"></script>
+<script nonce="${cspNonce}"${encodedCspPairs ? ` data-rh-csp="${encodedCspPairs}"` : ''} src="/rammerhead.js"></script>
 `;
 
   if (/<head\b[^>]*>/i.test(rewritten)) {

@@ -19,6 +19,75 @@
   }
   if (!sessionId) return;
 
+  // v1.3.1 Trusted Types compatibility (`hammerhead` & safe fallback policy)
+  var rhTrustedPolicy = null;
+  var rhDefaultTrustedPolicy = null;
+  try {
+    if (window.trustedTypes && typeof window.trustedTypes.createPolicy === 'function') {
+      try {
+        rhTrustedPolicy = window.trustedTypes.createPolicy('hammerhead', {
+          createHTML: function (s) { return s; },
+          createScript: function (s) { return s; },
+          createScriptURL: function (s) { return s; },
+        });
+      } catch (e1) {}
+      if (!window.trustedTypes.defaultPolicy) {
+        try {
+          rhDefaultTrustedPolicy = window.trustedTypes.createPolicy('default', {
+            createHTML: function (s) { return s; },
+            createScript: function (s) { return s; },
+            createScriptURL: function (s) { return s; },
+          });
+        } catch (e2) {}
+      }
+    }
+  } catch (e) {}
+
+  function toTrusted(kind, val) {
+    if (typeof val !== 'string') return val;
+    var policy = rhTrustedPolicy || rhDefaultTrustedPolicy;
+    if (!policy) return val;
+    try {
+      if (kind === 'html' && typeof policy.createHTML === 'function') return policy.createHTML(val);
+      if (kind === 'script' && typeof policy.createScript === 'function') return policy.createScript(val);
+      if (kind === 'scriptURL' && typeof policy.createScriptURL === 'function') return policy.createScriptURL(val);
+    } catch (e) {}
+    return val;
+  }
+
+  // Hide proxy URLs in ServiceWorker & SecurityPolicyViolationEvent (v1.3.1 parity)
+  try {
+    if ('serviceWorker' in navigator && navigator.serviceWorker && typeof navigator.serviceWorker.register === 'function') {
+      navigator.serviceWorker.register = function () {
+        return Promise.reject(new DOMException('ServiceWorker registration blocked in proxy sandbox', 'SecurityError'));
+      };
+    }
+  } catch (e) {}
+
+  try {
+    var cspMap = {};
+    var curScript = document.currentScript;
+    var cspAttr = curScript && curScript.getAttribute && curScript.getAttribute('data-rh-csp');
+    if (cspAttr) {
+      var pairs = JSON.parse(decodeURIComponent(escape(atob(cspAttr))));
+      for (var cp = 0; cp < pairs.length; cp++) {
+        cspMap[pairs[cp][0]] = pairs[cp][1];
+      }
+    }
+    if (typeof SecurityPolicyViolationEvent !== 'undefined' && SecurityPolicyViolationEvent.prototype) {
+      var origOrigPolDesc = Object.getOwnPropertyDescriptor(SecurityPolicyViolationEvent.prototype, 'originalPolicy');
+      if (origOrigPolDesc && origOrigPolDesc.get && origOrigPolDesc.configurable) {
+        Object.defineProperty(SecurityPolicyViolationEvent.prototype, 'originalPolicy', {
+          configurable: true,
+          get: function () {
+            var val = origOrigPolDesc.get.call(this);
+            return cspMap[val] || val;
+          },
+        });
+      }
+    }
+  } catch (e) {}
+
   // Capture raw native browser primitives BEFORE any virtualization wraps prototypes
   var rawLS = null;
   var rawGetItem = Storage.prototype.getItem;
@@ -1315,7 +1384,11 @@
       try {
         var lower = String(name || '').toLowerCase();
         var valStr = typeof value === 'string' ? value : coerceUrlStr(value);
-        if (
+        if (lower === 'sandbox' && this.tagName === 'IFRAME') {
+          var tokens = String(value || '').trim() ? String(value || '').trim().split(/\s+/) : [];
+          if (tokens.indexOf('allow-same-origin') === -1) tokens.push('allow-same-origin');
+          value = tokens.join(' ');
+        } else if (
           (lower === 'src' ||
             lower === 'href' ||
             lower === 'action' ||
@@ -1324,7 +1397,8 @@
             lower === 'formaction') &&
           valStr
         ) {
-          value = rewriteUrlToRammerhead(valStr);
+          var rw = rewriteUrlToRammerhead(valStr);
+          value = lower === 'src' && this.tagName === 'SCRIPT' ? toTrusted('scriptURL', rw) : rw;
         }
       } catch (e) {}
       return origSetAttribute.call(this, name, value);
@@ -1346,6 +1420,9 @@
             var valStr = typeof val === 'string' ? val : coerceUrlStr(val);
             if (valStr) {
               val = rewriteUrlToRammerhead(valStr);
+            }
+            if (prop === 'src' && proto === (window.HTMLScriptElement && window.HTMLScriptElement.prototype) && typeof val === 'string') {
+              val = toTrusted('scriptURL', val);
             }
           } catch (e) {}
           return desc.set.call(this, val);
@@ -1434,7 +1511,7 @@
         get: innerHtmlDesc.get,
         set: function (val) {
           if (typeof val === 'string' && this.tagName !== 'SCRIPT' && this.tagName !== 'STYLE') {
-            val = rewriteDynamicHtmlFragment(val);
+            val = toTrusted('html', rewriteDynamicHtmlFragment(val));
           }
           return innerHtmlDesc.set.call(this, val);
         },
@@ -1444,7 +1521,7 @@
     if (typeof origInsertAdjacentHTML === 'function') {
       Element.prototype.insertAdjacentHTML = function (position, text) {
         if (typeof text === 'string' && this.tagName !== 'SCRIPT' && this.tagName !== 'STYLE') {
-          text = rewriteDynamicHtmlFragment(text);
+          text = toTrusted('html', rewriteDynamicHtmlFragment(text));
         }
         return origInsertAdjacentHTML.call(this, position, text);
       };
@@ -1455,7 +1532,7 @@
       document.write = function () {
         var args = [];
         for (var i = 0; i < arguments.length; i++) {
-          args.push(typeof arguments[i] === 'string' ? rewriteDynamicHtmlFragment(arguments[i]) : arguments[i]);
+          args.push(typeof arguments[i] === 'string' ? toTrusted('html', rewriteDynamicHtmlFragment(arguments[i])) : arguments[i]);
         }
         return origDocWrite.apply(this, args);
       };
@@ -1464,7 +1541,7 @@
       document.writeln = function () {
         var args = [];
         for (var i = 0; i < arguments.length; i++) {
-          args.push(typeof arguments[i] === 'string' ? rewriteDynamicHtmlFragment(arguments[i]) : arguments[i]);
+          args.push(typeof arguments[i] === 'string' ? toTrusted('html', rewriteDynamicHtmlFragment(arguments[i])) : arguments[i]);
         }
         return origDocWriteln.apply(this, args);
       };

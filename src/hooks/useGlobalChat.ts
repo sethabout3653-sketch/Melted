@@ -4,7 +4,9 @@ import { useWebRTC } from '../services/useWebRTC';
 import {
   auth,
   db,
+  consumeFrostHubRedirectSignIn,
   extractGoogleProfile,
+  FrostHubAuthError,
   signInToFrostHubWithGoogle,
   signOutFromFrostHub,
   type FrostHubGoogleProfile,
@@ -123,45 +125,60 @@ export function useGlobalChat({
   );
   const [isSigningInWithGoogle, setIsSigningInWithGoogle] = useState(false);
   const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
+  const [googleAuthUnauthorizedDomain, setGoogleAuthUnauthorizedDomain] = useState<string | null>(null);
 
   const clearGoogleAuthError = useCallback(() => {
     setGoogleAuthError(null);
+    setGoogleAuthUnauthorizedDomain(null);
   }, []);
 
-  const signInWithGoogle = useCallback(async () => {
+  const applyGoogleProfile = useCallback((profile: FrostHubGoogleProfile) => {
+    setGoogleUser(profile);
     setGoogleAuthError(null);
+    setGoogleAuthUnauthorizedDomain(null);
+    setCurrentUser((prev) => {
+      const nextName = profile.displayName || prev.username;
+      const nextAvatar = profile.photoURL || prev.avatar_url;
+      try {
+        localStorage.setItem('frosthub_chat_user_id', profile.uid);
+        localStorage.setItem('frosthub_chat_username', nextName);
+        if (nextAvatar) localStorage.setItem('frosthub_chat_avatar_url', nextAvatar);
+        localStorage.setItem('frosthub_google_linked_uid', profile.uid);
+      } catch {}
+      return {
+        ...prev,
+        id: profile.uid,
+        username: nextName,
+        avatar_url: nextAvatar,
+      };
+    });
+  }, []);
+
+  const signInWithGoogle = useCallback(async (options?: { forceBridge?: boolean }) => {
+    setGoogleAuthError(null);
+    setGoogleAuthUnauthorizedDomain(null);
     setIsSigningInWithGoogle(true);
     try {
       manualSignedOutRef.current = false;
-      const profile = await signInToFrostHubWithGoogle();
-      setGoogleUser(profile);
-      setCurrentUser((prev) => {
-        const nextName = profile.displayName || prev.username;
-        const nextAvatar = profile.photoURL || prev.avatar_url;
-        try {
-          localStorage.setItem('frosthub_chat_user_id', profile.uid);
-          localStorage.setItem('frosthub_chat_username', nextName);
-          if (nextAvatar) localStorage.setItem('frosthub_chat_avatar_url', nextAvatar);
-          localStorage.setItem('frosthub_google_linked_uid', profile.uid);
-        } catch {}
-        return {
-          ...prev,
-          id: profile.uid,
-          username: nextName,
-          avatar_url: nextAvatar,
-        };
-      });
+      const profile = await signInToFrostHubWithGoogle(options);
+      applyGoogleProfile(profile);
       return profile;
     } catch (err: any) {
       setGoogleAuthError(err?.message || 'Could not sign in with Google.');
+      if (err instanceof FrostHubAuthError && err.unauthorizedDomain) {
+        setGoogleAuthUnauthorizedDomain(err.unauthorizedDomain);
+      } else if (typeof err?.message === 'string' && err.message.includes('Authorized Domains')) {
+        setGoogleAuthUnauthorizedDomain(typeof window !== 'undefined' ? window.location.hostname : null);
+      }
       return null;
     } finally {
       setIsSigningInWithGoogle(false);
     }
-  }, []);
+  }, [applyGoogleProfile]);
 
   const signOutGoogle = useCallback(async () => {
     setGoogleAuthError(null);
+    setGoogleAuthUnauthorizedDomain(null);
     manualSignedOutRef.current = true;
     try {
       await signOutFromFrostHub();
@@ -177,6 +194,22 @@ export function useGlobalChat({
       id: fallbackGuestId,
     }));
   }, []);
+
+  // Complete any pending redirect-based Google Sign-In result on page load
+  useEffect(() => {
+    let active = true;
+    consumeFrostHubRedirectSignIn()
+      .then((profile) => {
+        if (active && profile) {
+          manualSignedOutRef.current = false;
+          applyGoogleProfile(profile);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [applyGoogleProfile]);
 
   // Firebase Auth & Connection Guard
   useEffect(() => {
@@ -1017,6 +1050,7 @@ export function useGlobalChat({
       isGoogleSignedIn: Boolean(googleUser),
       isSigningInWithGoogle,
       googleAuthError,
+      googleAuthUnauthorizedDomain,
       clearGoogleAuthError,
       signInWithGoogle,
       signOutGoogle,
@@ -1051,6 +1085,7 @@ export function useGlobalChat({
       googleUser,
       isSigningInWithGoogle,
       googleAuthError,
+      googleAuthUnauthorizedDomain,
       clearGoogleAuthError,
       signInWithGoogle,
       signOutGoogle,

@@ -9,6 +9,7 @@ export async function onRequest(context: { request: Request; next: () => Promise
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
         'Access-Control-Allow-Headers': '*',
+        'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
       },
     });
   }
@@ -30,6 +31,7 @@ export async function onRequest(context: { request: Request; next: () => Promise
   const newHeaders = new Headers(response.headers);
   newHeaders.set('Access-Control-Allow-Origin', '*');
   newHeaders.set('X-Frame-Options', 'ALLOWALL');
+  newHeaders.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
 
   return new Response(response.body, {
     status: response.status,

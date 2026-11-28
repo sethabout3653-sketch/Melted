@@ -36,13 +36,16 @@ import {
   Maximize2,
   Minimize2,
   User,
-  LogOut
+  LogOut,
+  Copy,
+  ExternalLink
 } from 'lucide-react';
 
 import { UserAvatar } from './UserAvatar';
 import { processAvatarImage, persistAvatarUrl } from '../utils/avatarUtils';
 import { FontSettingsSection } from './FontSettingsSection';
 import { FrostHubLogo } from './FrostHubLogo';
+import { FIREBASE_AUTHORIZED_DOMAINS_URL } from '../services/firebase';
 
 const GoogleLogoIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
   <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
@@ -1353,10 +1356,13 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
     isGoogleSignedIn,
     isSigningInWithGoogle,
     googleAuthError,
+    googleAuthUnauthorizedDomain,
     clearGoogleAuthError,
     signInWithGoogle,
     signOutGoogle,
   } = globalChat;
+
+  const [copiedAuthDomain, setCopiedAuthDomain] = useState(false);
 
   const toggleMute = () => setIsMuted(!isMuted);
 
@@ -3641,15 +3647,53 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
               )}
 
               {googleAuthError && (
-                <div className="flex items-start justify-between gap-2 p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-[11px] font-semibold">
-                  <span>{googleAuthError}</span>
-                  <button
-                    type="button"
-                    onClick={() => clearGoogleAuthError?.()}
-                    className="p-0.5 hover:opacity-75 cursor-pointer shrink-0"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
+                <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-[11px] font-semibold space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <span>{googleAuthError}</span>
+                    <button
+                      type="button"
+                      onClick={() => clearGoogleAuthError?.()}
+                      className="p-0.5 hover:opacity-75 cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  {(googleAuthUnauthorizedDomain || googleAuthError.includes('Authorized Domains')) && (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => void signInWithGoogle?.({ forceBridge: true })}
+                        className="px-2.5 py-1 rounded-lg bg-[var(--brand-blue)] text-white text-[10px] font-bold hover:opacity-90 cursor-pointer"
+                      >
+                        Retry via Auth Bridge
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const domain =
+                            googleAuthUnauthorizedDomain ||
+                            (typeof window !== 'undefined' ? window.location.hostname : '');
+                          if (!domain) return;
+                          navigator.clipboard?.writeText(domain).catch(() => {});
+                          setCopiedAuthDomain(true);
+                          window.setTimeout(() => setCopiedAuthDomain(false), 1800);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold hover:opacity-90 cursor-pointer"
+                      >
+                        {copiedAuthDomain ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                        <span>{copiedAuthDomain ? 'Domain Copied' : 'Copy Domain'}</span>
+                      </button>
+                      <a
+                        href={FIREBASE_AUTHORIZED_DOMAINS_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold hover:opacity-90"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Firebase Authorized Domains</span>
+                      </a>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

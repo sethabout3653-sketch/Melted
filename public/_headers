@@ -1,6 +1,7 @@
 /*
   Access-Control-Allow-Origin: *
   Cross-Origin-Resource-Policy: cross-origin
+  Cross-Origin-Opener-Policy: same-origin-allow-popups
   X-Frame-Options: ALLOWALL
 
 /favicon.ico

@@ -15,6 +15,7 @@ import { onRequest as esrbImage } from '../functions/api/esrb/image';
 import { onRequest as esrbRatings } from '../functions/api/esrb/ratings';
 import { onRequest as webrtcIceServers } from '../functions/api/webrtc/ice-servers';
 import { extractRammerheadSessionAndUrl } from '../src/utils/rammerheadCore';
+import { proxyFirebaseAuthRequest } from '../functions/utils/firebaseAuthProxy';
 import { SignalingHub } from './signalingHub';
 import { handleWispRequest } from './wispServer';
 
@@ -51,6 +52,8 @@ type Handler = (context: { request: Request; env: Env; params: Record<string, st
 
 const routes: Array<{ pattern: RegExp; handler: Handler }> = [
   { pattern: /^\/api\/health\/?$/, handler: health },
+  { pattern: /^\/__\/auth(?:\/.*)?$/, handler: ({ request }) => proxyFirebaseAuthRequest(request) },
+  { pattern: /^\/__\/firebase(?:\/.*)?$/, handler: ({ request }) => proxyFirebaseAuthRequest(request) },
   { pattern: /^\/api\/rammerhead\/(.+)\/?$/, handler: ({ request, env, params }) => rammerhead({ request, env, params: { path: params.filename } }) },
   { pattern: /^\/api\/rammerhead\/?$/, handler: ({ request, env }) => rammerhead({ request, env }) },
   { pattern: /^\/newsession\/?$/, handler: ({ request, env }) => rammerhead({ request, env }) },
@@ -59,6 +62,14 @@ const routes: Array<{ pattern: RegExp; handler: Handler }> = [
   { pattern: /^\/deletesession\/?$/, handler: ({ request, env }) => rammerhead({ request, env }) },
   { pattern: /^\/needpassword\/?$/, handler: ({ request, env }) => rammerhead({ request, env }) },
   { pattern: /^\/mainport\/?$/, handler: ({ request, env }) => rammerhead({ request, env }) },
+  {
+    pattern: /^\/(?:syncLocalStorage|messaging|api\/dictionary|api\/cloudflare-bulldozer[^/]*)\/?$/,
+    handler: async () =>
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+      }),
+  },
   { pattern: /^\/([a-f0-9]{32})\/(.+)$/, handler: ({ request, env, params }) => rammerhead({ request, env, params: { path: params.filename } }) },
   { pattern: /^\/api\/raw\/(.+)\/?$/, handler: ({ params }) => raw({ params: { filename: params.filename } }) },
   { pattern: /^\/api\/ugs\/(.+)\/?$/, handler: ({ request, params }) => ugs({ request, params: { path: params.filename } }) },
@@ -108,6 +119,7 @@ export default {
             'Access-Control-Allow-Origin': '*',
             'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
             'Access-Control-Allow-Headers': '*',
+            'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
           },
         });
       }
@@ -118,7 +130,10 @@ export default {
 
       const headers = new Headers(response.headers);
       headers.set('Access-Control-Allow-Origin', '*');
-      headers.set('X-Frame-Options', 'ALLOWALL');
+      headers.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+      if (!url.pathname.startsWith('/__/auth/') && !url.pathname.startsWith('/__/firebase/')) {
+        headers.set('X-Frame-Options', 'ALLOWALL');
+      }
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
     }
 
@@ -137,10 +152,24 @@ export default {
     const isInternalStatic =
       reqPath.startsWith('/assets/') ||
       reqPath.startsWith('/embed/') ||
+      reqPath.startsWith('/__/auth/') ||
+      reqPath.startsWith('/__/firebase/') ||
+      reqPath.startsWith('/api/dictionary') ||
+      reqPath.startsWith('/api/cloudflare-bulldozer') ||
       reqPath === '/rammerhead.js' ||
+      reqPath === '/hammerhead.js' ||
+      reqPath === '/worker-hammerhead.js' ||
+      reqPath === '/transport-worker.js' ||
+      reqPath === '/task.js' ||
+      reqPath === '/iframe-task.js' ||
+      reqPath === '/messaging' ||
+      reqPath === '/syncLocalStorage' ||
       reqPath === '/favicon.ico' ||
       reqPath === '/manifest.webmanifest' ||
-      reqPath === '/apple-touch-icon.png';
+      reqPath === '/apple-touch-icon.png' ||
+      url.searchParams.has('frosthub_auth_bridge') ||
+      url.searchParams.has('authType') ||
+      url.searchParams.has('apiKey');
 
     if (!isInternalStatic) {
       const referer = request.headers.get('referer') || '';
@@ -185,6 +214,7 @@ export default {
     if (!assetHeaders.has('Cross-Origin-Resource-Policy')) {
       assetHeaders.set('Cross-Origin-Resource-Policy', 'cross-origin');
     }
+    assetHeaders.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     return new Response(assetRes.body, {
       status: assetRes.status,
       statusText: assetRes.statusText,

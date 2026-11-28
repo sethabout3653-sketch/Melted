@@ -33,7 +33,7 @@ import {
   type WebSearchResult,
 } from './src/utils/openRouterEdgeHelper';
 import { initSethsrcEngine } from './src/server/sethsrcEngine';
-import { initRammerheadEngine, getActiveFallbackSessionId } from './src/server/rammerheadEngine';
+import { initRammerheadEngine, getActiveFallbackSessionId, handleRammerheadUpgrade } from './src/server/rammerheadEngine';
 import { extractRammerheadSessionAndUrl, isValidRammerheadSessionId } from './src/utils/rammerheadCore';
 import { buildAISystemInstruction } from './src/data/aiAssistantPrompt';
 import {
@@ -87,6 +87,72 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 
 // Initialize Sethsrc HLS Streaming & Reverse Proxy Engine
 initSethsrcEngine(app, __dirname);
+
+// Allow Google Sign-In OAuth popups to postMessage cleanly across all origins
+app.use((req, res, next) => {
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  next();
+});
+
+// Reverse-proxy Firebase Auth & Hosting helpers (/__/auth/*, /__/firebase/*) for custom domains / Cloudflare compatibility
+const FIREBASE_HOSTING_ORIGIN = 'https://analog-cathode-kfs6l.firebaseapp.com';
+app.use(['/__/auth', '/__/firebase'], async (req, res) => {
+  try {
+    const upstreamUrl = new URL(req.originalUrl || req.url, FIREBASE_HOSTING_ORIGIN);
+    const reqHeaders = new Headers();
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (v === undefined) continue;
+      const lower = k.toLowerCase();
+      if (lower === 'host' || lower === 'connection' || lower === 'content-length' || lower === 'accept-encoding') {
+        continue;
+      }
+      reqHeaders.set(k, Array.isArray(v) ? v.join(', ') : String(v));
+    }
+    reqHeaders.set('Host', 'analog-cathode-kfs6l.firebaseapp.com');
+
+    let bodyBuf: Buffer | undefined;
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !req.readableEnded) {
+      bodyBuf = await new Promise<Buffer>((resolve) => {
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => chunks.push(c));
+        req.on('end', () => resolve(Buffer.concat(chunks)));
+        req.on('error', () => resolve(Buffer.alloc(0)));
+      });
+    }
+
+    const upstreamRes = await fetch(upstreamUrl.href, {
+      method: req.method,
+      headers: reqHeaders,
+      body: bodyBuf && bodyBuf.length > 0 ? new Uint8Array(bodyBuf) : undefined,
+      redirect: 'manual',
+    });
+
+    upstreamRes.headers.forEach((val, key) => {
+      const lower = key.toLowerCase();
+      if (
+        lower === 'content-encoding' ||
+        lower === 'content-length' ||
+        lower === 'transfer-encoding' ||
+        lower === 'connection' ||
+        lower === 'cross-origin-opener-policy'
+      ) {
+        return;
+      }
+      res.setHeader(key, val);
+    });
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+
+    if (upstreamRes.status >= 300 && upstreamRes.status < 400 && upstreamRes.headers.has('location')) {
+      res.setHeader('Location', upstreamRes.headers.get('location')!);
+      return res.status(upstreamRes.status).end();
+    }
+
+    const buf = Buffer.from(await upstreamRes.arrayBuffer());
+    return res.status(upstreamRes.status).send(buf);
+  } catch (err: any) {
+    return res.status(502).send(err?.message || 'Firebase auth proxy failed');
+  }
+});
 
 // Initialize Rammerhead Web Proxy Engine with YouTube resilience hooks
 initRammerheadEngine(app, __dirname, {
@@ -2808,6 +2874,11 @@ async function startServer() {
       return;
     }
 
+    // Route Rammerhead v1.3.1 messaging & proxied WebSocket upgrades
+    if (handleRammerheadUpgrade(req, socket, head)) {
+      return;
+    }
+
     socket.destroy();
   });
 
@@ -2834,7 +2905,24 @@ async function startServer() {
       reqPath.startsWith('/api/epg') ||
       reqPath.startsWith('/api/webrtc') ||
       reqPath.startsWith('/api/proxy-') ||
+      reqPath.startsWith('/api/dictionary') ||
+      reqPath.startsWith('/api/cloudflare-bulldozer') ||
+      reqPath.startsWith('/__/auth') ||
+      reqPath.startsWith('/__/firebase') ||
       reqPath === '/rammerhead.js' ||
+      reqPath === '/hammerhead.js' ||
+      reqPath === '/worker-hammerhead.js' ||
+      reqPath === '/transport-worker.js' ||
+      reqPath === '/task.js' ||
+      reqPath === '/iframe-task.js' ||
+      reqPath === '/messaging' ||
+      reqPath === '/syncLocalStorage' ||
+      reqPath === '/newsession' ||
+      reqPath === '/sessionexists' ||
+      reqPath === '/editsession' ||
+      reqPath === '/deletesession' ||
+      reqPath === '/needpassword' ||
+      reqPath === '/mainport' ||
       reqPath.startsWith('/@vite') ||
       reqPath.startsWith('/@fs') ||
       reqPath.startsWith('/@id') ||
@@ -2846,7 +2934,10 @@ async function startServer() {
       reqPath.startsWith('/embed/') ||
       reqPath === '/favicon.ico' ||
       reqPath === '/manifest.webmanifest' ||
-      reqPath === '/apple-touch-icon.png'
+      reqPath === '/apple-touch-icon.png' ||
+      req.query.frosthub_auth_bridge ||
+      req.query.authType ||
+      req.query.apiKey
     ) {
       return next();
     }
