@@ -1,7 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import { experimental_generateVideo as generateVideo } from 'ai';
 
 export const config = {
   maxDuration: 300,
@@ -13,6 +12,19 @@ class RequestError extends Error {
     super(message);
   }
 }
+
+// Dynamically resolve 'ai' if present in environment
+const generateVideo: any = async (opts: any) => {
+  try {
+    // @ts-ignore
+    const ai = await import('ai');
+    if (typeof ai.experimental_generateVideo === 'function') {
+      return await ai.experimental_generateVideo(opts);
+    }
+  } catch {}
+  throw new RequestError('AI video generation module is not installed.', 501);
+};
+
 
 function isPublicAddress(address: string): boolean {
   const version = isIP(address);

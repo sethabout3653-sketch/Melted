@@ -1,4 +1,12 @@
-import { createGateway, experimental_generateVideo as generateVideo } from 'ai';
+// Dynamic ai import helper
+const getAiModule = async () => {
+  try {
+    // @ts-ignore
+    return await import('ai');
+  } catch {
+    return null;
+  }
+};
 
 interface CFContext {
   request: Request;
@@ -114,11 +122,15 @@ export async function onRequest(context: CFContext): Promise<Response> {
       throw new RequestError('Choose Grok Imagine Video 1.5 for image-to-video generation.');
     }
 
-    const gateway = createGateway({ apiKey: gatewayKey });
+    const aiMod = await getAiModule();
+    if (!aiMod?.createGateway || !aiMod?.experimental_generateVideo) {
+      return jsonResponse({ error: 'AI video generation module is not installed.' }, 501);
+    }
+    const gateway = aiMod.createGateway({ apiKey: gatewayKey });
     const videoPrompt = sourceImage
       ? { image: sourceImage.bytes, text: prompt }
       : prompt;
-    const { video } = await generateVideo({
+    const { video } = await aiMod.experimental_generateVideo({
       model: gateway.video(model),
       prompt: videoPrompt,
       duration,
@@ -126,6 +138,7 @@ export async function onRequest(context: CFContext): Promise<Response> {
       ...(model === 'google/veo-3.1-generate-001' ? { resolution: '1280x720' } : {}),
       poll: { intervalMs: 5_000, timeoutMs: 280_000 },
     });
+
 
     const bytes = video.uint8Array || Uint8Array.from(atob(video.base64), (character) => character.charCodeAt(0));
     const mimeType = video.mediaType || 'video/mp4';
