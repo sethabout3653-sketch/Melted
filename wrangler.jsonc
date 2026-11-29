@@ -18,6 +18,7 @@
       "/ws-db*",
       "/wisp*",
       "/sethjet/*",
+      "/sethjet-http/*",
       "/sj-sw.js"
     ]
   }
