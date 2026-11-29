@@ -3010,6 +3010,28 @@ async function startServer() {
     res.status(404).send('Not found');
   });
 
+  // Scramjet & Universal Traffic Proxy Interoperability Router for SethJet fallback
+  app.all(['/scramjet/*', '/sj/*', '/uv/*', '/service/*'], (req, res) => {
+    const reqUrl = req.originalUrl || req.url;
+    let target = '';
+    const match = reqUrl.match(/\/(?:scramjet|sj|uv|service)\/(.+)$/);
+    if (match && match[1]) {
+      target = match[1];
+    }
+    if (!target || target.startsWith('service/worker')) {
+      return res.sendFile(path.join(__dirname, 'public', 'sethjet', 'sethjet.sw.js'));
+    }
+    if (!/^https?:\/\//i.test(target)) {
+      try {
+        target = decodeURIComponent(target);
+      } catch {}
+    }
+    if (!/^https?:\/\//i.test(target)) {
+      target = `https://${target}`;
+    }
+    return res.redirect(307, `/sethjet-http/${encodeURIComponent(target)}`);
+  });
+
   app.use(express.static(path.resolve(__dirname, 'public')));
 
   // Prevent escaped relative navigations or search queries inside a SethJet frame from falling back to FrostHub's SPA
