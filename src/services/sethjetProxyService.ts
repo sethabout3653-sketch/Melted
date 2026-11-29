@@ -148,7 +148,7 @@ export async function getSethjetProxiedUrl(targetUrl: string): Promise<string> {
   } catch {}
 
   const origin = getSafeBrowserOrigin();
-  const prefix = isSwControlling() ? SETHJET_PREFIX : SETHJET_HTTP_PREFIX;
+  const prefix = SETHJET_HTTP_PREFIX;
   return `${origin}${prefix}${encodeURIComponent(cleanUrl)}`;
 }
 
