@@ -17,20 +17,8 @@
       "/__/firebase/*",
       "/ws-db*",
       "/wisp*",
-      "/newsession*",
-      "/sessionexists*",
-      "/editsession*",
-      "/deletesession*",
-      "/needpassword*",
-      "/mainport*",
-      "/rammerhead.js",
-      "/hammerhead.js",
-      "/worker-hammerhead.js",
-      "/transport-worker.js",
-      "/task.js",
-      "/iframe-task.js",
-      "/messaging",
-      "/syncLocalStorage"
+      "/sethjet/*",
+      "/sj-sw.js"
     ]
   }
 }

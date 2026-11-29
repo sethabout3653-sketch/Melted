@@ -1,6 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect width="64" height="64" rx="14" fill="#0b0e14"/>
-  <text x="13" y="45" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="900" font-size="34" fill="#ffffff">F</text>
-  <rect x="33" y="15" width="25" height="34" rx="7" fill="#0066FF"/>
-  <text x="45.5" y="41" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="900" font-size="26" fill="#000000" text-anchor="middle">H</text>
+  <defs>
+    <linearGradient id="snowGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3b82f6" />
+      <stop offset="100%" stop-color="#93c5fd" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="#090d16"/>
+  <g transform="translate(32, 32)" stroke="url(#snowGrad)" stroke-width="3" stroke-linecap="round">
+    <line x1="0" y1="-22" x2="0" y2="22" />
+    <line x1="-19" y1="-11" x2="19" y2="11" />
+    <line x1="-19" y1="11" x2="19" y2="-11" />
+    <polyline points="0,-22 -5,-16" />
+    <polyline points="0,-22 5,-16" />
+    <polyline points="0,22 -5,16" />
+    <polyline points="0,22 5,16" />
+    <polyline points="-19,-11 -13,-14" />
+    <polyline points="-19,-11 -16,-6" />
+    <polyline points="19,11 13,14" />
+    <polyline points="19,11 16,6" />
+    <polyline points="-19,11 -13,8" />
+    <polyline points="-19,11 -16,16" />
+    <polyline points="19,-11 13,-8" />
+    <polyline points="19,-11 16,-16" />
+  </g>
+  <circle cx="32" cy="32" r="3" fill="#ffffff" />
 </svg>

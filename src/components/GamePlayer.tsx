@@ -11,9 +11,9 @@ import {
 import { GameItem, GameRatingInfo } from '../types/game';
 import {
   getPlayableGameUrl,
-  getRammerheadTargetUrl,
+  getSethjetTargetUrl,
   resolveUgsUrl,
-  shouldUseRammerheadByDefault,
+  shouldUseSethjetByDefault,
 } from '../services/gameService';
 import {
   fetchSingleEsrbRating,
@@ -21,9 +21,9 @@ import {
 } from '../services/gameRatingService';
 import { EsrbBadge } from './EsrbBadge';
 import {
-  launchInRammerheadFrame,
-  cleanupRammerheadFrame,
-} from '../services/rammerheadProxyService';
+  launchInSethjetFrame,
+  cleanupSethjetFrame,
+} from '../services/sethjetProxyService';
 import { storeGameSave, restoreAutoSaveToIframe, flushPendingSaves } from '../services/saveService';
 import { getGameControls } from '../services/gameControlsService';
 import { GameControlsOverlay } from './GameControlsOverlay';
@@ -46,7 +46,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
   const initialRating = game.rating || getCachedGameRating(game.name) || null;
   const [ratingInfo, setRatingInfo] = useState<GameRatingInfo | null>(initialRating);
   const [ageConfirmed, setAgeConfirmed] = useState<boolean>(() => !initialRating?.requiresGate);
-  const [useRammerhead, setUseRammerhead] = useState<boolean>(() => shouldUseRammerheadByDefault(game));
+  const [useSethjet, setUseSethjet] = useState<boolean>(() => shouldUseSethjetByDefault(game));
   const [directUrl, setDirectUrl] = useState<string>('');
   const [reloadNonce, setReloadNonce] = useState<number>(0);
   const [hasError, setHasError] = useState(false);
@@ -60,7 +60,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const prevGameIdRef = useRef<number | string | null>(null);
 
-  // Sync default Rammerhead mode and fetch real ESRB rating whenever switching to a different game
+  // Sync default SethJet mode and fetch real ESRB rating whenever switching to a different game
   useEffect(() => {
     let active = true;
     const cached = game.rating || getCachedGameRating(game.name) || null;
@@ -68,7 +68,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
       prevGameIdRef.current = game.id;
       setRatingInfo(cached);
       setAgeConfirmed(!cached?.requiresGate);
-      setUseRammerhead(shouldUseRammerheadByDefault(game));
+      setUseSethjet(shouldUseSethjetByDefault(game));
       setReloadNonce(0);
     }
 
@@ -191,7 +191,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
 
-  // Launch via Scramjet v2 or Direct URL (strictly blocked until ageConfirmed is true)
+  // Launch via SethJet or Direct URL (strictly blocked until ageConfirmed is true)
   useEffect(() => {
     let active = true;
     setHasError(false);
@@ -206,9 +206,9 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
     }
 
     const fallbackUrl = getPlayableGameUrl(game);
-    const rammerheadTarget = getRammerheadTargetUrl(game);
+    const sethjetTarget = getSethjetTargetUrl(game);
 
-    if (useRammerhead && rammerheadTarget) {
+    if (useSethjet && sethjetTarget) {
       setDirectUrl('');
       setIsLoadingProxy(true);
 
@@ -217,11 +217,11 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
       const launchTimer = setTimeout(async () => {
         if (!active || !targetIframe) return;
         try {
-          await launchInRammerheadFrame(targetIframe, rammerheadTarget);
+          await launchInSethjetFrame(targetIframe, sethjetTarget);
           if (!active) return;
           // Note: Keep isLoadingProxy=true until iframe onLoad fires so user never sees a bare black screen
         } catch (err: any) {
-          console.warn('[GamePlayer] Rammerhead launch error:', err);
+          console.warn('[GamePlayer] SethJet launch error:', err);
           if (!active) return;
           setIsLoadingProxy(false);
           setErrorDetail(String(err?.message || '').trim());
@@ -240,7 +240,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
         active = false;
         clearTimeout(launchTimer);
         window.clearTimeout(safetyTimer);
-        cleanupRammerheadFrame(targetIframe);
+        cleanupSethjetFrame(targetIframe);
       };
     }
 
@@ -254,7 +254,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
     return () => {
       active = false;
     };
-  }, [game.id, game.resolvedUrl, game.url, game.name, useRammerhead, reloadNonce, ageConfirmed]);
+  }, [game.id, game.resolvedUrl, game.url, game.name, useSethjet, reloadNonce, ageConfirmed]);
 
   if (!game) return null;
 
@@ -484,12 +484,12 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
           )}
 
           {/* Iframe (strictly rendered only after ageConfirmed) */}
-          {ageConfirmed && (useRammerhead || directUrl) && (
+          {ageConfirmed && (useSethjet || directUrl) && (
             <iframe
               data-frosthub-embed="true"
-              key={`${game.id}-${useRammerhead ? 'rh' : 'direct'}-${reloadNonce}`}
+              key={`${game.id}-${useSethjet ? 'sj' : 'direct'}-${reloadNonce}`}
               ref={iframeRef}
-              src={useRammerhead ? undefined : (reloadNonce > 0 && directUrl ? `${directUrl}${directUrl.includes('?') ? '&' : '?'}reload=${reloadNonce}` : directUrl)}
+              src={useSethjet ? undefined : (reloadNonce > 0 && directUrl ? `${directUrl}${directUrl.includes('?') ? '&' : '?'}reload=${reloadNonce}` : directUrl)}
               title={game.name}
               tabIndex={0}
               loading="eager"
@@ -503,7 +503,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
                     const win = iframeRef.current.contentWindow;
                     restoreAutoSaveToIframe(game.id, win);
 
-                    if (useRammerhead) {
+                    if (useSethjet) {
                       try {
                         const doc = iframeRef.current.contentDocument || win.document;
                         if (doc) {
@@ -517,7 +517,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
                             setErrorDetail('Proxy route escaped to app shell. Click Try again to reload cleanly.');
                             return;
                           }
-                          if (bodyText.includes("Page couldn't load") || bodyText.includes('Reconnecting Rammerhead Proxy')) {
+                          if (bodyText.includes('SethJet Proxy Error') || bodyText.includes("Page couldn't load")) {
                             setHasError(true);
                             setErrorDetail(bodyText.slice(0, 200));
                             return;
@@ -526,8 +526,8 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
                       } catch {}
                     }
 
-                    // Inject Scaffolding compatibility layer for direct non-Rammerhead frames when same-origin
-                    if (!useRammerhead) {
+                    // Inject Scaffolding compatibility layer for direct non-SethJet frames when same-origin
+                    if (!useSethjet) {
                       try {
                         const doc = iframeRef.current.contentDocument || iframeRef.current.contentWindow?.document;
                         if (doc) {
@@ -579,7 +579,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
               />
             )}
 
-          {/* Loading overlay while Rammerhead initializes & connects */}
+          {/* Loading overlay while SethJet initializes & connects */}
           {ageConfirmed && isLoadingProxy && !hasError && (
             <div className="absolute inset-0 bg-slate-950/90 flex flex-col items-center justify-center p-6 text-center z-10 pointer-events-none">
               <div className="w-10 h-10 rounded-full border-2 border-slate-700 border-t-[var(--brand-blue)] animate-spin mb-3" />

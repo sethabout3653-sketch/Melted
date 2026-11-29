@@ -732,32 +732,29 @@ export function getPlayableGameUrl(game: GameItem): string {
 
 /**
  * GN-Math native games run directly by default.
- * Featured apps (TikTok, Soundboard, Google, DuckDuckGo, Gemini) and proxy apps run via Rammerhead by default.
- * Undertale runs directly via the official webport without Rammerhead.
+ * Featured apps (Soundboard, YouTube, Google, DuckDuckGo) and proxy apps run via SethJet by default.
+ * Undertale runs directly via the official webport without SethJet.
  */
-export function shouldUseRammerheadByDefault(game: GameItem): boolean {
+export function shouldUseSethjetByDefault(game: GameItem): boolean {
   if (!game) return false;
   const name = (game.name || '').toLowerCase().trim();
   if (name === 'undertale' || game.url?.includes('undertale-webportforfrosthub')) {
     return false;
   }
-  if (game.source === 'rammerhead' || game.source === 'scramjet') return true;
-  const rammerheadAllowed = new Set([
+  if (game.source === 'sethjet') return true;
+  const sethjetAllowed = new Set([
     'soundboard',
     'deltarune',
     'youtube',
     'duckduckgo',
   ]);
-  return rammerheadAllowed.has(name);
+  return sethjetAllowed.has(name);
 }
 
-// Backward-compatible alias
-export const shouldUseScramjetByDefault = shouldUseRammerheadByDefault;
-
 /**
- * Resolves the absolute upstream target URL required by Rammerhead.
+ * Resolves the absolute upstream target URL required by SethJet.
  */
-export function getRammerheadTargetUrl(game: GameItem): string {
+export function getSethjetTargetUrl(game: GameItem): string {
   if (!game) return '';
   const name = (game.name || '').toLowerCase().trim();
   if (name === 'undertale') {
@@ -775,9 +772,6 @@ export function getRammerheadTargetUrl(game: GameItem): string {
   }
   return game.resolvedUrl || resolveGameUrl(game.url, game.id);
 }
-
-// Backward-compatible alias
-export const getScramjetTargetUrl = getRammerheadTargetUrl;
 
 function generateSoundboardSvgCover(): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300">
@@ -849,6 +843,12 @@ export const FEATURED_APP_CONFIG = {
     coverUrl: 'https://upload.wikimedia.org/wikipedia/commons/0/09/YouTube_full-color_icon_%282017%29.svg',
     author: 'Google / YouTube',
   },
+  duckduckgo: {
+    name: 'DuckDuckGo',
+    url: 'https://duckduckgo.com/?kp=-2',
+    coverUrl: '/assets/duckduckgo.png',
+    author: 'DuckDuckGo',
+  },
   ddlc: {
     name: 'Doki Doki Literature Club',
     url: 'https://sethabout3653-sketch.github.io/EmeraldGreenR.github.io/',
@@ -863,16 +863,16 @@ export const FEATURED_APP_CONFIG = {
   },
 };
 
-const BUILTIN_RAMMERHEAD_GAMES: GameItem[] = [
+const BUILTIN_SETHJET_GAMES: GameItem[] = [
   {
     id: 900001,
     name: FEATURED_APP_CONFIG.soundboard.name,
     cover: FEATURED_APP_CONFIG.soundboard.coverUrl,
     url: FEATURED_APP_CONFIG.soundboard.url,
     author: 'Myinstants',
-    special: ['soundboard', 'myinstants', 'audio', 'sound effects', 'buttons', 'rammerhead'],
+    special: ['soundboard', 'myinstants', 'audio', 'sound effects', 'buttons', 'sethjet'],
     featured: true,
-    source: 'rammerhead',
+    source: 'sethjet',
     library: 'gn-math',
     category: 'Featured',
     resolvedCover: FEATURED_APP_CONFIG.soundboard.coverUrl,
@@ -886,15 +886,31 @@ const BUILTIN_RAMMERHEAD_GAMES: GameItem[] = [
     cover: FEATURED_APP_CONFIG.youtube.coverUrl,
     url: FEATURED_APP_CONFIG.youtube.url,
     author: FEATURED_APP_CONFIG.youtube.author,
-    special: ['youtube', 'video', 'videos', 'streaming', 'music', 'rammerhead'],
+    special: ['youtube', 'video', 'videos', 'streaming', 'music', 'sethjet'],
     featured: true,
-    source: 'rammerhead',
+    source: 'sethjet',
     library: 'gn-math',
     category: 'Featured',
     resolvedCover: FEATURED_APP_CONFIG.youtube.coverUrl,
     fallbackCover: FEATURED_APP_CONFIG.youtube.coverUrl,
     localCover: FEATURED_APP_CONFIG.youtube.coverUrl,
     resolvedUrl: FEATURED_APP_CONFIG.youtube.url,
+  },
+  {
+    id: 900007,
+    name: FEATURED_APP_CONFIG.duckduckgo.name,
+    cover: FEATURED_APP_CONFIG.duckduckgo.coverUrl,
+    url: FEATURED_APP_CONFIG.duckduckgo.url,
+    author: FEATURED_APP_CONFIG.duckduckgo.author,
+    special: ['duckduckgo', 'search', 'browser', 'web', 'privacy', 'sethjet'],
+    featured: true,
+    source: 'sethjet',
+    library: 'gn-math',
+    category: 'Featured',
+    resolvedCover: FEATURED_APP_CONFIG.duckduckgo.coverUrl,
+    fallbackCover: FEATURED_APP_CONFIG.duckduckgo.coverUrl,
+    localCover: FEATURED_APP_CONFIG.duckduckgo.coverUrl,
+    resolvedUrl: FEATURED_APP_CONFIG.duckduckgo.url,
   },
   {
     id: 900004,
@@ -966,7 +982,7 @@ export function getAllGames(): GameItem[] {
   const coverLookupByName = new Map<string, string>();
   const sharedExistingNames = new Set<string>(GN_MATH_EXCLUSIVE_NORMS);
 
-  const builtInsWithRatings = BUILTIN_RAMMERHEAD_GAMES.map((g) => ({
+  const builtInsWithRatings = BUILTIN_SETHJET_GAMES.map((g) => ({
     ...g,
     library: 'gn-math' as GameLibraryId,
     rating: g.rating || resolveGameRating(g.name),

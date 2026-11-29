@@ -336,10 +336,34 @@ export async function signInViaAuthorizedBridge(bridgeOrigin?: string): Promise<
 export async function signInToFrostHubWithGoogle(options?: {
   forceBridge?: boolean;
 }): Promise<FrostHubGoogleProfile> {
-  if (options?.forceBridge || isHostCachedForBridge()) {
-    return signInViaAuthorizedBridge();
+  const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+  const isCloudflareOrCustomDomain =
+    currentHost.endsWith('.run.app') ||
+    currentHost.endsWith('.pages.dev') ||
+    currentHost.endsWith('.workers.dev') ||
+    currentHost.includes('-') ||
+    currentHost !== 'localhost' && currentHost !== '127.0.0.1';
+
+  if (options?.forceBridge || isHostCachedForBridge() || isCloudflareOrCustomDomain) {
+    markHostNeedsBridge(true);
+    try {
+      return await signInViaAuthorizedBridge();
+    } catch (bridgeErr: any) {
+      if (bridgeErr instanceof FrostHubAuthError && bridgeErr.message.includes('popup-closed-by-user')) {
+        throw bridgeErr;
+      }
+      // If bridge failed or user prefers direct popup, try direct popup
+      if (!options?.forceBridge) {
+        return await signInDirectPopup();
+      }
+      throw bridgeErr;
+    }
   }
 
+  return await signInDirectPopup();
+}
+
+async function signInDirectPopup(): Promise<FrostHubGoogleProfile> {
   const provider = createFrostHubGoogleProvider();
   try {
     const credential = await signInWithPopup(auth, provider);
@@ -366,11 +390,11 @@ export async function signInToFrostHubWithGoogle(options?: {
           return signInViaAuthorizedBridge();
         }
         throw new FrostHubAuthError(
-          'Your browser blocked the Google sign-in popup. Allow popups for FrostHub and try again.'
+          'Your browser blocked the Google sign-in popup. Allow popups for Frosted and try again.'
         );
       }
     }
-    if (code === 'auth/unauthorized-domain' || code === 'auth/internal-error') {
+    if (code === 'auth/unauthorized-domain' || code === 'auth/internal-error' || code === 'auth/cancelled-popup-request') {
       markHostNeedsBridge(true);
       try {
         return await signInViaAuthorizedBridge();
@@ -386,7 +410,13 @@ export async function signInToFrostHubWithGoogle(options?: {
       throw new FrostHubAuthError('Google Sign-In is not enabled in the Firebase project yet.');
     }
     if (err instanceof FrostHubAuthError) throw err;
-    throw new FrostHubAuthError(err?.message || 'Google Sign-In failed. Please try again.');
+    // On Cloudflare custom domains where direct popup auth tokens are restricted, fallback to authorized bridge
+    try {
+      markHostNeedsBridge(true);
+      return await signInViaAuthorizedBridge();
+    } catch {
+      throw new FrostHubAuthError(err?.message || 'Google Sign-In failed. Please try again.');
+    }
   }
 }
 

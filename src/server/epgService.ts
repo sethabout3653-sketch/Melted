@@ -273,9 +273,9 @@ export function saveEpgToDisk(): void {
       tmdbRatings: Array.from(tmdbRatingResults.entries()),
     };
     const json = JSON.stringify(payload);
-    fs.writeFileSync(EPG_DISK_CACHE_PATH, json, 'utf8');
+    void fs.promises.writeFile(EPG_DISK_CACHE_PATH, json, 'utf8').catch(() => {});
     if (fs.existsSync(path.dirname(EPG_PUBLIC_CACHE_PATH))) {
-      fs.writeFileSync(EPG_PUBLIC_CACHE_PATH, json, 'utf8');
+      void fs.promises.writeFile(EPG_PUBLIC_CACHE_PATH, json, 'utf8').catch(() => {});
     }
   } catch (err) {
     console.warn('[EPG] Disk cache save notice:', err);
@@ -1254,7 +1254,13 @@ function ensureFreshEpg(): void {
 
 export function initEpgRoutes(app: express.Express) {
   loadEpgFromDisk();
-  ensureFreshEpg();
+  // Defer heavy XMLTV feed downloads until after HTTP server + Vite finish booting cleanly
+  const startupTimer = setTimeout(() => {
+    ensureFreshEpg();
+  }, 20000);
+  if (typeof startupTimer.unref === 'function') {
+    startupTimer.unref();
+  }
 
   app.get('/api/epg/now-next', async (req, res) => {
     try {

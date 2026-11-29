@@ -15,23 +15,23 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
 }) => {
   const sizeClasses = {
     sm: {
-      text: 'text-xl font-black',
-      badge: 'text-base font-black px-2 py-0.5 rounded-md ml-0.5',
+      text: 'text-lg font-black',
+      icon: 'w-4 h-4',
       community: 'text-[10px] tracking-[0.4em] mt-0.5',
     },
     md: {
       text: 'text-xl sm:text-2xl lg:text-3xl font-black',
-      badge: 'text-base sm:text-lg lg:text-2xl font-black px-2 sm:px-2.5 py-0.5 rounded-md sm:rounded-lg ml-0.5 sm:ml-1',
+      icon: 'w-5 h-5 sm:w-6 sm:h-6',
       community: 'text-[10px] sm:text-xs tracking-[0.42em] mt-0.5 sm:mt-1',
     },
     lg: {
       text: 'text-3xl sm:text-4xl font-black',
-      badge: 'text-2xl sm:text-3xl font-black px-3 py-1 rounded-xl ml-1',
+      icon: 'w-8 h-8 sm:w-9 sm:h-9',
       community: 'text-xs sm:text-sm tracking-[0.45em] mt-1.5',
     },
     xl: {
       text: 'text-4xl sm:text-5xl font-black',
-      badge: 'text-3xl sm:text-4xl font-black px-3.5 py-1 rounded-xl ml-1.5',
+      icon: 'w-10 h-10 sm:w-12 sm:h-12',
       community: 'text-sm sm:text-base tracking-[0.5em] mt-2',
     },
   }[size];
@@ -42,22 +42,26 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
       className={`frosthub-logo inline-flex flex-col items-center justify-center select-none leading-none ${onClick ? 'cursor-pointer' : ''} ${className}`}
       style={{ fontFamily: 'var(--app-font-family)' }}
     >
-      <div className={`flex items-center tracking-tight leading-none ${sizeClasses.text}`} style={{ fontFamily: 'var(--app-font-heading)' }}>
+      <div className={`flex items-center gap-2 tracking-tight leading-none ${sizeClasses.text}`} style={{ fontFamily: 'var(--app-font-heading)' }}>
+        <svg 
+          className={`shrink-0 text-[var(--brand-blue)]`} 
+          style={{ filter: 'drop-shadow(0 0 10px var(--brand-blue-glow))' }}
+          viewBox="0 0 24 24" 
+          width="1em" 
+          height="1em" 
+          fill="none" 
+          stroke="currentColor" 
+          strokeWidth="2.5" 
+          strokeLinecap="round" 
+          strokeLinejoin="round"
+        >
+          <path d="M12 2v20M17 5l-10 14M7 5l10 14M2 12h20M5 7l14 10M5 17l14-10" />
+        </svg>
         <span 
           className="frosthub-logo-text text-slate-900 dark:text-white tracking-tight transition-colors font-black"
           style={{ fontFamily: 'var(--app-font-heading)', fontWeight: 900 }}
         >
-          Frost
-        </span>
-        <span 
-          className={`frosthub-logo-badge bg-[var(--brand-blue)] text-[#090d16] flex items-center justify-center transition-all duration-200 font-black ${sizeClasses.badge}`}
-          style={{ 
-            boxShadow: '0 0 14px var(--brand-blue-glow)', 
-            fontFamily: 'var(--app-font-heading)',
-            fontWeight: 900 
-          }}
-        >
-          hub
+          Frosted
         </span>
       </div>
       {variant === 'community' && (

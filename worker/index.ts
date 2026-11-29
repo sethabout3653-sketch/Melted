@@ -1,5 +1,4 @@
 import { onRequest as health } from '../functions/api/health';
-import { onRequest as rammerhead } from '../functions/api/rammerhead/[[path]]';
 import { onRequest as raw } from '../functions/api/raw/[filename]';
 import { onRequest as ugs } from '../functions/api/ugs/[[path]]';
 import { onRequest as ckv } from '../functions/api/ckv/[[path]]';
@@ -14,7 +13,6 @@ import { onRequest as aiAssistantStream } from '../functions/api/ai/assistant/st
 import { onRequest as esrbImage } from '../functions/api/esrb/image';
 import { onRequest as esrbRatings } from '../functions/api/esrb/ratings';
 import { onRequest as webrtcIceServers } from '../functions/api/webrtc/ice-servers';
-import { extractRammerheadSessionAndUrl } from '../src/utils/rammerheadCore';
 import { proxyFirebaseAuthRequest } from '../functions/utils/firebaseAuthProxy';
 import { SignalingHub } from './signalingHub';
 import { handleWispRequest } from './wispServer';
@@ -27,7 +25,7 @@ interface Env {
     idFromName(name: string): unknown;
     get(id: unknown): { fetch(request: Request): Promise<Response> };
   };
-  SCRAMJET_COOKIES?: {
+  SETHJET_COOKIES?: {
     get(key: string, type: 'json'): Promise<unknown>;
     put(key: string, value: string): Promise<void>;
   };
@@ -54,23 +52,14 @@ const routes: Array<{ pattern: RegExp; handler: Handler }> = [
   { pattern: /^\/api\/health\/?$/, handler: health },
   { pattern: /^\/__\/auth(?:\/.*)?$/, handler: ({ request }) => proxyFirebaseAuthRequest(request) },
   { pattern: /^\/__\/firebase(?:\/.*)?$/, handler: ({ request }) => proxyFirebaseAuthRequest(request) },
-  { pattern: /^\/api\/rammerhead\/(.+)\/?$/, handler: ({ request, env, params }) => rammerhead({ request, env, params: { path: params.filename } }) },
-  { pattern: /^\/api\/rammerhead\/?$/, handler: ({ request, env }) => rammerhead({ request, env }) },
-  { pattern: /^\/newsession\/?$/, handler: ({ request, env }) => rammerhead({ request, env }) },
-  { pattern: /^\/sessionexists\/?$/, handler: ({ request, env }) => rammerhead({ request, env }) },
-  { pattern: /^\/editsession\/?$/, handler: ({ request, env }) => rammerhead({ request, env }) },
-  { pattern: /^\/deletesession\/?$/, handler: ({ request, env }) => rammerhead({ request, env }) },
-  { pattern: /^\/needpassword\/?$/, handler: ({ request, env }) => rammerhead({ request, env }) },
-  { pattern: /^\/mainport\/?$/, handler: ({ request, env }) => rammerhead({ request, env }) },
   {
-    pattern: /^\/(?:syncLocalStorage|messaging|api\/dictionary|api\/cloudflare-bulldozer[^/]*)\/?$/,
+    pattern: /^\/(?:api\/dictionary|api\/cloudflare-bulldozer[^/]*)\/?$/,
     handler: async () =>
       new Response(JSON.stringify({ ok: true }), {
         status: 200,
         headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
       }),
   },
-  { pattern: /^\/([a-f0-9]{32})\/(.+)$/, handler: ({ request, env, params }) => rammerhead({ request, env, params: { path: params.filename } }) },
   { pattern: /^\/api\/raw\/(.+)\/?$/, handler: ({ params }) => raw({ params: { filename: params.filename } }) },
   { pattern: /^\/api\/ugs\/(.+)\/?$/, handler: ({ request, params }) => ugs({ request, params: { path: params.filename } }) },
   { pattern: /^\/api\/ckv\/(.+)\/?$/, handler: ({ request, params }) => ckv({ request, params: { path: params.filename } }) },
@@ -147,23 +136,26 @@ export default {
       });
     }
 
-    // Prevent escaped navigations or search form submissions inside Rammerhead frames from hitting FrostHub SPA fallback
+    // Serve SethJet Service Worker bootstrapper if a /sethjet/<target> URL hits worker directly
     const reqPath = url.pathname || '';
+    if (reqPath.startsWith('/sethjet/') && !/\.(js|wasm|map|css)$/i.test(reqPath)) {
+      return new Response(
+        '<!DOCTYPE html><html><body style="margin:0;background:#090d16;color:#e2e8f0;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;"><script>(async function(){try{if("serviceWorker"in navigator){await navigator.serviceWorker.register("/sethjet/sethjet.sw.js",{scope:"/"});}}catch{}location.reload();})();</script><div>Loading SethJet...</div></body></html>',
+        { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache, no-store, must-revalidate' } }
+      );
+    }
+
+    // Prevent escaped navigations or search form submissions inside SethJet frames from hitting FrostHub SPA fallback
     const isInternalStatic =
+      reqPath.startsWith('/sethjet/') ||
+      reqPath === '/sj-sw.js' ||
+      reqPath === '/sethjet.sw.js' ||
       reqPath.startsWith('/assets/') ||
       reqPath.startsWith('/embed/') ||
       reqPath.startsWith('/__/auth/') ||
       reqPath.startsWith('/__/firebase/') ||
       reqPath.startsWith('/api/dictionary') ||
       reqPath.startsWith('/api/cloudflare-bulldozer') ||
-      reqPath === '/rammerhead.js' ||
-      reqPath === '/hammerhead.js' ||
-      reqPath === '/worker-hammerhead.js' ||
-      reqPath === '/transport-worker.js' ||
-      reqPath === '/task.js' ||
-      reqPath === '/iframe-task.js' ||
-      reqPath === '/messaging' ||
-      reqPath === '/syncLocalStorage' ||
       reqPath === '/favicon.ico' ||
       reqPath === '/manifest.webmanifest' ||
       reqPath === '/apple-touch-icon.png' ||
@@ -173,41 +165,35 @@ export default {
 
     if (!isInternalStatic) {
       const referer = request.headers.get('referer') || '';
-      let escapeSid = '';
-      let targetBaseUrl = '';
-
-      if (referer && (referer.includes('/api/rammerhead/') || /\/[a-f0-9]{32}\//i.test(referer))) {
-        const info = extractRammerheadSessionAndUrl(referer);
-        if (info && info.sessionId && info.targetUrl) {
-          escapeSid = info.sessionId;
-          targetBaseUrl = info.targetUrl;
-        }
-      }
-
-      if (!escapeSid) {
-        const cookieHdr = request.headers.get('cookie') || '';
-        const sidMatch = cookieHdr.match(/(?:^|;\s*)rh_active_sid=([a-f0-9]{32})/i);
-        if (sidMatch) escapeSid = sidMatch[1].toLowerCase();
-      }
-
-      if (escapeSid && targetBaseUrl) {
+      if (referer && referer.includes('/sethjet/')) {
         try {
-          const base = new URL(targetBaseUrl);
-          const resolved = new URL(url.pathname + url.search, base.origin);
-          return Response.redirect(`${url.origin}/api/rammerhead/${escapeSid}/${resolved.href}`, 307);
+          const refUrl = new URL(referer);
+          const encoded = refUrl.pathname.slice(refUrl.pathname.indexOf('/sethjet/') + '/sethjet/'.length);
+          const decodedUpstream = decodeURIComponent(encoded);
+          if (/^https?:\/\//i.test(decodedUpstream)) {
+            const base = new URL(decodedUpstream);
+            const resolved = new URL(url.pathname + url.search, base.origin);
+            return Response.redirect(`${url.origin}/sethjet/${encodeURIComponent(resolved.href)}`, 307);
+          }
         } catch {}
       }
 
       if (url.searchParams.has('q') || reqPath === '/search' || reqPath.startsWith('/search/')) {
-        const activeSid = escapeSid || '47d293384b299d7f22af180ce7358743';
         const qStr = url.search || `?q=${encodeURIComponent(url.searchParams.get('q') || '')}`;
-        return Response.redirect(`${url.origin}/api/rammerhead/${activeSid}/https://duckduckgo.com/${qStr}`, 307);
+        return Response.redirect(`${url.origin}/sethjet/${encodeURIComponent(`https://duckduckgo.com/${qStr}`)}`, 307);
       }
     }
 
     const assetRes = await env.ASSETS.fetch(request);
     if (assetRes.status === 101) return assetRes;
     const assetHeaders = new Headers(assetRes.headers);
+    if (reqPath === '/sethjet/sethjet.sw.js' || reqPath === '/sj-sw.js' || reqPath === '/sethjet.sw.js') {
+      assetHeaders.set('Service-Worker-Allowed', '/');
+      assetHeaders.set('Content-Type', 'application/javascript; charset=utf-8');
+      assetHeaders.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+    } else if (reqPath.endsWith('.wasm')) {
+      assetHeaders.set('Content-Type', 'application/wasm');
+    }
     if (!assetHeaders.has('Access-Control-Allow-Origin')) {
       assetHeaders.set('Access-Control-Allow-Origin', '*');
     }

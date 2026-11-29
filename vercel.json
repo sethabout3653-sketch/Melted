@@ -10,16 +10,16 @@
       ]
     },
     {
-      "source": "/controller/(.*)",
+      "source": "/sethjet/sethjet.sw.js",
       "headers": [
+        { "key": "Content-Type", "value": "application/javascript; charset=utf-8" },
         { "key": "Service-Worker-Allowed", "value": "/" },
-        { "key": "Cross-Origin-Resource-Policy", "value": "cross-origin" },
-        { "key": "Access-Control-Allow-Origin", "value": "*" },
-        { "key": "Cache-Control", "value": "no-cache, must-revalidate" }
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" },
+        { "key": "Access-Control-Allow-Origin", "value": "*" }
       ]
     },
     {
-      "source": "/scramjet/(.*)\\.wasm",
+      "source": "/sethjet/(.*)\\.wasm",
       "headers": [
         { "key": "Content-Type", "value": "application/wasm" },
         { "key": "Cross-Origin-Resource-Policy", "value": "cross-origin" },
@@ -28,7 +28,7 @@
       ]
     },
     {
-      "source": "/scramjet/(.*)",
+      "source": "/sethjet/(.*)",
       "headers": [
         { "key": "Cross-Origin-Resource-Policy", "value": "cross-origin" },
         { "key": "Access-Control-Allow-Origin", "value": "*" }

@@ -33,8 +33,7 @@ import {
   type WebSearchResult,
 } from './src/utils/openRouterEdgeHelper';
 import { initSethsrcEngine } from './src/server/sethsrcEngine';
-import { initRammerheadEngine, getActiveFallbackSessionId, handleRammerheadUpgrade } from './src/server/rammerheadEngine';
-import { extractRammerheadSessionAndUrl, isValidRammerheadSessionId } from './src/utils/rammerheadCore';
+import { mountSethjetHttpFallback } from './src/server/sethjetHttpFallback';
 import { buildAISystemInstruction } from './src/data/aiAssistantPrompt';
 import {
   ESRB_ORIGIN,
@@ -80,8 +79,13 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 app.set('trust proxy', true);
+const portEqArg = process.argv.find((a) => a.startsWith('--port='));
 const portArgIdx = process.argv.indexOf('--port');
-const cliPort = portArgIdx !== -1 ? process.argv[portArgIdx + 1] : undefined;
+const cliPort = portEqArg
+  ? portEqArg.split('=')[1]
+  : portArgIdx !== -1
+    ? process.argv[portArgIdx + 1]
+    : undefined;
 const PORT = cliPort || process.env.PORT || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
@@ -154,14 +158,93 @@ app.use(['/__/auth', '/__/firebase'], async (req, res) => {
   }
 });
 
-// Initialize Rammerhead Web Proxy Engine with YouTube resilience hooks
-initRammerheadEngine(app, __dirname, {
-  fetchYoutubeVrPlayer: (videoId: string) => fetchYoutubeVrPlayer(videoId),
-  patchYtInitialPlayerResponseHtml: (html: string, vrData: Record<string, any>) =>
-    patchYtInitialPlayerResponseHtml(html, vrData),
-  streamYoutubeVideo: async (req, res, videoId) => {
-    await streamYoutubeVideoById(req, res, videoId);
-  },
+// Serve SethJet Service Worker & WASM/JS bundles with Service-Worker-Allowed: / and strict MIME types
+const sethjetStaticDir = path.resolve(__dirname, 'public', 'sethjet');
+const sethjetBootstrapHtml = `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Loading SethJet...</title></head>
+<body style="margin:0;background:#090d16;color:#e2e8f0;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;">
+<div style="text-align:center;">
+  <div style="font-weight:700;font-size:15px;margin-bottom:8px;">Connecting SethJet Proxy...</div>
+  <div style="font-size:12px;color:#94a3b8;">Preparing secure stream</div>
+</div>
+<script>
+(async function(){
+  var p = location.pathname || '';
+  var rest = p.indexOf('/sethjet/') === 0 ? p.slice('/sethjet/'.length) : p.replace(/^\\/+/, '');
+  var serverUrl = '/sethjet-http/' + rest + (location.search || '') + (location.hash || '');
+  var bootKey = 'sj_sw_boot_' + rest.slice(0, 80);
+  var alreadyTried = false;
+  try { alreadyTried = sessionStorage.getItem(bootKey) === '1'; } catch (e) {}
+
+  if (!alreadyTried) {
+    try { sessionStorage.setItem(bootKey, '1'); } catch (e) {}
+    try {
+      if ('serviceWorker' in navigator) {
+        var reg = await navigator.serviceWorker.register('/sethjet/sethjet.sw.js', { scope: '/', updateViaCache: 'none' });
+        var sw = reg.installing || reg.waiting || reg.active;
+        if (sw && sw.state !== 'activated') {
+          await new Promise(function(resolve){
+            var t = setTimeout(resolve, 1800);
+            sw.addEventListener('statechange', function(){
+              if (sw.state === 'activated' || sw.state === 'redundant') { clearTimeout(t); resolve(); }
+            });
+          });
+        }
+        if (!navigator.serviceWorker.controller) {
+          await new Promise(function(resolve){
+            var t = setTimeout(resolve, 1000);
+            navigator.serviceWorker.addEventListener('controllerchange', function(){ clearTimeout(t); resolve(); }, { once: true });
+          });
+        }
+        if (navigator.serviceWorker.controller) {
+          location.reload();
+          return;
+        }
+      }
+    } catch (e) {}
+  }
+
+  location.replace(serverUrl);
+})();
+</script>
+</body>
+</html>`;
+
+app.get(['/sj-sw.js', '/sethjet.sw.js'], (_req, res) => {
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('Service-Worker-Allowed', '/');
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.sendFile(path.join(sethjetStaticDir, 'sethjet.sw.js'));
+});
+
+app.use('/sethjet', (req, res, next) => {
+  const cleanPath = req.path || '/';
+  if (cleanPath.endsWith('.wasm')) {
+    res.setHeader('Content-Type', 'application/wasm');
+    res.setHeader('Cache-Control', 'public, max-age=604800');
+  } else if (cleanPath.endsWith('.js')) {
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    if (cleanPath === '/sethjet.sw.js') {
+      res.setHeader('Service-Worker-Allowed', '/');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    } else {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+    }
+  }
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  next();
+}, express.static(sethjetStaticDir), (req, res, next) => {
+  // If a /sethjet/<encoded-url> request reaches Express before the SW controls the frame, bootstrap SW once or switch to /sethjet-http/
+  const p = req.path || '/';
+  if (p !== '/' && !/\.(js|wasm|map|css)$/i.test(p)) {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    return res.status(200).send(sethjetBootstrapHtml);
+  }
+  return next();
 });
 
 interface ResolvedYoutubeStream {
@@ -663,13 +746,29 @@ async function resolvePlayableYoutubeStream(videoId: string, forceRefresh = fals
 async function fetchYoutubeVrPlayer(videoId: string): Promise<Record<string, any> | null> {
   const resolved = await resolvePlayableYoutubeStream(videoId);
   if (!resolved) return null;
-  // Always return a copy whose muxed URL routes via __frost_yt_stream__ so client playback never hits IP-bound 403s
+  // Always return a clean progressive-only copy whose URL routes via __frost_yt_stream__
+  // and strip SABR / adaptiveFormats so web Polymer never hits invalidVideodata / a6s.1 errors.
   const cloned = JSON.parse(JSON.stringify(resolved.playerResponse)) as Record<string, any>;
-  if (Array.isArray(cloned?.streamingData?.formats)) {
-    cloned.streamingData.formats = cloned.streamingData.formats.map((f: any) => ({
-      ...f,
-      url: `https://www.youtube.com/__frost_yt_stream__?v=${encodeURIComponent(videoId)}`,
-    }));
+  if (cloned.streamingData && typeof cloned.streamingData === 'object') {
+    delete cloned.streamingData.serverAbrStreamingUrl;
+    delete cloned.streamingData.dashManifestUrl;
+    delete cloned.streamingData.hlsManifestUrl;
+    cloned.streamingData.adaptiveFormats = [];
+    if (Array.isArray(cloned.streamingData.formats) && cloned.streamingData.formats.length > 0) {
+      const primaryFmt =
+        cloned.streamingData.formats.find((f: any) => String(f?.mimeType || '').includes('video/mp4')) ||
+        cloned.streamingData.formats[0];
+      cloned.streamingData.formats = [
+        {
+          ...primaryFmt,
+          url: `https://www.youtube.com/__frost_yt_stream__?v=${encodeURIComponent(videoId)}`,
+        },
+      ];
+    }
+  }
+  cloned.playabilityStatus = { status: 'OK', playableInEmbed: true };
+  if (cloned.playerConfig?.mediaCommonConfig?.mediaUstreamerRequestConfig) {
+    delete cloned.playerConfig.mediaCommonConfig.mediaUstreamerRequestConfig;
   }
   return cloned;
 }
@@ -678,10 +777,9 @@ function patchYtInitialPlayerResponseHtml(
   html: string,
   vrData: Record<string, any>
 ): string | null {
-  const marker = 'var ytInitialPlayerResponse = ';
-  const idx = html.indexOf(marker);
-  if (idx === -1) return null;
-  const start = idx + marker.length;
+  const markerMatch = html.match(/(?:var\s+|window\[["']|window\.)ytInitialPlayerResponse(?:\]|)\s*=\s*/);
+  if (!markerMatch || markerMatch.index === undefined) return null;
+  const start = markerMatch.index + markerMatch[0].length;
   let depth = 0;
   let inStr = false;
   let esc = false;
@@ -716,9 +814,14 @@ function patchYtInitialPlayerResponseHtml(
   if (end === -1) return null;
   try {
     const parsed = JSON.parse(html.slice(start, end)) as Record<string, any>;
+    const nextConfig = parsed.playerConfig ? JSON.parse(JSON.stringify(parsed.playerConfig)) : undefined;
+    if (nextConfig?.mediaCommonConfig?.mediaUstreamerRequestConfig) {
+      delete nextConfig.mediaCommonConfig.mediaUstreamerRequestConfig;
+    }
     const patched = {
       ...parsed,
-      playabilityStatus: vrData.playabilityStatus || { status: 'OK', playableInEmbed: true },
+      ...(nextConfig ? { playerConfig: nextConfig } : {}),
+      playabilityStatus: { status: 'OK', playableInEmbed: true },
       streamingData: vrData.streamingData || parsed.streamingData,
       videoDetails: parsed.videoDetails || vrData.videoDetails,
       captions: parsed.captions || vrData.captions,
@@ -1248,8 +1351,13 @@ async function streamYoutubeVideoById(req: express.Request, res: express.Respons
       Referer: 'https://www.youtube.com/',
       'Accept-Encoding': 'identity',
     };
-    const range = req.headers.range;
-    if (range) reqHeaders['Range'] = String(range);
+    const rangeHeader = req.headers.range;
+    const rangeQuery = typeof req.query.range === 'string' ? req.query.range.trim() : '';
+    if (rangeHeader) {
+      reqHeaders['Range'] = String(rangeHeader);
+    } else if (rangeQuery && /^\d+-\d*$/.test(rangeQuery)) {
+      reqHeaders['Range'] = `bytes=${rangeQuery}`;
+    }
 
     const upstream = await openProxyHttpStream(
       resolved.url,
@@ -1317,6 +1425,59 @@ async function streamYoutubeVideoById(req: express.Request, res: express.Respons
 app.all('/api/yt-stream', async (req, res) => {
   const videoId = String(req.query.v || '').trim();
   await streamYoutubeVideoById(req, res, videoId);
+});
+
+mountSethjetHttpFallback(app, {
+  getProxyForHost: (hostname, sessionKey, slotOffset = 0) => {
+    const h = hostname.toLowerCase();
+    const isHighSecurity =
+      h === 'google.com' ||
+      h.endsWith('.google.com') ||
+      h === 'youtube.com' ||
+      h.endsWith('.youtube.com') ||
+      h.endsWith('.googlevideo.com') ||
+      h.endsWith('.cloudflare.com') ||
+      h.endsWith('.duckduckgo.com');
+    if (slotOffset > 0 || isHighSecurity) {
+      const p = resolveStickyProxyUrl(sessionKey, slotOffset);
+      return p ? p.href : null;
+    }
+    return null;
+  },
+  patchYoutubeHtml: async (html, targetUrl) => {
+    if (!targetUrl.hostname.toLowerCase().endsWith('youtube.com')) return html;
+    let vid = '';
+    if (targetUrl.pathname.startsWith('/watch')) {
+      vid = targetUrl.searchParams.get('v') || '';
+    } else {
+      const pathMatch = targetUrl.pathname.match(/^\/(?:shorts|live|embed)\/([a-zA-Z0-9_-]{6,20})/);
+      if (pathMatch) vid = pathMatch[1];
+    }
+    if (!vid) return html;
+    const vrData = await fetchYoutubeVrPlayer(vid);
+    if (!vrData) return html;
+    return patchYtInitialPlayerResponseHtml(html, vrData) || html;
+  },
+  patchYoutubePlayerJson: async (jsonText) => {
+    try {
+      const parsed = JSON.parse(jsonText) as Record<string, any>;
+      const vid = String(parsed?.videoDetails?.videoId || '').trim();
+      if (!vid) return jsonText;
+      const vrData = await fetchYoutubeVrPlayer(vid);
+      if (vrData?.streamingData) {
+        parsed.streamingData = vrData.streamingData;
+        parsed.playabilityStatus = { status: 'OK', playableInEmbed: true };
+        if (parsed.playerConfig?.mediaCommonConfig?.mediaUstreamerRequestConfig) {
+          delete parsed.playerConfig.mediaCommonConfig.mediaUstreamerRequestConfig;
+        }
+        return JSON.stringify(parsed);
+      }
+    } catch {}
+    return jsonText;
+  },
+  onYtStream: async (req, res, videoId) => {
+    await streamYoutubeVideoById(req, res, videoId);
+  },
 });
 
 
@@ -1447,7 +1608,7 @@ app.post('/api/favorites', (req, res) => {
   }
 });
 
-// Rammerhead handles /api/rammerhead/cookies natively in rammerheadEngine.ts
+// SethJet manages cookies client-side + in Service Worker IndexedDB
 
 // Persistent Browser Bookmarks Store
 const browserBookmarksStorePath = path.join(uploadsDir, 'browser_bookmarks_store.json');
@@ -2874,11 +3035,6 @@ async function startServer() {
       return;
     }
 
-    // Route Rammerhead v1.3.1 messaging & proxied WebSocket upgrades
-    if (handleRammerheadUpgrade(req, socket, head)) {
-      return;
-    }
-
     socket.destroy();
   });
 
@@ -2888,11 +3044,14 @@ async function startServer() {
 
   app.use(express.static(path.resolve(__dirname, 'public')));
 
-  // Prevent escaped relative navigations inside a Rammerhead iframe from falling back to FrostHub's SPA index.html
+  // Prevent escaped relative navigations or search queries inside a SethJet frame from falling back to FrostHub's SPA
   app.use((req, res, next) => {
     const reqPath = req.path || '';
     if (
-      reqPath.startsWith('/api/rammerhead') ||
+      reqPath.startsWith('/sethjet') ||
+      reqPath === '/__sethjet_cookie' ||
+      reqPath === '/sj-sw.js' ||
+      reqPath === '/sethjet.sw.js' ||
       reqPath.startsWith('/api/yt-') ||
       reqPath.startsWith('/api/ws-db') ||
       reqPath.startsWith('/api/health') ||
@@ -2909,20 +3068,6 @@ async function startServer() {
       reqPath.startsWith('/api/cloudflare-bulldozer') ||
       reqPath.startsWith('/__/auth') ||
       reqPath.startsWith('/__/firebase') ||
-      reqPath === '/rammerhead.js' ||
-      reqPath === '/hammerhead.js' ||
-      reqPath === '/worker-hammerhead.js' ||
-      reqPath === '/transport-worker.js' ||
-      reqPath === '/task.js' ||
-      reqPath === '/iframe-task.js' ||
-      reqPath === '/messaging' ||
-      reqPath === '/syncLocalStorage' ||
-      reqPath === '/newsession' ||
-      reqPath === '/sessionexists' ||
-      reqPath === '/editsession' ||
-      reqPath === '/deletesession' ||
-      reqPath === '/needpassword' ||
-      reqPath === '/mainport' ||
       reqPath.startsWith('/@vite') ||
       reqPath.startsWith('/@fs') ||
       reqPath.startsWith('/@id') ||
@@ -2943,50 +3088,51 @@ async function startServer() {
     }
 
     const referer = String(req.headers.referer || '');
-    let sessionId = '';
-    let targetBaseUrl = '';
-
-    if (referer && (referer.includes('/api/rammerhead/') || /\/[a-f0-9]{32}\//i.test(referer))) {
-      const info = extractRammerheadSessionAndUrl(referer);
-      if (info && info.sessionId && info.targetUrl) {
-        sessionId = info.sessionId;
-        targetBaseUrl = info.targetUrl;
-      }
-    }
-
-    if (!sessionId) {
-      const cookieHeader = String(req.headers.cookie || '');
-      const sidCookieMatch = cookieHeader.match(/(?:^|;\s*)rh_active_sid=([a-f0-9]{32})/i);
-      if (sidCookieMatch && isValidRammerheadSessionId(sidCookieMatch[1])) {
-        sessionId = sidCookieMatch[1].toLowerCase();
-      }
-    }
-
-    if (sessionId && targetBaseUrl) {
+    const matchedPrefix = referer.includes('/sethjet-http/')
+      ? '/sethjet-http/'
+      : referer.includes('/sethjet/')
+        ? '/sethjet/'
+        : '';
+    if (matchedPrefix) {
       try {
-        const base = new URL(targetBaseUrl);
-        const resolved = new URL(req.originalUrl || reqPath, base.origin);
-        return res.redirect(307, `/api/rammerhead/${sessionId}/${resolved.href}`);
+        const refUrl = new URL(referer);
+        const encoded = refUrl.pathname.slice(refUrl.pathname.indexOf(matchedPrefix) + matchedPrefix.length);
+        const decodedUpstream = decodeURIComponent(encoded);
+        if (/^https?:\/\//i.test(decodedUpstream)) {
+          const base = new URL(decodedUpstream);
+          const resolved = new URL(req.originalUrl || reqPath, base.origin);
+          return res.redirect(307, `${matchedPrefix}${encodeURIComponent(resolved.href)}`);
+        }
       } catch {}
     }
 
     // Fallback search escape recovery when Referer was stripped by browser/meta header
     if (req.query.q || reqPath === '/search' || reqPath.startsWith('/search/')) {
-      const activeSid = sessionId || getActiveFallbackSessionId();
       const queryStr = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : `?q=${encodeURIComponent(String(req.query.q || ''))}`;
-      return res.redirect(307, `/api/rammerhead/${activeSid}/https://duckduckgo.com/${queryStr}`);
+      return res.redirect(307, `/sethjet-http/${encodeURIComponent(`https://duckduckgo.com/${queryStr}`)}`);
     }
 
     return next();
   });
 
   if (!IS_PROD) {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
-      appType: 'spa',
+    const vitePromise = import('vite').then(({ createServer: createViteServer }) =>
+      createViteServer({
+        server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+        appType: 'spa',
+      })
+    );
+    vitePromise.catch((err) => {
+      console.error('[Vite Init Error]:', err);
     });
-    app.use(vite.middlewares);
+    app.use(async (req, res, next) => {
+      try {
+        const vite = await vitePromise;
+        return vite.middlewares(req, res, next);
+      } catch (err) {
+        return next(err);
+      }
+    });
   } else {
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
@@ -2997,7 +3143,7 @@ async function startServer() {
 
   server.listen(Number(PORT), '0.0.0.0', () => {
     console.log(`🔥 Frosted server running on http://0.0.0.0:${PORT} (Mode: ${IS_PROD ? 'Production' : 'Development'})`);
-    console.log(`🛰️  Rammerhead proxy engine & Wisp server mounted at /api/rammerhead & /wisp/`);
+    console.log(`🚀 SethJet proxy engine (Wisp + Epoxy + Rust WASM) mounted at /sethjet/ & /wisp/`);
   });
 }
 

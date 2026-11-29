@@ -1,5 +1,37 @@
 // Shared zero-Node-dependency WebSocket + REST signaling/presence hub core for Cloudflare Workers & Pages
-import { mergeCookieRecordMap, type RammerheadCookieEntry } from '../src/utils/rammerheadCore';
+export interface StoredCookieEntry {
+  name: string;
+  value: string;
+  domain?: string;
+  path?: string;
+  expires?: number;
+  httpOnly?: boolean;
+  secure?: boolean;
+  sameSite?: string;
+  updatedAt?: number;
+}
+
+function mergeCookieRecordMap(
+  base: Record<string, StoredCookieEntry> | undefined,
+  incoming: Record<string, StoredCookieEntry> | undefined
+): Record<string, StoredCookieEntry> {
+  const out: Record<string, StoredCookieEntry> = {};
+  if (base && typeof base === 'object') {
+    for (const [k, v] of Object.entries(base)) {
+      if (v && typeof v === 'object' && v.name) out[k] = v;
+    }
+  }
+  if (incoming && typeof incoming === 'object') {
+    for (const [k, v] of Object.entries(incoming)) {
+      if (!v || typeof v !== 'object' || !v.name) continue;
+      const prev = out[k];
+      if (!prev || (v.updatedAt || 0) >= (prev.updatedAt || 0)) {
+        out[k] = v;
+      }
+    }
+  }
+  return out;
+}
 
 export interface EdgeUser {
   id: string;
@@ -60,7 +92,7 @@ export class CfHubCore {
   private userToSockets = new Map<string, Set<any>>();
   private pendingSignals = new Map<string, EdgePendingSignal[]>();
   private disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  private rhCookieBuckets = new Map<string, { cookies: Record<string, RammerheadCookieEntry>; updatedAt: number }>();
+  private rhCookieBuckets = new Map<string, { cookies: Record<string, StoredCookieEntry>; updatedAt: number }>();
   private readonly storage?: CfStorageLike;
 
   constructor(storage?: CfStorageLike) {
@@ -751,7 +783,7 @@ export class CfHubCore {
         let bucket = this.rhCookieBuckets.get(bucketKey);
         if (!bucket && this.storage) {
           try {
-            const persisted = await this.storage.get<{ cookies: Record<string, RammerheadCookieEntry>; updatedAt: number }>(
+            const persisted = await this.storage.get<{ cookies: Record<string, StoredCookieEntry>; updatedAt: number }>(
               `rh_cookies:${bucketKey}`
             );
             if (persisted && typeof persisted === 'object' && persisted.cookies) {
@@ -770,7 +802,7 @@ export class CfHubCore {
       if (request.method === 'POST' && pathname === '/api/ws-db/rh-cookies') {
         const body = (await request.json().catch(() => ({}))) as {
           key?: string;
-          cookies?: Record<string, RammerheadCookieEntry>;
+          cookies?: Record<string, StoredCookieEntry>;
         };
         const bucketKey = String(body?.key || 'default').trim() || 'default';
         const incoming = body?.cookies;
@@ -780,7 +812,7 @@ export class CfHubCore {
         let existing = this.rhCookieBuckets.get(bucketKey);
         if (!existing && this.storage) {
           try {
-            existing = await this.storage.get<{ cookies: Record<string, RammerheadCookieEntry>; updatedAt: number }>(
+            existing = await this.storage.get<{ cookies: Record<string, StoredCookieEntry>; updatedAt: number }>(
               `rh_cookies:${bucketKey}`
             );
           } catch {}

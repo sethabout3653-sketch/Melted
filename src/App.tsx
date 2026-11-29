@@ -140,12 +140,12 @@ export default function App() {
     });
   }, []);
 
-  // Immediately prewarm Rammerhead session so games and featured apps launch cleanly on first click
+  // Immediately prewarm SethJet Service Worker so games and featured apps launch cleanly on first click
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const timer = window.setTimeout(() => {
-      import('./services/rammerheadProxyService')
-        .then((m) => m.initRammerheadSession())
+      import('./services/sethjetProxyService')
+        .then((m) => m.initSethjet())
         .catch(() => {});
     }, 50);
     return () => window.clearTimeout(timer);
@@ -662,7 +662,7 @@ export default function App() {
                         url: targetUrl,
                         author: 'DuckDuckGo',
                         special: ['search'],
-                        source: 'rammerhead',
+                        source: 'sethjet',
                         library: 'gn-math',
                         category: 'Featured',
                         resolvedCover: '/assets/duckduckgo.svg',
@@ -685,7 +685,7 @@ export default function App() {
                         url: targetUrl,
                         author: 'Google',
                         special: ['search'],
-                        source: 'rammerhead',
+                        source: 'sethjet',
                         library: 'gn-math',
                         category: 'Featured',
                         resolvedCover: '/assets/google-logo.svg',
@@ -720,7 +720,7 @@ export default function App() {
                 <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
                   {showFavoritesOnly
                     ? 'Tap the heart on any game in this library to keep it here for quick access.'
-                    : searchQuery ? `Nothing turned up for "${searchQuery}" in FrostHub games. You can search the live web via Rammerhead below or browse all games.` : 'Try another category or switch libraries.'}
+                    : searchQuery ? `Nothing turned up for "${searchQuery}" in FrostHub games. You can search the live web via SethJet below or browse all games.` : 'Try another category or switch libraries.'}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-3">
                   {searchQuery && (
@@ -735,7 +735,7 @@ export default function App() {
                             url: targetUrl,
                             author: 'DuckDuckGo',
                             special: ['search'],
-                            source: 'rammerhead',
+                            source: 'sethjet',
                             library: 'gn-math',
                             category: 'Featured',
                             resolvedCover: '/assets/duckduckgo.svg',
@@ -758,7 +758,7 @@ export default function App() {
                             url: targetUrl,
                             author: 'Google',
                             special: ['search'],
-                            source: 'rammerhead',
+                            source: 'sethjet',
                             library: 'gn-math',
                             category: 'Featured',
                             resolvedCover: '/assets/google-logo.svg',

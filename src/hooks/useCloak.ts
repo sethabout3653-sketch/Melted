@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { GameItem } from '../types/game';
-import { shouldUseRammerheadByDefault, getRammerheadTargetUrl, getPlayableGameUrl } from '../services/gameService';
-import { initRammerheadSession, launchInRammerheadFrame } from '../services/rammerheadProxyService';
+import { shouldUseSethjetByDefault, getSethjetTargetUrl, getPlayableGameUrl } from '../services/gameService';
+import { initSethjet, launchInSethjetFrame } from '../services/sethjetProxyService';
 
 export interface CloakPreset {
   id: string;
@@ -449,8 +449,8 @@ export function launchAboutBlank(gameUrl: string, gameTitle: string) {
 
 export async function launchGameInNewTab(game: GameItem) {
   const gameTitle = game.name || 'Game';
-  const useRh = shouldUseRammerheadByDefault(game);
-  const targetUrl = useRh ? getRammerheadTargetUrl(game) : getPlayableGameUrl(game);
+  const useSethjet = shouldUseSethjetByDefault(game);
+  const targetUrl = useSethjet ? getSethjetTargetUrl(game) : getPlayableGameUrl(game);
 
   try {
     const win = window.open('about:blank', '_blank');
@@ -490,9 +490,9 @@ export async function launchGameInNewTab(game: GameItem) {
     win.document.body.style.backgroundColor = '#000';
     win.document.body.appendChild(iframe);
 
-    if (useRh && targetUrl) {
-      await initRammerheadSession();
-      await launchInRammerheadFrame(iframe, targetUrl);
+    if (useSethjet && targetUrl) {
+      await initSethjet();
+      await launchInSethjetFrame(iframe, targetUrl);
     } else {
       iframe.src = targetUrl;
     }

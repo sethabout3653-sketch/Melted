@@ -4,16 +4,13 @@
     "/api/*",
     "/ws-db",
     "/ws-db/*",
-    "/newsession*",
-    "/sessionexists*",
-    "/editsession*",
-    "/deletesession*",
-    "/needpassword*",
-    "/mainport*"
+    "/wisp",
+    "/wisp/*"
   ],
   "exclude": [
     "/assets/*",
-    "/rammerhead.js",
+    "/sethjet/*",
+    "/sj-sw.js",
     "/favicon.ico",
     "/manifest.webmanifest",
     "/*.png",
