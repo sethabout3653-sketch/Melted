@@ -169,42 +169,10 @@ const sethjetBootstrapHtml = `<!DOCTYPE html>
   <div style="font-size:12px;color:#94a3b8;">Preparing secure stream</div>
 </div>
 <script>
-(async function(){
+(function(){
   var p = location.pathname || '';
   var rest = p.indexOf('/sethjet/') === 0 ? p.slice('/sethjet/'.length) : p.replace(/^\\/+/, '');
   var serverUrl = '/sethjet-http/' + rest + (location.search || '') + (location.hash || '');
-  var bootKey = 'sj_sw_boot_' + rest.slice(0, 80);
-  var alreadyTried = false;
-  try { alreadyTried = sessionStorage.getItem(bootKey) === '1'; } catch (e) {}
-
-  if (!alreadyTried) {
-    try { sessionStorage.setItem(bootKey, '1'); } catch (e) {}
-    try {
-      if ('serviceWorker' in navigator) {
-        var reg = await navigator.serviceWorker.register('/sethjet/sethjet.sw.js', { scope: '/', updateViaCache: 'none' });
-        var sw = reg.installing || reg.waiting || reg.active;
-        if (sw && sw.state !== 'activated') {
-          await new Promise(function(resolve){
-            var t = setTimeout(resolve, 1800);
-            sw.addEventListener('statechange', function(){
-              if (sw.state === 'activated' || sw.state === 'redundant') { clearTimeout(t); resolve(); }
-            });
-          });
-        }
-        if (!navigator.serviceWorker.controller) {
-          await new Promise(function(resolve){
-            var t = setTimeout(resolve, 1000);
-            navigator.serviceWorker.addEventListener('controllerchange', function(){ clearTimeout(t); resolve(); }, { once: true });
-          });
-        }
-        if (navigator.serviceWorker.controller) {
-          location.reload();
-          return;
-        }
-      }
-    } catch (e) {}
-  }
-
   location.replace(serverUrl);
 })();
 </script>

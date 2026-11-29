@@ -141,7 +141,7 @@ export default {
       const rest = reqPath.indexOf('/sethjet-http/') === 0 ? reqPath.slice('/sethjet-http/'.length) : reqPath.slice('/sethjet/'.length);
       const serverUrl = '/sethjet-http/' + rest + url.search;
       return new Response(
-        '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Loading SethJet...</title></head><body style="margin:0;background:#090d16;color:#e2e8f0;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;"><script>(async function(){try{if("serviceWorker"in navigator){var reg=await navigator.serviceWorker.register("/sethjet/sethjet.sw.js",{scope:"/"});if(reg.active&&!navigator.serviceWorker.controller){location.reload();return;}}}catch{}location.replace(' + JSON.stringify(serverUrl) + ');})();</script><div>Connecting SethJet Proxy...</div></body></html>',
+        '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Loading SethJet...</title></head><body style="margin:0;background:#090d16;color:#e2e8f0;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;"><script>(function(){location.replace(' + JSON.stringify(serverUrl) + ');})();</script><div>Connecting SethJet Proxy...</div></body></html>',
         { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache, no-store, must-revalidate' } }
       );
     }
