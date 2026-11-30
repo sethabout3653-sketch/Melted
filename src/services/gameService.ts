@@ -746,6 +746,7 @@ export function shouldUseSethjetByDefault(game: GameItem): boolean {
     'soundboard',
     'deltarune',
     'youtube',
+    'duckduckgo',
   ]);
   return sethjetAllowed.has(name);
 }
@@ -833,13 +834,18 @@ export const FEATURED_APP_CONFIG = {
   },
   youtube: {
     name: 'YouTube',
-    url: 'https://www.youtube.com',
-    coverUrl: '/assets/youtube-logo.svg',
+    url: 'https://m.youtube.com',
+    coverUrl: '/assets/youtube.png',
+  },
+  duckduckgo: {
+    name: 'DuckDuckGo',
+    url: 'https://duckduckgo.com',
+    coverUrl: '/assets/duckduckgo.png',
   },
   google: {
     name: 'Gemini',
     url: 'https://gemini.google.com',
-    coverUrl: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/1/1d/Google_Gemini_icon_2025.svg/960px-Google_Gemini_icon_2025.svg.png?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=thumbnail',
+    coverUrl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/1/1d/Google_Gemini_icon_2025.svg/960px-Google_Gemini_icon_2025.svg.png?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=thumbnail',
   },
   ddlc: {
     name: 'Doki Doki Literature Club',
@@ -883,10 +889,26 @@ const BUILTIN_SETHJET_GAMES: GameItem[] = [
     source: 'sethjet',
     library: 'gn-math',
     category: 'Featured',
-    resolvedCover: FEATURED_APP_CONFIG.youtube.coverUrl,
-    fallbackCover: FEATURED_APP_CONFIG.youtube.coverUrl,
-    localCover: FEATURED_APP_CONFIG.youtube.coverUrl,
+    resolvedCover: '/assets/youtube.png',
+    fallbackCover: '/assets/youtube.png',
+    localCover: '/assets/youtube.png',
     resolvedUrl: FEATURED_APP_CONFIG.youtube.url,
+  },
+  {
+    id: 900007,
+    name: FEATURED_APP_CONFIG.duckduckgo.name,
+    cover: FEATURED_APP_CONFIG.duckduckgo.coverUrl,
+    url: FEATURED_APP_CONFIG.duckduckgo.url,
+    author: 'DuckDuckGo, Inc.',
+    special: ['duckduckgo', 'search', 'privacy', 'browser', 'sethjet'],
+    featured: true,
+    source: 'sethjet',
+    library: 'gn-math',
+    category: 'Featured',
+    resolvedCover: '/assets/duckduckgo.png',
+    fallbackCover: '/assets/duckduckgo.svg',
+    localCover: '/assets/duckduckgo.png',
+    resolvedUrl: FEATURED_APP_CONFIG.duckduckgo.url,
   },
   {
     id: 900004,

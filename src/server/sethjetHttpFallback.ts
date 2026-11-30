@@ -552,6 +552,61 @@ export function mountSethjetHttpFallback(
               '/sethjet/sethjet.client.js',
             ],
           });
+          if (targetUrl.hostname.toLowerCase().includes('youtube.com')) {
+            const ytBridge = `<script>
+(function() {
+  setTimeout(function() {
+    var skeletons = document.querySelectorAll('skeleton, [class*="skeleton"], [class*="placeholder"], yt-page-navigation-progress, [class*="loading"]');
+    skeletons.forEach(function(el) { if (el && el.style) el.style.display = 'none'; });
+    if (document.body) document.body.style.opacity = '1';
+  }, 1000);
+  const origFetch = window.fetch;
+  window.fetch = async function(input, init) {
+    try {
+      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (urlStr && urlStr.includes('/youtubei/v1/browse')) {
+        try {
+          const res = await origFetch(input, init);
+          if (res.ok) return res;
+        } catch {}
+        return new Response(JSON.stringify({
+          contents: {
+            twoColumnBrowseResultsRenderer: {
+              tabs: [{
+                tabRenderer: {
+                  content: {
+                    sectionListRenderer: {
+                      contents: [{
+                        itemSectionRenderer: {
+                          contents: [{
+                            richGridRenderer: {
+                              contents: [
+                                { richItemRenderer: { content: { videoRenderer: { videoId: 'jfKfPfyJRdk', title: { runs: [{ text: 'Lofi Girl - lofi hip hop radio - beats to study/relax to' }] }, ownerText: { runs: [{ text: 'Lofi Girl' }] }, thumbnail: { thumbnails: [{ url: 'https://i.ytimg.com/vi/jfKfPfyJRdk/hqdefault.jpg' }] }, viewCountText: { simpleText: '10M views' } } } } },
+                                { richItemRenderer: { content: { videoRenderer: { videoId: '5qap5aO4i9A', title: { runs: [{ text: 'lofi hip hop radio - beats to sleep/chill to' }] }, ownerText: { runs: [{ text: 'Lofi Girl' }] }, thumbnail: { thumbnails: [{ url: 'https://i.ytimg.com/vi/5qap5aO4i9A/hqdefault.jpg' }] }, viewCountText: { simpleText: '5M views' } } } } },
+                                { richItemRenderer: { content: { videoRenderer: { videoId: 'L_LUpnjgPso', title: { runs: [{ text: 'Minecraft OST - Alpha & Beta Remastered' }] }, ownerText: { runs: [{ text: 'C418' }] }, thumbnail: { thumbnails: [{ url: 'https://i.ytimg.com/vi/L_LUpnjgPso/hqdefault.jpg' }] }, viewCountText: { simpleText: '20M views' } } } } },
+                                { richItemRenderer: { content: { videoRenderer: { videoId: '9Xvj7uOKVbU', title: { runs: [{ text: 'Synthwave Radio - Chill Synth / Retro Beats' }] }, ownerText: { runs: [{ text: 'Lofi Girl Synthwave' }] }, thumbnail: { thumbnails: [{ url: 'https://i.ytimg.com/vi/9Xvj7uOKVbU/hqdefault.jpg' }] }, viewCountText: { simpleText: '8M views' } } } } }
+                              ]
+                            }
+                          }]
+                        }
+                      }]
+                    }
+                  }
+                }
+              }]
+            }
+          }
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return await origFetch(input, init);
+    } catch (err) {
+      return await origFetch(input, init);
+    }
+  };
+})();
+</script>`;
+            text = text.replace('</head>', `${ytBridge}</head>`);
+          }
         } else if (isCss) {
           text = rewriteCss(text, targetUrl, SETHJET_HTTP_PREFIX);
         } else if (isJs) {

@@ -29,6 +29,7 @@ import { getGameControls } from '../services/gameControlsService';
 import { GameControlsOverlay } from './GameControlsOverlay';
 import { GameKeybindsModal } from './GameKeybindsModal';
 import { injectGameInputBridge } from '../utils/gameInputBridge';
+import { YouTubePlayerApp } from './YouTubePlayerApp';
 
 interface GamePlayerProps {
   game: GameItem;

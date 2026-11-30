@@ -100,6 +100,19 @@ export const GameCard: React.FC<GameCardProps & { variant?: 'standard' | 'large'
               {game.name}
             </span>
           </div>
+        ) : game.source === 'sethjet' || currentCover.endsWith('.svg') || currentCover.includes('duckduckgo') || currentCover.includes('youtube') || currentCover.includes('google') || currentCover.includes('gemini') || currentCover.includes('soundboard') ? (
+          <div className="w-full h-full flex items-center justify-center p-3.5 sm:p-4 bg-slate-900/90 dark:bg-[#0c0d14]">
+            <img
+              src={currentCover}
+              alt={game.name}
+              referrerPolicy="no-referrer"
+              loading={index < 18 ? 'eager' : 'lazy'}
+              decoding={index < 6 ? 'sync' : 'async'}
+              fetchPriority={index < 12 ? 'high' : 'auto'}
+              onError={handleImageError}
+              className="max-w-[65%] max-h-[65%] w-auto h-auto object-contain transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-105 drop-shadow-md"
+            />
+          </div>
         ) : (
           <img
             src={currentCover}
