@@ -184,7 +184,7 @@ export default {
     const isInternalStatic =
       reqPath.startsWith('/sethjet/') ||
       reqPath.startsWith('/scram/') ||
-      reqPath.startsWith('/baremux/') ||
+      reqPath.startsWith('/proxy-transports/') ||
       reqPath.startsWith('/epoxy/') ||
       reqPath === '/sj-sw.js' ||
       reqPath === '/sethjet.sw.js' ||

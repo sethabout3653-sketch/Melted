@@ -189,11 +189,11 @@ app.use('/scram', (_req, res, next) => {
   next();
 }, express.static(path.resolve(__dirname, 'node_modules/@mercuryworkshop/scramjet/dist')));
 
-app.use('/baremux', (_req, res, next) => {
+app.use('/proxy-transports', (_req, res, next) => {
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   res.setHeader('Access-Control-Allow-Origin', '*');
   next();
-}, express.static(path.resolve(__dirname, 'node_modules/@mercuryworkshop/bare-mux/dist')));
+}, express.static(path.resolve(__dirname, 'node_modules/@mercuryworkshop/proxy-transports/dist')));
 
 app.use('/epoxy', (_req, res, next) => {
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
@@ -3032,7 +3032,7 @@ async function startServer() {
     if (
       reqPath.startsWith('/sethjet') ||
       reqPath.startsWith('/scram') ||
-      reqPath.startsWith('/baremux') ||
+      reqPath.startsWith('/proxy-transports') ||
       reqPath.startsWith('/epoxy') ||
       reqPath === '/__sethjet_cookie' ||
       reqPath === '/sj-sw.js' ||

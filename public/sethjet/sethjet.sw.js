@@ -303,7 +303,7 @@ function isStaticSethjetAsset(pathname) {
     pathname === '/sj-sw.js' ||
     pathname === '/sethjet.sw.js' ||
     pathname.startsWith('/scram/') ||
-    pathname.startsWith('/baremux/') ||
+    pathname.startsWith('/proxy-transports/') ||
     pathname.startsWith('/epoxy/')
   );
 }

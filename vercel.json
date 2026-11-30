@@ -9,7 +9,7 @@
     { "source": "/sj/(.*)", "destination": "/api/sethjet-http?__sj_prefix=/sj/&__sj_rest=$1" },
     { "source": "/uv/(.*)", "destination": "/api/sethjet-http?__sj_prefix=/uv/&__sj_rest=$1" },
     { "source": "/service/(.*)", "destination": "/api/sethjet-http?__sj_prefix=/service/&__sj_rest=$1" },
-    { "source": "/((?!api/|sethjet/|sethjet-http/|scram/|baremux/|epoxy/|scramjet/|sj/|uv/|service/|sj-sw.js|sethjet.sw.js|assets/|.*\\.).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|sethjet/|sethjet-http/|scram/|proxy-transports/|epoxy/|scramjet/|sj/|uv/|service/|sj-sw.js|sethjet.sw.js|assets/|.*\\.).*)", "destination": "/index.html" }
   ],
   "headers": [
     {

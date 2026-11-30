@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "NODE_OPTIONS=--max-old-space-size=4096 tsx server.ts",
     "build:sethjet": "esbuild src/sethjet/rewriterCore.ts --bundle --format=iife --global-name=\\$sethjetRewriter --platform=browser --target=es2020 --minify --outfile=public/sethjet/sethjet.rewriter.js",
-    "build:proxy-assets": "mkdir -p public/scram public/baremux public/epoxy && cp -rf node_modules/@mercuryworkshop/scramjet/dist/. public/scram/ && cp -rf node_modules/@mercuryworkshop/bare-mux/dist/. public/baremux/ && cp -rf node_modules/@mercuryworkshop/epoxy-transport/dist/. public/epoxy/",
+    "build:proxy-assets": "rm -rf public/baremux && mkdir -p public/scram public/proxy-transports public/epoxy && cp -rf node_modules/@mercuryworkshop/scramjet/dist/. public/scram/ && cp -rf node_modules/@mercuryworkshop/proxy-transports/dist/. public/proxy-transports/ && cp -rf node_modules/@mercuryworkshop/epoxy-transport/dist/. public/epoxy/",
     "build": "npm run build:sethjet && npm run build:proxy-assets && vite build",
     "start": "NODE_OPTIONS=--max-old-space-size=4096 tsx server.ts",
     "preview": "vite preview",
@@ -24,7 +24,6 @@
     "@distube/ytdl-core": "^5.2.1",
     "@giphy/js-fetch-api": "^5.8.0",
     "@google/genai": "^3.6.1",
-    "@mercuryworkshop/bare-mux": "^2.1.9",
     "@mercuryworkshop/epoxy-transport": "3.0.2",
     "@mercuryworkshop/proxy-transports": "1.0.2",
     "@mercuryworkshop/scramjet": "^2.1.0",
@@ -56,7 +55,6 @@
     "tsx": "^4.21.0",
     "uuid": "^14.0.3",
     "vite": "^8.3.0",
-    "wisp-server-node": "^1.1.8",
     "ws": "^8.22.0",
     "youtube-sr": "^4.3.12",
     "ytdl-core": "^4.11.5"
