@@ -1,15 +1,21 @@
 import type express from 'express';
+import fs from 'fs';
+import path from 'path';
 import http from 'http';
 import https from 'https';
 import tls from 'tls';
 import zlib from 'zlib';
 import {
-  enforceSafeSearchOffUrl,
   enforceSafeSearchOffCookieString,
 } from '../utils/safeSearchOff';
 import { unfilteredLookup } from './dohResolver';
 import { dialSocks5Tunnel } from './wispSocks5Socket';
-import { rewriteHtml, rewriteCss, rewriteJsWithEsmUrls } from '../sethjet/rewriterCore';
+import {
+  decodeProxyTargetUrl,
+  rewriteHtml,
+  rewriteCss,
+  rewriteJsWithEsmUrls,
+} from '../sethjet/rewriterCore';
 
 export const SETHJET_HTTP_PREFIX = '/sethjet-http/';
 
@@ -18,10 +24,57 @@ interface StoredCookie {
   value: string;
   domain: string;
   path: string;
-  expiresAt?: number;
 }
 
+const COOKIE_PERSIST_FILE = path.join(process.cwd(), '.sethjet-cookies.json');
 const cookieJarsBySession = new Map<string, Map<string, StoredCookie>>();
+let cookieDiskLoaded = false;
+let cookieSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function loadCookiesFromDiskOnce(): void {
+  if (cookieDiskLoaded) return;
+  cookieDiskLoaded = true;
+  try {
+    if (!fs.existsSync(COOKIE_PERSIST_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(COOKIE_PERSIST_FILE, 'utf8'));
+    if (raw && typeof raw === 'object') {
+      for (const [sid, entries] of Object.entries(raw)) {
+        if (!entries || typeof entries !== 'object') continue;
+        const jar = new Map<string, StoredCookie>();
+        for (const [k, v] of Object.entries(entries as Record<string, StoredCookie>)) {
+          if (v && typeof v === 'object' && v.name) {
+            jar.set(k, {
+              name: String(v.name),
+              value: String(v.value ?? ''),
+              domain: String(v.domain || '').toLowerCase(),
+              path: String(v.path || '/'),
+            });
+          }
+        }
+        cookieJarsBySession.set(sid, jar);
+      }
+    }
+  } catch {}
+}
+
+function scheduleCookieDiskSave(): void {
+  if (cookieSaveTimer) return;
+  cookieSaveTimer = setTimeout(() => {
+    cookieSaveTimer = null;
+    try {
+      const out: Record<string, Record<string, StoredCookie>> = {};
+      for (const [sid, jar] of cookieJarsBySession.entries()) {
+        if (jar.size === 0) continue;
+        const jarObj: Record<string, StoredCookie> = {};
+        for (const [k, c] of jar.entries()) {
+          jarObj[k] = c;
+        }
+        out[sid] = jarObj;
+      }
+      fs.writeFile(COOKIE_PERSIST_FILE, JSON.stringify(out), () => {});
+    } catch {}
+  }, 500);
+}
 
 function isBlockedPrivateHost(hostname: string): boolean {
   const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
@@ -46,6 +99,7 @@ function isBlockedPrivateHost(hostname: string): boolean {
 }
 
 function getSessionKey(req: express.Request): string {
+  loadCookiesFromDiskOnce();
   const cookieHeader = String(req.headers.cookie || '');
   const match = cookieHeader.match(/(?:^|;\s*)sethjet_sid=([^;]+)/);
   if (match && match[1]) return match[1].trim();
@@ -54,12 +108,9 @@ function getSessionKey(req: express.Request): string {
 }
 
 function getCookieJar(sessionKey: string): Map<string, StoredCookie> {
+  loadCookiesFromDiskOnce();
   let jar = cookieJarsBySession.get(sessionKey);
   if (!jar) {
-    if (cookieJarsBySession.size > 500) {
-      const oldestKey = cookieJarsBySession.keys().next().value;
-      if (oldestKey) cookieJarsBySession.delete(oldestKey);
-    }
     jar = new Map();
     cookieJarsBySession.set(sessionKey, jar);
   }
@@ -68,7 +119,6 @@ function getCookieJar(sessionKey: string): Map<string, StoredCookie> {
 
 function storeCookieString(sessionKey: string, targetUrl: URL, rawCookie: string): void {
   const jar = getCookieJar(sessionKey);
-  const now = Date.now();
   const parts = rawCookie.split(';').map((p) => p.trim());
   if (!parts[0] || !parts[0].includes('=')) return;
   const eqIdx = parts[0].indexOf('=');
@@ -78,7 +128,6 @@ function storeCookieString(sessionKey: string, targetUrl: URL, rawCookie: string
 
   let domain = targetUrl.hostname.toLowerCase();
   let cookiePath = '/';
-  let expiresAt: number | undefined;
 
   for (let j = 1; j < parts.length; j++) {
     const attr = parts[j];
@@ -89,21 +138,13 @@ function storeCookieString(sessionKey: string, targetUrl: URL, rawCookie: string
       domain = aVal.replace(/^\./, '').toLowerCase();
     } else if (aKey === 'path' && aVal) {
       cookiePath = aVal;
-    } else if (aKey === 'max-age' && aVal) {
-      const secs = Number(aVal);
-      if (Number.isFinite(secs)) expiresAt = now + secs * 1000;
-    } else if (aKey === 'expires' && aVal && expiresAt === undefined) {
-      const ts = Date.parse(aVal);
-      if (Number.isFinite(ts)) expiresAt = ts;
     }
   }
 
   const key = `${domain}|${cookiePath}|${name}`;
-  if (expiresAt !== undefined && expiresAt <= now) {
-    jar.delete(key);
-  } else {
-    jar.set(key, { name, value, domain, path: cookiePath, expiresAt });
-  }
+  // Save cookies forever across restarts and sessions
+  jar.set(key, { name, value, domain, path: cookiePath });
+  scheduleCookieDiskSave();
 }
 
 function storeSetCookies(sessionKey: string, targetUrl: URL, rawHeaders: string[]): void {
@@ -116,14 +157,9 @@ function storeSetCookies(sessionKey: string, targetUrl: URL, rawHeaders: string[
 function dumpCookiesForClient(sessionKey: string, targetUrl: URL): string {
   const jar = cookieJarsBySession.get(sessionKey);
   if (!jar) return '';
-  const now = Date.now();
   const host = targetUrl.hostname.toLowerCase();
   const out: Record<string, StoredCookie> = {};
   for (const [k, c] of jar.entries()) {
-    if (c.expiresAt !== undefined && c.expiresAt <= now) {
-      jar.delete(k);
-      continue;
-    }
     if (host === c.domain || host.endsWith('.' + c.domain)) {
       out[k] = c;
     }
@@ -133,17 +169,12 @@ function dumpCookiesForClient(sessionKey: string, targetUrl: URL): string {
 
 function buildCookieHeaderForUrl(sessionKey: string, targetUrl: URL): string {
   const jar = cookieJarsBySession.get(sessionKey);
-  const now = Date.now();
   const host = targetUrl.hostname.toLowerCase();
   const pathname = targetUrl.pathname || '/';
   const pairs: string[] = [];
 
   if (jar) {
-    for (const [k, c] of jar.entries()) {
-      if (c.expiresAt !== undefined && c.expiresAt <= now) {
-        jar.delete(k);
-        continue;
-      }
+    for (const c of jar.values()) {
       const domainMatch = host === c.domain || host.endsWith('.' + c.domain);
       const pathMatch = pathname.startsWith(c.path);
       if (domainMatch && pathMatch) {
@@ -156,52 +187,16 @@ function buildCookieHeaderForUrl(sessionKey: string, targetUrl: URL): string {
 }
 
 export function decodeSethjetHttpTarget(reqUrl: string): URL | null {
-  try {
-    const idx = reqUrl.indexOf(SETHJET_HTTP_PREFIX);
-    if (idx === -1) return null;
-    const afterPrefix = reqUrl.slice(idx + SETHJET_HTTP_PREFIX.length);
-    if (!afterPrefix) return null;
-
-    const qIdx = afterPrefix.indexOf('?');
-    const encodedPart = qIdx !== -1 ? afterPrefix.slice(0, qIdx) : afterPrefix;
-    const extraQuery = qIdx !== -1 ? afterPrefix.slice(qIdx + 1) : '';
-
-    let decoded = encodedPart;
-    try {
-      decoded = decodeURIComponent(encodedPart);
-    } catch {}
-
-    decoded = decoded
-      .replace(/^https:\/+([^/])/i, 'https://$1')
-      .replace(/^http:\/+([^/])/i, 'http://$1');
-
-    if (!/^https?:\/\//i.test(decoded)) {
-      return null;
-    }
-
-    const parsed = new URL(decoded);
-    if (isBlockedPrivateHost(parsed.hostname)) {
-      return null;
-    }
-    if (extraQuery) {
-      const extraParams = new URLSearchParams(extraQuery);
-      extraParams.forEach((val, key) => {
-        if (key !== '__sj_boot' && key !== '__sj_mode') {
-          parsed.searchParams.set(key, val);
-        }
-      });
-    }
-    return enforceSafeSearchOffUrl(parsed);
-  } catch {
-    return null;
-  }
+  const parsed = decodeProxyTargetUrl(reqUrl, [SETHJET_HTTP_PREFIX, '/sethjet/', '/scramjet/', '/sj/', '/uv/', '/service/']);
+  if (!parsed) return null;
+  if (isBlockedPrivateHost(parsed.hostname)) return null;
+  return parsed;
 }
 
 function encodeRedirectUrl(rawLoc: string, base: URL): string {
   try {
     const resolved = new URL(rawLoc, base);
     if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return rawLoc;
-    enforceSafeSearchOffUrl(resolved);
     return `${SETHJET_HTTP_PREFIX}${encodeURIComponent(resolved.href)}`;
   } catch {
     return rawLoc;
@@ -253,7 +248,7 @@ function openDirectOrSocksStream(
       );
       req.setTimeout(timeoutMs, () => req.destroy(new Error('Upstream connection timeout')));
       req.on('error', reject);
-      if (bodyBuf && bodyBuf.length > 0) req.write(bodyBuf);
+      if (bodyBuf && bodyBuf.length > 0 && method !== 'GET' && method !== 'HEAD') req.write(bodyBuf);
       req.end();
     });
   }
@@ -292,7 +287,7 @@ function openDirectOrSocksStream(
         );
         req.setTimeout(timeoutMs, () => req.destroy(new Error('SOCKS5 upstream timeout')));
         req.on('error', reject);
-        if (bodyBuf && bodyBuf.length > 0) req.write(bodyBuf);
+        if (bodyBuf && bodyBuf.length > 0 && method !== 'GET' && method !== 'HEAD') req.write(bodyBuf);
         req.end();
       });
     });
@@ -336,16 +331,29 @@ function looksLikeBotChallenge(status: number, headers: http.IncomingHttpHeaders
   return false;
 }
 
+const SKIP_FORWARD_HEADERS = new Set([
+  'host',
+  'connection',
+  'content-length',
+  'origin',
+  'referer',
+  'cookie',
+  'accept-encoding',
+  'sec-fetch-site',
+  'sec-fetch-mode',
+  'sec-fetch-dest',
+  'sec-fetch-user',
+  'upgrade-insecure-requests',
+]);
+
 export function mountSethjetHttpFallback(
   app: express.Express,
   options?: {
     getProxyForHost?: (hostname: string, sessionKey: string, slotOffset?: number) => string | null;
-    patchYoutubeHtml?: (html: string, targetUrl: URL) => Promise<string>;
-    patchYoutubePlayerJson?: (jsonText: string, targetUrl: URL) => Promise<string>;
-    onYtStream?: (req: express.Request, res: express.Response, videoId: string) => Promise<void>;
   }
 ): void {
-  // Client cookie sync beacon for Turnstile/JS challenge clearance persistence
+  loadCookiesFromDiskOnce();
+
   app.post('/__sethjet_cookie', (req, res) => {
     try {
       const rawTarget = String(req.body?.targetUrl || '');
@@ -368,22 +376,19 @@ export function mountSethjetHttpFallback(
       return res.status(400).send('Invalid SethJet target URL');
     }
 
-    if (
-      options?.onYtStream &&
-      targetUrl.hostname.toLowerCase().endsWith('youtube.com') &&
-      targetUrl.pathname === '/__frost_yt_stream__'
-    ) {
-      const vid = targetUrl.searchParams.get('v') || '';
-      await options.onYtStream(req, res, vid);
-      return;
-    }
-
     const sessionKey = getSessionKey(req);
+
+    // Ensure persistent session ID cookie so cookies remain attached across browser reloads forever
+    if (!String(req.headers.cookie || '').includes('sethjet_sid=')) {
+      res.setHeader('Set-Cookie', `sethjet_sid=${encodeURIComponent(sessionKey)}; Path=/; Max-Age=315360000; SameSite=Lax`);
+    }
 
     let bodyBuf: Buffer | null = null;
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       if (Buffer.isBuffer((req as any).body)) {
         bodyBuf = (req as any).body;
+      } else if (typeof (req as any).body === 'string') {
+        bodyBuf = Buffer.from((req as any).body);
       } else if (req.body && typeof req.body === 'object' && Object.keys(req.body).length > 0) {
         const ct = String(req.headers['content-type'] || '');
         if (ct.includes('application/x-www-form-urlencoded')) {
@@ -402,41 +407,47 @@ export function mountSethjetHttpFallback(
     }
 
     const fetchDest = String(req.headers['sec-fetch-dest'] || 'document');
-    const upHeaders: Record<string, string> = {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
-      Accept: String(
-        req.headers.accept ||
-          (fetchDest === 'document'
-            ? 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8'
-            : '*/*')
-      ),
-      'Accept-Language': String(req.headers['accept-language'] || 'en-US,en;q=0.9'),
-      'Accept-Encoding': 'gzip, deflate, br',
-      'Sec-CH-UA': '"Chromium";v="134", "Not:A-Brand";v="24", "Google Chrome";v="134"',
-      'Sec-CH-UA-Mobile': '?0',
-      'Sec-CH-UA-Platform': '"Windows"',
-      'Sec-Fetch-Site': 'none',
-      'Sec-Fetch-Mode': fetchDest === 'document' ? 'navigate' : 'cors',
-      'Sec-Fetch-Dest': fetchDest,
-      Host: targetUrl.host,
-      Referer: targetUrl.origin + '/',
-    };
+    const upHeaders: Record<string, string> = {};
+
+    // Forward safe incoming headers (Authorization, X-Goog-*, X-Requested-With, Content-Type, Accept, Range, etc.)
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (v === undefined) continue;
+      const lower = k.toLowerCase();
+      if (SKIP_FORWARD_HEADERS.has(lower) || lower.startsWith('cf-') || lower.startsWith('x-forwarded-') || lower.startsWith('x-vercel-')) {
+        continue;
+      }
+      upHeaders[k] = Array.isArray(v) ? v.join(', ') : String(v);
+    }
+
+    upHeaders['User-Agent'] =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+    if (!upHeaders['accept'] && !upHeaders['Accept']) {
+      upHeaders['Accept'] =
+        fetchDest === 'document'
+          ? 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8'
+          : '*/*';
+    }
+    if (!upHeaders['accept-language'] && !upHeaders['Accept-Language']) {
+      upHeaders['Accept-Language'] = 'en-US,en;q=0.9';
+    }
+    upHeaders['Accept-Encoding'] = 'gzip, deflate, br';
+    upHeaders['Sec-CH-UA'] = '"Chromium";v="134", "Not:A-Brand";v="24", "Google Chrome";v="134"';
+    upHeaders['Sec-CH-UA-Mobile'] = '?0';
+    upHeaders['Sec-CH-UA-Platform'] = '"Windows"';
+    upHeaders['Sec-Fetch-Site'] = 'none';
+    upHeaders['Sec-Fetch-Mode'] = fetchDest === 'document' ? 'navigate' : 'cors';
+    upHeaders['Sec-Fetch-Dest'] = fetchDest;
+    upHeaders['Host'] = targetUrl.host;
+    upHeaders['Referer'] = targetUrl.origin + '/';
 
     if (fetchDest === 'document') {
       upHeaders['Upgrade-Insecure-Requests'] = '1';
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       upHeaders['Origin'] = targetUrl.origin;
-    }
-    if (typeof req.headers['content-type'] === 'string') {
-      upHeaders['Content-Type'] = req.headers['content-type'];
-    }
-    if (typeof req.headers.range === 'string') {
-      upHeaders['Range'] = req.headers.range;
-    }
-    if (bodyBuf && bodyBuf.length > 0) {
-      upHeaders['Content-Length'] = String(bodyBuf.length);
+      if (bodyBuf && bodyBuf.length > 0) {
+        upHeaders['Content-Length'] = String(bodyBuf.length);
+      }
     }
 
     const cookieStr = buildCookieHeaderForUrl(sessionKey, targetUrl);
@@ -457,7 +468,6 @@ export function mountSethjetHttpFallback(
         }
       }
 
-      // If upstream returned a bot challenge and a clean proxy slot exists, escalate across configured slots
       if (looksLikeBotChallenge(upResult.status, upResult.headers) && options?.getProxyForHost) {
         for (const offset of [1, 2]) {
           const backupProxy = options.getProxyForHost(targetUrl.hostname, sessionKey, offset);
@@ -512,30 +522,14 @@ export function mountSethjetHttpFallback(
       const isHtml = contentType.includes('text/html') || contentType.includes('application/xhtml+xml');
       const isCss = contentType.includes('text/css');
       const isJs = contentType.includes('javascript') || contentType.includes('ecmascript');
-      const isYtPlayerJson =
-        targetUrl.hostname.toLowerCase().endsWith('youtube.com') &&
-        targetUrl.pathname.startsWith('/youtubei/v1/player');
 
-      if (isHtml || isCss || isJs || isYtPlayerJson) {
+      if (isHtml || isCss || isJs) {
         res.removeHeader('content-encoding');
         res.removeHeader('content-length');
         const buf = await readStreamToBuffer(upResult.stream, String(upResult.headers['content-encoding'] || ''));
         let text = buf.toString('utf8');
 
-        if (isYtPlayerJson && options?.patchYoutubePlayerJson) {
-          try {
-            text = await options.patchYoutubePlayerJson(text, targetUrl);
-          } catch {}
-          res.status(upResult.status);
-          return res.send(text);
-        }
-
         if (isHtml) {
-          if (options?.patchYoutubeHtml) {
-            try {
-              text = await options.patchYoutubeHtml(text, targetUrl);
-            } catch {}
-          }
           text = rewriteHtml(text, targetUrl, {
             prefix: SETHJET_HTTP_PREFIX,
             cookieDump: dumpCookiesForClient(sessionKey, targetUrl),

@@ -17,6 +17,8 @@ import { proxyFirebaseAuthRequest } from '../functions/utils/firebaseAuthProxy';
 import { SignalingHub } from './signalingHub';
 import { handleWispRequest } from './wispServer';
 
+import { handleSethjetCookieEndpoint, handleSethjetEdgeProxy, handleYoutubeSessionEndpoint, proxyToRammerheadOrigin } from './sethjetEdgeProxy';
+
 export { SignalingHub };
 
 interface Env {
@@ -29,6 +31,7 @@ interface Env {
     get(key: string, type: 'json'): Promise<unknown>;
     put(key: string, value: string): Promise<void>;
   };
+  RAMMERHEAD_ORIGIN?: string;
   OPENROUTER_API_KEY?: string;
   AI_GATEWAY_API_KEY?: string;
   VERCEL_AI_GATEWAY_API_KEY?: string;
@@ -48,8 +51,27 @@ interface Env {
 
 type Handler = (context: { request: Request; env: Env; params: Record<string, string> }) => Promise<Response>;
 
+const RAMMERHEAD_PATHS = new Set([
+  '/rammerhead.js',
+  '/hammerhead.js',
+  '/worker-hammerhead.js',
+  '/transport-worker.js',
+  '/messaging',
+  '/task.js',
+  '/iframe-task.js',
+  '/syncLocalStorage',
+  '/api/shuffleDict',
+  '/newsession',
+  '/editsession',
+  '/deletesession',
+  '/sessionexists',
+  '/needpassword',
+  '/mainport',
+]);
+
 const routes: Array<{ pattern: RegExp; handler: Handler }> = [
   { pattern: /^\/api\/health\/?$/, handler: health },
+  { pattern: /^\/api\/rh\/youtube-session\/?$/, handler: ({ request, env }) => handleYoutubeSessionEndpoint(request, env) },
   { pattern: /^\/__\/auth(?:\/.*)?$/, handler: ({ request }) => proxyFirebaseAuthRequest(request) },
   { pattern: /^\/__\/firebase(?:\/.*)?$/, handler: ({ request }) => proxyFirebaseAuthRequest(request) },
   {
@@ -78,28 +100,43 @@ const routes: Array<{ pattern: RegExp; handler: Handler }> = [
 ];
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: { waitUntil(promise: Promise<any>): void }): Promise<Response> {
     const url = new URL(request.url);
+    const reqPath = url.pathname || '';
+    const waitUntil = ctx?.waitUntil ? ctx.waitUntil.bind(ctx) : undefined;
 
-    if (
-      url.pathname === '/ws-db' ||
-      url.pathname === '/ws-db/' ||
-      url.pathname.startsWith('/api/ws-db/')
-    ) {
+    if (reqPath === '/ws-db' || reqPath === '/ws-db/' || reqPath.startsWith('/api/ws-db/')) {
       const hub = env.SIGNALING_HUB.get(env.SIGNALING_HUB.idFromName('global'));
       return hub.fetch(request);
     }
 
-    if (
-      url.pathname === '/wisp' ||
-      url.pathname === '/wisp/' ||
-      url.pathname.startsWith('/wisp/')
-    ) {
+    if (reqPath === '/wisp' || reqPath === '/wisp/' || reqPath.startsWith('/wisp/')) {
       return handleWispRequest(request, env);
     }
 
+    if (reqPath === '/__sethjet_cookie') {
+      return handleSethjetCookieEndpoint(request, env);
+    }
+
+    if (
+      env.RAMMERHEAD_ORIGIN &&
+      (/^\/[a-f0-9]{32}(?:\/|$)/i.test(reqPath) || RAMMERHEAD_PATHS.has(reqPath))
+    ) {
+      return proxyToRammerheadOrigin(request, env.RAMMERHEAD_ORIGIN);
+    }
+
+    if (
+      reqPath.startsWith('/sethjet-http/') ||
+      reqPath.startsWith('/scramjet/') ||
+      reqPath.startsWith('/sj/') ||
+      reqPath.startsWith('/uv/') ||
+      reqPath.startsWith('/service/')
+    ) {
+      return handleSethjetEdgeProxy(request, env, waitUntil);
+    }
+
     for (const { pattern, handler } of routes) {
-      const match = url.pathname.match(pattern);
+      const match = reqPath.match(pattern);
       if (!match) continue;
 
       if (request.method === 'OPTIONS') {
@@ -120,14 +157,14 @@ export default {
       const headers = new Headers(response.headers);
       headers.set('Access-Control-Allow-Origin', '*');
       headers.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
-      if (!url.pathname.startsWith('/__/auth/') && !url.pathname.startsWith('/__/firebase/')) {
+      if (!reqPath.startsWith('/__/auth/') && !reqPath.startsWith('/__/firebase/')) {
         headers.set('X-Frame-Options', 'ALLOWALL');
       }
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
     }
 
-    if (url.pathname.startsWith('/api/')) {
-      return new Response(JSON.stringify({ error: `API route ${request.method} ${url.pathname} not found` }), {
+    if (reqPath.startsWith('/api/')) {
+      return new Response(JSON.stringify({ error: `API route ${request.method} ${reqPath} not found` }), {
         status: 404,
         headers: {
           'Content-Type': 'application/json',
@@ -136,19 +173,19 @@ export default {
       });
     }
 
-    const reqPath = url.pathname || '';
-    if ((reqPath.startsWith('/sethjet/') || reqPath.startsWith('/sethjet-http/')) && !/\.(js|wasm|map|css)$/i.test(reqPath)) {
-      const rest = reqPath.indexOf('/sethjet-http/') === 0 ? reqPath.slice('/sethjet-http/'.length) : reqPath.slice('/sethjet/'.length);
-      const serverUrl = '/sethjet-http/' + rest + url.search;
-      return new Response(
-        '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Loading SethJet...</title></head><body style="margin:0;background:#090d16;color:#e2e8f0;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;"><script>(function(){location.replace(' + JSON.stringify(serverUrl) + ');})();</script><div>Connecting SethJet Proxy...</div></body></html>',
-        { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache, no-store, must-revalidate' } }
-      );
+    // If /sethjet/<target> reaches Worker directly without Service Worker controlling,
+    // cleanly 307 redirect once to /sethjet-http/<target> (zero flicker or JS loop).
+    if (reqPath.startsWith('/sethjet/') && !/\.(js|wasm|map|css)$/i.test(reqPath)) {
+      const rest = reqPath.slice('/sethjet/'.length);
+      return Response.redirect(`${url.origin}/sethjet-http/${rest}${url.search}`, 307);
     }
 
-    // Prevent escaped navigations or search form submissions inside SethJet frames from hitting FrostHub SPA fallback
+    // Prevent escaped navigations or search form submissions inside SethJet frames from hitting SPA fallback
     const isInternalStatic =
       reqPath.startsWith('/sethjet/') ||
+      reqPath.startsWith('/scram/') ||
+      reqPath.startsWith('/baremux/') ||
+      reqPath.startsWith('/epoxy/') ||
       reqPath === '/sj-sw.js' ||
       reqPath === '/sethjet.sw.js' ||
       reqPath.startsWith('/assets/') ||
@@ -166,22 +203,27 @@ export default {
 
     if (!isInternalStatic) {
       const referer = request.headers.get('referer') || '';
-      if (referer && referer.includes('/sethjet/')) {
+      const matchedPrefix = referer.includes('/sethjet-http/')
+        ? '/sethjet-http/'
+        : referer.includes('/sethjet/')
+          ? '/sethjet/'
+          : '';
+      if (matchedPrefix) {
         try {
           const refUrl = new URL(referer);
-          const encoded = refUrl.pathname.slice(refUrl.pathname.indexOf('/sethjet/') + '/sethjet/'.length);
+          const encoded = refUrl.pathname.slice(refUrl.pathname.indexOf(matchedPrefix) + matchedPrefix.length);
           const decodedUpstream = decodeURIComponent(encoded);
           if (/^https?:\/\//i.test(decodedUpstream)) {
             const base = new URL(decodedUpstream);
-            const resolved = new URL(url.pathname + url.search, base.origin);
-            return Response.redirect(`${url.origin}/sethjet/${encodeURIComponent(resolved.href)}`, 307);
+            const resolved = new URL(reqPath + url.search, base.origin);
+            return Response.redirect(`${url.origin}/sethjet-http/${encodeURIComponent(resolved.href)}`, 307);
           }
         } catch {}
       }
 
       if (url.searchParams.has('q') || reqPath === '/search' || reqPath.startsWith('/search/')) {
         const qStr = url.search || `?q=${encodeURIComponent(url.searchParams.get('q') || '')}`;
-        return Response.redirect(`${url.origin}/sethjet/${encodeURIComponent(`https://duckduckgo.com/${qStr}`)}`, 307);
+        return Response.redirect(`${url.origin}/sethjet-http/${encodeURIComponent(`https://duckduckgo.com/${qStr}`)}`, 307);
       }
     }
 

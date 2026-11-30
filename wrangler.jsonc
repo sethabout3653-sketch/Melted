@@ -17,9 +17,15 @@
       "/__/firebase/*",
       "/ws-db*",
       "/wisp*",
+      "/__sethjet_cookie",
       "/sethjet/*",
       "/sethjet-http/*",
-      "/sj-sw.js"
+      "/scramjet/*",
+      "/sj/*",
+      "/uv/*",
+      "/service/*",
+      "/sj-sw.js",
+      "/sethjet.sw.js"
     ]
   }
 }

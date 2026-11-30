@@ -1,7 +1,8 @@
-// SethJet Proxy Configuration & Bot-Bypass Browser Profile (100% Custom SethJet Engine)
+// SethJet Proxy Configuration & Bot-Bypass Browser Profile (100% Custom SethJet Engine + Scramjet Interop)
 (function (g) {
   var SETHJET_PREFIX = '/sethjet/';
   var SETHJET_HTTP_PREFIX = '/sethjet-http/';
+  var ALL_PREFIXES = [SETHJET_HTTP_PREFIX, SETHJET_PREFIX, '/scramjet/', '/sj/', '/uv/', '/service/'];
 
   function normalizeProtocol(raw) {
     return String(raw || '')
@@ -13,8 +14,8 @@
   function enforceSafeSearchOff(u) {
     try {
       var h = u.hostname.toLowerCase();
-      if (h === 'google.com' || h.endsWith('.google.com')) {
-        if (u.pathname === '/search' || u.searchParams.has('q')) {
+      if (h === 'google.com' || h === 'www.google.com' || /^(www\.|images\.|m\.)?google\.(com\.[a-z]{2}|co\.[a-z]{2}|[a-z]{2,3})$/.test(h)) {
+        if (u.pathname === '/search' || u.pathname === '/' || u.pathname === '/webhp' || u.searchParams.has('q')) {
           u.searchParams.set('safe', 'off');
         }
       } else if (h === 'duckduckgo.com' || h.endsWith('.duckduckgo.com')) {
@@ -44,34 +45,37 @@
 
   function decodeUrl(rawOrPath) {
     var s = String(rawOrPath || '');
-    var prefixes = [SETHJET_HTTP_PREFIX, SETHJET_PREFIX];
-    for (var i = 0; i < prefixes.length; i++) {
-      var pfx = prefixes[i];
+    for (var i = 0; i < ALL_PREFIXES.length; i++) {
+      var pfx = ALL_PREFIXES[i];
       var idx = s.indexOf(pfx);
       if (idx !== -1) {
         var rest = s.slice(idx + pfx.length);
+        var hIdx = rest.indexOf('#');
+        if (hIdx !== -1) rest = rest.slice(0, hIdx);
+
         var qIdx = rest.indexOf('?');
         var extraQuery = '';
         if (qIdx !== -1) {
           extraQuery = rest.slice(qIdx + 1);
           rest = rest.slice(0, qIdx);
         }
-        var hIdx = rest.indexOf('#');
-        if (hIdx !== -1) rest = rest.slice(0, hIdx);
         try {
           rest = decodeURIComponent(rest);
         } catch (e) {}
         rest = normalizeProtocol(rest);
+        if (!/^https?:\/\//i.test(rest)) {
+          if (rest.startsWith('//')) rest = 'https:' + rest;
+          else if (/^[a-z0-9.-]+\.[a-z]{2,}(?:\/|$|:|\?)/i.test(rest)) rest = 'https://' + rest;
+        }
         if (/^https?:\/\//i.test(rest)) {
           if (extraQuery) {
-            try {
-              var u = new URL(rest);
-              var ep = new URLSearchParams(extraQuery);
-              ep.forEach(function (v, k) {
-                if (k !== '__sj_boot' && k !== '__sj_mode') u.searchParams.set(k, v);
-              });
-              return u.href;
-            } catch (e) {}
+            var kept = extraQuery
+              .split('&')
+              .filter(function (pair) { return pair && !/^__sj_(?:boot|mode)=/i.test(pair); })
+              .join('&');
+            if (kept) {
+              rest += (rest.indexOf('?') !== -1 ? '&' : '?') + kept;
+            }
           }
           return rest;
         }
@@ -83,6 +87,7 @@
   g.__SETHJET_CONFIG__ = {
     prefix: SETHJET_PREFIX,
     httpPrefix: SETHJET_HTTP_PREFIX,
+    allPrefixes: ALL_PREFIXES,
     normalizeProtocol: normalizeProtocol,
     enforceSafeSearchOff: enforceSafeSearchOff,
     encodeUrl: encodeUrl,

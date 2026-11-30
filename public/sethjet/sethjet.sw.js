@@ -1,7 +1,4 @@
-// SethJet 100% Custom Service Worker Engine
-// Intercepts /sethjet/* navigation & subresources, tunnels over multiplexed Wisp + Epoxy transport,
-// rewrites JS (Meriyah AST), HTML, and CSS with custom SethJet rewriter, and persists session cookies.
-
+// SethJet Service Worker Engine (Wisp + Epoxy + Scramjet Interop + Persistent Cookies)
 (function (g) {
   try {
     if (typeof g.WebSocket === 'undefined' || g.__sethjetWasmWsGuard) return;
@@ -68,7 +65,7 @@ var rewriter = self.$sethjetRewriter;
 var wsProto = self.location.protocol === 'https:' ? 'wss:' : 'ws:';
 var wispUrl = wsProto + '//' + self.location.host + '/wisp/';
 var EpoxyCtor = self.EpoxyTransport && (self.EpoxyTransport.default || self.EpoxyTransport);
-var transport = new EpoxyCtor({ wisp: wispUrl });
+var transport = EpoxyCtor ? new EpoxyCtor({ wisp: wispUrl }) : null;
 var initPromise = null;
 
 var COOKIE_DB_NAME = 'sethjet_proxy_db';
@@ -135,7 +132,6 @@ function storeSetCookieHeaders(targetUrl, headersObj) {
 
     var domain = targetUrl.hostname.toLowerCase();
     var cPath = '/';
-    var expiresAt = 0;
     for (var j = 1; j < parts.length; j++) {
       var attr = parts[j];
       var aEq = attr.indexOf('=');
@@ -143,17 +139,10 @@ function storeSetCookieHeaders(targetUrl, headersObj) {
       var aVal = aEq !== -1 ? attr.slice(aEq + 1).trim() : '';
       if (aKey === 'domain' && aVal) domain = aVal.replace(/^\./, '').toLowerCase();
       else if (aKey === 'path' && aVal) cPath = aVal;
-      else if (aKey === 'max-age' && aVal) {
-        var secs = Number(aVal);
-        if (isFinite(secs)) expiresAt = Date.now() + secs * 1000;
-      } else if (aKey === 'expires' && aVal && !expiresAt) {
-        var ts = Date.parse(aVal);
-        if (isFinite(ts)) expiresAt = ts;
-      }
     }
 
     var key = domain + '|' + cPath + '|' + name;
-    // Save cookies forever (persist across sessions & reloads, ignoring max-age/expires pruning)
+    // Save cookies forever across sessions and reloads
     cookieMap.set(key, { name: name, value: value, domain: domain, path: cPath });
     changed = true;
   }
@@ -254,9 +243,8 @@ async function ensureTransportReady(forceFresh) {
     var saved = await loadCookiesFromIdb();
     if (saved) loadCookieDump(saved);
   }
-  if (forceFresh) {
-    resetTransport();
-  }
+  if (!EpoxyCtor) throw new Error('EpoxyTransport unavailable');
+  if (forceFresh) resetTransport();
   if (transport && transport.ready) return transport;
   if (initPromise) return initPromise;
 
@@ -266,7 +254,7 @@ async function ensureTransportReady(forceFresh) {
       await Promise.race([
         transport.init(),
         new Promise(function (_, reject) {
-          setTimeout(function () { reject(new Error('SethJet Wisp transport timeout')); }, 8000);
+          setTimeout(function () { reject(new Error('SethJet Wisp transport timeout')); }, 6000);
         }),
       ]);
     } catch (firstErr) {
@@ -274,7 +262,7 @@ async function ensureTransportReady(forceFresh) {
       await Promise.race([
         transport.init(),
         new Promise(function (_, reject) {
-          setTimeout(function () { reject(firstErr || new Error('SethJet Wisp transport failed')); }, 8000);
+          setTimeout(function () { reject(firstErr || new Error('SethJet Wisp transport failed')); }, 6000);
         }),
       ]);
     }
@@ -299,47 +287,9 @@ async function requestWithWispRecovery(targetUrl, method, body, rawHeaders) {
     if (!isWispOrMuxError(err1)) {
       throw err1;
     }
-    // Multiplexor or Wisp socket ended (e.g. fast close/switch or idle disconnect): rebuild immediately and retry
     resetTransport();
     var t2 = await ensureTransportReady(true);
     return await t2.request(targetUrl, method, body, new Headers(rawHeaders), undefined);
-  }
-}
-
-function patchYtPlayerResponseInHtml(html, vrPlayer) {
-  if (!html || !vrPlayer || !vrPlayer.streamingData) return html;
-  var m = html.match(/(?:var\s+|window\[["']|window\.)ytInitialPlayerResponse(?:\]|)\s*=\s*/);
-  if (!m || m.index === undefined) return html;
-  var start = m.index + m[0].length;
-  var depth = 0;
-  var inStr = false;
-  var esc = false;
-  var end = -1;
-  for (var i = start; i < html.length; i++) {
-    var ch = html[i];
-    if (esc) { esc = false; continue; }
-    if (ch === '\\') { esc = true; continue; }
-    if (ch === '"') { inStr = !inStr; continue; }
-    if (inStr) continue;
-    if (ch === '{') depth++;
-    else if (ch === '}') {
-      depth--;
-      if (depth === 0) { end = i + 1; break; }
-    }
-  }
-  if (end === -1) return html;
-  try {
-    var parsed = JSON.parse(html.slice(start, end));
-    if (parsed.playerConfig && parsed.playerConfig.mediaCommonConfig && parsed.playerConfig.mediaCommonConfig.mediaUstreamerRequestConfig) {
-      delete parsed.playerConfig.mediaCommonConfig.mediaUstreamerRequestConfig;
-    }
-    parsed.playabilityStatus = { status: 'OK', playableInEmbed: true };
-    parsed.streamingData = vrPlayer.streamingData;
-    if (!parsed.videoDetails && vrPlayer.videoDetails) parsed.videoDetails = vrPlayer.videoDetails;
-    if (!parsed.captions && vrPlayer.captions) parsed.captions = vrPlayer.captions;
-    return html.slice(0, start) + JSON.stringify(parsed) + html.slice(end);
-  } catch (e) {
-    return html;
   }
 }
 
@@ -350,7 +300,11 @@ function isStaticSethjetAsset(pathname) {
     pathname === '/sethjet/sethjet.config.js' ||
     pathname === '/sethjet/sethjet.rewriter.js' ||
     pathname === '/sethjet/epoxy.bundle.js' ||
-    pathname === '/sj-sw.js'
+    pathname === '/sj-sw.js' ||
+    pathname === '/sethjet.sw.js' ||
+    pathname.startsWith('/scram/') ||
+    pathname.startsWith('/baremux/') ||
+    pathname.startsWith('/epoxy/')
   );
 }
 
@@ -360,6 +314,22 @@ function isFrostHubAppPath(pathname) {
     pathname === '/_aistudio-iframe.js' ||
     pathname === '/warmup.html' ||
     pathname === '/__sethjet_cookie' ||
+    pathname === '/rammerhead.js' ||
+    pathname === '/hammerhead.js' ||
+    pathname === '/worker-hammerhead.js' ||
+    pathname === '/transport-worker.js' ||
+    pathname === '/messaging' ||
+    pathname === '/task.js' ||
+    pathname === '/iframe-task.js' ||
+    pathname.startsWith('/syncLocalStorage') ||
+    pathname.startsWith('/api/shuffleDict') ||
+    pathname.startsWith('/newsession') ||
+    pathname.startsWith('/editsession') ||
+    pathname.startsWith('/sessionexists') ||
+    pathname.startsWith('/deletesession') ||
+    pathname.startsWith('/needpassword') ||
+    pathname.startsWith('/mainport') ||
+    /^\/[a-f0-9]{32}(?:\/|$)/i.test(pathname) ||
     pathname.startsWith('/__aistudio_internal_control_plane/') ||
     pathname.startsWith('/sethjet-http/') ||
     pathname.startsWith('/api/') ||
@@ -390,18 +360,71 @@ async function fallbackViaServerHttp(event, targetUrl, method, body) {
     return Response.redirect(serverUrl, 307);
   }
   var fwdHeaders = new Headers();
-  var ct = event.request.headers.get('content-type');
-  if (ct) fwdHeaders.set('Content-Type', ct);
-  var accept = event.request.headers.get('accept');
-  if (accept) fwdHeaders.set('Accept', accept);
-  var range = event.request.headers.get('range');
-  if (range) fwdHeaders.set('Range', range);
+  event.request.headers.forEach(function (v, k) {
+    var lk = String(k).toLowerCase();
+    if (
+      lk === 'host' ||
+      lk === 'connection' ||
+      lk === 'content-length' ||
+      lk === 'origin' ||
+      lk === 'referer' ||
+      lk === 'cookie'
+    ) {
+      return;
+    }
+    fwdHeaders.set(k, v);
+  });
   return fetch(serverUrl, {
     method: method,
     headers: fwdHeaders,
     body: body && method !== 'GET' && method !== 'HEAD' ? body : undefined,
     credentials: 'include',
   });
+}
+
+function buildUpstreamHeaders(event, targetUrl, method) {
+  var bp = cfgApi.browserProfile;
+  var rawHeaders = {};
+  var SKIP_REQ_HEADERS = new Set([
+    'host', 'connection', 'content-length', 'origin', 'referer', 'cookie',
+    'accept-encoding', 'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest', 'sec-fetch-user'
+  ]);
+
+  // Preserve Authorization, X-Goog-*, X-Requested-With, Content-Type, Accept, Range, etc. (fixes 401 & 400 Malformed)
+  event.request.headers.forEach(function (val, key) {
+    var lk = String(key).toLowerCase();
+    if (SKIP_REQ_HEADERS.has(lk) || lk.startsWith('cf-') || lk.startsWith('x-forwarded-')) return;
+    rawHeaders[key] = val;
+  });
+
+  rawHeaders['User-Agent'] = bp.userAgent;
+  if (!rawHeaders['accept'] && !rawHeaders['Accept']) {
+    rawHeaders['Accept'] = event.request.mode === 'navigate'
+      ? 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8'
+      : '*/*';
+  }
+  if (!rawHeaders['accept-language'] && !rawHeaders['Accept-Language']) {
+    rawHeaders['Accept-Language'] = bp.acceptLanguage;
+  }
+  rawHeaders['Sec-CH-UA'] = bp.secChUa;
+  rawHeaders['Sec-CH-UA-Mobile'] = bp.secChUaMobile;
+  rawHeaders['Sec-CH-UA-Platform'] = bp.secChUaPlatform;
+  rawHeaders['Sec-Fetch-Site'] = 'none';
+  rawHeaders['Sec-Fetch-Mode'] = event.request.mode || 'navigate';
+  rawHeaders['Sec-Fetch-Dest'] = event.request.destination || (event.request.mode === 'navigate' ? 'document' : 'empty');
+  if (event.request.mode === 'navigate') {
+    rawHeaders['Upgrade-Insecure-Requests'] = '1';
+  }
+  rawHeaders['Referer'] = targetUrl.origin + '/';
+  if (method !== 'GET' && method !== 'HEAD') {
+    rawHeaders['Origin'] = targetUrl.origin;
+  }
+
+  var cookieStr = buildCookieHeader(targetUrl);
+  if (cookieStr) {
+    rawHeaders['Cookie'] = cookieStr;
+  }
+  return rawHeaders;
 }
 
 async function handleProxiedFetch(event, overrideTargetHref) {
@@ -416,21 +439,6 @@ async function handleProxiedFetch(event, overrideTargetHref) {
   }
 
   var targetUrl = cfgApi.enforceSafeSearchOff(new URL(targetHref));
-
-  // Route synthetic YouTube playback stream straight to local /api/yt-stream handler
-  if (targetUrl.hostname.toLowerCase().endsWith('youtube.com') && targetUrl.pathname === '/__frost_yt_stream__') {
-    var vidParam = targetUrl.searchParams.get('v') || '';
-    var rangeParam = targetUrl.searchParams.get('range') || '';
-    var fwdHeaders = new Headers();
-    var rHdr = event.request.headers.get('range');
-    if (rHdr) fwdHeaders.set('Range', rHdr);
-    else if (rangeParam && /^\d+-\d*$/.test(rangeParam)) fwdHeaders.set('Range', 'bytes=' + rangeParam);
-    return fetch(self.location.origin + '/api/yt-stream?v=' + encodeURIComponent(vidParam), {
-      method: event.request.method || 'GET',
-      headers: fwdHeaders,
-    });
-  }
-
   var method = event.request.method || 'GET';
   var body = null;
   if (method !== 'GET' && method !== 'HEAD') {
@@ -440,33 +448,7 @@ async function handleProxiedFetch(event, overrideTargetHref) {
     }
   }
 
-  var bp = cfgApi.browserProfile;
-  var rawHeaders = {};
-  rawHeaders['User-Agent'] = bp.userAgent;
-  rawHeaders['Accept'] = event.request.headers.get('accept') || (event.request.mode === 'navigate' ? 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8' : '*/*');
-  rawHeaders['Accept-Language'] = bp.acceptLanguage;
-  rawHeaders['Sec-CH-UA'] = bp.secChUa;
-  rawHeaders['Sec-CH-UA-Mobile'] = bp.secChUaMobile;
-  rawHeaders['Sec-CH-UA-Platform'] = bp.secChUaPlatform;
-  rawHeaders['Sec-Fetch-Site'] = 'none';
-  rawHeaders['Sec-Fetch-Mode'] = event.request.mode || 'navigate';
-  rawHeaders['Sec-Fetch-Dest'] = event.request.destination || (event.request.mode === 'navigate' ? 'document' : 'empty');
-  if (event.request.mode === 'navigate') {
-    rawHeaders['Upgrade-Insecure-Requests'] = '1';
-  }
-  var reqCt = event.request.headers.get('content-type');
-  if (reqCt) rawHeaders['Content-Type'] = reqCt;
-  var reqRange = event.request.headers.get('range');
-  if (reqRange) rawHeaders['Range'] = reqRange;
-  rawHeaders['Referer'] = targetUrl.origin + '/';
-  if (method !== 'GET' && method !== 'HEAD') {
-    rawHeaders['Origin'] = targetUrl.origin;
-  }
-
-  var cookieStr = buildCookieHeader(targetUrl);
-  if (cookieStr) {
-    rawHeaders['Cookie'] = cookieStr;
-  }
+  var rawHeaders = buildUpstreamHeaders(event, targetUrl, method);
 
   var epRes;
   try {
@@ -483,7 +465,6 @@ async function handleProxiedFetch(event, overrideTargetHref) {
 
   var status = typeof epRes.status === 'number' ? epRes.status : 200;
 
-  // Handle redirects inside /sethjet/
   if ([301, 302, 303, 307, 308].includes(status) && resHeaders.has('location')) {
     var locVal = resHeaders.get('location');
     try {
@@ -516,11 +497,8 @@ async function handleProxiedFetch(event, overrideTargetHref) {
   var isHtml = ct.includes('text/html') || ct.includes('application/xhtml+xml');
   var isCss = ct.includes('text/css');
   var isJs = ct.includes('javascript') || ct.includes('ecmascript');
-  var isYtPlayerJson =
-    targetUrl.hostname.endsWith('youtube.com') &&
-    targetUrl.pathname.startsWith('/youtubei/v1/player');
 
-  if (isHtml || isCss || isJs || isYtPlayerJson) {
+  if (isHtml || isCss || isJs) {
     var rawText;
     try {
       rawText = await new Response(epRes.body).text();
@@ -529,58 +507,6 @@ async function handleProxiedFetch(event, overrideTargetHref) {
         return new Response('', { status: 499 });
       }
       return await fallbackViaServerHttp(event, targetUrl, method, body);
-    }
-
-    // YouTube Bot-Gate & SABR Bypass inside Service Worker
-    if (isYtPlayerJson) {
-      try {
-        var json = JSON.parse(rawText);
-        var vid = json && json.videoDetails && json.videoDetails.videoId;
-        if (vid) {
-          var fbRes = await fetch('/api/yt-player-fallback', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ videoId: vid }),
-          });
-          if (fbRes.ok) {
-            var fbData = await fbRes.json();
-            if (fbData && fbData.ok && fbData.playerResponse && fbData.playerResponse.streamingData) {
-              json.streamingData = fbData.playerResponse.streamingData;
-              json.playabilityStatus = { status: 'OK', playableInEmbed: true };
-              if (json.playerConfig && json.playerConfig.mediaCommonConfig && json.playerConfig.mediaCommonConfig.mediaUstreamerRequestConfig) {
-                delete json.playerConfig.mediaCommonConfig.mediaUstreamerRequestConfig;
-              }
-              rawText = JSON.stringify(json);
-            }
-          }
-        }
-      } catch (e) {}
-      return new Response(rawText, { status: status, statusText: epRes.statusText || '', headers: resHeaders });
-    }
-
-    if (isHtml && targetUrl.hostname.toLowerCase().endsWith('youtube.com')) {
-      var htmlVid = '';
-      if (targetUrl.pathname.startsWith('/watch')) {
-        htmlVid = targetUrl.searchParams.get('v') || '';
-      } else {
-        var pm = targetUrl.pathname.match(/^\/(?:shorts|live|embed)\/([a-zA-Z0-9_-]{6,20})/);
-        if (pm) htmlVid = pm[1];
-      }
-      if (htmlVid) {
-        try {
-          var ytHtmlFb = await fetch('/api/yt-player-fallback', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ videoId: htmlVid }),
-          });
-          if (ytHtmlFb.ok) {
-            var ytHtmlData = await ytHtmlFb.json();
-            if (ytHtmlData && ytHtmlData.ok && ytHtmlData.playerResponse) {
-              rawText = patchYtPlayerResponseInHtml(rawText, ytHtmlData.playerResponse);
-            }
-          }
-        } catch (e) {}
-      }
     }
 
     if (rewriter) {
@@ -639,7 +565,14 @@ self.addEventListener('fetch', function (event) {
     return;
   }
 
-  if (reqUrl.pathname.startsWith('/sethjet/')) {
+  var p = reqUrl.pathname;
+  if (
+    p.startsWith('/sethjet/') ||
+    p.startsWith('/scramjet/') ||
+    p.startsWith('/sj/') ||
+    p.startsWith('/uv/') ||
+    p.startsWith('/service/')
+  ) {
     event.respondWith(
       handleProxiedFetch(event).catch(function () {
         if (event.request.signal && event.request.signal.aborted) {
@@ -658,7 +591,7 @@ self.addEventListener('fetch', function (event) {
   }
 
   // Escaped relative-path recovery for requests originating inside /sethjet/ frames
-  if (!isFrostHubAppPath(reqUrl.pathname) && event.clientId) {
+  if (!isFrostHubAppPath(p) && event.clientId) {
     event.respondWith(
       (async function () {
         try {
@@ -667,7 +600,7 @@ self.addEventListener('fetch', function (event) {
             var upstreamBaseStr = cfgApi.decodeUrl(client.url);
             if (upstreamBaseStr) {
               var upstreamBase = new URL(upstreamBaseStr);
-              var resolvedUpstream = new URL(reqUrl.pathname + reqUrl.search + reqUrl.hash, upstreamBase.origin);
+              var resolvedUpstream = new URL(p + reqUrl.search + reqUrl.hash, upstreamBase.origin);
               var proxiedUrl = self.location.origin + '/sethjet/' + encodeURIComponent(resolvedUpstream.href);
               if (event.request.mode === 'navigate') {
                 return Response.redirect(proxiedUrl, 307);

@@ -55,6 +55,10 @@ export function createUrlRewriter(prefix: string): SethjetUrlRewriter {
       lower.startsWith('about:') ||
       s.startsWith('/sethjet/') ||
       s.startsWith('/sethjet-http/') ||
+      s.startsWith('/scramjet/') ||
+      s.startsWith('/sj/') ||
+      s.startsWith('/uv/') ||
+      s.startsWith('/service/') ||
       s.startsWith('/api/yt-')
     ) {
       return rawUrl;
@@ -70,6 +74,60 @@ export function createUrlRewriter(prefix: string): SethjetUrlRewriter {
       return rawUrl;
     }
   };
+}
+
+export function decodeProxyTargetUrl(
+  rawOrPath: string,
+  prefixes: string[] = ['/sethjet-http/', '/sethjet/', '/scramjet/', '/sj/', '/uv/', '/service/']
+): URL | null {
+  try {
+    const raw = String(rawOrPath || '');
+    for (const pfx of prefixes) {
+      const idx = raw.indexOf(pfx);
+      if (idx === -1) continue;
+      const after = raw.slice(idx + pfx.length);
+      if (!after) return null;
+
+      // Strip fragment if any
+      const hashIdx = after.indexOf('#');
+      const noHash = hashIdx !== -1 ? after.slice(0, hashIdx) : after;
+
+      const qIdx = noHash.indexOf('?');
+      const encodedPart = qIdx !== -1 ? noHash.slice(0, qIdx) : noHash;
+      const extraQuery = qIdx !== -1 ? noHash.slice(qIdx + 1) : '';
+
+      let decoded = encodedPart;
+      try {
+        decoded = decodeURIComponent(encodedPart);
+      } catch {}
+
+      decoded = decoded
+        .replace(/^https:\/+([^/])/i, 'https://$1')
+        .replace(/^http:\/+([^/])/i, 'http://$1');
+
+      if (!/^https?:\/\//i.test(decoded)) {
+        if (decoded.startsWith('//')) decoded = `https:${decoded}`;
+        else if (/^[a-z0-9.-]+\.[a-z]{2,}(?:\/|$|:|\?)/i.test(decoded)) decoded = `https://${decoded}`;
+        else return null;
+      }
+
+      // If extraQuery came from browser form submit or unencoded URL (?k=v), merge cleanly without clobbering raw upstream query
+      if (extraQuery) {
+        const filteredExtra = extraQuery
+          .split('&')
+          .filter((pair) => pair && !/^__sj_(?:boot|mode)=/i.test(pair))
+          .join('&');
+        if (filteredExtra) {
+          decoded += (decoded.includes('?') ? '&' : '?') + filteredExtra;
+        }
+      }
+
+      const parsed = new URL(decoded);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      return applySafeSearchOff(parsed);
+    }
+  } catch {}
+  return null;
 }
 
 function collectPatternNames(pattern: any, target: Set<string>): void {
@@ -177,12 +235,26 @@ function applyPatches(code: string, patches: TextPatch[]): string {
  * Rewrites location, top/parent/frameElement, document.cookie, document.domain, postMessage,
  * dynamic import(), eval(), and Worker constructors without breaking minified code or regexes.
  */
+const JS_REWRITE_CACHE = new Map<string, string>();
+const MAX_JS_CACHE_ENTRIES = 48;
+
+function quickHashStr(s: string): string {
+  let h = 2166136261;
+  const step = s.length > 4096 ? Math.floor(s.length / 512) : 1;
+  for (let i = 0; i < s.length; i += step) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `${s.length}:${h >>> 0}`;
+}
+
 export function rewriteJs(
   code: string,
   options?: { isModule?: boolean; baseUrl?: URL; prefix?: string }
 ): string {
   if (!code || typeof code !== 'string') return code;
-  const rewriteUrl = options?.baseUrl ? createUrlRewriter(options.prefix || '/sethjet/') : null;
+  const prefix = options?.prefix || '/sethjet/';
+  const rewriteUrl = options?.baseUrl ? createUrlRewriter(prefix) : null;
   // Fast exit if the script doesn't reference any sandboxed globals/APIs
   if (
     !/\b(?:location|top|parent|frameElement|domain|cookie|referrer|documentURI|postMessage|import|eval|origin)\b/.test(
@@ -190,6 +262,17 @@ export function rewriteJs(
     )
   ) {
     return code;
+  }
+
+  const cacheable = code.length >= 512 && code.length <= 2 * 1024 * 1024;
+  const cacheKey = cacheable ? `${prefix}|${options?.isModule ? 'm' : 's'}|${options?.baseUrl?.origin || ''}|${quickHashStr(code)}` : '';
+  if (cacheKey) {
+    const hit = JS_REWRITE_CACHE.get(cacheKey);
+    if (hit !== undefined) {
+      JS_REWRITE_CACHE.delete(cacheKey);
+      JS_REWRITE_CACHE.set(cacheKey, hit);
+      return hit;
+    }
   }
 
   let ast: any;
@@ -504,7 +587,15 @@ export function rewriteJs(
   }
 
   walk(ast, null, '');
-  return applyPatches(code, patches);
+  const result = applyPatches(code, patches);
+  if (cacheKey) {
+    if (JS_REWRITE_CACHE.size >= MAX_JS_CACHE_ENTRIES) {
+      const oldest = JS_REWRITE_CACHE.keys().next().value;
+      if (oldest) JS_REWRITE_CACHE.delete(oldest);
+    }
+    JS_REWRITE_CACHE.set(cacheKey, result);
+  }
+  return result;
 }
 
 export function rewriteCss(css: string, baseUrl: URL, prefix = '/sethjet/'): string {
@@ -566,10 +657,33 @@ export function rewriteHtml(
     return `\u0000SJ_STYLE_${idx}\u0000`;
   });
 
+  // Extract <base href="..."> before removing <base> tags so relative URLs resolve properly
+  let resolveBase = targetUrl;
+  const baseHrefMatch = out.match(/<base\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+  if (baseHrefMatch) {
+    const rawBaseHref = (baseHrefMatch[1] ?? baseHrefMatch[2] ?? baseHrefMatch[3] ?? '').trim();
+    if (rawBaseHref) {
+      try {
+        resolveBase = new URL(rawBaseHref, targetUrl);
+      } catch {}
+    }
+  }
+
   // 1. Strip blocking meta CSP / X-Frame-Options tags and <base> tags
   out = out.replace(
     /<meta[^>]+http-equiv\s*=\s*["']?\s*(?:Content-Security-Policy|X-Frame-Options)\s*["']?[^>]*>/gi,
     ''
+  );
+  // Rewrite <meta http-equiv="refresh" content="0;url=..."> so it stays inside proxy instead of escaping to root
+  out = out.replace(
+    /(<meta\b[^>]*http-equiv\s*=\s*["']?\s*refresh\s*["']?[^>]*\bcontent\s*=\s*)(["'])([^"']*)\2/gi,
+    (_m, pre, q, contentVal) => {
+      const updatedContent = String(contentVal).replace(
+        /(url\s*=\s*)([^\s;"']+)/i,
+        (_m2, uPre, rawU) => `${uPre}${rewriteUrl(rawU, resolveBase)}`
+      );
+      return `${pre}${q}${updatedContent}${q}`;
+    }
   );
   out = out.replace(/<base\b[^>]*>/gi, '');
 
@@ -580,17 +694,17 @@ export function rewriteHtml(
   const rewriteTagUrlAttrs = (chunk: string): string => {
     return chunk
       .replace(
-        /(\s(?:href|src|action|poster|data-src|data-href)\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi,
+        /(\s(?:href|src|action|formaction|poster|data-src|data-href)\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi,
         (_m, attrPrefix, dq, sq, uq) => {
           const val = dq !== undefined ? dq : sq !== undefined ? sq : uq;
           const quote = dq !== undefined ? '"' : sq !== undefined ? "'" : '"';
-          return `${attrPrefix}${quote}${rewriteUrl(val, targetUrl)}${quote}`;
+          return `${attrPrefix}${quote}${rewriteUrl(val, resolveBase)}${quote}`;
         }
       )
       .replace(/(\ssrcset\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi, (_m, attrPrefix, dq, sq) => {
         const val = dq !== undefined ? dq : sq;
         const quote = dq !== undefined ? '"' : "'";
-        return `${attrPrefix}${quote}${rewriteSrcset(val, targetUrl, rewriteUrl)}${quote}`;
+        return `${attrPrefix}${quote}${rewriteSrcset(val, resolveBase, rewriteUrl)}${quote}`;
       });
   };
 
@@ -599,7 +713,7 @@ export function rewriteHtml(
   out = out.replace(/(\sstyle\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi, (_m, attrPrefix, dq, sq) => {
     const val = dq !== undefined ? dq : sq;
     const quote = dq !== undefined ? '"' : "'";
-    return `${attrPrefix}${quote}${rewriteCss(val, targetUrl, prefix)}${quote}`;
+    return `${attrPrefix}${quote}${rewriteCss(val, resolveBase, prefix)}${quote}`;
   });
 
   // 4. Restore and rewrite stashed <style> blocks

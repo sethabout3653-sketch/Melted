@@ -281,7 +281,7 @@ export function enforceSafeSearchOffCookieString(hostname: string, currentCookie
     return updated.join('; ');
   }
 
-  if (host.includes('google.')) {
+  if (isGoogleSearchDomain(host)) {
     let foundPref = false;
     const filtered = parts
       .filter((s) => !/^SSUI=/i.test(s))

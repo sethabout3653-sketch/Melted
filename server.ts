@@ -34,6 +34,7 @@ import {
 } from './src/utils/openRouterEdgeHelper';
 import { initSethsrcEngine } from './src/server/sethsrcEngine';
 import { mountSethjetHttpFallback } from './src/server/sethjetHttpFallback';
+import { initRammerheadYoutube } from './src/server/rammerheadYoutube';
 import { buildAISystemInstruction } from './src/data/aiAssistantPrompt';
 import {
   ESRB_ORIGIN,
@@ -89,14 +90,36 @@ const cliPort = portEqArg
 const PORT = cliPort || process.env.PORT || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-// Initialize Sethsrc HLS Streaming & Reverse Proxy Engine
-initSethsrcEngine(app, __dirname);
-
 // Allow Google Sign-In OAuth popups to postMessage cleanly across all origins
 app.use((req, res, next) => {
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   next();
 });
+
+// Mount Rammerhead (latest 1.2.64) ONLY for YouTube with never-expiring disk sessions & saved cookies
+const rammerheadBridge = initRammerheadYoutube(app);
+app.use((req, res, next) => {
+  const urlPath = (req.originalUrl || req.url || '').split('?')[0];
+  if (
+    urlPath.startsWith('/sethjet') ||
+    urlPath.startsWith('/scram') ||
+    urlPath.startsWith('/baremux') ||
+    urlPath.startsWith('/epoxy') ||
+    urlPath.startsWith('/wisp') ||
+    urlPath.startsWith('/ws-db') ||
+    urlPath.startsWith('/__') ||
+    (urlPath.startsWith('/api/') && !urlPath.startsWith('/api/shuffleDict'))
+  ) {
+    return next();
+  }
+  if (rammerheadBridge.handleRequest(req, res)) {
+    return;
+  }
+  next();
+});
+
+// Initialize Sethsrc HLS Streaming & Reverse Proxy Engine
+initSethsrcEngine(app, __dirname);
 
 // Reverse-proxy Firebase Auth & Hosting helpers (/__/auth/*, /__/firebase/*) for custom domains / Cloudflare compatibility
 const FIREBASE_HOSTING_ORIGIN = 'https://analog-cathode-kfs6l.firebaseapp.com';
@@ -158,26 +181,28 @@ app.use(['/__/auth', '/__/firebase'], async (req, res) => {
   }
 });
 
+// Serve Scramjet, BareMux, and Epoxy transport bundles with strict MIME + CORS/CORP headers
+app.use('/scram', (_req, res, next) => {
+  res.setHeader('Service-Worker-Allowed', '/');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  next();
+}, express.static(path.resolve(__dirname, 'node_modules/@mercuryworkshop/scramjet/dist')));
+
+app.use('/baremux', (_req, res, next) => {
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  next();
+}, express.static(path.resolve(__dirname, 'node_modules/@mercuryworkshop/bare-mux/dist')));
+
+app.use('/epoxy', (_req, res, next) => {
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  next();
+}, express.static(path.resolve(__dirname, 'node_modules/@mercuryworkshop/epoxy-transport/dist')));
+
 // Serve SethJet Service Worker & WASM/JS bundles with Service-Worker-Allowed: / and strict MIME types
 const sethjetStaticDir = path.resolve(__dirname, 'public', 'sethjet');
-const sethjetBootstrapHtml = `<!DOCTYPE html>
-<html lang="en">
-<head><meta charset="utf-8"><title>Loading SethJet...</title></head>
-<body style="margin:0;background:#090d16;color:#e2e8f0;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;">
-<div style="text-align:center;">
-  <div style="font-weight:700;font-size:15px;margin-bottom:8px;">Connecting SethJet Proxy...</div>
-  <div style="font-size:12px;color:#94a3b8;">Preparing secure stream</div>
-</div>
-<script>
-(function(){
-  var p = location.pathname || '';
-  var rest = p.indexOf('/sethjet/') === 0 ? p.slice('/sethjet/'.length) : p.replace(/^\\/+/, '');
-  var serverUrl = '/sethjet-http/' + rest + (location.search || '') + (location.hash || '');
-  location.replace(serverUrl);
-})();
-</script>
-</body>
-</html>`;
 
 app.get(['/sj-sw.js', '/sethjet.sw.js'], (_req, res) => {
   res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
@@ -205,12 +230,12 @@ app.use('/sethjet', (req, res, next) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   next();
 }, express.static(sethjetStaticDir), (req, res, next) => {
-  // If a /sethjet/<encoded-url> request reaches Express before the SW controls the frame, bootstrap SW once or switch to /sethjet-http/
+  // If a /sethjet/<encoded-url> request reaches Express without SW controlling, 307 straight to /sethjet-http/
   const p = req.path || '/';
   if (p !== '/' && !/\.(js|wasm|map|css)$/i.test(p)) {
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-    return res.status(200).send(sethjetBootstrapHtml);
+    const rest = p.replace(/^\/+/, '');
+    const q = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
+    return res.redirect(307, `/sethjet-http/${rest}${q}`);
   }
   return next();
 });
@@ -1401,9 +1426,6 @@ mountSethjetHttpFallback(app, {
     const isHighSecurity =
       h === 'google.com' ||
       h.endsWith('.google.com') ||
-      h === 'youtube.com' ||
-      h.endsWith('.youtube.com') ||
-      h.endsWith('.googlevideo.com') ||
       h.endsWith('.cloudflare.com') ||
       h.endsWith('.duckduckgo.com');
     if (slotOffset > 0 || isHighSecurity) {
@@ -1411,40 +1433,6 @@ mountSethjetHttpFallback(app, {
       return p ? p.href : null;
     }
     return null;
-  },
-  patchYoutubeHtml: async (html, targetUrl) => {
-    if (!targetUrl.hostname.toLowerCase().endsWith('youtube.com')) return html;
-    let vid = '';
-    if (targetUrl.pathname.startsWith('/watch')) {
-      vid = targetUrl.searchParams.get('v') || '';
-    } else {
-      const pathMatch = targetUrl.pathname.match(/^\/(?:shorts|live|embed)\/([a-zA-Z0-9_-]{6,20})/);
-      if (pathMatch) vid = pathMatch[1];
-    }
-    if (!vid) return html;
-    const vrData = await fetchYoutubeVrPlayer(vid);
-    if (!vrData) return html;
-    return patchYtInitialPlayerResponseHtml(html, vrData) || html;
-  },
-  patchYoutubePlayerJson: async (jsonText) => {
-    try {
-      const parsed = JSON.parse(jsonText) as Record<string, any>;
-      const vid = String(parsed?.videoDetails?.videoId || '').trim();
-      if (!vid) return jsonText;
-      const vrData = await fetchYoutubeVrPlayer(vid);
-      if (vrData?.streamingData) {
-        parsed.streamingData = vrData.streamingData;
-        parsed.playabilityStatus = { status: 'OK', playableInEmbed: true };
-        if (parsed.playerConfig?.mediaCommonConfig?.mediaUstreamerRequestConfig) {
-          delete parsed.playerConfig.mediaCommonConfig.mediaUstreamerRequestConfig;
-        }
-        return JSON.stringify(parsed);
-      }
-    } catch {}
-    return jsonText;
-  },
-  onYtStream: async (req, res, videoId) => {
-    await streamYoutubeVideoById(req, res, videoId);
   },
 });
 
@@ -3003,6 +2991,10 @@ async function startServer() {
       return;
     }
 
+    if (rammerheadBridge.handleUpgrade(req, socket, head)) {
+      return;
+    }
+
     socket.destroy();
   });
 
@@ -3039,9 +3031,13 @@ async function startServer() {
     const reqPath = req.path || '';
     if (
       reqPath.startsWith('/sethjet') ||
+      reqPath.startsWith('/scram') ||
+      reqPath.startsWith('/baremux') ||
+      reqPath.startsWith('/epoxy') ||
       reqPath === '/__sethjet_cookie' ||
       reqPath === '/sj-sw.js' ||
       reqPath === '/sethjet.sw.js' ||
+      /^\/[a-f0-9]{32}(?:\/|$)/i.test(reqPath) ||
       reqPath.startsWith('/api/yt-') ||
       reqPath.startsWith('/api/ws-db') ||
       reqPath.startsWith('/api/health') ||

@@ -46,7 +46,8 @@
       lower.startsWith('about:') ||
       s.indexOf('/sethjet/') !== -1 ||
       s.indexOf('/sethjet-http/') !== -1 ||
-      s.indexOf('/api/yt-') !== -1 ||
+      s.indexOf('/scramjet/') !== -1 ||
+      s.indexOf('/sj/') !== -1 ||
       s.indexOf('/__sethjet_cookie') !== -1
     ) {
       return s;
@@ -72,8 +73,10 @@
     return cfg.decodeUrl ? cfg.decodeUrl(raw) : '';
   }
 
-  // Cookie jar synced with SW & server fallback
+  // Persistent Cookie Jar — cookies NEVER expire and sync across tabs, SW, localStorage, and edge/server
+  var PERSISTENT_COOKIE_KEY = '__sethjet_forever_cookies_v1';
   var cookieMap = new Map();
+
   function loadCookieDump(dumpStr) {
     if (!dumpStr || typeof dumpStr !== 'string') return;
     try {
@@ -81,12 +84,40 @@
       if (parsed && typeof parsed === 'object') {
         Object.keys(parsed).forEach(function (k) {
           var c = parsed[k];
-          if (c && c.name) cookieMap.set(k, c);
+          if (c && c.name) {
+            cookieMap.set(k, {
+              name: c.name,
+              value: c.value,
+              domain: c.domain || '',
+              path: c.path || '/',
+            });
+          }
         });
       }
     } catch (e) {}
   }
+
+  function dumpCookieJson() {
+    var dumpObj = {};
+    cookieMap.forEach(function (val, k) { dumpObj[k] = val; });
+    return JSON.stringify(dumpObj);
+  }
+
+  function saveCookiesLocally() {
+    try {
+      if (typeof g.localStorage !== 'undefined') {
+        g.localStorage.setItem(PERSISTENT_COOKIE_KEY, dumpCookieJson());
+      }
+    } catch (e) {}
+  }
+
+  try {
+    if (typeof g.localStorage !== 'undefined') {
+      loadCookieDump(g.localStorage.getItem(PERSISTENT_COOKIE_KEY) || '');
+    }
+  } catch (e) {}
   loadCookieDump(meta.cookies);
+  saveCookiesLocally();
 
   var cookieChannel = null;
   try {
@@ -95,6 +126,7 @@
       cookieChannel.addEventListener('message', function (ev) {
         if (ev && ev.data && ev.data.type === 'COOKIE_SYNC' && typeof ev.data.dump === 'string') {
           loadCookieDump(ev.data.dump);
+          saveCookiesLocally();
         }
       });
     }
@@ -104,13 +136,8 @@
     var u = getTargetUrl();
     var host = u.hostname.toLowerCase();
     var pathname = u.pathname || '/';
-    var now = Date.now();
     var out = [];
-    cookieMap.forEach(function (c, key) {
-      if (c.expiresAt && c.expiresAt <= now) {
-        cookieMap.delete(key);
-        return;
-      }
+    cookieMap.forEach(function (c) {
       var dom = String(c.domain || '').toLowerCase();
       var domMatch = !dom || host === dom || host.endsWith('.' + dom);
       var pathMatch = !c.path || pathname.startsWith(c.path);
@@ -132,7 +159,6 @@
     if (!name) return;
     var domain = u.hostname.toLowerCase();
     var cPath = '/';
-    var expiresAt = 0;
     for (var i = 1; i < parts.length; i++) {
       var p = parts[i];
       var aEq = p.indexOf('=');
@@ -140,39 +166,26 @@
       var aVal = aEq !== -1 ? p.slice(aEq + 1).trim() : '';
       if (aKey === 'domain' && aVal) domain = aVal.replace(/^\./, '').toLowerCase();
       else if (aKey === 'path' && aVal) cPath = aVal;
-      else if (aKey === 'max-age' && aVal) {
-        var secs = Number(aVal);
-        if (isFinite(secs)) expiresAt = Date.now() + secs * 1000;
-      } else if (aKey === 'expires' && aVal && !expiresAt) {
-        var ts = Date.parse(aVal);
-        if (isFinite(ts)) expiresAt = ts;
-      }
     }
     var key = domain + '|' + cPath + '|' + name;
-    if (expiresAt && expiresAt <= Date.now()) {
-      cookieMap.delete(key);
-    } else {
-      cookieMap.set(key, { name: name, value: value, domain: domain, path: cPath, expiresAt: expiresAt || undefined });
-    }
-    var dumpObj = {};
-    cookieMap.forEach(function (val, k) { dumpObj[k] = val; });
-    var dumpStr = JSON.stringify(dumpObj);
+    // Save cookies forever (never prune by max-age/expires)
+    cookieMap.set(key, { name: name, value: value, domain: domain, path: cPath });
+    saveCookiesLocally();
+    var dumpStr = dumpCookieJson();
     if (cookieChannel) {
       try { cookieChannel.postMessage({ type: 'COOKIE_SET', dump: dumpStr }); } catch (e) {}
     }
-    if (activePrefix === '/sethjet-http/') {
-      try {
-        var fetchFn = origFetchRef || (typeof g.fetch === 'function' ? g.fetch.bind(g) : null);
-        if (fetchFn) {
-          fetchFn(appOrigin + '/__sethjet_cookie', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ targetUrl: u.href, cookie: cookieStr }),
-            keepalive: true,
-          }).catch(function () {});
-        }
-      } catch (e) {}
-    }
+    try {
+      var fetchFn = origFetchRef || (typeof g.fetch === 'function' ? g.fetch.bind(g) : null);
+      if (fetchFn) {
+        fetchFn(appOrigin + '/__sethjet_cookie', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ targetUrl: u.href, cookie: cookieStr }),
+          keepalive: true,
+        }).catch(function () {});
+      }
+    } catch (e) {}
   }
 
   function navigateToUpstream(nextRaw) {
@@ -238,7 +251,6 @@
       if (!winRef || winRef === g) return false;
       return Boolean(winRef.frameElement === null && winRef.document && winRef.document.getElementById && winRef.document.getElementById('root'));
     } catch (e) {
-      // Cross-origin frame above us (e.g., AI Studio container)
       return true;
     }
   }
@@ -330,7 +342,6 @@
       var safeOrigin = targetOrigin;
       if (typeof targetOrigin === 'string' && targetOrigin !== '*' && targetOrigin !== '/') {
         try {
-          // Inside SethJet sandbox, translate upstream origin strings cleanly so postMessage never throws SecurityError
           if (/^https?:\/\//i.test(targetOrigin)) {
             safeOrigin = appOrigin;
           }
@@ -352,23 +363,45 @@
 
   g.__sj$ = sjRuntime;
 
-  // Hook network APIs
+  // Hook network APIs safely (avoid Request cloning errors or SRI/CORS incompatibilities)
   var origFetchRef = typeof g.fetch === 'function' ? g.fetch.bind(g) : null;
   if (origFetchRef) {
     g.fetch = function (input, init) {
+      var target = input;
+      var reqInit = init;
       try {
         if (typeof input === 'string') {
-          input = rewriteTargetUrl(input);
+          target = rewriteTargetUrl(input);
         } else if (input instanceof URL) {
-          input = rewriteTargetUrl(input.href);
+          target = rewriteTargetUrl(input.href);
         } else if (input && typeof input === 'object' && typeof input.url === 'string') {
           var rw = rewriteTargetUrl(input.url);
           if (rw !== input.url && typeof g.Request === 'function') {
-            input = new g.Request(rw, input);
+            var cloneOpts = {
+              method: (init && init.method) || input.method || 'GET',
+              headers: (init && init.headers) || input.headers,
+              credentials: 'include',
+            };
+            if (cloneOpts.method !== 'GET' && cloneOpts.method !== 'HEAD') {
+              cloneOpts.body = (init && init.body !== undefined) ? init.body : input.body;
+              if (cloneOpts.body && typeof cloneOpts.body.getReader === 'function') {
+                cloneOpts.duplex = 'half';
+              }
+            }
+            if ((init && init.signal) || input.signal) {
+              cloneOpts.signal = (init && init.signal) || input.signal;
+            }
+            target = rw;
+            reqInit = cloneOpts;
           }
         }
       } catch (e) {}
-      return origFetchRef(input, init);
+      if (reqInit && typeof reqInit === 'object' && 'integrity' in reqInit) {
+        try {
+          reqInit = Object.assign({}, reqInit, { integrity: undefined });
+        } catch (e) {}
+      }
+      return origFetchRef(target, reqInit);
     };
   }
 
@@ -467,7 +500,6 @@
         Object.defineProperty(g.Navigator.prototype, 'onLine', { get: function () { return true; }, configurable: true });
       }
       Object.defineProperty(g.navigator, 'onLine', { get: function () { return true; }, configurable: true });
-      // Prevent proxied SPAs (like YouTube) from registering their own SW over FrostHub's SethJet SW
       if (g.navigator && g.navigator.serviceWorker && typeof g.navigator.serviceWorker.register === 'function') {
         g.navigator.serviceWorker.register = function () {
           return Promise.resolve({ active: null, installing: null, waiting: null, scope: '/', update: function () { return Promise.resolve(); }, unregister: function () { return Promise.resolve(false); } });
@@ -506,7 +538,7 @@
       g.Element.prototype.setAttribute = function (name, value) {
         try {
           var ln = String(name || '').toLowerCase();
-          if (ln === 'src' || ln === 'href' || ln === 'action' || ln === 'poster' || ln === 'data') {
+          if (ln === 'src' || ln === 'href' || ln === 'action' || ln === 'formaction' || ln === 'poster' || ln === 'data') {
             value = rewriteTargetUrl(value);
           }
         } catch (e) {}
@@ -624,109 +656,5 @@
     g.addEventListener('load', notifyParentNav, { once: true });
     g.addEventListener('popstate', notifyParentNav);
     g.addEventListener('hashchange', notifyParentNav);
-
-    // YouTube Playback & Bot-Verification Fallback Guard (Desktop + Mobile YouTube)
-    try {
-      var initU = getTargetUrl();
-      if (/(?:^|\.)youtube\.com$/i.test(initU.hostname)) {
-        var patchedVid = '';
-        var emptySrcSince = 0;
-        var lastWatchVid = '';
-        g.setInterval(function () {
-          try {
-            var cur = getTargetUrl();
-            var vid = '';
-            if (cur.pathname.startsWith('/watch')) {
-              vid = cur.searchParams.get('v') || '';
-            } else {
-              var pm = cur.pathname.match(/^\/(?:shorts|live|embed)\/([a-zA-Z0-9_-]{6,20})/);
-              if (pm) vid = pm[1];
-            }
-            if (!vid || !/^[a-zA-Z0-9_-]{6,20}$/.test(vid)) {
-              emptySrcSince = 0;
-              return;
-            }
-
-            if (vid !== lastWatchVid) {
-              lastWatchVid = vid;
-              emptySrcSince = 0;
-              var staleFb = g.document.getElementById('sethjet-yt-fallback');
-              if (staleFb && staleFb.parentNode) staleFb.parentNode.removeChild(staleFb);
-            }
-
-            var existingFb = g.document.getElementById('sethjet-yt-fallback');
-            if (existingFb && patchedVid === vid) return;
-
-            var pr = g.ytInitialPlayerResponse;
-            var st = pr && pr.playabilityStatus && pr.playabilityStatus.status;
-            var mp =
-              g.document.querySelector('#movie_player') ||
-              g.document.querySelector('#player-container-id') ||
-              g.document.querySelector('.html5-video-player');
-            var ytpErrorEl =
-              g.document.querySelector('ytd-player-error-message-renderer') ||
-              g.document.querySelector('ytm-player-error-renderer') ||
-              g.document.querySelector('#movie_player.ytp-error') ||
-              g.document.querySelector('.ytp-error-content-wrap');
-            var vidEl =
-              (mp && (mp.querySelector('video.html5-main-video') || mp.querySelector('video'))) ||
-              g.document.querySelector('video.html5-main-video') ||
-              g.document.querySelector('video');
-            var vidErr = Boolean(vidEl && vidEl.error);
-            if (!vidEl || vidEl.readyState < 2 || (!vidEl.currentSrc && vidEl.readyState === 0)) {
-              if (!emptySrcSince) emptySrcSince = Date.now();
-            } else {
-              emptySrcSince = 0;
-            }
-            var stalledNoSrc = Boolean(emptySrcSince && Date.now() - emptySrcSince > 2500);
-
-            var blocked =
-              st === 'LOGIN_REQUIRED' ||
-              st === 'UNPLAYABLE' ||
-              st === 'ERROR' ||
-              Boolean(ytpErrorEl) ||
-              vidErr ||
-              stalledNoSrc;
-
-            if (!blocked) return;
-            patchedVid = vid;
-            var container =
-              mp ||
-              g.document.querySelector('#player-container-inner') ||
-              g.document.querySelector('#player-container') ||
-              g.document.querySelector('#player');
-            if (!container) return;
-
-            if (vidEl) {
-              try {
-                vidEl.pause();
-                vidEl.muted = true;
-              } catch (e) {}
-            }
-            var v = g.document.createElement('video');
-            v.id = 'sethjet-yt-fallback';
-            v.src = appOrigin + '/api/yt-stream?v=' + encodeURIComponent(vid);
-            v.controls = true;
-            v.autoplay = true;
-            v.playsInline = true;
-            v.setAttribute('playsinline', '');
-            v.style.cssText = 'position:absolute;inset:0;z-index:2147483647;width:100%;height:100%;background:#000;object-fit:contain;';
-            if (!container.style.position || container.style.position === 'static') {
-              container.style.position = 'relative';
-            }
-            container.appendChild(v);
-            var playP = v.play();
-            if (playP && typeof playP.catch === 'function') {
-              playP.catch(function () {
-                try {
-                  v.muted = true;
-                  v.play().catch(function () {});
-                } catch (e) {}
-              });
-            }
-          } catch (e) {}
-        }, 1000);
-      }
-    } catch (e) {}
   }
 })(typeof globalThis !== 'undefined' ? globalThis : self);
