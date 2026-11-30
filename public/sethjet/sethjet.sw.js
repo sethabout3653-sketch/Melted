@@ -1,4 +1,4 @@
-// SethJet Service Worker Engine (Wisp + Epoxy + Scramjet Interop + Persistent Cookies)
+// SethJet Service Worker Engine (Wisp + Epoxy + idb-keyval + fflate Boost + Persistent Cookies)
 (function (g) {
   try {
     if (typeof g.WebSocket === 'undefined' || g.__sethjetWasmWsGuard) return;
@@ -56,16 +56,21 @@
 
 importScripts(
   '/sethjet/epoxy.bundle.js',
+  '/proxy-transports/index.js',
   '/sethjet/sethjet.config.js',
-  '/sethjet/sethjet.rewriter.js'
+  '/sethjet/sethjet.rewriter.js',
+  '/sethjet/sethjet.boost.js'
 );
 
 var cfgApi = self.__SETHJET_CONFIG__;
 var rewriter = self.$sethjetRewriter;
 var wsProto = self.location.protocol === 'https:' ? 'wss:' : 'ws:';
-var wispUrl = wsProto + '//' + self.location.host + '/wisp/';
+var swLocParams = new URL(self.location.href).searchParams;
+var wispUrl = swLocParams.get('wisp') || (wsProto + '//' + self.location.host + '/wisp/');
 var EpoxyCtor = self.EpoxyTransport && (self.EpoxyTransport.default || self.EpoxyTransport);
-var transport = EpoxyCtor ? new EpoxyCtor({ wisp: wispUrl }) : null;
+var BareCompatibleClientCtor = self.ProxyTransports && self.ProxyTransports.BareCompatibleClient;
+var transport = EpoxyCtor ? new EpoxyCtor({ wisp: wispUrl, wisp_v2: false }) : null;
+var bareClient = (transport && BareCompatibleClientCtor) ? new BareCompatibleClientCtor(transport) : null;
 var initPromise = null;
 
 var COOKIE_DB_NAME = 'sethjet_proxy_db';
@@ -161,63 +166,82 @@ function buildCookieHeader(targetUrl) {
   var host = targetUrl.hostname.toLowerCase();
   var pathname = targetUrl.pathname || '/';
   var pairs = [];
+  var hasConsent = false;
+  var hasSocs = false;
+  var hasPref = false;
   cookieMap.forEach(function (c) {
     var dom = String(c.domain || '').toLowerCase();
     if ((!dom || host === dom || host.endsWith('.' + dom)) && (!c.path || pathname.startsWith(c.path))) {
+      var cname = String(c.name || '').toUpperCase();
+      if (cname === 'CONSENT') hasConsent = true;
+      if (cname === 'SOCS') hasSocs = true;
+      if (cname === 'PREF') hasPref = true;
       pairs.push(c.name + '=' + c.value);
     }
   });
+  if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be') {
+    if (!hasConsent) pairs.push('CONSENT=YES+cb.20210328-17-p0.en+FX+299');
+    if (!hasSocs) pairs.push('SOCS=CAISHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiA_LyaBg');
+    if (!hasPref) pairs.push('PREF=f6=40000000&hl=en&gl=US');
+  }
   return pairs.join('; ');
 }
 
-function openCookieDb() {
-  return new Promise(function (resolve, reject) {
-    try {
-      var req = indexedDB.open(COOKIE_DB_NAME, 1);
-      req.onupgradeneeded = function () {
-        var db = req.result;
-        if (!db.objectStoreNames.contains(COOKIE_STORE_NAME)) {
-          db.createObjectStore(COOKIE_STORE_NAME);
-        }
-      };
-      req.onsuccess = function () { resolve(req.result); };
-      req.onerror = function () { reject(req.error); };
-    } catch (e) {
-      reject(e);
-    }
-  });
-}
+var boost = self.$sethjetBoost;
+var cookieStore = (boost && boost.idbCreateStore) ? boost.idbCreateStore(COOKIE_DB_NAME, COOKIE_STORE_NAME) : null;
+var jsCacheStore = (boost && boost.idbCreateStore) ? boost.idbCreateStore('sethjet_asset_cache_v1', 'scripts') : null;
 
 async function loadCookiesFromIdb() {
   try {
-    var db = await openCookieDb();
-    return await new Promise(function (resolve) {
-      var tx = db.transaction(COOKIE_STORE_NAME, 'readonly');
-      var store = tx.objectStore(COOKIE_STORE_NAME);
-      var req = store.get(COOKIE_KEY);
-      req.onsuccess = function () { resolve(req.result || null); };
-      req.onerror = function () { resolve(null); };
-    });
-  } catch (e) {
-    return null;
-  }
+    if (boost && boost.idbGet && cookieStore) {
+      return (await boost.idbGet(COOKIE_KEY, cookieStore)) || null;
+    }
+  } catch (e) {}
+  return null;
 }
 
 async function saveCookiesToIdb(dumpStr) {
   try {
-    var db = await openCookieDb();
-    await new Promise(function (resolve) {
-      var tx = db.transaction(COOKIE_STORE_NAME, 'readwrite');
-      var store = tx.objectStore(COOKIE_STORE_NAME);
-      store.put(dumpStr, COOKIE_KEY);
-      tx.oncomplete = function () { resolve(); };
-      tx.onerror = function () { resolve(); };
-    });
+    if (boost && boost.idbSet && cookieStore) {
+      await boost.idbSet(COOKIE_KEY, dumpStr, cookieStore);
+    }
+  } catch (e) {}
+}
+
+function isCacheableImmutableScript(targetUrl) {
+  var host = targetUrl.hostname.toLowerCase();
+  var p = targetUrl.pathname;
+  return (
+    (host.endsWith('.ytimg.com') && p.indexOf('/s/') !== -1) ||
+    (host.endsWith('.youtube.com') && p.indexOf('/s/') !== -1) ||
+    (host.endsWith('.gstatic.com') && (p.indexOf('/_/js/') !== -1 || p.indexOf('/s/') !== -1))
+  );
+}
+
+async function getCachedRewrittenJs(href) {
+  try {
+    if (!boost || !jsCacheStore) return null;
+    var raw = await boost.idbGet(href, jsCacheStore);
+    if (!raw) return null;
+    if (typeof raw === 'string') return raw;
+    if (raw instanceof Uint8Array && boost.gunzipSync && boost.strFromU8) {
+      return boost.strFromU8(boost.gunzipSync(raw));
+    }
+  } catch (e) {}
+  return null;
+}
+
+async function setCachedRewrittenJs(href, text) {
+  try {
+    if (!boost || !jsCacheStore || !text || text.length > 3500000) return;
+    var payload = (boost.gzipSync && boost.strToU8) ? boost.gzipSync(boost.strToU8(text)) : text;
+    await boost.idbSet(href, payload, jsCacheStore);
   } catch (e) {}
 }
 
 function resetTransport() {
   transport = null;
+  bareClient = null;
   initPromise = null;
 }
 
@@ -249,7 +273,10 @@ async function ensureTransportReady(forceFresh) {
   if (initPromise) return initPromise;
 
   initPromise = (async function () {
-    if (!transport) transport = new EpoxyCtor({ wisp: wispUrl });
+    if (!transport) {
+      transport = new EpoxyCtor({ wisp: wispUrl, wisp_v2: false });
+      bareClient = BareCompatibleClientCtor ? new BareCompatibleClientCtor(transport) : null;
+    }
     try {
       await Promise.race([
         transport.init(),
@@ -258,7 +285,8 @@ async function ensureTransportReady(forceFresh) {
         }),
       ]);
     } catch (firstErr) {
-      transport = new EpoxyCtor({ wisp: wispUrl });
+      transport = new EpoxyCtor({ wisp: wispUrl, wisp_v2: false });
+      bareClient = BareCompatibleClientCtor ? new BareCompatibleClientCtor(transport) : null;
       await Promise.race([
         transport.init(),
         new Promise(function (_, reject) {
@@ -299,10 +327,10 @@ function isStaticSethjetAsset(pathname) {
     pathname === '/sethjet/sethjet.client.js' ||
     pathname === '/sethjet/sethjet.config.js' ||
     pathname === '/sethjet/sethjet.rewriter.js' ||
+    pathname === '/sethjet/sethjet.boost.js' ||
     pathname === '/sethjet/epoxy.bundle.js' ||
-    pathname === '/sj-sw.js' ||
+    pathname === '/sw.js' ||
     pathname === '/sethjet.sw.js' ||
-    pathname.startsWith('/scram/') ||
     pathname.startsWith('/proxy-transports/') ||
     pathname.startsWith('/epoxy/')
   );
@@ -314,22 +342,6 @@ function isFrostHubAppPath(pathname) {
     pathname === '/_aistudio-iframe.js' ||
     pathname === '/warmup.html' ||
     pathname === '/__sethjet_cookie' ||
-    pathname === '/rammerhead.js' ||
-    pathname === '/hammerhead.js' ||
-    pathname === '/worker-hammerhead.js' ||
-    pathname === '/transport-worker.js' ||
-    pathname === '/messaging' ||
-    pathname === '/task.js' ||
-    pathname === '/iframe-task.js' ||
-    pathname.startsWith('/syncLocalStorage') ||
-    pathname.startsWith('/api/shuffleDict') ||
-    pathname.startsWith('/newsession') ||
-    pathname.startsWith('/editsession') ||
-    pathname.startsWith('/sessionexists') ||
-    pathname.startsWith('/deletesession') ||
-    pathname.startsWith('/needpassword') ||
-    pathname.startsWith('/mainport') ||
-    /^\/[a-f0-9]{32}(?:\/|$)/i.test(pathname) ||
     pathname.startsWith('/__aistudio_internal_control_plane/') ||
     pathname.startsWith('/sethjet-http/') ||
     pathname.startsWith('/api/') ||
@@ -440,6 +452,30 @@ async function handleProxiedFetch(event, overrideTargetHref) {
 
   var targetUrl = cfgApi.enforceSafeSearchOff(new URL(targetHref));
   var method = event.request.method || 'GET';
+
+  if (targetUrl.hostname === 'www.youtube.com' && targetUrl.pathname === '/__frost_yt_stream__') {
+    var streamTarget = self.location.origin + '/api/yt-stream' + targetUrl.search;
+    var rangeFwd = event.request.headers.get('range');
+    var ytFwdHeaders = new Headers();
+    if (rangeFwd) ytFwdHeaders.set('Range', rangeFwd);
+    return fetch(streamTarget, { method: method, headers: ytFwdHeaders });
+  }
+
+  if (method === 'GET' && isCacheableImmutableScript(targetUrl)) {
+    var cachedScript = await getCachedRewrittenJs(targetUrl.href);
+    if (cachedScript) {
+      return new Response(cachedScript, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Access-Control-Allow-Origin': '*',
+          'Cross-Origin-Resource-Policy': 'cross-origin',
+          'Cache-Control': 'public, max-age=86400',
+        },
+      });
+    }
+  }
+
   var body = null;
   if (method !== 'GET' && method !== 'HEAD') {
     var buf = await event.request.arrayBuffer();
@@ -483,8 +519,6 @@ async function handleProxiedFetch(event, overrideTargetHref) {
   resHeaders.delete('cross-origin-resource-policy');
   resHeaders.delete('alt-svc');
   resHeaders.delete('set-cookie');
-  resHeaders.delete('content-length');
-  resHeaders.delete('content-encoding');
   resHeaders.delete('transfer-encoding');
   resHeaders.set('Access-Control-Allow-Origin', '*');
   resHeaders.set('Cross-Origin-Resource-Policy', 'cross-origin');
@@ -499,9 +533,22 @@ async function handleProxiedFetch(event, overrideTargetHref) {
   var isJs = ct.includes('javascript') || ct.includes('ecmascript');
 
   if (isHtml || isCss || isJs) {
+    var rawEncoding = String(resHeaders.get('content-encoding') || '').toLowerCase();
+    resHeaders.delete('content-length');
+    resHeaders.delete('content-encoding');
+
     var rawText;
     try {
-      rawText = await new Response(epRes.body).text();
+      var ab = await new Response(epRes.body).arrayBuffer();
+      var u8 = new Uint8Array(ab);
+      if (boost && u8.length > 2) {
+        if (rawEncoding.indexOf('gzip') !== -1 || (u8[0] === 0x1f && u8[1] === 0x8b)) {
+          try { u8 = boost.gunzipSync(u8); } catch (e) {}
+        } else if (rawEncoding.indexOf('deflate') !== -1) {
+          try { u8 = boost.inflateSync(u8); } catch (e) {}
+        }
+      }
+      rawText = (boost && boost.strFromU8) ? boost.strFromU8(u8) : new TextDecoder('utf-8', { fatal: false }).decode(u8);
     } catch (bodyErr) {
       if (event.request.signal && event.request.signal.aborted) {
         return new Response('', { status: 499 });
@@ -524,6 +571,9 @@ async function handleProxiedFetch(event, overrideTargetHref) {
         rawText = rewriter.rewriteCss(rawText, targetUrl, '/sethjet/');
       } else if (isJs) {
         rawText = rewriter.rewriteJsWithEsmUrls(rawText, targetUrl, '/sethjet/', false);
+        if (method === 'GET' && status === 200 && isCacheableImmutableScript(targetUrl)) {
+          void setCachedRewrittenJs(targetUrl.href, rawText);
+        }
       }
     }
 
@@ -566,13 +616,7 @@ self.addEventListener('fetch', function (event) {
   }
 
   var p = reqUrl.pathname;
-  if (
-    p.startsWith('/sethjet/') ||
-    p.startsWith('/scramjet/') ||
-    p.startsWith('/sj/') ||
-    p.startsWith('/uv/') ||
-    p.startsWith('/service/')
-  ) {
+  if (p.startsWith('/sethjet/')) {
     event.respondWith(
       handleProxiedFetch(event).catch(function () {
         if (event.request.signal && event.request.signal.aborted) {

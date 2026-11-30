@@ -14,10 +14,12 @@ const PACKET_TYPE_CONNECT = 0x01;
 const PACKET_TYPE_DATA = 0x02;
 const PACKET_TYPE_CONTINUE = 0x03;
 const PACKET_TYPE_CLOSE = 0x04;
+const PACKET_TYPE_INFO = 0x05;
 
-const CLOSE_REASON_VOLUNTARY = 0x01;
+const CLOSE_REASON_VOLUNTARY = 0x02;
 const CLOSE_REASON_NETWORK_ERROR = 0x03;
-const CLOSE_REASON_CONN_REFUSED = 0x04;
+const CLOSE_REASON_INCOMPATIBLE_EXT = 0x04;
+const CLOSE_REASON_CONN_REFUSED = 0x44;
 
 export const HIGH_SECURITY_DOMAINS = [
   'google.com',
@@ -287,13 +289,15 @@ interface ActiveStream {
   writer: WritableStreamDefaultWriter<Uint8Array>;
   reader: ReadableStreamDefaultReader<Uint8Array>;
   closed: boolean;
-  packetsSent: number;
+  clientDataPackets: number;
 }
+
+const WISP_SEND_BUFFER_SIZE = 128;
 
 export async function handleWispRequest(request: Request, env?: any): Promise<Response> {
   const upgradeHeader = request.headers.get('Upgrade');
   if (!upgradeHeader || upgradeHeader.toLowerCase() !== 'websocket') {
-    return new Response('Expected WebSocket upgrade for Wisp server', { status: 426 });
+    return new Response('Wisp Server Active', { status: 200 });
   }
 
   const WebSocketPairCtor = (globalThis as any).WebSocketPair;
@@ -313,23 +317,26 @@ export async function handleWispRequest(request: Request, env?: any): Promise<Re
     'default';
   const socks5Pool = resolveSocks5Pool(env, clientKey);
 
-  // Send initial stream 0 CONTINUE packet to client so client knows buffer space is open
+  const safeWsSend = (payload: Uint8Array | string) => {
+    if (server.readyState !== 1) return;
+    try {
+      server.send(payload);
+    } catch {}
+  };
+
+  // Send initial stream 0 CONTINUE packet to client so Wisp v1 clients know buffer space is open
   const initContinue = new Uint8Array(9);
   initContinue[0] = PACKET_TYPE_CONTINUE;
   new DataView(initContinue.buffer).setUint32(1, 0, true); // stream_id 0
-  new DataView(initContinue.buffer).setUint32(5, 128, true); // buffer_remaining 128
-  try {
-    server.send(initContinue);
-  } catch {}
+  new DataView(initContinue.buffer).setUint32(5, WISP_SEND_BUFFER_SIZE, true); // buffer_remaining 128
+  safeWsSend(initContinue);
 
   const sendClose = (streamId: number, reason = CLOSE_REASON_VOLUNTARY) => {
     const closePacket = new Uint8Array(6);
     closePacket[0] = PACKET_TYPE_CLOSE;
     new DataView(closePacket.buffer).setUint32(1, streamId, true);
     closePacket[5] = reason;
-    try {
-      server.send(closePacket);
-    } catch {}
+    safeWsSend(closePacket);
   };
 
   const closeStream = async (streamId: number, reason?: number) => {
@@ -426,6 +433,10 @@ export async function handleWispRequest(request: Request, env?: any): Promise<Re
 
         const streamType = rawBytes[5]; // 0x01 = TCP, 0x02 = UDP
         const port = rawBytes[6] | (rawBytes[7] << 8);
+        if (streamType !== 0x01) {
+          sendClose(streamId, CLOSE_REASON_INCOMPATIBLE_EXT);
+          return;
+        }
         const rawTargetHost = new TextDecoder().decode(rawBytes.subarray(8)).trim();
         const safeSearchHostMap: Record<string, string> = {
           'forcesafesearch.google.com': 'www.google.com',
@@ -503,7 +514,7 @@ export async function handleWispRequest(request: Request, env?: any): Promise<Re
               writer: streamWriter,
               reader: streamReader,
               closed: false,
-              packetsSent: 0,
+              clientDataPackets: 0,
             };
             streams.set(streamId, active);
 
@@ -511,8 +522,8 @@ export async function handleWispRequest(request: Request, env?: any): Promise<Re
             const cont = new Uint8Array(9);
             cont[0] = PACKET_TYPE_CONTINUE;
             new DataView(cont.buffer).setUint32(1, streamId, true);
-            new DataView(cont.buffer).setUint32(5, 128, true);
-            server.send(cont);
+            new DataView(cont.buffer).setUint32(5, WISP_SEND_BUFFER_SIZE, true);
+            safeWsSend(cont);
 
             // Forward any leftover bytes from SOCKS5 handshake buffer
             if (leftover && leftover.length > 0) {
@@ -520,7 +531,7 @@ export async function handleWispRequest(request: Request, env?: any): Promise<Re
               dataPacket[0] = PACKET_TYPE_DATA;
               new DataView(dataPacket.buffer).setUint32(1, streamId, true);
               dataPacket.set(leftover, 5);
-              server.send(dataPacket);
+              safeWsSend(dataPacket);
             }
 
             // Pipe socket readable stream to Wisp DATA packets
@@ -534,16 +545,7 @@ export async function handleWispRequest(request: Request, env?: any): Promise<Re
                   dataPacket[0] = PACKET_TYPE_DATA;
                   new DataView(dataPacket.buffer).setUint32(1, streamId, true);
                   dataPacket.set(value, 5);
-                  server.send(dataPacket);
-
-                  active.packetsSent++;
-                  if (active.packetsSent % 32 === 0) {
-                    const contAck = new Uint8Array(9);
-                    contAck[0] = PACKET_TYPE_CONTINUE;
-                    new DataView(contAck.buffer).setUint32(1, streamId, true);
-                    new DataView(contAck.buffer).setUint32(5, 128, true);
-                    server.send(contAck);
-                  }
+                  safeWsSend(dataPacket);
                 }
               } catch {}
               await closeStream(streamId, CLOSE_REASON_VOLUNTARY);
@@ -562,6 +564,14 @@ export async function handleWispRequest(request: Request, env?: any): Promise<Re
         if (payload.length > 0) {
           try {
             await stream.writer.write(payload);
+            stream.clientDataPackets++;
+            if (stream.clientDataPackets % 32 === 0) {
+              const contAck = new Uint8Array(9);
+              contAck[0] = PACKET_TYPE_CONTINUE;
+              new DataView(contAck.buffer).setUint32(1, streamId, true);
+              new DataView(contAck.buffer).setUint32(5, WISP_SEND_BUFFER_SIZE, true);
+              safeWsSend(contAck);
+            }
           } catch {
             await closeStream(streamId, CLOSE_REASON_NETWORK_ERROR);
           }
@@ -576,6 +586,13 @@ export async function handleWispRequest(request: Request, env?: any): Promise<Re
 
       case PACKET_TYPE_CLOSE: {
         await closeStream(streamId);
+        break;
+      }
+
+      case PACKET_TYPE_INFO: {
+        // Respond to Wisp v2 INFO negotiation cleanly
+        const infoReply = new Uint8Array([PACKET_TYPE_INFO, 0, 0, 0, 0, 0x02, 0x00]);
+        safeWsSend(infoReply);
         break;
       }
     }

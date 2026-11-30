@@ -7,7 +7,6 @@ export interface SethjetFrameCallbacks {
 
 const SETHJET_PREFIX = '/sethjet/';
 const SETHJET_HTTP_PREFIX = '/sethjet-http/';
-const RH_YT_SID_STORAGE_KEY = 'rh_youtube_sid_v1';
 let swInitPromise: Promise<boolean> | null = null;
 let swCheckedWithoutController = false;
 
@@ -20,46 +19,26 @@ function getSafeBrowserOrigin(): string {
   return origin.replace(/\/+$/, '');
 }
 
+function getConfiguredWispUrl(): string {
+  try {
+    const envWisp = (import.meta as any)?.env?.VITE_WISP_URL;
+    if (typeof envWisp === 'string' && /^wss?:\/\//i.test(envWisp.trim())) {
+      return envWisp.trim();
+    }
+    const winWisp = (window as any)?.__SETHJET_WISP_URL__;
+    if (typeof winWisp === 'string' && /^wss?:\/\//i.test(winWisp.trim())) {
+      return winWisp.trim();
+    }
+  } catch {}
+  return '';
+}
+
 export function normalizeTargetProtocolSlashes(raw: string): string {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return '';
   return trimmed
     .replace(/^https:\/+([^/])/i, 'https://$1')
     .replace(/^http:\/+([^/])/i, 'http://$1');
-}
-
-export function isYoutubeTargetUrl(rawUrl: string): boolean {
-  try {
-    const u = new URL(rawUrl);
-    const h = u.hostname.toLowerCase();
-    return (
-      h === 'youtube.com' ||
-      h.endsWith('.youtube.com') ||
-      h === 'youtu.be' ||
-      h === 'youtube-nocookie.com' ||
-      h.endsWith('.youtube-nocookie.com')
-    );
-  } catch {
-    return false;
-  }
-}
-
-function getOrCreatePersistedYoutubeSid(): string {
-  const fallbackSid = 'f0000000000000000000000000000001';
-  if (typeof window === 'undefined') return fallbackSid;
-  try {
-    const existing = (window.localStorage.getItem(RH_YT_SID_STORAGE_KEY) || '').trim().toLowerCase();
-    if (/^[a-f0-9]{32}$/.test(existing)) {
-      return existing;
-    }
-    const bytes = new Uint8Array(16);
-    crypto.getRandomValues(bytes);
-    const generated = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-    window.localStorage.setItem(RH_YT_SID_STORAGE_KEY, generated);
-    return generated;
-  } catch {
-    return fallbackSid;
-  }
 }
 
 function isSwControlling(): boolean {
@@ -113,8 +92,8 @@ function waitForSwActivation(reg: ServiceWorkerRegistration, timeoutMs = 1500): 
 }
 
 /**
- * Registers SethJet's Service Worker (Wisp + Epoxy + Scramjet/SethJet Interop) in the background
- * without blocking or causing reload loops.
+ * Registers SethJet's Service Worker (Wisp + Epoxy + SethJet Engine)
+ * so all SethJet proxy traffic flows through the browser Service Worker & Wisp edge transport.
  */
 export async function initSethjet(): Promise<boolean> {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
@@ -135,7 +114,10 @@ export async function initSethjet(): Promise<boolean> {
   }
 
   swInitPromise = (async () => {
-    const swCandidates = ['/sethjet/sethjet.sw.js', '/sj-sw.js'];
+    const configuredWisp = getConfiguredWispUrl();
+    const wispSuffix = configuredWisp ? `?wisp=${encodeURIComponent(configuredWisp)}` : '';
+    const swCandidates = [`/sethjet/sethjet.sw.js${wispSuffix}`, `/sw.js${wispSuffix}`];
+
     for (const swUrl of swCandidates) {
       try {
         const reg = await navigator.serviceWorker.register(swUrl, {
@@ -145,13 +127,13 @@ export async function initSethjet(): Promise<boolean> {
         if (!reg.active) {
           await reg.update().catch(() => {});
         }
-        const controlling = await waitForSwActivation(reg, 1200);
+        const controlling = await waitForSwActivation(reg, 1500);
         if (controlling || isSwControlling()) {
           swCheckedWithoutController = false;
           return true;
         }
       } catch (err) {
-        console.warn(`[SethJet] SW unavailable (${swUrl}), using server fallback:`, err);
+        console.warn(`[SethJet] SW unavailable (${swUrl}), using edge HTTP fallback:`, err);
       }
     }
     const hasCtrl = isSwControlling();
@@ -168,8 +150,8 @@ export async function initSethjet(): Promise<boolean> {
 
 /**
  * Resolves the full proxied URL:
- * - YouTube URLs use fresh Rammerhead (never-expiring persisted session) when supported
- * - All other sites use SethJet HTTP/Edge proxy directly without flicker or lag
+ * - Uses SethJet Service Worker + Epoxy + Wisp (`/sethjet/...`) whenever SW is controlling
+ * - Seamlessly falls back to SethJet Edge HTTP (`/sethjet-http/...`) when SW cannot control
  */
 export async function getSethjetProxiedUrl(targetUrl: string): Promise<string> {
   if (!targetUrl) return '';
@@ -183,39 +165,17 @@ export async function getSethjetProxiedUrl(targetUrl: string): Promise<string> {
     cleanUrl = enforceSafeSearchOffUrl(new URL(cleanUrl)).href;
   } catch {}
 
-  // Ensure persistent YouTube session & robust header forwarding without lag
   const origin = getSafeBrowserOrigin();
-
-  if (isYoutubeTargetUrl(cleanUrl)) {
-    try {
-      const sid = getOrCreatePersistedYoutubeSid();
-      const apiUrl = `${origin}/api/rh/youtube-session?sid=${encodeURIComponent(sid)}&url=${encodeURIComponent(cleanUrl)}`;
-      const res = await fetch(apiUrl, { credentials: 'include' });
-      if (res.ok) {
-        const data = (await res.json()) as { ok?: boolean; sessionId?: string; launchUrl?: string };
-        if (data?.ok && data.launchUrl) {
-          if (data.sessionId && /^[a-f0-9]{32}$/i.test(data.sessionId)) {
-            try {
-              window.localStorage.setItem(RH_YT_SID_STORAGE_KEY, data.sessionId.toLowerCase());
-            } catch {}
-          }
-          if (/^https?:\/\//i.test(data.launchUrl)) {
-            return data.launchUrl;
-          }
-          return `${origin}${data.launchUrl.startsWith('/') ? '' : '/'}${data.launchUrl}`;
-        }
-      }
-    } catch {}
-  }
-
-  return `${origin}${SETHJET_HTTP_PREFIX}${encodeURIComponent(cleanUrl)}`;
+  const swReady = isSwControlling() ? true : await initSethjet();
+  const prefix = swReady || isSwControlling() ? SETHJET_PREFIX : SETHJET_HTTP_PREFIX;
+  return `${origin}${prefix}${encodeURIComponent(cleanUrl)}`;
 }
 
 const activeFrameListeners = new WeakMap<HTMLIFrameElement, () => void>();
 const activeLaunchTokens = new WeakMap<HTMLIFrameElement, number>();
 
 /**
- * Launches a target URL into an iframe using Rammerhead (YouTube only) or SethJet.
+ * Launches a target URL into an iframe using SethJet (Service Worker + Epoxy + Wisp).
  */
 export async function launchInSethjetFrame(
   iframe: HTMLIFrameElement,
@@ -228,8 +188,6 @@ export async function launchInSethjetFrame(
 
   const launchToken = (activeLaunchTokens.get(iframe) || 0) + 1;
   activeLaunchTokens.set(iframe, launchToken);
-
-  void initSethjet();
 
   if (!iframe.name || !iframe.name.startsWith('sethjet-frame-')) {
     iframe.name = `sethjet-frame-${Math.random().toString(36).slice(2, 10)}`;
@@ -312,18 +270,12 @@ export function cleanupSethjetFrame(iframe: HTMLIFrameElement | null): void {
 }
 
 /**
- * Extracts the real upstream target URL from a SethJet / Scramjet / Rammerhead proxied src.
+ * Extracts the real upstream target URL from a SethJet proxied src.
  */
 export function extractUrlFromSethjetSrc(rawSrc: string): string | null {
   if (!rawSrc) return null;
   try {
-    // Check Rammerhead pattern /<32-hex>/<url>
-    const rhMatch = rawSrc.match(/\/[a-f0-9]{32}\/(https?:\/\/.+)$/i);
-    if (rhMatch && rhMatch[1]) {
-      return rhMatch[1];
-    }
-
-    for (const prefix of [SETHJET_HTTP_PREFIX, SETHJET_PREFIX, '/scramjet/', '/sj/', '/uv/', '/service/']) {
+    for (const prefix of [SETHJET_HTTP_PREFIX, SETHJET_PREFIX]) {
       const idx = rawSrc.indexOf(prefix);
       if (idx !== -1) {
         let encoded = rawSrc.slice(idx + prefix.length);

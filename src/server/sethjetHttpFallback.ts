@@ -172,22 +172,35 @@ function buildCookieHeaderForUrl(sessionKey: string, targetUrl: URL): string {
   const host = targetUrl.hostname.toLowerCase();
   const pathname = targetUrl.pathname || '/';
   const pairs: string[] = [];
+  let hasConsent = false;
+  let hasSocs = false;
+  let hasPref = false;
 
   if (jar) {
     for (const c of jar.values()) {
       const domainMatch = host === c.domain || host.endsWith('.' + c.domain);
       const pathMatch = pathname.startsWith(c.path);
       if (domainMatch && pathMatch) {
+        const upper = c.name.toUpperCase();
+        if (upper === 'CONSENT') hasConsent = true;
+        if (upper === 'SOCS') hasSocs = true;
+        if (upper === 'PREF') hasPref = true;
         pairs.push(`${c.name}=${c.value}`);
       }
     }
+  }
+
+  if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be') {
+    if (!hasConsent) pairs.push('CONSENT=YES+cb.20210328-17-p0.en+FX+299');
+    if (!hasSocs) pairs.push('SOCS=CAISHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiA_LyaBg');
+    if (!hasPref) pairs.push('PREF=f6=40000000&hl=en&gl=US');
   }
 
   return enforceSafeSearchOffCookieString(targetUrl.hostname, pairs.join('; '));
 }
 
 export function decodeSethjetHttpTarget(reqUrl: string): URL | null {
-  const parsed = decodeProxyTargetUrl(reqUrl, [SETHJET_HTTP_PREFIX, '/sethjet/', '/scramjet/', '/sj/', '/uv/', '/service/']);
+  const parsed = decodeProxyTargetUrl(reqUrl, [SETHJET_HTTP_PREFIX, '/sethjet/']);
   if (!parsed) return null;
   if (isBlockedPrivateHost(parsed.hostname)) return null;
   return parsed;

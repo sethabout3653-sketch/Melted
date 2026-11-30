@@ -9,11 +9,7 @@
     "/wisp/*",
     "/__sethjet_cookie",
     "/sethjet/*",
-    "/sethjet-http/*",
-    "/scramjet/*",
-    "/sj/*",
-    "/uv/*",
-    "/service/*"
+    "/sethjet-http/*"
   ],
   "exclude": [
     "/assets/*",
@@ -21,10 +17,9 @@
     "/sethjet/*.wasm",
     "/sethjet/*.css",
     "/sethjet/*.map",
-    "/scram/*",
     "/proxy-transports/*",
     "/epoxy/*",
-    "/sj-sw.js",
+    "/sw.js",
     "/sethjet.sw.js",
     "/favicon.ico",
     "/manifest.webmanifest",

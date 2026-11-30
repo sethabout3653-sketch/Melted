@@ -1,4 +1,5 @@
 import { parseScript, parseModule } from 'meriyah';
+import LRUCache from 'lru-cache';
 
 export type SethjetUrlRewriter = (rawUrl: string, baseUrl: URL) => string;
 
@@ -55,10 +56,6 @@ export function createUrlRewriter(prefix: string): SethjetUrlRewriter {
       lower.startsWith('about:') ||
       s.startsWith('/sethjet/') ||
       s.startsWith('/sethjet-http/') ||
-      s.startsWith('/scramjet/') ||
-      s.startsWith('/sj/') ||
-      s.startsWith('/uv/') ||
-      s.startsWith('/service/') ||
       s.startsWith('/api/yt-')
     ) {
       return rawUrl;
@@ -78,7 +75,7 @@ export function createUrlRewriter(prefix: string): SethjetUrlRewriter {
 
 export function decodeProxyTargetUrl(
   rawOrPath: string,
-  prefixes: string[] = ['/sethjet-http/', '/sethjet/', '/scramjet/', '/sj/', '/uv/', '/service/']
+  prefixes: string[] = ['/sethjet-http/', '/sethjet/']
 ): URL | null {
   try {
     const raw = String(rawOrPath || '');
@@ -235,8 +232,9 @@ function applyPatches(code: string, patches: TextPatch[]): string {
  * Rewrites location, top/parent/frameElement, document.cookie, document.domain, postMessage,
  * dynamic import(), eval(), and Worker constructors without breaking minified code or regexes.
  */
-const JS_REWRITE_CACHE = new Map<string, string>();
-const MAX_JS_CACHE_ENTRIES = 48;
+const JS_REWRITE_CACHE = new LRUCache<string, string>({
+  max: 160,
+});
 
 function quickHashStr(s: string): string {
   let h = 2166136261;
@@ -246,6 +244,19 @@ function quickHashStr(s: string): string {
     h = Math.imul(h, 16777619);
   }
   return `${s.length}:${h >>> 0}`;
+}
+
+/**
+ * Fast surgical rewrite for very large (>900KB) minified JS bundles (e.g., YouTube desktop_polymer.js / base.js)
+ * so Cloudflare Workers & Service Workers never stall or hit CPU limits parsing 3MB+ ASTs.
+ */
+function rewriteLargeBundleFast(code: string): string {
+  return code
+    .replace(/\bwindow\.location\b/g, '(globalThis.__sj$?globalThis.__sj$.loc():window.location)')
+    .replace(/\bdocument\.location\b/g, '(globalThis.__sj$?globalThis.__sj$.loc():document.location)')
+    .replace(/\bwindow\.top\b/g, '(globalThis.__sj$?globalThis.__sj$.global("top",window.top):window.top)')
+    .replace(/\bself\.top\b/g, '(globalThis.__sj$?globalThis.__sj$.global("top",self.top):self.top)')
+    .replace(/\bdocument\.domain\b/g, '(globalThis.__sj$?globalThis.__sj$.member(document,"domain"):document.domain)');
 }
 
 export function rewriteJs(
@@ -264,15 +275,19 @@ export function rewriteJs(
     return code;
   }
 
-  const cacheable = code.length >= 512 && code.length <= 2 * 1024 * 1024;
+  const cacheable = code.length >= 512 && code.length <= 4 * 1024 * 1024;
   const cacheKey = cacheable ? `${prefix}|${options?.isModule ? 'm' : 's'}|${options?.baseUrl?.origin || ''}|${quickHashStr(code)}` : '';
   if (cacheKey) {
     const hit = JS_REWRITE_CACHE.get(cacheKey);
     if (hit !== undefined) {
-      JS_REWRITE_CACHE.delete(cacheKey);
-      JS_REWRITE_CACHE.set(cacheKey, hit);
       return hit;
     }
+  }
+
+  if (code.length > 900_000) {
+    const fastOut = rewriteLargeBundleFast(code);
+    if (cacheKey) JS_REWRITE_CACHE.set(cacheKey, fastOut);
+    return fastOut;
   }
 
   let ast: any;
@@ -589,10 +604,6 @@ export function rewriteJs(
   walk(ast, null, '');
   const result = applyPatches(code, patches);
   if (cacheKey) {
-    if (JS_REWRITE_CACHE.size >= MAX_JS_CACHE_ENTRIES) {
-      const oldest = JS_REWRITE_CACHE.keys().next().value;
-      if (oldest) JS_REWRITE_CACHE.delete(oldest);
-    }
     JS_REWRITE_CACHE.set(cacheKey, result);
   }
   return result;

@@ -20,7 +20,13 @@
   Access-Control-Allow-Origin: *
   Cross-Origin-Resource-Policy: cross-origin
 
-/sj-sw.js
+/sw.js
+  Content-Type: application/javascript; charset=utf-8
+  Service-Worker-Allowed: /
+  Cache-Control: no-cache, no-store, must-revalidate
+  Access-Control-Allow-Origin: *
+
+/sethjet.sw.js
   Content-Type: application/javascript; charset=utf-8
   Service-Worker-Allowed: /
   Cache-Control: no-cache, no-store, must-revalidate
@@ -39,6 +45,16 @@
   Cache-Control: public, max-age=604800
 
 /sethjet/*
+  Cross-Origin-Resource-Policy: cross-origin
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=86400
+
+/proxy-transports/*
+  Cross-Origin-Resource-Policy: cross-origin
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=86400
+
+/epoxy/*
   Cross-Origin-Resource-Policy: cross-origin
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=86400

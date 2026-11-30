@@ -46,12 +46,17 @@
       lower.startsWith('about:') ||
       s.indexOf('/sethjet/') !== -1 ||
       s.indexOf('/sethjet-http/') !== -1 ||
-      s.indexOf('/scramjet/') !== -1 ||
-      s.indexOf('/sj/') !== -1 ||
+      s.indexOf('/api/yt-') !== -1 ||
       s.indexOf('/__sethjet_cookie') !== -1
     ) {
       return s;
     }
+    try {
+      if (s.indexOf('__frost_yt_stream__') !== -1) {
+        var ytU = new URL(s, getTargetUrl());
+        return appOrigin + '/api/yt-stream' + ytU.search;
+      }
+    } catch (e) {}
     try {
       var base = getTargetUrl();
       if (s.startsWith(appOrigin + '/')) {
@@ -401,6 +406,45 @@
           reqInit = Object.assign({}, reqInit, { integrity: undefined });
         } catch (e) {}
       }
+      var targetStr = typeof target === 'string' ? target : (target && target.url) || '';
+      if (targetStr.indexOf('youtubei/v1/player') !== -1 && g.location) {
+        return origFetchRef(target, reqInit).then(function (resp) {
+          try {
+            var cloned = resp.clone();
+            return cloned.json().then(function (data) {
+              var st = data && data.playabilityStatus && data.playabilityStatus.status;
+              var vid = (data && data.videoDetails && data.videoDetails.videoId) || '';
+              if (!vid) {
+                try {
+                  var sp = new URL(getTargetUrl().href).searchParams;
+                  vid = sp.get('v') || '';
+                } catch (e) {}
+              }
+              if (vid && st && st !== 'OK') {
+                return origFetchRef(appOrigin + '/api/yt-player-fallback', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ videoId: vid }),
+                })
+                  .then(function (fbRes) { return fbRes.ok ? fbRes.json() : null; })
+                  .then(function (fbJson) {
+                    if (fbJson && fbJson.ok && fbJson.playerResponse) {
+                      return new Response(JSON.stringify(fbJson.playerResponse), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                      });
+                    }
+                    return resp;
+                  })
+                  .catch(function () { return resp; });
+              }
+              return resp;
+            }).catch(function () { return resp; });
+          } catch (e) {
+            return resp;
+          }
+        });
+      }
       return origFetchRef(target, reqInit);
     };
   }
@@ -500,9 +544,39 @@
         Object.defineProperty(g.Navigator.prototype, 'onLine', { get: function () { return true; }, configurable: true });
       }
       Object.defineProperty(g.navigator, 'onLine', { get: function () { return true; }, configurable: true });
-      if (g.navigator && g.navigator.serviceWorker && typeof g.navigator.serviceWorker.register === 'function') {
-        g.navigator.serviceWorker.register = function () {
-          return Promise.resolve({ active: null, installing: null, waiting: null, scope: '/', update: function () { return Promise.resolve(); }, unregister: function () { return Promise.resolve(false); } });
+      if (g.navigator && g.navigator.serviceWorker) {
+        try {
+          g.navigator.serviceWorker.register = function () {
+            return Promise.resolve({ active: null, installing: null, waiting: null, scope: '/', update: function () { return Promise.resolve(); }, unregister: function () { return Promise.resolve(false); } });
+          };
+          g.navigator.serviceWorker.getRegistrations = function () {
+            return Promise.resolve([]);
+          };
+          g.navigator.serviceWorker.getRegistration = function () {
+            return Promise.resolve(undefined);
+          };
+        } catch (e) {}
+      }
+      if (g.trustedTypes && typeof g.trustedTypes.createPolicy === 'function') {
+        var origCreatePolicy = g.trustedTypes.createPolicy.bind(g.trustedTypes);
+        g.trustedTypes.createPolicy = function (policyName, rules) {
+          var wrappedRules = rules ? Object.assign({}, rules) : {};
+          if (typeof wrappedRules.createScriptURL === 'function') {
+            var origScriptUrlFn = wrappedRules.createScriptURL;
+            wrappedRules.createScriptURL = function (input) {
+              var res = origScriptUrlFn.apply(this, arguments);
+              return rewriteTargetUrl(String(res));
+            };
+          } else {
+            wrappedRules.createScriptURL = function (input) {
+              return rewriteTargetUrl(String(input));
+            };
+          }
+          try {
+            return origCreatePolicy(policyName, wrappedRules);
+          } catch (e) {
+            return origCreatePolicy(policyName + '_' + Math.random().toString(36).slice(2, 7), wrappedRules);
+          }
         };
       }
     } catch (e) {}

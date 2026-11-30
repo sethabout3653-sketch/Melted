@@ -20,7 +20,6 @@ export interface EdgeEnv {
     idFromName(name: string): unknown;
     get(id: unknown): { fetch(request: Request): Promise<Response> };
   };
-  RAMMERHEAD_ORIGIN?: string;
 }
 
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
@@ -184,12 +183,24 @@ function buildCookieHeaderForTarget(jar: Record<string, EdgeStoredCookie>, targe
   const host = targetUrl.hostname.toLowerCase();
   const pathname = targetUrl.pathname || '/';
   const pairs: string[] = [];
+  let hasConsent = false;
+  let hasSocs = false;
+  let hasPref = false;
   for (const c of Object.values(jar)) {
     if (!c || !c.name) continue;
     const dom = String(c.domain || '').toLowerCase();
     if ((!dom || host === dom || host.endsWith('.' + dom)) && (!c.path || pathname.startsWith(c.path))) {
+      const upper = c.name.toUpperCase();
+      if (upper === 'CONSENT') hasConsent = true;
+      if (upper === 'SOCS') hasSocs = true;
+      if (upper === 'PREF') hasPref = true;
       pairs.push(`${c.name}=${c.value}`);
     }
+  }
+  if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be') {
+    if (!hasConsent) pairs.push('CONSENT=YES+cb.20210328-17-p0.en+FX+299');
+    if (!hasSocs) pairs.push('SOCS=CAISHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiA_LyaBg');
+    if (!hasPref) pairs.push('PREF=f6=40000000&hl=en&gl=US');
   }
   return enforceSafeSearchOffCookieString(targetUrl.hostname, pairs.join('; '));
 }
@@ -265,82 +276,6 @@ export async function handleSethjetCookieEndpoint(request: Request, env?: EdgeEn
   }
 }
 
-export async function handleYoutubeSessionEndpoint(request: Request, env?: EdgeEnv): Promise<Response> {
-  const reqUrl = new URL(request.url);
-  const cookieHeader = request.headers.get('cookie') || '';
-  const cookieMatch = cookieHeader.match(/(?:^|;\s*)rh_yt_sid=([a-f0-9]{32})/i);
-  const rawSid = (reqUrl.searchParams.get('sid') || cookieMatch?.[1] || '').trim().toLowerCase();
-  const sid = /^[a-f0-9]{32}$/.test(rawSid) ? rawSid : 'f0000000000000000000000000000001';
-
-  const rawTarget = (reqUrl.searchParams.get('url') || 'https://www.youtube.com/').trim();
-  const safeTarget = /^https?:\/\//i.test(rawTarget) ? rawTarget : `https://${rawTarget}`;
-
-  const rhOrigin = (env?.RAMMERHEAD_ORIGIN || '').trim().replace(/\/+$/, '');
-  if (rhOrigin) {
-    return new Response(
-      JSON.stringify({
-        ok: true,
-        engine: 'rammerhead',
-        sessionId: sid,
-        launchUrl: `/${sid}/${safeTarget}`,
-      }),
-      {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/json',
-          'Cache-Control': 'no-store',
-          'Set-Cookie': `rh_yt_sid=${sid}; Path=/; Max-Age=315360000; SameSite=Lax`,
-        },
-      }
-    );
-  }
-
-  return new Response(
-    JSON.stringify({
-      ok: true,
-      engine: 'sethjet-edge',
-      sessionId: sid,
-      launchUrl: `${SETHJET_HTTP_PREFIX}${encodeURIComponent(safeTarget)}`,
-    }),
-    {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/json',
-        'Cache-Control': 'no-store',
-        'Set-Cookie': `rh_yt_sid=${sid}; Path=/; Max-Age=315360000; SameSite=Lax`,
-      },
-    }
-  );
-}
-
-export async function proxyToRammerheadOrigin(request: Request, rhOrigin: string): Promise<Response> {
-  const reqUrl = new URL(request.url);
-  const upstreamUrl = new URL(reqUrl.pathname + reqUrl.search, rhOrigin);
-  const fwdHeaders = new Headers();
-  request.headers.forEach((v, k) => {
-    const lk = k.toLowerCase();
-    if (lk === 'host' || lk.startsWith('cf-')) return;
-    fwdHeaders.set(k, v);
-  });
-  fwdHeaders.set('X-Forwarded-Host', reqUrl.host);
-  fwdHeaders.set('X-Forwarded-Proto', reqUrl.protocol.replace(':', ''));
-
-  const upgrade = request.headers.get('upgrade');
-  if (upgrade && upgrade.toLowerCase() === 'websocket') {
-    return fetch(upstreamUrl.href, { headers: fwdHeaders });
-  }
-
-  const hasBody = request.method !== 'GET' && request.method !== 'HEAD';
-  const bodyBuf = hasBody ? await request.arrayBuffer() : undefined;
-  const upRes = await fetch(upstreamUrl.href, {
-    method: request.method,
-    headers: fwdHeaders,
-    body: bodyBuf && bodyBuf.byteLength > 0 ? bodyBuf : undefined,
-    redirect: 'manual',
-  });
-  return upRes;
-}
-
 export async function handleSethjetEdgeProxy(
   request: Request,
   env?: EdgeEnv,
@@ -361,10 +296,6 @@ export async function handleSethjetEdgeProxy(
   const targetUrl = decodeProxyTargetUrl(reqUrl.pathname + reqUrl.search, [
     SETHJET_HTTP_PREFIX,
     '/sethjet/',
-    '/scramjet/',
-    '/sj/',
-    '/uv/',
-    '/service/',
   ]);
 
   if (!targetUrl || isBlockedPrivateHost(targetUrl.hostname)) {
@@ -458,9 +389,7 @@ export async function handleSethjetEdgeProxy(
         lower === 'alt-svc' ||
         lower === 'set-cookie' ||
         lower === 'transfer-encoding' ||
-        lower === 'connection' ||
-        lower === 'content-encoding' ||
-        lower === 'content-length'
+        lower === 'connection'
       ) {
         return;
       }
@@ -505,6 +434,8 @@ export async function handleSethjetEdgeProxy(
     const isJs = ct.includes('javascript') || ct.includes('ecmascript');
 
     if (isHtml || isCss || isJs) {
+      outHeaders.delete('content-encoding');
+      outHeaders.delete('content-length');
       let text = await upRes.text();
       if (isHtml) {
         text = rewriteHtml(text, targetUrl, {

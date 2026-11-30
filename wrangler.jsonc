@@ -2,7 +2,8 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "frosted",
   "main": "worker/index.ts",
-  "compatibility_date": "2025-09-01",
+  "compatibility_date": "2026-01-01",
+  "compatibility_flags": ["nodejs_compat"],
   "durable_objects": {
     "bindings": [{ "name": "SIGNALING_HUB", "class_name": "SignalingHub" }]
   },
@@ -20,11 +21,7 @@
       "/__sethjet_cookie",
       "/sethjet/*",
       "/sethjet-http/*",
-      "/scramjet/*",
-      "/sj/*",
-      "/uv/*",
-      "/service/*",
-      "/sj-sw.js",
+      "/sw.js",
       "/sethjet.sw.js"
     ]
   }

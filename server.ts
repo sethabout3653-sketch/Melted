@@ -21,6 +21,7 @@ import {
   sanitizeSafeSearchLocation,
 } from './src/utils/safeSearchOff';
 import { Ytdl, Client as YtdlClient } from '@distube/ytdl-core';
+import { resolveWithYoutubeiJs } from './src/server/youtubeBoost';
 import { processGameHtml, getScaffoldingBuffer } from './src/server/scaffoldingLoader';
 import {
   FALLBACK_OPENROUTER_MODELS,
@@ -34,7 +35,6 @@ import {
 } from './src/utils/openRouterEdgeHelper';
 import { initSethsrcEngine } from './src/server/sethsrcEngine';
 import { mountSethjetHttpFallback } from './src/server/sethjetHttpFallback';
-import { initRammerheadYoutube } from './src/server/rammerheadYoutube';
 import { buildAISystemInstruction } from './src/data/aiAssistantPrompt';
 import {
   ESRB_ORIGIN,
@@ -93,28 +93,6 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 // Allow Google Sign-In OAuth popups to postMessage cleanly across all origins
 app.use((req, res, next) => {
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
-  next();
-});
-
-// Mount Rammerhead (latest 1.2.64) ONLY for YouTube with never-expiring disk sessions & saved cookies
-const rammerheadBridge = initRammerheadYoutube(app);
-app.use((req, res, next) => {
-  const urlPath = (req.originalUrl || req.url || '').split('?')[0];
-  if (
-    urlPath.startsWith('/sethjet') ||
-    urlPath.startsWith('/scram') ||
-    urlPath.startsWith('/baremux') ||
-    urlPath.startsWith('/epoxy') ||
-    urlPath.startsWith('/wisp') ||
-    urlPath.startsWith('/ws-db') ||
-    urlPath.startsWith('/__') ||
-    (urlPath.startsWith('/api/') && !urlPath.startsWith('/api/shuffleDict'))
-  ) {
-    return next();
-  }
-  if (rammerheadBridge.handleRequest(req, res)) {
-    return;
-  }
   next();
 });
 
@@ -181,14 +159,7 @@ app.use(['/__/auth', '/__/firebase'], async (req, res) => {
   }
 });
 
-// Serve Scramjet, BareMux, and Epoxy transport bundles with strict MIME + CORS/CORP headers
-app.use('/scram', (_req, res, next) => {
-  res.setHeader('Service-Worker-Allowed', '/');
-  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  next();
-}, express.static(path.resolve(__dirname, 'node_modules/@mercuryworkshop/scramjet/dist')));
-
+// Serve Proxy Transports and Epoxy bundles with strict MIME + CORS/CORP headers
 app.use('/proxy-transports', (_req, res, next) => {
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -204,7 +175,7 @@ app.use('/epoxy', (_req, res, next) => {
 // Serve SethJet Service Worker & WASM/JS bundles with Service-Worker-Allowed: / and strict MIME types
 const sethjetStaticDir = path.resolve(__dirname, 'public', 'sethjet');
 
-app.get(['/sj-sw.js', '/sethjet.sw.js'], (_req, res) => {
+app.get(['/sw.js', '/sethjet.sw.js'], (_req, res) => {
   res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
   res.setHeader('Service-Worker-Allowed', '/');
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -659,6 +630,52 @@ async function resolvePlayableYoutubeStream(videoId: string, forceRefresh = fals
               ytStreamCache.set(videoId, entry);
               return entry;
             }
+          }
+        }
+      } catch {}
+
+      // Strategy 1b: youtubei.js Innertube resolver (deciphers signatures & multiple clients)
+      try {
+        const ytiRes = await resolveWithYoutubeiJs(videoId, proxyUrlStr || 'direct', tunnelFetch);
+        if (ytiRes?.streamUrl) {
+          const check = await verifyYoutubeStreamUrl(ytiRes.streamUrl, proxyUrlStr);
+          if (check.ok) {
+            const syntheticYtiPlayer: Record<string, any> = {
+              playabilityStatus: { status: 'OK', playableInEmbed: true },
+              videoDetails: {
+                videoId,
+                title: ytiRes.title,
+                author: ytiRes.author,
+                lengthSeconds: ytiRes.lengthSeconds,
+                isLiveContent: ytiRes.isLive,
+              },
+              streamingData: {
+                expiresInSeconds: '21540',
+                formats: [
+                  {
+                    itag: ytiRes.itag,
+                    url: `https://www.youtube.com/__frost_yt_stream__?v=${encodeURIComponent(videoId)}`,
+                    mimeType: ytiRes.mimeType,
+                    width: ytiRes.width,
+                    height: ytiRes.height,
+                    qualityLabel: ytiRes.qualityLabel,
+                    contentLength: check.contentLength ? String(check.contentLength) : undefined,
+                  },
+                ],
+                adaptiveFormats: [],
+              },
+            };
+            const entry: ResolvedYoutubeStream = {
+              videoId,
+              url: ytiRes.streamUrl,
+              proxyUrlStr,
+              contentType: check.contentType,
+              contentLength: check.contentLength,
+              playerResponse: syntheticYtiPlayer,
+              expiresAt: Date.now() + 20 * 60 * 1000,
+            };
+            ytStreamCache.set(videoId, entry);
+            return entry;
           }
         }
       } catch {}
@@ -2991,37 +3008,11 @@ async function startServer() {
       return;
     }
 
-    if (rammerheadBridge.handleUpgrade(req, socket, head)) {
-      return;
-    }
-
     socket.destroy();
   });
 
   app.use('/keyforopenrouter.txt', (_req, res) => {
     res.status(404).send('Not found');
-  });
-
-  // Scramjet & Universal Traffic Proxy Interoperability Router for SethJet fallback
-  app.all(['/scramjet/*', '/sj/*', '/uv/*', '/service/*'], (req, res) => {
-    const reqUrl = req.originalUrl || req.url;
-    let target = '';
-    const match = reqUrl.match(/\/(?:scramjet|sj|uv|service)\/(.+)$/);
-    if (match && match[1]) {
-      target = match[1];
-    }
-    if (!target || target.startsWith('service/worker')) {
-      return res.sendFile(path.join(__dirname, 'public', 'sethjet', 'sethjet.sw.js'));
-    }
-    if (!/^https?:\/\//i.test(target)) {
-      try {
-        target = decodeURIComponent(target);
-      } catch {}
-    }
-    if (!/^https?:\/\//i.test(target)) {
-      target = `https://${target}`;
-    }
-    return res.redirect(307, `/sethjet-http/${encodeURIComponent(target)}`);
   });
 
   app.use(express.static(path.resolve(__dirname, 'public')));
@@ -3031,11 +3022,10 @@ async function startServer() {
     const reqPath = req.path || '';
     if (
       reqPath.startsWith('/sethjet') ||
-      reqPath.startsWith('/scram') ||
       reqPath.startsWith('/proxy-transports') ||
       reqPath.startsWith('/epoxy') ||
       reqPath === '/__sethjet_cookie' ||
-      reqPath === '/sj-sw.js' ||
+      reqPath === '/sw.js' ||
       reqPath === '/sethjet.sw.js' ||
       /^\/[a-f0-9]{32}(?:\/|$)/i.test(reqPath) ||
       reqPath.startsWith('/api/yt-') ||

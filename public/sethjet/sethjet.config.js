@@ -1,8 +1,8 @@
-// SethJet Proxy Configuration & Bot-Bypass Browser Profile (100% Custom SethJet Engine + Scramjet Interop)
+// SethJet Proxy Configuration & Bot-Bypass Browser Profile (100% Pure SethJet Engine)
 (function (g) {
   var SETHJET_PREFIX = '/sethjet/';
   var SETHJET_HTTP_PREFIX = '/sethjet-http/';
-  var ALL_PREFIXES = [SETHJET_HTTP_PREFIX, SETHJET_PREFIX, '/scramjet/', '/sj/', '/uv/', '/service/'];
+  var ALL_PREFIXES = [SETHJET_HTTP_PREFIX, SETHJET_PREFIX];
 
   function normalizeProtocol(raw) {
     return String(raw || '')

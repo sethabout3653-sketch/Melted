@@ -17,7 +17,7 @@ import { proxyFirebaseAuthRequest } from '../functions/utils/firebaseAuthProxy';
 import { SignalingHub } from './signalingHub';
 import { handleWispRequest } from './wispServer';
 
-import { handleSethjetCookieEndpoint, handleSethjetEdgeProxy, handleYoutubeSessionEndpoint, proxyToRammerheadOrigin } from './sethjetEdgeProxy';
+import { handleSethjetCookieEndpoint, handleSethjetEdgeProxy } from './sethjetEdgeProxy';
 
 export { SignalingHub };
 
@@ -31,7 +31,6 @@ interface Env {
     get(key: string, type: 'json'): Promise<unknown>;
     put(key: string, value: string): Promise<void>;
   };
-  RAMMERHEAD_ORIGIN?: string;
   OPENROUTER_API_KEY?: string;
   AI_GATEWAY_API_KEY?: string;
   VERCEL_AI_GATEWAY_API_KEY?: string;
@@ -51,27 +50,8 @@ interface Env {
 
 type Handler = (context: { request: Request; env: Env; params: Record<string, string> }) => Promise<Response>;
 
-const RAMMERHEAD_PATHS = new Set([
-  '/rammerhead.js',
-  '/hammerhead.js',
-  '/worker-hammerhead.js',
-  '/transport-worker.js',
-  '/messaging',
-  '/task.js',
-  '/iframe-task.js',
-  '/syncLocalStorage',
-  '/api/shuffleDict',
-  '/newsession',
-  '/editsession',
-  '/deletesession',
-  '/sessionexists',
-  '/needpassword',
-  '/mainport',
-]);
-
 const routes: Array<{ pattern: RegExp; handler: Handler }> = [
   { pattern: /^\/api\/health\/?$/, handler: health },
-  { pattern: /^\/api\/rh\/youtube-session\/?$/, handler: ({ request, env }) => handleYoutubeSessionEndpoint(request, env) },
   { pattern: /^\/__\/auth(?:\/.*)?$/, handler: ({ request }) => proxyFirebaseAuthRequest(request) },
   { pattern: /^\/__\/firebase(?:\/.*)?$/, handler: ({ request }) => proxyFirebaseAuthRequest(request) },
   {
@@ -118,20 +98,7 @@ export default {
       return handleSethjetCookieEndpoint(request, env);
     }
 
-    if (
-      env.RAMMERHEAD_ORIGIN &&
-      (/^\/[a-f0-9]{32}(?:\/|$)/i.test(reqPath) || RAMMERHEAD_PATHS.has(reqPath))
-    ) {
-      return proxyToRammerheadOrigin(request, env.RAMMERHEAD_ORIGIN);
-    }
-
-    if (
-      reqPath.startsWith('/sethjet-http/') ||
-      reqPath.startsWith('/scramjet/') ||
-      reqPath.startsWith('/sj/') ||
-      reqPath.startsWith('/uv/') ||
-      reqPath.startsWith('/service/')
-    ) {
+    if (reqPath.startsWith('/sethjet-http/')) {
       return handleSethjetEdgeProxy(request, env, waitUntil);
     }
 
@@ -183,10 +150,9 @@ export default {
     // Prevent escaped navigations or search form submissions inside SethJet frames from hitting SPA fallback
     const isInternalStatic =
       reqPath.startsWith('/sethjet/') ||
-      reqPath.startsWith('/scram/') ||
       reqPath.startsWith('/proxy-transports/') ||
       reqPath.startsWith('/epoxy/') ||
-      reqPath === '/sj-sw.js' ||
+      reqPath === '/sw.js' ||
       reqPath === '/sethjet.sw.js' ||
       reqPath.startsWith('/assets/') ||
       reqPath.startsWith('/embed/') ||
@@ -220,17 +186,12 @@ export default {
           }
         } catch {}
       }
-
-      if (url.searchParams.has('q') || reqPath === '/search' || reqPath.startsWith('/search/')) {
-        const qStr = url.search || `?q=${encodeURIComponent(url.searchParams.get('q') || '')}`;
-        return Response.redirect(`${url.origin}/sethjet-http/${encodeURIComponent(`https://duckduckgo.com/${qStr}`)}`, 307);
-      }
     }
 
     const assetRes = await env.ASSETS.fetch(request);
     if (assetRes.status === 101) return assetRes;
     const assetHeaders = new Headers(assetRes.headers);
-    if (reqPath === '/sethjet/sethjet.sw.js' || reqPath === '/sj-sw.js' || reqPath === '/sethjet.sw.js') {
+    if (reqPath === '/sethjet/sethjet.sw.js' || reqPath === '/sw.js' || reqPath === '/sethjet.sw.js') {
       assetHeaders.set('Service-Worker-Allowed', '/');
       assetHeaders.set('Content-Type', 'application/javascript; charset=utf-8');
       assetHeaders.set('Cache-Control', 'no-cache, no-store, must-revalidate');

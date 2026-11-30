@@ -732,7 +732,7 @@ export function getPlayableGameUrl(game: GameItem): string {
 
 /**
  * GN-Math native games run directly by default.
- * Featured apps (Soundboard, YouTube, Google, DuckDuckGo) and proxy apps run via SethJet by default.
+ * Featured apps (Soundboard, YouTube) and proxy apps run via SethJet by default.
  * Undertale runs directly via the official webport without SethJet.
  */
 export function shouldUseSethjetByDefault(game: GameItem): boolean {
@@ -746,7 +746,6 @@ export function shouldUseSethjetByDefault(game: GameItem): boolean {
     'soundboard',
     'deltarune',
     'youtube',
-    'duckduckgo',
   ]);
   return sethjetAllowed.has(name);
 }
@@ -832,6 +831,11 @@ export const FEATURED_APP_CONFIG = {
     url: 'https://www.myinstants.com/en/index/us/',
     coverUrl: 'https://cdn.aptoide.com/imgs/d/e/c/dec9bc1d63944581077bfa41b5188aa3_icon.png',
   },
+  youtube: {
+    name: 'YouTube',
+    url: 'https://www.youtube.com',
+    coverUrl: '/assets/youtube-logo.svg',
+  },
   google: {
     name: 'Gemini',
     url: 'https://gemini.google.com',
@@ -867,6 +871,22 @@ const BUILTIN_SETHJET_GAMES: GameItem[] = [
     fallbackCover: generateSoundboardSvgCover(),
     localCover: FEATURED_APP_CONFIG.soundboard.coverUrl,
     resolvedUrl: FEATURED_APP_CONFIG.soundboard.url,
+  },
+  {
+    id: 900002,
+    name: FEATURED_APP_CONFIG.youtube.name,
+    cover: FEATURED_APP_CONFIG.youtube.coverUrl,
+    url: FEATURED_APP_CONFIG.youtube.url,
+    author: 'Google LLC',
+    special: ['youtube', 'video', 'streaming', 'music', 'sethjet'],
+    featured: true,
+    source: 'sethjet',
+    library: 'gn-math',
+    category: 'Featured',
+    resolvedCover: FEATURED_APP_CONFIG.youtube.coverUrl,
+    fallbackCover: FEATURED_APP_CONFIG.youtube.coverUrl,
+    localCover: FEATURED_APP_CONFIG.youtube.coverUrl,
+    resolvedUrl: FEATURED_APP_CONFIG.youtube.url,
   },
   {
     id: 900004,
