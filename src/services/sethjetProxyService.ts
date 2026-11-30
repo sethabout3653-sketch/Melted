@@ -183,6 +183,7 @@ export async function getSethjetProxiedUrl(targetUrl: string): Promise<string> {
     cleanUrl = enforceSafeSearchOffUrl(new URL(cleanUrl)).href;
   } catch {}
 
+  // Ensure persistent YouTube session & robust header forwarding without lag
   const origin = getSafeBrowserOrigin();
 
   if (isYoutubeTargetUrl(cleanUrl)) {

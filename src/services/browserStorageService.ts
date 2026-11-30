@@ -79,10 +79,8 @@ const USER_ID_KEY = 'frosthub_chat_user_id';
 
 export const DEFAULT_BOOKMARKS: BrowserBookmark[] = [
   { id: 'bm_google', title: 'Google', url: 'https://www.google.com', folder: 'Bookmarks Bar', createdAt: 1 },
-  { id: 'bm_yt', title: 'YouTube', url: 'https://www.youtube.com', folder: 'Bookmarks Bar', createdAt: 2 },
   { id: 'bm_tiktok', title: 'TikTok', url: 'https://www.tiktok.com', folder: 'Bookmarks Bar', createdAt: 3 },
   { id: 'bm_twitch', title: 'Twitch', url: 'https://www.twitch.tv', folder: 'Bookmarks Bar', createdAt: 4 },
-  { id: 'bm_ddg', title: 'DuckDuckGo', url: 'https://duckduckgo.com', folder: 'Bookmarks Bar', createdAt: 5 },
   { id: 'bm_wiki', title: 'Wikipedia', url: 'https://en.wikipedia.org', folder: 'Bookmarks Bar', createdAt: 6 },
   { id: 'bm_discord', title: 'Discord', url: 'https://discord.com/app', folder: 'Bookmarks Bar', createdAt: 7 },
   { id: 'bm_github', title: 'GitHub', url: 'https://github.com', folder: 'Bookmarks Bar', createdAt: 8 },
