@@ -732,29 +732,29 @@ export function getPlayableGameUrl(game: GameItem): string {
 
 /**
  * GN-Math native games run directly by default.
- * Featured apps (Soundboard, YouTube) and proxy apps run via SethJet by default.
- * Undertale runs directly via the official webport without SethJet.
+ * Featured apps (Soundboard, YouTube) and proxy apps run via Scramjet by default.
+ * Undertale runs directly via the official webport without Scramjet.
  */
-export function shouldUseSethjetByDefault(game: GameItem): boolean {
+export function shouldUseScramjetByDefault(game: GameItem): boolean {
   if (!game) return false;
   const name = (game.name || '').toLowerCase().trim();
   if (name === 'undertale' || game.url?.includes('undertale-webportforfrosthub')) {
     return false;
   }
-  if (game.source === 'sethjet') return true;
-  const sethjetAllowed = new Set([
+  if (game.source === 'scramjet') return true;
+  const scramjetAllowed = new Set([
     'soundboard',
     'deltarune',
     'youtube',
     'duckduckgo',
   ]);
-  return sethjetAllowed.has(name);
+  return scramjetAllowed.has(name);
 }
 
 /**
- * Resolves the absolute upstream target URL required by SethJet.
+ * Resolves the absolute upstream target URL required by Scramjet.
  */
-export function getSethjetTargetUrl(game: GameItem): string {
+export function getScramjetTargetUrl(game: GameItem): string {
   if (!game) return '';
   const name = (game.name || '').toLowerCase().trim();
   if (name === 'undertale') {
@@ -861,16 +861,16 @@ export const FEATURED_APP_CONFIG = {
   },
 };
 
-const BUILTIN_SETHJET_GAMES: GameItem[] = [
+const BUILTIN_SCRAMJET_GAMES: GameItem[] = [
   {
     id: 900001,
     name: FEATURED_APP_CONFIG.soundboard.name,
     cover: FEATURED_APP_CONFIG.soundboard.coverUrl,
     url: FEATURED_APP_CONFIG.soundboard.url,
     author: 'Myinstants',
-    special: ['soundboard', 'myinstants', 'audio', 'sound effects', 'buttons', 'sethjet'],
+    special: ['soundboard', 'myinstants', 'audio', 'sound effects', 'buttons', 'scramjet'],
     featured: true,
-    source: 'sethjet',
+    source: 'scramjet',
     library: 'gn-math',
     category: 'Featured',
     resolvedCover: FEATURED_APP_CONFIG.soundboard.coverUrl,
@@ -884,9 +884,9 @@ const BUILTIN_SETHJET_GAMES: GameItem[] = [
     cover: FEATURED_APP_CONFIG.youtube.coverUrl,
     url: FEATURED_APP_CONFIG.youtube.url,
     author: 'Google LLC',
-    special: ['youtube', 'video', 'streaming', 'music', 'sethjet'],
+    special: ['youtube', 'video', 'streaming', 'music', 'scramjet'],
     featured: true,
-    source: 'sethjet',
+    source: 'scramjet',
     library: 'gn-math',
     category: 'Featured',
     resolvedCover: '/assets/youtube.png',
@@ -900,9 +900,9 @@ const BUILTIN_SETHJET_GAMES: GameItem[] = [
     cover: FEATURED_APP_CONFIG.duckduckgo.coverUrl,
     url: FEATURED_APP_CONFIG.duckduckgo.url,
     author: 'DuckDuckGo, Inc.',
-    special: ['duckduckgo', 'search', 'privacy', 'browser', 'sethjet'],
+    special: ['duckduckgo', 'search', 'privacy', 'browser', 'scramjet'],
     featured: true,
-    source: 'sethjet',
+    source: 'scramjet',
     library: 'gn-math',
     category: 'Featured',
     resolvedCover: '/assets/duckduckgo.png',
@@ -980,7 +980,7 @@ export function getAllGames(): GameItem[] {
   const coverLookupByName = new Map<string, string>();
   const sharedExistingNames = new Set<string>(GN_MATH_EXCLUSIVE_NORMS);
 
-  const builtInsWithRatings = BUILTIN_SETHJET_GAMES.map((g) => ({
+  const builtInsWithRatings = BUILTIN_SCRAMJET_GAMES.map((g) => ({
     ...g,
     library: 'gn-math' as GameLibraryId,
     rating: g.rating || resolveGameRating(g.name),

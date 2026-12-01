@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { GameItem } from '../types/game';
-import { shouldUseSethjetByDefault, getSethjetTargetUrl, getPlayableGameUrl } from '../services/gameService';
-import { initSethjet, launchInSethjetFrame } from '../services/sethjetProxyService';
+import { shouldUseScramjetByDefault, getScramjetTargetUrl, getPlayableGameUrl } from '../services/gameService';
+import { launchInScramjetFrame } from '../services/scramjetProxyService';
+
 
 export interface CloakPreset {
   id: string;
@@ -449,8 +450,8 @@ export function launchAboutBlank(gameUrl: string, gameTitle: string) {
 
 export async function launchGameInNewTab(game: GameItem) {
   const gameTitle = game.name || 'Game';
-  const useSethjet = shouldUseSethjetByDefault(game);
-  const targetUrl = useSethjet ? getSethjetTargetUrl(game) : getPlayableGameUrl(game);
+  const useScramjet = shouldUseScramjetByDefault(game);
+  const targetUrl = useScramjet ? getScramjetTargetUrl(game) : getPlayableGameUrl(game);
 
   try {
     const win = window.open('about:blank', '_blank');
@@ -490,12 +491,17 @@ export async function launchGameInNewTab(game: GameItem) {
     win.document.body.style.backgroundColor = '#000';
     win.document.body.appendChild(iframe);
 
-    if (useSethjet && targetUrl) {
-      await initSethjet();
-      await launchInSethjetFrame(iframe, targetUrl);
+    if (useScramjet && targetUrl) {
+      try {
+        await launchInScramjetFrame(iframe, targetUrl);
+      } catch (error) {
+        console.warn('[Cloak] Scramjet unavailable; opening the original game URL:', error);
+        iframe.src = targetUrl;
+      }
     } else {
       iframe.src = targetUrl;
     }
+
   } catch (err) {
     console.error('Failed to launch game in new tab:', err);
     window.open(targetUrl, '_blank');

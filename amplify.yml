@@ -21,3 +21,9 @@ frontend:
           value: 'nosniff'
         - key: 'Referrer-Policy'
           value: 'strict-origin-when-cross-origin'
+    - pattern: '/sethjet/sethjet.sw.js'
+      headers:
+        - key: 'Service-Worker-Allowed'
+          value: '/'
+        - key: 'Cache-Control'
+          value: 'no-cache, no-store, must-revalidate'
