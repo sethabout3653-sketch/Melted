@@ -13,7 +13,7 @@ export interface RawGame {
   localCover?: string;
   special?: string[];
   featured?: boolean;
-  source?: 'native' | 'ugs' | 'CKV' | 'sethjet';
+  source?: 'native' | 'ugs' | 'CKV' | 'scramjet';
   library?: GameLibraryId;
 }
 

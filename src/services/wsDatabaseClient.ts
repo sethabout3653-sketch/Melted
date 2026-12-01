@@ -144,6 +144,19 @@ function mergeMessages(
   return Array.from(map.values()).sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
 }
 
+function resolveApiUrl(path: string): string {
+  const backendUrl = String((import.meta as any).env?.VITE_BACKEND_URL || '').trim();
+  if (!backendUrl) return path;
+  return new URL(path, `${backendUrl.replace(/\/+$/, '')}/`).toString();
+}
+
+function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  if (typeof input === 'string' && input.startsWith('/api/')) {
+    input = resolveApiUrl(input);
+  }
+  return globalThis['fetch'](input, init);
+}
+
 export function resolveWebSocketUrl(): string {
   try {
     if (typeof window !== 'undefined' && window.location) {
@@ -273,7 +286,7 @@ export function useWebSocketDatabase(currentUser: {
         if (socketRef.current?.connected) {
           socketRef.current.emit('message', { type: 'USER_DISCONNECT', userId: prevId });
         }
-        fetch('/api/ws-db/leave', {
+        apiFetch('/api/ws-db/leave', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: prevId }),
@@ -466,7 +479,7 @@ export function useWebSocketDatabase(currentUser: {
       const u = currentUserRef.current;
       const wsOpen = isTransportConnected();
       if (!wsOpen) {
-        const res = await fetch('/api/ws-db/snapshot');
+        const res = await apiFetch('/api/ws-db/snapshot');
         if (res.ok) {
           const data = await res.json();
           if (data.success) {
@@ -478,14 +491,14 @@ export function useWebSocketDatabase(currentUser: {
           }
         }
 
-        fetch('/api/ws-db/register', {
+        apiFetch('/api/ws-db/register', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ user: activeUserStateRef.current }),
         }).catch(() => {});
       }
 
-      const sigRes = await fetch(`/api/ws-db/signals/${encodeURIComponent(u.id)}`);
+      const sigRes = await apiFetch(`/api/ws-db/signals/${encodeURIComponent(u.id)}`);
       if (sigRes.ok) {
         const sigData = await sigRes.json();
         const now = Date.now();
@@ -530,9 +543,9 @@ export function useWebSocketDatabase(currentUser: {
       try {
         const payload = JSON.stringify({ id: uId });
         if (navigator.sendBeacon) {
-          navigator.sendBeacon('/api/ws-db/leave', new Blob([payload], { type: 'application/json' }));
+          navigator.sendBeacon(resolveApiUrl('/api/ws-db/leave'), new Blob([payload], { type: 'application/json' }));
         } else {
-          fetch('/api/ws-db/leave', {
+          apiFetch('/api/ws-db/leave', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: payload,
@@ -826,7 +839,7 @@ export function useWebSocketDatabase(currentUser: {
       // WebSocket / REST presence relay
       safeSend({ type: 'SQL_UPDATE', table: 'users', id: u.id, set });
       if (!isTransportConnected()) {
-        fetch('/api/ws-db/update-user', {
+        apiFetch('/api/ws-db/update-user', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: u.id, set }),
@@ -938,7 +951,7 @@ export function useWebSocketDatabase(currentUser: {
       // 2. WebSocket real-time relay (NOT saved to WS disk)
       safeSend({ type: 'SQL_INSERT', table: 'messages', row: finalMsg });
       if (!isTransportConnected()) {
-        fetch('/api/ws-db/message', {
+        apiFetch('/api/ws-db/message', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ row: finalMsg }),
@@ -977,7 +990,7 @@ export function useWebSocketDatabase(currentUser: {
       // 2. WebSocket + HTTP deletion relay
       safeSend({ type: 'SQL_DELETE', table: 'messages', id: messageId });
       if (!isTransportConnected()) {
-        fetch(`/api/ws-db/message/${encodeURIComponent(messageId)}`, { method: 'DELETE' }).catch(() => {});
+        apiFetch(`/api/ws-db/message/${encodeURIComponent(messageId)}`, { method: 'DELETE' }).catch(() => {});
       }
 
       // 3. Atomic Firebase persistent delete + shared tombstone
@@ -1014,7 +1027,7 @@ export function useWebSocketDatabase(currentUser: {
       // 2. WebSocket live relay
       safeSend({ type: 'SQL_DELETE_CHANNEL', table: 'messages', channel_id: channelId });
       if (!isTransportConnected()) {
-        fetch(`/api/ws-db/channel-messages/${encodeURIComponent(channelId)}`, { method: 'DELETE' }).catch(() => {});
+        apiFetch(`/api/ws-db/channel-messages/${encodeURIComponent(channelId)}`, { method: 'DELETE' }).catch(() => {});
       }
 
       // 3. Firebase persistent channel delete (chunked for > 200 docs)
@@ -1050,7 +1063,7 @@ export function useWebSocketDatabase(currentUser: {
 
     safeSend({ type: 'SQL_DELETE_ALL' });
     if (!isTransportConnected()) {
-      fetch('/api/ws-db/messages/all', { method: 'DELETE' }).catch(() => {});
+      apiFetch('/api/ws-db/messages/all', { method: 'DELETE' }).catch(() => {});
     }
 
     try {
@@ -1104,7 +1117,7 @@ export function useWebSocketDatabase(currentUser: {
 
       // WebSocket / REST relay
       safeSend({ type: 'REGISTER_USER', user: dbUser, replacesUserId });
-      fetch('/api/ws-db/register', {
+      apiFetch('/api/ws-db/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ user: dbUser, replacesUserId }),
@@ -1125,7 +1138,7 @@ export function useWebSocketDatabase(currentUser: {
       return;
     }
 
-    fetch('/api/ws-db/signal', {
+    apiFetch('/api/ws-db/signal', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

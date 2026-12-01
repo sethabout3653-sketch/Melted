@@ -12,6 +12,9 @@ import { Readable } from 'stream';
 import { initWebSocketDatabase, globalWsDb, broadcastTable, broadcastWss, sendToUserSockets, handleRawWsDbUpgrade } from './src/server/wsDatabase';
 import { resolveDynamicIceServers } from './functions/api/webrtc/ice-servers';
 import { server as wispServer } from '@mercuryworkshop/wisp-js/server';
+import { scramjetPath } from '@mercuryworkshop/scramjet/path';
+import { controllerPath } from '@mercuryworkshop/scramjet-controller/path';
+
 import { createSplitRoutingWispTCPSocket, dialSocks5Tunnel } from './src/server/wispSocks5Socket';
 import { unfilteredLookup } from './src/server/dohResolver';
 import {
@@ -34,7 +37,7 @@ import {
   type WebSearchResult,
 } from './src/utils/openRouterEdgeHelper';
 import { initSethsrcEngine } from './src/server/sethsrcEngine';
-import { mountSethjetHttpFallback } from './src/server/sethjetHttpFallback';
+
 import { buildAISystemInstruction } from './src/data/aiAssistantPrompt';
 import {
   ESRB_ORIGIN,
@@ -159,57 +162,34 @@ app.use(['/__/auth', '/__/firebase'], async (req, res) => {
   }
 });
 
-// Serve Proxy Transports and Epoxy bundles with strict MIME + CORS/CORP headers
-app.use('/proxy-transports', (_req, res, next) => {
+// Serve the pinned Scramjet runtime packages used by the root service worker.
+const setRuntimeAssetHeaders = (_req: express.Request, res: express.Response, next: express.NextFunction) => {
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
   next();
-}, express.static(path.resolve(__dirname, 'node_modules/@mercuryworkshop/proxy-transports/dist')));
+};
 
-app.use('/epoxy', (_req, res, next) => {
-  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  next();
-}, express.static(path.resolve(__dirname, 'node_modules/@mercuryworkshop/epoxy-transport/dist')));
+app.use('/scram', setRuntimeAssetHeaders, express.static(scramjetPath));
+app.use('/controller', setRuntimeAssetHeaders, express.static(controllerPath));
+app.use('/utils', setRuntimeAssetHeaders, express.static(path.resolve(__dirname, 'node_modules/@mercuryworkshop/scramjet-utils/dist')));
+app.use('/proxy-transports', setRuntimeAssetHeaders, express.static(path.resolve(__dirname, 'node_modules/@mercuryworkshop/proxy-transports/dist')));
+app.use('/epoxy', setRuntimeAssetHeaders, express.static(path.resolve(__dirname, 'node_modules/@mercuryworkshop/epoxy-transport/dist')));
 
-// Serve SethJet Service Worker & WASM/JS bundles with Service-Worker-Allowed: / and strict MIME types
-const sethjetStaticDir = path.resolve(__dirname, 'public', 'sethjet');
-
-app.get(['/sw.js', '/sethjet.sw.js'], (_req, res) => {
+app.get('/sw.js', (_req, res) => {
   res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
   res.setHeader('Service-Worker-Allowed', '/');
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.sendFile(path.join(sethjetStaticDir, 'sethjet.sw.js'));
+  res.sendFile(path.resolve(__dirname, 'public', 'sw.js'));
 });
 
-app.use('/sethjet', (req, res, next) => {
-  const cleanPath = req.path || '/';
-  if (cleanPath.endsWith('.wasm')) {
-    res.setHeader('Content-Type', 'application/wasm');
-    res.setHeader('Cache-Control', 'public, max-age=604800');
-  } else if (cleanPath.endsWith('.js')) {
-    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-    if (cleanPath === '/sethjet.sw.js') {
-      res.setHeader('Service-Worker-Allowed', '/');
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-    } else {
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-    }
-  }
-  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  next();
-}, express.static(sethjetStaticDir), (req, res, next) => {
-  // If a /sethjet/<encoded-url> request reaches Express without SW controlling, 307 straight to /sethjet-http/
-  const p = req.path || '/';
-  if (p !== '/' && !/\.(js|wasm|map|css)$/i.test(p)) {
-    const rest = p.replace(/^\/+/, '');
-    const q = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
-    return res.redirect(307, `/sethjet-http/${rest}${q}`);
-  }
-  return next();
+app.get('/sethjet/sethjet.sw.js', (_req, res) => {
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('Service-Worker-Allowed', '/');
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.sendFile(path.resolve(__dirname, 'public', 'sethjet', 'sethjet.sw.js'));
 });
+
 
 interface ResolvedYoutubeStream {
   videoId: string;
@@ -1435,22 +1415,6 @@ async function streamYoutubeVideoById(req: express.Request, res: express.Respons
 app.all('/api/yt-stream', async (req, res) => {
   const videoId = String(req.query.v || '').trim();
   await streamYoutubeVideoById(req, res, videoId);
-});
-
-mountSethjetHttpFallback(app, {
-  getProxyForHost: (hostname, sessionKey, slotOffset = 0) => {
-    const h = hostname.toLowerCase();
-    const isHighSecurity =
-      h === 'google.com' ||
-      h.endsWith('.google.com') ||
-      h.endsWith('.cloudflare.com') ||
-      h.endsWith('.duckduckgo.com');
-    if (slotOffset > 0 || isHighSecurity) {
-      const p = resolveStickyProxyUrl(sessionKey, slotOffset);
-      return p ? p.href : null;
-    }
-    return null;
-  },
 });
 
 
@@ -3119,7 +3083,8 @@ async function startServer() {
 
   server.listen(Number(PORT), '0.0.0.0', () => {
     console.log(`🔥 Frosted server running on http://0.0.0.0:${PORT} (Mode: ${IS_PROD ? 'Production' : 'Development'})`);
-    console.log(`🚀 SethJet proxy engine (Wisp + Epoxy + Rust WASM) mounted at /sethjet/ & /wisp/`);
+    console.log(`Scramjet runtime mounted at /scram/ with the local Wisp route at /wisp/.`);
+
   });
 }
 

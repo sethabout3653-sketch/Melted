@@ -17,6 +17,8 @@ import { getAllGames, getUGSGames, getCKVGames, mergeUgsGames, deduplicateAcross
 import { initEsrbRatingsCache, getCachedGameRating, subscribeToGameRatings } from './services/gameRatingService';
 import { tabTransition } from './utils/animations';
 import { useCloak } from './hooks/useCloak';
+import { registerScramjetServiceWorker } from './services/scramjetProxyService';
+
 import { useGlobalChat } from './hooks/useGlobalChat';
 import { useDeviceAdaptation } from './hooks/useDeviceAdaptation';
 import { useThemeConfig } from './hooks/useThemeConfig';
@@ -105,7 +107,14 @@ export default function App() {
     }
   });
 
+  useEffect(() => {
+    void registerScramjetServiceWorker().catch((error) => {
+      console.warn('[Scramjet] Service worker update failed:', error);
+    });
+  }, []);
+
   // Dynamic CDN UGS & CKV refresh in background to load latest games
+
   useEffect(() => {
     let isMounted = true;
     Promise.allSettled([getUGSGames(), getCKVGames()])
@@ -140,16 +149,6 @@ export default function App() {
     });
   }, []);
 
-  // Immediately prewarm SethJet Service Worker so games and featured apps launch cleanly on first click
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const timer = window.setTimeout(() => {
-      import('./services/sethjetProxyService')
-        .then((m) => m.initSethjet())
-        .catch(() => {});
-    }, 50);
-    return () => window.clearTimeout(timer);
-  }, []);
 
   // Deferred background prefetch for Live TV EPG so Home and Games render with top priority
   useEffect(() => {
@@ -662,7 +661,7 @@ export default function App() {
                         url: targetUrl,
                         author: 'DuckDuckGo',
                         special: ['search'],
-                        source: 'sethjet',
+                        source: 'scramjet',
                         library: 'gn-math',
                         category: 'Featured',
                         resolvedCover: '/assets/duckduckgo.svg',
@@ -685,7 +684,7 @@ export default function App() {
                         url: targetUrl,
                         author: 'Google',
                         special: ['search'],
-                        source: 'sethjet',
+                        source: 'scramjet',
                         library: 'gn-math',
                         category: 'Featured',
                         resolvedCover: '/assets/google-logo.svg',
@@ -720,7 +719,7 @@ export default function App() {
                 <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
                   {showFavoritesOnly
                     ? 'Tap the heart on any game in this library to keep it here for quick access.'
-                    : searchQuery ? `Nothing turned up for "${searchQuery}" in FrostHub games. You can search the live web via SethJet below or browse all games.` : 'Try another category or switch libraries.'}
+                    : searchQuery ? `Nothing turned up for "${searchQuery}" in FrostHub games. You can search the live web via Scramjet below or browse all games.` : 'Try another category or switch libraries.'}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-3">
                   {searchQuery && (
@@ -735,7 +734,7 @@ export default function App() {
                             url: targetUrl,
                             author: 'DuckDuckGo',
                             special: ['search'],
-                            source: 'sethjet',
+                            source: 'scramjet',
                             library: 'gn-math',
                             category: 'Featured',
                             resolvedCover: '/assets/duckduckgo.svg',
@@ -758,7 +757,7 @@ export default function App() {
                             url: targetUrl,
                             author: 'Google',
                             special: ['search'],
-                            source: 'sethjet',
+                            source: 'scramjet',
                             library: 'gn-math',
                             category: 'Featured',
                             resolvedCover: '/assets/google-logo.svg',
