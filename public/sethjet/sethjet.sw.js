@@ -59,8 +59,7 @@ importScripts(
   '/proxy-transports/index.js',
   '/sethjet/sethjet.config.js',
   '/sethjet/sethjet.rewriter.js',
-  '/sethjet/sethjet.boost.js',
-  '/sethjet/scramjet_bundled.js'
+  '/sethjet/sethjet.boost.js'
 );
 
 var cfgApi = self.__SETHJET_CONFIG__;
@@ -73,63 +72,6 @@ var BareCompatibleClientCtor = self.ProxyTransports && self.ProxyTransports.Bare
 var transport = EpoxyCtor ? new EpoxyCtor({ wisp: wispUrl, wisp_v2: false }) : null;
 var bareClient = (transport && BareCompatibleClientCtor) ? new BareCompatibleClientCtor(transport) : null;
 var initPromise = null;
-var scramjetHandler = null;
-var scramjetInitPromise = null;
-
-async function ensureScramjetHandlerReady() {
-  if (scramjetHandler) return scramjetHandler;
-  if (!self.$scramjet) return null;
-  if (scramjetInitPromise) return scramjetInitPromise;
-
-  scramjetInitPromise = (async function () {
-    try {
-      var wasmRes = await fetch('/sethjet/scramjet.wasm');
-      var wasmBuf = await wasmRes.arrayBuffer();
-      self.$scramjet.setWasm(wasmBuf);
-
-      var cookieJar = new self.$scramjet.CookieJar();
-      cookieMap.forEach(function (c) {
-        try {
-          cookieJar.load({ [c.domain + '@' + c.path + '@' + c.name]: c });
-        } catch (e) {}
-      });
-
-      var context = {
-        config: self.$scramjet.defaultConfig,
-        prefix: new URL('/sethjet/', self.location.origin),
-        cookieJar: cookieJar,
-        interface: {
-          codecEncode: encodeURIComponent,
-          codecDecode: decodeURIComponent,
-          getInjectScripts: function (meta, handler, htmlcontext, scriptCtor) {
-            return [
-              scriptCtor('/sethjet/sethjet.config.js'),
-              scriptCtor('/sethjet/sethjet.rewriter.js'),
-              scriptCtor('/sethjet/sethjet.client.js'),
-              scriptCtor('/sethjet/scramjet_bundled.js'),
-            ];
-          },
-        },
-      };
-
-      scramjetHandler = new self.$scramjet.ScramjetFetchHandler({
-        transport: await ensureTransportReady(false),
-        context: context,
-        sendSetCookie: async function () {},
-        fetchDataUrl: async function () { return new Response(''); },
-        fetchBlobUrl: async function () { return new Response(''); },
-      });
-      return scramjetHandler;
-    } catch (err) {
-      console.warn('[Scramjet SW Init Error]:', err);
-      return null;
-    } finally {
-      scramjetInitPromise = null;
-    }
-  })();
-
-  return scramjetInitPromise;
-}
 
 var COOKIE_DB_NAME = 'sethjet_proxy_db';
 var COOKIE_STORE_NAME = 'cookies';
@@ -741,45 +683,18 @@ self.addEventListener('fetch', function (event) {
 
   if (p.startsWith('/sethjet/')) {
     event.respondWith(
-      (async function () {
-        try {
-          var handler = await ensureScramjetHandlerReady();
-          if (handler) {
-            var scramjetReq = {
-              rawUrl: new URL(event.request.url),
-              rawReferrer: event.request.referrer || null,
-              rawDestination: event.request.destination || 'document',
-              mode: event.request.mode || 'navigate',
-              referrer: event.request.referrer || '',
-              method: event.request.method || 'GET',
-              body: event.request.method !== 'GET' && event.request.method !== 'HEAD' ? await event.request.arrayBuffer() : null,
-              cache: event.request.cache || 'default',
-              initialHeaders: new self.$scramjet.ScramjetHeaders(event.request.headers),
-              clientId: event.clientId || '',
-            };
-            var res = await handler.handleFetch(scramjetReq);
-            return new Response(res.body, {
-              status: res.status,
-              statusText: res.statusText,
-              headers: typeof res.headers.toHeaders === 'function' ? res.headers.toHeaders() : new Headers(),
-            });
-          }
-        } catch (scramjetErr) {
-          console.warn('[Scramjet Fetch Handler fallback]:', scramjetErr);
+      handleProxiedFetch(event).catch(function () {
+        if (event.request.signal && event.request.signal.aborted) {
+          return new Response('', { status: 499 });
         }
-        return handleProxiedFetch(event).catch(function () {
-          if (event.request.signal && event.request.signal.aborted) {
-            return new Response('', { status: 499 });
+        try {
+          var decoded = cfgApi.decodeUrl(reqUrl.pathname + reqUrl.search);
+          if (decoded) {
+            return fallbackViaServerHttp(event, new URL(decoded), event.request.method || 'GET', null);
           }
-          try {
-            var decoded = cfgApi.decodeUrl(reqUrl.pathname + reqUrl.search);
-            if (decoded) {
-              return fallbackViaServerHttp(event, new URL(decoded), event.request.method || 'GET', null);
-            }
-          } catch (e) {}
-          return new Response('', { status: 204 });
-        });
-      })()
+        } catch (e) {}
+        return new Response('', { status: 204 });
+      })
     );
     return;
   }
