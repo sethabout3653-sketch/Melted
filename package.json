@@ -6,6 +6,12 @@
   "engines": {
     "node": ">=20.19.0"
   },
+  "allowScripts": {
+    "@firebase/util": true,
+    "bufferutil": true,
+    "esbuild": true,
+    "protobufjs": true
+  },
   "scripts": {
     "dev": "tsx server.ts",
     "build:sethjet": "esbuild src/sethjet/rewriterCore.ts --bundle --format=iife --global-name=\\$sethjetRewriter --platform=browser --target=es2020 --minify --outfile=public/sethjet/sethjet.rewriter.js && esbuild src/sethjet/swBoost.ts --bundle --format=iife --global-name=\\$sethjetBoost --platform=browser --target=es2020 --minify --outfile=public/sethjet/sethjet.boost.js",
