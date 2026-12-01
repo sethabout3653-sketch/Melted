@@ -22,6 +22,7 @@ const SCRAMJET_CONFIG = {
   wasmPath: '/scram/scramjet.wasm',
   injectPath: '/controller/controller.inject.js',
 };
+const DEFAULT_WISP_URL = 'wss://turningthepagenow.com/wisp';
 
 const loadedScripts = new Map<string, Promise<void>>();
 const activeFrameListeners = new WeakMap<HTMLIFrameElement, () => void>();
@@ -32,10 +33,7 @@ let serviceWorkerRegistrationPromise: Promise<ServiceWorkerRegistration> | null 
 let keepAliveTimer: number | null = null;
 
 function getConfiguredWispUrl(): string {
-  const configured = String((import.meta as any).env?.VITE_WISP_URL || '').trim();
-  if (!configured) {
-    throw new Error('Scramjet needs VITE_WISP_URL set to the Wisp WebSocket endpoint.');
-  }
+  const configured = String((import.meta as any).env?.VITE_WISP_URL || DEFAULT_WISP_URL).trim();
 
   let url: URL;
   try {
@@ -52,6 +50,45 @@ function getConfiguredWispUrl(): string {
   }
 
   return url.href;
+}
+
+function verifyWispEndpoint(wispUrl: string, timeoutMs = 7000): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const socket = new WebSocket(wispUrl);
+    let settled = false;
+    const timeout = window.setTimeout(() => {
+      finish(new Error('Wisp WebSocket handshake timed out.'));
+    }, timeoutMs);
+
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeout);
+      if (error) {
+        try { socket.close(); } catch {}
+        reject(error);
+      } else {
+        socket.close(1000, 'Wisp endpoint verified');
+        resolve();
+      }
+    };
+
+    socket.addEventListener('open', () => finish(), { once: true });
+    socket.addEventListener('error', () => finish(new Error('Wisp endpoint did not accept a WebSocket upgrade.')), { once: true });
+    socket.addEventListener('close', () => {
+      if (!settled) finish(new Error('Wisp endpoint closed before completing its WebSocket handshake.'));
+    }, { once: true });
+  });
+}
+
+function waitWithTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timeout: number | null = null;
+  const timedOut = new Promise<never>((_, reject) => {
+    timeout = window.setTimeout(() => reject(new Error(message)), timeoutMs);
+  });
+  return Promise.race([promise, timedOut]).finally(() => {
+    if (timeout !== null) window.clearTimeout(timeout);
+  });
 }
 
 function loadScript(src: string): Promise<void> {
@@ -120,6 +157,7 @@ async function initializeController(): Promise<ScramjetController> {
   }
 
   const wisp = getConfiguredWispUrl();
+  await verifyWispEndpoint(wisp);
   await registerScramjetServiceWorker();
   await navigator.serviceWorker.ready;
   const serviceworker = await waitForServiceWorkerController();
@@ -140,7 +178,7 @@ async function initializeController(): Promise<ScramjetController> {
     config: SCRAMJET_CONFIG,
   }) as ScramjetController;
 
-  await controller.wait();
+  await waitWithTimeout(controller.wait(), 10000, 'Scramjet controller initialization timed out.');
   if (keepAliveTimer === null) {
     keepAliveTimer = window.setInterval(() => {
       navigator.serviceWorker.controller?.postMessage('keepalive');
