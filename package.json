@@ -71,6 +71,7 @@
     "jsdom": "^30.1.2",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
-    "vite-plugin-pwa": "^1.3.0"
+    "vite-plugin-pwa": "^1.3.0",
+    "@dyad-sh/react-vite-component-tagger": "^0.9.0"
   }
 }
