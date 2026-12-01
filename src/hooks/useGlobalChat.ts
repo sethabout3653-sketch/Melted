@@ -616,6 +616,10 @@ export function useGlobalChat({
 
   // Combine streams for activeVideoStream
   useEffect(() => {
+    if (typeof MediaStream === 'undefined') {
+      setActiveVideoStream(null);
+      return;
+    }
     const combined = new MediaStream();
     cameraStream?.getVideoTracks().forEach(t => combined.addTrack(t));
     screenStream?.getVideoTracks().forEach(t => combined.addTrack(t));

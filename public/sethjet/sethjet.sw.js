@@ -629,7 +629,42 @@ self.addEventListener('activate', function (event) {
   event.waitUntil(self.clients.claim());
 });
 
+function isHostOnlyBypassPath(pathname) {
+  return (
+    pathname === '/index.html' ||
+    pathname === '/_aistudio-iframe.js' ||
+    pathname === '/warmup.html' ||
+    pathname === '/__sethjet_cookie' ||
+    pathname.startsWith('/__aistudio') ||
+    pathname.startsWith('/sethjet-http/') ||
+    pathname.startsWith('/api/') ||
+    pathname.startsWith('/__/') ||
+    pathname.startsWith('/wisp') ||
+    pathname.startsWith('/ws-db') ||
+    pathname.startsWith('/uploads/') ||
+    pathname.startsWith('/embed/') ||
+    pathname.startsWith('/@vite') ||
+    pathname.startsWith('/@fs') ||
+    pathname.startsWith('/@id') ||
+    pathname.startsWith('/node_modules/') ||
+    pathname.startsWith('/assets/cloaks/') ||
+    pathname.startsWith('/assets/esrb/') ||
+    pathname.startsWith('/assets/aistudio/') ||
+    pathname === '/favicon.ico' ||
+    pathname === '/manifest.webmanifest' ||
+    pathname === '/apple-touch-icon.png' ||
+    pathname === '/icon.svg' ||
+    pathname === '/epg-cache.json' ||
+    pathname === '/esrb-cache.json' ||
+    pathname.startsWith('/pwa-')
+  );
+}
+
 self.addEventListener('fetch', function (event) {
+  if (event.request.cache === 'only-if-cached' && event.request.mode !== 'same-origin') {
+    return;
+  }
+
   var reqUrl;
   try {
     reqUrl = new URL(event.request.url);
@@ -641,11 +676,11 @@ self.addEventListener('fetch', function (event) {
     return;
   }
 
-  if (isStaticSethjetAsset(reqUrl.pathname)) {
+  var p = reqUrl.pathname;
+  if (isStaticSethjetAsset(p)) {
     return;
   }
 
-  var p = reqUrl.pathname;
   if (p.startsWith('/sethjet/')) {
     event.respondWith(
       handleProxiedFetch(event).catch(function () {
@@ -664,9 +699,31 @@ self.addEventListener('fetch', function (event) {
     return;
   }
 
+  // Never intercept FrostHub host app assets, Vite dev requests, APIs, or root navigation
+  if (isHostOnlyBypassPath(p)) {
+    return;
+  }
+
+  var ref = event.request.referrer || '';
+  var refIsProxy = Boolean(
+    ref &&
+      (ref.startsWith(self.location.origin + '/sethjet/') ||
+        ref.startsWith(self.location.origin + '/sethjet-http/'))
+  );
+
+  // Never intercept FrostHub's own root "/" load unless a proxied client explicitly referred to it
+  if (p === '/' && !refIsProxy) {
+    return;
+  }
+
+  // If the request already has a non-proxy same-origin referrer, it came from FrostHub itself
+  if (ref && ref.startsWith(self.location.origin + '/') && !refIsProxy) {
+    return;
+  }
+
   // Escaped relative-path recovery for requests originating inside /sethjet/ or /sethjet-http/ frames
-  var clientLookupId = event.clientId || event.resultingClientId;
-  if (clientLookupId && !p.startsWith('/sethjet-http/') && !p.startsWith('/api/') && !p.startsWith('/wisp') && !p.startsWith('/assets/cloaks/') && !p.startsWith('/assets/esrb/') && !p.startsWith('/assets/aistudio/') && p !== '/__sethjet_cookie') {
+  var clientLookupId = event.clientId || (refIsProxy ? event.resultingClientId : '');
+  if (clientLookupId) {
     event.respondWith(
       (async function () {
         try {
@@ -688,9 +745,6 @@ self.addEventListener('fetch', function (event) {
             }
           }
         } catch (e) {}
-        if (isFrostHubAppPath(p)) {
-          return fetch(event.request);
-        }
         return fetch(event.request);
       })()
     );

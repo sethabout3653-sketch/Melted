@@ -102,6 +102,7 @@ export async function initSethjet(): Promise<boolean> {
 
   if (isSwControlling()) {
     swCheckedWithoutController = false;
+    navigator.serviceWorker.getRegistration('/').then((r) => r?.update().catch(() => {})).catch(() => {});
     return true;
   }
 
