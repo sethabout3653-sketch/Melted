@@ -7,11 +7,11 @@
     "node": ">=20.19.0"
   },
   "scripts": {
-    "dev": "NODE_OPTIONS=--max-old-space-size=4096 tsx server.ts",
+    "dev": "tsx server.ts",
     "build:sethjet": "esbuild src/sethjet/rewriterCore.ts --bundle --format=iife --global-name=\\$sethjetRewriter --platform=browser --target=es2020 --minify --outfile=public/sethjet/sethjet.rewriter.js && esbuild src/sethjet/swBoost.ts --bundle --format=iife --global-name=\\$sethjetBoost --platform=browser --target=es2020 --minify --outfile=public/sethjet/sethjet.boost.js",
     "build:proxy-assets": "rm -rf public/baremux public/scram && mkdir -p public/proxy-transports public/epoxy public/sethjet && cp -rf node_modules/@mercuryworkshop/proxy-transports/dist/. public/proxy-transports/ && cp -rf node_modules/@mercuryworkshop/epoxy-transport/dist/. public/epoxy/ && cp -f node_modules/@mercuryworkshop/epoxy-transport/dist/index.js public/sethjet/epoxy.bundle.js",
     "build": "npm run build:sethjet && npm run build:proxy-assets && vite build",
-    "start": "NODE_OPTIONS=--max-old-space-size=4096 tsx server.ts",
+    "start": "tsx server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
