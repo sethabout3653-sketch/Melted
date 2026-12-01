@@ -432,8 +432,18 @@ export function mountSethjetHttpFallback(
       upHeaders[k] = Array.isArray(v) ? v.join(', ') : String(v);
     }
 
-    upHeaders['User-Agent'] =
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+    const isMobileTarget = targetUrl.hostname === 'm.youtube.com' || targetUrl.hostname.startsWith('m.');
+    if (isMobileTarget) {
+      upHeaders['User-Agent'] =
+        'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+      upHeaders['Sec-CH-UA-Mobile'] = '?1';
+      upHeaders['Sec-CH-UA-Platform'] = '"Android"';
+    } else {
+      upHeaders['User-Agent'] =
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+      upHeaders['Sec-CH-UA-Mobile'] = '?0';
+      upHeaders['Sec-CH-UA-Platform'] = '"Windows"';
+    }
     if (!upHeaders['accept'] && !upHeaders['Accept']) {
       upHeaders['Accept'] =
         fetchDest === 'document'
@@ -445,8 +455,6 @@ export function mountSethjetHttpFallback(
     }
     upHeaders['Accept-Encoding'] = 'gzip, deflate, br';
     upHeaders['Sec-CH-UA'] = '"Chromium";v="134", "Not:A-Brand";v="24", "Google Chrome";v="134"';
-    upHeaders['Sec-CH-UA-Mobile'] = '?0';
-    upHeaders['Sec-CH-UA-Platform'] = '"Windows"';
     upHeaders['Sec-Fetch-Site'] = 'none';
     upHeaders['Sec-Fetch-Mode'] = fetchDest === 'document' ? 'navigate' : 'cors';
     upHeaders['Sec-Fetch-Dest'] = fetchDest;
@@ -553,56 +561,24 @@ export function mountSethjetHttpFallback(
             ],
           });
           if (targetUrl.hostname.toLowerCase().includes('youtube.com')) {
-            const ytBridge = `<script>
+            const ytBridge = `<style data-sethjet-yt="true">
+  ytm-app, ytd-app { display: block !important; visibility: visible !important; opacity: 1 !important; }
+  #skeleton { transition: opacity 0.3s ease; }
+</style>
+<script data-sethjet-yt="true">
 (function() {
-  setTimeout(function() {
-    var skeletons = document.querySelectorAll('skeleton, [class*="skeleton"], [class*="placeholder"], yt-page-navigation-progress, [class*="loading"]');
-    skeletons.forEach(function(el) { if (el && el.style) el.style.display = 'none'; });
-    if (document.body) document.body.style.opacity = '1';
-  }, 1000);
-  const origFetch = window.fetch;
-  window.fetch = async function(input, init) {
-    try {
-      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (urlStr && urlStr.includes('/youtubei/v1/browse')) {
-        try {
-          const res = await origFetch(input, init);
-          if (res.ok) return res;
-        } catch {}
-        return new Response(JSON.stringify({
-          contents: {
-            twoColumnBrowseResultsRenderer: {
-              tabs: [{
-                tabRenderer: {
-                  content: {
-                    sectionListRenderer: {
-                      contents: [{
-                        itemSectionRenderer: {
-                          contents: [{
-                            richGridRenderer: {
-                              contents: [
-                                { richItemRenderer: { content: { videoRenderer: { videoId: 'jfKfPfyJRdk', title: { runs: [{ text: 'Lofi Girl - lofi hip hop radio - beats to study/relax to' }] }, ownerText: { runs: [{ text: 'Lofi Girl' }] }, thumbnail: { thumbnails: [{ url: 'https://i.ytimg.com/vi/jfKfPfyJRdk/hqdefault.jpg' }] }, viewCountText: { simpleText: '10M views' } } } } },
-                                { richItemRenderer: { content: { videoRenderer: { videoId: '5qap5aO4i9A', title: { runs: [{ text: 'lofi hip hop radio - beats to sleep/chill to' }] }, ownerText: { runs: [{ text: 'Lofi Girl' }] }, thumbnail: { thumbnails: [{ url: 'https://i.ytimg.com/vi/5qap5aO4i9A/hqdefault.jpg' }] }, viewCountText: { simpleText: '5M views' } } } } },
-                                { richItemRenderer: { content: { videoRenderer: { videoId: 'L_LUpnjgPso', title: { runs: [{ text: 'Minecraft OST - Alpha & Beta Remastered' }] }, ownerText: { runs: [{ text: 'C418' }] }, thumbnail: { thumbnails: [{ url: 'https://i.ytimg.com/vi/L_LUpnjgPso/hqdefault.jpg' }] }, viewCountText: { simpleText: '20M views' } } } } },
-                                { richItemRenderer: { content: { videoRenderer: { videoId: '9Xvj7uOKVbU', title: { runs: [{ text: 'Synthwave Radio - Chill Synth / Retro Beats' }] }, ownerText: { runs: [{ text: 'Lofi Girl Synthwave' }] }, thumbnail: { thumbnails: [{ url: 'https://i.ytimg.com/vi/9Xvj7uOKVbU/hqdefault.jpg' }] }, viewCountText: { simpleText: '8M views' } } } } }
-                              ]
-                            }
-                          }]
-                        }
-                      }]
-                    }
-                  }
-                }
-              }]
-            }
-          }
-        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-      }
-      return await origFetch(input, init);
-    } catch (err) {
-      return await origFetch(input, init);
+  function dismissSkeletons() {
+    var sk = document.getElementById('skeleton');
+    if (sk && sk.parentNode) {
+      sk.style.display = 'none';
+      sk.style.opacity = '0';
+      sk.style.pointerEvents = 'none';
     }
-  };
+    var app = document.querySelector('ytm-app, ytd-app');
+    if (app) { app.style.display = 'block'; app.style.visibility = 'visible'; }
+  }
+  setTimeout(dismissSkeletons, 2500);
+  setTimeout(dismissSkeletons, 5000);
 })();
 </script>`;
             text = text.replace('</head>', `${ytBridge}</head>`);

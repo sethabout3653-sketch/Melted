@@ -194,6 +194,14 @@
   }
 
   function navigateToUpstream(nextRaw) {
+    var trimmed = String(nextRaw || '').trim();
+    if (trimmed.charAt(0) === '#') {
+      var u = getTargetUrl();
+      u.hash = trimmed;
+      currentTargetHref = u.href;
+      if (g.location) g.location.hash = trimmed;
+      return;
+    }
     var proxied = rewriteTargetUrl(nextRaw);
     if (proxied && g.location) {
       g.location.href = proxied;
@@ -279,6 +287,14 @@
   var sjRuntime = {
     url: function (raw) { return rewriteTargetUrl(raw); },
     loc: function () { return virtualLocation; },
+    top: function () { return resolveFrameBoundary(g.top); },
+    parent: function () { return resolveFrameBoundary(g.parent); },
+    frame: function () { return sjRuntime.global('frameElement', g.frameElement); },
+    domain: function () { return getTargetUrl().hostname; },
+    cookie: function () { return serializeCookiesForCurrentHost(); },
+    ref: function () { return g.document ? sjRuntime.member(g.document, 'referrer') : ''; },
+    docUrl: function () { return getTargetUrl().href; },
+    origin: function () { return getTargetUrl().origin; },
     setLoc: function (val, obj) {
       if (!obj || obj === g || (g.document && obj === g.document)) {
         navigateToUpstream(String(val));
@@ -319,7 +335,7 @@
       if (g.document && obj === g.document) {
         if (prop === 'domain') return getTargetUrl().hostname;
         if (prop === 'cookie') return serializeCookiesForCurrentHost();
-        if (prop === 'URL' || prop === 'documentURI') return getTargetUrl().href;
+        if (prop === 'URL' || prop === 'documentURI' || prop === 'baseURI') return getTargetUrl().href;
         if (prop === 'referrer') {
           var rawRef = obj.referrer || '';
           return decodeIfProxied(rawRef) || getTargetUrl().origin + '/';
@@ -582,7 +598,7 @@
     } catch (e) {}
 
     // 2. DOM attribute & property interception
-    function wrapAttrProp(Ctor, prop) {
+    function wrapAttrProp(Ctor, prop, decodeGetter) {
       try {
         if (!Ctor || !Ctor.prototype) return;
         var desc = Object.getOwnPropertyDescriptor(Ctor.prototype, prop);
@@ -590,7 +606,13 @@
         Object.defineProperty(Ctor.prototype, prop, {
           configurable: true,
           enumerable: desc.enumerable,
-          get: desc.get,
+          get: decodeGetter && typeof desc.get === 'function'
+            ? function () {
+                var raw = desc.get.call(this);
+                var dec = decodeIfProxied(raw);
+                return dec || raw;
+              }
+            : desc.get,
           set: function (val) {
             return desc.set.call(this, rewriteTargetUrl(val));
           },
@@ -598,17 +620,56 @@
       } catch (e) {}
     }
 
-    wrapAttrProp(g.HTMLMediaElement, 'src');
-    wrapAttrProp(g.HTMLSourceElement, 'src');
-    wrapAttrProp(g.HTMLImageElement, 'src');
-    wrapAttrProp(g.HTMLScriptElement, 'src');
-    wrapAttrProp(g.HTMLIFrameElement, 'src');
-    wrapAttrProp(g.HTMLLinkElement, 'href');
-    wrapAttrProp(g.HTMLAnchorElement, 'href');
-    wrapAttrProp(g.HTMLFormElement, 'action');
+    wrapAttrProp(g.HTMLMediaElement, 'src', false);
+    wrapAttrProp(g.HTMLSourceElement, 'src', false);
+    wrapAttrProp(g.HTMLImageElement, 'src', false);
+    wrapAttrProp(g.HTMLScriptElement, 'src', false);
+    wrapAttrProp(g.HTMLIFrameElement, 'src', true);
+    wrapAttrProp(g.HTMLLinkElement, 'href', true);
+    wrapAttrProp(g.HTMLAnchorElement, 'href', true);
+    wrapAttrProp(g.HTMLAreaElement, 'href', true);
+    wrapAttrProp(g.HTMLFormElement, 'action', true);
 
-    if (g.Element && g.Element.prototype) {
-      var origSetAttr = g.Element.prototype.setAttribute;
+    // Virtualize URL breakdown getters on <a> and <area> so SPA routers read upstream URL parts
+    [g.HTMLAnchorElement, g.HTMLAreaElement].forEach(function (Ctor) {
+      if (!Ctor || !Ctor.prototype) return;
+      var hrefDesc = Object.getOwnPropertyDescriptor(Ctor.prototype, 'href');
+      var getDecodedUrl = function (el) {
+        try {
+          var val = hrefDesc && hrefDesc.get ? hrefDesc.get.call(el) : '';
+          var dec = decodeIfProxied(val);
+          return dec ? new URL(dec) : (val ? new URL(val, getTargetUrl()) : null);
+        } catch (e) {
+          return null;
+        }
+      };
+      ['origin', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash'].forEach(function (part) {
+        try {
+          var d = Object.getOwnPropertyDescriptor(Ctor.prototype, part);
+          if (!d || !d.configurable) return;
+          Object.defineProperty(Ctor.prototype, part, {
+            configurable: true,
+            enumerable: d.enumerable,
+            get: function () {
+              var u = getDecodedUrl(this);
+              if (u && part in u) return u[part];
+              return d.get ? d.get.call(this) : '';
+            },
+            set: d.set,
+          });
+        } catch (e) {}
+      });
+      try {
+        Ctor.prototype.toString = function () {
+          var u = getDecodedUrl(this);
+          return u ? u.href : (hrefDesc && hrefDesc.get ? hrefDesc.get.call(this) : '');
+        };
+      } catch (e) {}
+    });
+
+    var origGetAttr = g.Element && g.Element.prototype ? g.Element.prototype.getAttribute : null;
+    var origSetAttr = g.Element && g.Element.prototype ? g.Element.prototype.setAttribute : null;
+    if (g.Element && g.Element.prototype && origSetAttr) {
       g.Element.prototype.setAttribute = function (name, value) {
         try {
           var ln = String(name || '').toLowerCase();
@@ -619,8 +680,83 @@
         return origSetAttr.call(this, name, value);
       };
     }
+    if (g.Element && g.Element.prototype && origGetAttr) {
+      g.Element.prototype.getAttribute = function (name) {
+        var rawVal = origGetAttr.call(this, name);
+        try {
+          var ln = String(name || '').toLowerCase();
+          if (
+            rawVal &&
+            (ln === 'href' || ln === 'action' || ln === 'formaction') &&
+            (this.tagName === 'A' || this.tagName === 'AREA' || this.tagName === 'FORM' || this.tagName === 'LINK')
+          ) {
+            var dec = decodeIfProxied(rawVal);
+            if (dec) {
+              var u = new URL(dec);
+              if (u.origin === getTargetUrl().origin) {
+                return u.pathname + u.search + u.hash;
+              }
+              return u.href;
+            }
+          }
+        } catch (e) {}
+        return rawVal;
+      };
+    }
 
-    // document.cookie & document.domain virtualization
+    // Rewrite dynamic HTML injected via document.write / innerHTML / insertAdjacentHTML
+    function rewriteDynamicHtml(html) {
+      if (typeof html !== 'string' || !/(?:src|href|action|formaction|poster)\s*=/i.test(html)) {
+        return html;
+      }
+      return html.replace(
+        /(<(?:script|img|iframe|source|video|audio|track|embed|link|a|area|form|base)\b[^>]*?\s(?:src|href|action|formaction|poster)\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi,
+        function (_m, pre, dq, sq) {
+          var val = dq !== undefined ? dq : sq;
+          var q = dq !== undefined ? '"' : "'";
+          return pre + q + rewriteTargetUrl(val) + q;
+        }
+      );
+    }
+
+    try {
+      if (typeof g.document.write === 'function') {
+        var origDocWrite = g.document.write.bind(g.document);
+        g.document.write = function () {
+          var args = Array.prototype.slice.call(arguments).map(rewriteDynamicHtml);
+          return origDocWrite.apply(g.document, args);
+        };
+      }
+      if (typeof g.document.writeln === 'function') {
+        var origDocWriteln = g.document.writeln.bind(g.document);
+        g.document.writeln = function () {
+          var args = Array.prototype.slice.call(arguments).map(rewriteDynamicHtml);
+          return origDocWriteln.apply(g.document, args);
+        };
+      }
+    } catch (e) {}
+
+    try {
+      var innerHtmlDesc = Object.getOwnPropertyDescriptor(g.Element.prototype, 'innerHTML');
+      if (innerHtmlDesc && innerHtmlDesc.configurable && typeof innerHtmlDesc.set === 'function') {
+        Object.defineProperty(g.Element.prototype, 'innerHTML', {
+          configurable: true,
+          enumerable: innerHtmlDesc.enumerable,
+          get: innerHtmlDesc.get,
+          set: function (val) {
+            return innerHtmlDesc.set.call(this, rewriteDynamicHtml(val));
+          },
+        });
+      }
+      if (typeof g.Element.prototype.insertAdjacentHTML === 'function') {
+        var origInsertAdjacent = g.Element.prototype.insertAdjacentHTML;
+        g.Element.prototype.insertAdjacentHTML = function (pos, html) {
+          return origInsertAdjacent.call(this, pos, rewriteDynamicHtml(html));
+        };
+      }
+    } catch (e) {}
+
+    // document.cookie, document.domain, document.URL, document.documentURI, document.baseURI, document.referrer virtualization
     try {
       Object.defineProperty(g.document, 'cookie', {
         configurable: true,
@@ -628,6 +764,21 @@
         set: function (val) { setClientCookie(String(val)); },
       });
     } catch (e) {}
+    try {
+      Object.defineProperty(g.document, 'domain', {
+        configurable: true,
+        get: function () { return getTargetUrl().hostname; },
+        set: function () {},
+      });
+    } catch (e) {}
+    ['URL', 'documentURI', 'baseURI'].forEach(function (docProp) {
+      try {
+        Object.defineProperty(g.document, docProp, {
+          configurable: true,
+          get: function () { return getTargetUrl().href; },
+        });
+      } catch (e) {}
+    });
 
     // History pushState/replaceState + SETHJET_NAV bridge
     function notifyParentNav() {
@@ -677,58 +828,88 @@
       };
     }
 
-    // Intercept escaped anchor clicks & GET forms
+    // Intercept escaped anchor clicks & GET forms in bubble phase so SPAs can handle preventDefault() cleanly
     g.addEventListener(
       'click',
       function (ev) {
         try {
+          if (ev.defaultPrevented) return;
           var el = ev.target;
           while (el && el.tagName !== 'A') el = el.parentElement;
           if (!el) return;
-          var rawHref = el.getAttribute('href');
+          var rawHref = origGetAttr ? origGetAttr.call(el, 'href') : el.getAttribute('href');
           if (!rawHref) return;
           var lh = rawHref.trim().toLowerCase();
           if (lh.charAt(0) === '#' || lh.startsWith('javascript:') || lh.startsWith('mailto:') || lh.startsWith('tel:')) {
             return;
           }
-          if (rawHref.indexOf(activePrefix) === -1) {
+          if (rawHref.indexOf(activePrefix) === -1 && origSetAttr) {
             var rw = rewriteTargetUrl(rawHref);
-            if (rw && rw !== rawHref) el.setAttribute('href', rw);
+            if (rw && rw !== rawHref) origSetAttr.call(el, 'href', rw);
           }
         } catch (e) {}
       },
-      true
+      false
     );
+
+    function handleProxiedFormSubmit(form, ev) {
+      var method = String((origGetAttr ? origGetAttr.call(form, 'method') : form.getAttribute('method')) || 'GET').toUpperCase();
+      var rawAct = (origGetAttr ? origGetAttr.call(form, 'action') : form.getAttribute('action')) || currentTargetHref;
+      var decAct = decodeIfProxied(rawAct) || rawAct;
+      var actUrl = new URL(decAct, getTargetUrl());
+      if (method === 'GET') {
+        if (ev) ev.preventDefault();
+        var fd = new g.FormData(form);
+        fd.forEach(function (val, key) {
+          if (typeof val === 'string') actUrl.searchParams.set(key, val);
+        });
+        if (cfg.enforceSafeSearchOff) cfg.enforceSafeSearchOff(actUrl);
+        g.location.href = appOrigin + activePrefix + encodeURIComponent(actUrl.href);
+        return true;
+      } else if (origSetAttr) {
+        origSetAttr.call(form, 'action', appOrigin + activePrefix + encodeURIComponent(actUrl.href));
+      }
+      return false;
+    }
 
     g.addEventListener(
       'submit',
       function (ev) {
         try {
+          if (ev.defaultPrevented) return;
           var form = ev.target;
           if (!form || form.tagName !== 'FORM') return;
-          var method = String(form.getAttribute('method') || 'GET').toUpperCase();
-          var rawAct = form.getAttribute('action') || currentTargetHref;
-          var decAct = decodeIfProxied(rawAct) || rawAct;
-          var actUrl = new URL(decAct, getTargetUrl());
-          if (method === 'GET') {
-            ev.preventDefault();
-            var fd = new g.FormData(form);
-            fd.forEach(function (val, key) {
-              if (typeof val === 'string') actUrl.searchParams.set(key, val);
-            });
-            if (cfg.enforceSafeSearchOff) cfg.enforceSafeSearchOff(actUrl);
-            g.location.href = appOrigin + activePrefix + encodeURIComponent(actUrl.href);
-          } else {
-            form.setAttribute('action', appOrigin + activePrefix + encodeURIComponent(actUrl.href));
-          }
+          handleProxiedFormSubmit(form, ev);
         } catch (e) {}
       },
-      true
+      false
     );
+
+    if (g.HTMLFormElement && g.HTMLFormElement.prototype && typeof g.HTMLFormElement.prototype.submit === 'function') {
+      var origFormSubmit = g.HTMLFormElement.prototype.submit;
+      g.HTMLFormElement.prototype.submit = function () {
+        try {
+          if (handleProxiedFormSubmit(this, null)) return;
+        } catch (e) {}
+        return origFormSubmit.call(this);
+      };
+    }
 
     g.addEventListener('DOMContentLoaded', notifyParentNav, { once: true });
     g.addEventListener('load', notifyParentNav, { once: true });
-    g.addEventListener('popstate', notifyParentNav);
-    g.addEventListener('hashchange', notifyParentNav);
+    g.addEventListener('popstate', function () {
+      try {
+        var dec = decodeIfProxied(g.location ? g.location.href : '');
+        if (dec) currentTargetHref = dec;
+      } catch (e) {}
+      notifyParentNav();
+    });
+    g.addEventListener('hashchange', function () {
+      try {
+        var dec = decodeIfProxied(g.location ? g.location.href : '');
+        if (dec) currentTargetHref = dec;
+      } catch (e) {}
+      notifyParentNav();
+    });
   }
 })(typeof globalThis !== 'undefined' ? globalThis : self);

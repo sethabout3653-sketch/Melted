@@ -110,12 +110,16 @@ export function decodeProxyTargetUrl(
 
       // If extraQuery came from browser form submit or unencoded URL (?k=v), merge cleanly without clobbering raw upstream query
       if (extraQuery) {
-        const filteredExtra = extraQuery
+        const parsedBase = new URL(decoded);
+        const filteredPairs = extraQuery
           .split('&')
-          .filter((pair) => pair && !/^__sj_(?:boot|mode)=/i.test(pair))
-          .join('&');
-        if (filteredExtra) {
-          decoded += (decoded.includes('?') ? '&' : '?') + filteredExtra;
+          .filter((pair) => pair && !/^__sj_(?:boot|mode)=/i.test(pair));
+        if (filteredPairs.length > 0) {
+          const extraParams = new URLSearchParams(filteredPairs.join('&'));
+          extraParams.forEach((v, k) => {
+            parsedBase.searchParams.set(k, v);
+          });
+          decoded = parsedBase.href;
         }
       }
 
@@ -247,16 +251,33 @@ function quickHashStr(s: string): string {
 }
 
 /**
- * Fast surgical rewrite for very large (>900KB) minified JS bundles (e.g., YouTube desktop_polymer.js / base.js)
- * so Cloudflare Workers & Service Workers never stall or hit CPU limits parsing 3MB+ ASTs.
+ * Fast syntax-safe rewrite for very large JS bundles (or edge runtimes)
+ * using zero-quote runtime helpers, lookbehind guards (never corrupting obj.window.location),
+ * and assignment guards (never producing invalid LHS).
  */
 function rewriteLargeBundleFast(code: string): string {
   return code
-    .replace(/\bwindow\.location\b/g, '(globalThis.__sj$?globalThis.__sj$.loc():window.location)')
-    .replace(/\bdocument\.location\b/g, '(globalThis.__sj$?globalThis.__sj$.loc():document.location)')
-    .replace(/\bwindow\.top\b/g, '(globalThis.__sj$?globalThis.__sj$.global("top",window.top):window.top)')
-    .replace(/\bself\.top\b/g, '(globalThis.__sj$?globalThis.__sj$.global("top",self.top):self.top)')
-    .replace(/\bdocument\.domain\b/g, '(globalThis.__sj$?globalThis.__sj$.member(document,"domain"):document.domain)');
+    .replace(/(?<![.\w$])(?:window\.document|window|document|top|parent|self|globalThis)\.location\s*=(?!=)/g, (m) => {
+      const target = m.slice(0, m.indexOf('=')).trim();
+      return `(globalThis.__sj$?globalThis.__sj$.loc():${target}).href=`;
+    })
+    .replace(/(?<![.\w$])window\.document\.location(?!\s*(?:=(?!=)|[+\-*/%&|^]=|\?\?=|\+\+|--))/g, '(globalThis.__sj$?globalThis.__sj$.loc():window.document.location)')
+    .replace(/(?<![.\w$])window\.location(?!\s*(?:=(?!=)|[+\-*/%&|^]=|\?\?=|\+\+|--))/g, '(globalThis.__sj$?globalThis.__sj$.loc():window.location)')
+    .replace(/(?<![.\w$])self\.location(?!\s*(?:=(?!=)|[+\-*/%&|^]=|\?\?=|\+\+|--))/g, '(globalThis.__sj$?globalThis.__sj$.loc():self.location)')
+    .replace(/(?<![.\w$])globalThis\.location(?!\s*(?:=(?!=)|[+\-*/%&|^]=|\?\?=|\+\+|--))/g, '(globalThis.__sj$?globalThis.__sj$.loc():globalThis.location)')
+    .replace(/(?<![.\w$])document\.location(?!\s*(?:=(?!=)|[+\-*/%&|^]=|\?\?=|\+\+|--))/g, '(globalThis.__sj$?globalThis.__sj$.loc():document.location)')
+    .replace(/(?<![.\w$])top\.location(?!\s*(?:=(?!=)|[+\-*/%&|^]=|\?\?=|\+\+|--))/g, '(globalThis.__sj$?globalThis.__sj$.loc():top.location)')
+    .replace(/(?<![.\w$])parent\.location(?!\s*(?:=(?!=)|[+\-*/%&|^]=|\?\?=|\+\+|--))/g, '(globalThis.__sj$?globalThis.__sj$.loc():parent.location)')
+    .replace(/(?<![.\w$])window\.top(?!\s*(?:=(?!=)|[+\-*/%&|^]=|\?\?=|\+\+|--))/g, '(globalThis.__sj$?globalThis.__sj$.top():window.top)')
+    .replace(/(?<![.\w$])self\.top(?!\s*(?:=(?!=)|[+\-*/%&|^]=|\?\?=|\+\+|--))/g, '(globalThis.__sj$?globalThis.__sj$.top():self.top)')
+    .replace(/(?<![.\w$])window\.parent(?!\s*(?:=(?!=)|[+\-*/%&|^]=|\?\?=|\+\+|--))/g, '(globalThis.__sj$?globalThis.__sj$.parent():window.parent)')
+    .replace(/(?<![.\w$])self\.parent(?!\s*(?:=(?!=)|[+\-*/%&|^]=|\?\?=|\+\+|--))/g, '(globalThis.__sj$?globalThis.__sj$.parent():self.parent)')
+    .replace(/(?<![.\w$])window\.frameElement(?!\s*(?:=(?!=)|[+\-*/%&|^]=|\?\?=|\+\+|--))/g, '(globalThis.__sj$?globalThis.__sj$.frame():window.frameElement)')
+    .replace(/(?<![.\w$])document\.domain(?!\s*(?:=(?!=)|[+\-*/%&|^]=|\?\?=|\+\+|--))/g, '(globalThis.__sj$?globalThis.__sj$.domain():document.domain)')
+    .replace(/(?<![.\w$])document\.cookie(?!\s*(?:=(?!=)|[+\-*/%&|^]=|\?\?=|\+\+|--))/g, '(globalThis.__sj$?globalThis.__sj$.cookie():document.cookie)')
+    .replace(/(?<![.\w$])document\.referrer(?!\s*(?:=(?!=)|[+\-*/%&|^]=|\?\?=|\+\+|--))/g, '(globalThis.__sj$?globalThis.__sj$.ref():document.referrer)')
+    .replace(/(?<![.\w$])document\.URL(?!\s*(?:=(?!=)|[+\-*/%&|^]=|\?\?=|\+\+|--))/g, '(globalThis.__sj$?globalThis.__sj$.docUrl():document.URL)')
+    .replace(/(?<![.\w$])document\.documentURI(?!\s*(?:=(?!=)|[+\-*/%&|^]=|\?\?=|\+\+|--))/g, '(globalThis.__sj$?globalThis.__sj$.docUrl():document.documentURI)');
 }
 
 export function rewriteJs(
@@ -268,7 +289,7 @@ export function rewriteJs(
   const rewriteUrl = options?.baseUrl ? createUrlRewriter(prefix) : null;
   // Fast exit if the script doesn't reference any sandboxed globals/APIs
   if (
-    !/\b(?:location|top|parent|frameElement|domain|cookie|referrer|documentURI|postMessage|import|eval|origin)\b/.test(
+    !/\b(?:location|top|parent|frameElement|domain|cookie|referrer|documentURI|URL|postMessage|import|eval|origin)\b/.test(
       code
     )
   ) {
@@ -284,7 +305,9 @@ export function rewriteJs(
     }
   }
 
-  if (code.length > 900_000) {
+  const isEdgeWorker = typeof (globalThis as any).WebSocketPair !== 'undefined';
+  const astMaxBytes = isEdgeWorker ? 350_000 : 2_200_000;
+  if (code.length > astMaxBytes) {
     const fastOut = rewriteLargeBundleFast(code);
     if (cacheKey) JS_REWRITE_CACHE.set(cacheKey, fastOut);
     return fastOut;
@@ -371,9 +394,38 @@ export function rewriteJs(
       }
     }
 
+    // Skip assignment pattern targets (only walk default values & computed keys)
+    if (
+      node.type === 'ObjectPattern' ||
+      node.type === 'ArrayPattern' ||
+      node.type === 'RestElement'
+    ) {
+      if (node.type === 'ObjectPattern') {
+        for (const prop of node.properties || []) {
+          if (prop.type === 'RestElement') continue;
+          if (prop.computed && prop.key) walk(prop.key, prop, 'key');
+          if (prop.value?.type === 'AssignmentPattern') {
+            if (prop.value.right) walk(prop.value.right, prop.value, 'right');
+          } else if (prop.value) {
+            walk(prop.value, prop, 'value');
+          }
+        }
+      } else if (node.type === 'ArrayPattern') {
+        for (const el of node.elements || []) {
+          if (!el) continue;
+          if (el.type === 'AssignmentPattern') {
+            if (el.right) walk(el.right, el, 'right');
+          } else {
+            walk(el, node, 'elements');
+          }
+        }
+      }
+      return;
+    }
+
     // 2. Dynamic import(expr)
     if (node.type === 'ImportExpression' && node.source) {
-      const srcExpr = code.slice(node.source.start, node.source.end);
+      const srcExpr = rewriteSubExpr(node.source, node, 'source');
       addPatch(
         node.source.start,
         node.source.end,
@@ -391,12 +443,13 @@ export function rewriteJs(
       node.arguments?.length === 1
     ) {
       const arg = node.arguments[0];
-      const argSrc = code.slice(arg.start, arg.end);
+      const argSrc = rewriteSubExpr(arg, node, 'arguments');
       addPatch(
         arg.start,
         arg.end,
         `(globalThis.__sj$?globalThis.__sj$.rewriteJs(${argSrc}):${argSrc})`
       );
+      return;
     }
 
     // 4. obj.postMessage(...) -> __sj$.postMsg(obj, ...)
@@ -409,14 +462,15 @@ export function rewriteJs(
       node.callee.property.name === 'postMessage' &&
       !node.optional
     ) {
-      const targetSrc = rewriteExprText(node.callee.object);
+      const targetSrc = rewriteSubExpr(node.callee.object, node.callee, 'object');
       const argsSrc = (node.arguments || [])
-        .map((a: any) => rewriteExprText(a))
+        .map((a: any) => rewriteSubExpr(a, node, 'arguments'))
         .join(',');
+      const callArgs = argsSrc ? `${targetSrc},${argsSrc}` : targetSrc;
       addPatch(
         node.start,
         node.end,
-        `(globalThis.__sj$?globalThis.__sj$.postMsg(${targetSrc},${argsSrc}):(${targetSrc}).postMessage(${argsSrc}))`
+        `(globalThis.__sj$?globalThis.__sj$.postMsg(${callArgs}):(${targetSrc}).postMessage(${argsSrc}))`
       );
       return;
     }
@@ -429,7 +483,7 @@ export function rewriteJs(
       node.left.name === 'location' &&
       !isShadowed('location')
     ) {
-      const rhsSrc = rewriteExprText(node.right);
+      const rhsSrc = rewriteSubExpr(node.right, node, 'right');
       addPatch(
         node.start,
         node.end,
@@ -449,8 +503,8 @@ export function rewriteJs(
       INTERCEPTED_ASSIGNMENTS.has(node.left.property.name)
     ) {
       const propName = node.left.property.name;
-      const objSrc = rewriteExprText(node.left.object);
-      const rhsSrc = rewriteExprText(node.right);
+      const objSrc = rewriteSubExpr(node.left.object, node.left, 'object');
+      const rhsSrc = rewriteSubExpr(node.right, node, 'right');
       addPatch(
         node.start,
         node.end,
@@ -459,6 +513,17 @@ export function rewriteJs(
       return;
     }
 
+    const isNonRvalueTarget =
+      (parentNode?.type === 'AssignmentExpression' && parentKey === 'left') ||
+      (parentNode?.type === 'UpdateExpression' && parentKey === 'argument') ||
+      (parentNode?.type === 'UnaryExpression' && parentNode.operator === 'delete' && parentKey === 'argument') ||
+      (parentNode?.type === 'ForInStatement' && parentKey === 'left') ||
+      (parentNode?.type === 'ForOfStatement' && parentKey === 'left') ||
+      (parentNode?.type === 'AssignmentPattern' && parentKey === 'left') ||
+      (parentNode?.type === 'ArrayPattern') ||
+      (parentNode?.type === 'ObjectPattern') ||
+      (parentNode?.type === 'RestElement');
+
     // 7. MemberExpression reads (window.location, document.cookie, window.top, etc.)
     if (
       node.type === 'MemberExpression' &&
@@ -466,13 +531,12 @@ export function rewriteJs(
       !node.computed &&
       node.property?.type === 'Identifier' &&
       INTERCEPTED_MEMBERS.has(node.property.name) &&
-      !(parentNode?.type === 'AssignmentExpression' && parentKey === 'left') &&
-      !(parentNode?.type === 'UpdateExpression' && parentKey === 'argument') &&
+      !isNonRvalueTarget &&
       !(parentNode?.type === 'CallExpression' && parentKey === 'callee') &&
       !node.optional
     ) {
       const propName = node.property.name;
-      const objSrc = rewriteExprText(node.object);
+      const objSrc = rewriteSubExpr(node.object, node, 'object');
       addPatch(
         node.start,
         node.end,
@@ -484,9 +548,9 @@ export function rewriteJs(
     // 8. Bare global identifier reads (location, top, parent, frameElement)
     if (node.type === 'Identifier' && TRACKED_IDENTIFIERS.has(node.name) && !isShadowed(node.name)) {
       const skip =
+        isNonRvalueTarget ||
         (parentNode?.type === 'MemberExpression' && parentKey === 'property' && !parentNode.computed) ||
         (parentNode?.type === 'Property' && parentKey === 'key' && !parentNode.computed && !parentNode.shorthand) ||
-        (parentNode?.type === 'Property' && parentKey === 'value' && parentNode.shorthand && parentKey === 'value' && isPatternParent(parentNode)) ||
         (parentNode?.type === 'MethodDefinition' && parentKey === 'key' && !parentNode.computed) ||
         (parentNode?.type === 'PropertyDefinition' && parentKey === 'key' && !parentNode.computed) ||
         (parentNode?.type === 'VariableDeclarator' && parentKey === 'id') ||
@@ -497,8 +561,6 @@ export function rewriteJs(
         (parentNode?.type === 'LabeledStatement' && parentKey === 'label') ||
         (parentNode?.type === 'BreakStatement' && parentKey === 'label') ||
         (parentNode?.type === 'ContinueStatement' && parentKey === 'label') ||
-        (parentNode?.type === 'AssignmentExpression' && parentKey === 'left') ||
-        (parentNode?.type === 'UpdateExpression' && parentKey === 'argument') ||
         (parentNode?.type === 'ImportSpecifier') ||
         (parentNode?.type === 'ImportDefaultSpecifier') ||
         (parentNode?.type === 'ImportNamespaceSpecifier') ||
@@ -506,7 +568,6 @@ export function rewriteJs(
 
       if (!skip) {
         if (parentNode?.type === 'Property' && parentNode.shorthand && parentKey === 'value') {
-          // { location } -> { location: __sj$.global('location', location) }
           addPatch(
             node.start,
             node.end,
@@ -583,22 +644,19 @@ export function rewriteJs(
     }
   };
 
-  function isPatternParent(_n: any): boolean {
-    return false;
-  }
-
-  function rewriteExprText(exprNode: any): string {
+  function rewriteSubExpr(exprNode: any, parentNode: any, parentKey: string): string {
     if (!exprNode || typeof exprNode.start !== 'number' || typeof exprNode.end !== 'number') return 'undefined';
-    const subCode = code.slice(exprNode.start, exprNode.end);
-    // Avoid infinite recursion: rewrite only sub-expressions cleanly via nested rewriteJs call for Expression
-    if (
-      !/\b(?:location|top|parent|frameElement|domain|cookie|referrer|documentURI|postMessage|import|eval|origin)\b/.test(
-        subCode
-      )
-    ) {
-      return subCode;
+    const savedLen = patches.length;
+    walk(exprNode, parentNode, parentKey);
+    if (patches.length === savedLen) {
+      return code.slice(exprNode.start, exprNode.end);
     }
-    return rewriteJs(`(${subCode})`).replace(/^\(/, '').replace(/\)$/, '');
+    const subPatches = patches.splice(savedLen).map((p) => ({
+      start: p.start - exprNode.start,
+      end: p.end - exprNode.start,
+      text: p.text,
+    }));
+    return applyPatches(code.slice(exprNode.start, exprNode.end), subPatches);
   }
 
   walk(ast, null, '');
@@ -702,18 +760,21 @@ export function rewriteHtml(
   out = out.replace(/\s+(?:integrity|nonce)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
 
   // Helper to rewrite URL attributes inside an HTML tag string
+  const decodeAttrEntities = (v: string): string =>
+    v.replace(/&amp;/gi, '&').replace(/&#38;/g, '&');
+
   const rewriteTagUrlAttrs = (chunk: string): string => {
     return chunk
       .replace(
         /(\s(?:href|src|action|formaction|poster|data-src|data-href)\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi,
         (_m, attrPrefix, dq, sq, uq) => {
-          const val = dq !== undefined ? dq : sq !== undefined ? sq : uq;
+          const val = decodeAttrEntities(dq !== undefined ? dq : sq !== undefined ? sq : uq);
           const quote = dq !== undefined ? '"' : sq !== undefined ? "'" : '"';
           return `${attrPrefix}${quote}${rewriteUrl(val, resolveBase)}${quote}`;
         }
       )
       .replace(/(\ssrcset\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi, (_m, attrPrefix, dq, sq) => {
-        const val = dq !== undefined ? dq : sq;
+        const val = decodeAttrEntities(dq !== undefined ? dq : sq);
         const quote = dq !== undefined ? '"' : "'";
         return `${attrPrefix}${quote}${rewriteSrcset(val, resolveBase, rewriteUrl)}${quote}`;
       });
