@@ -22,7 +22,6 @@ const SCRAMJET_CONFIG = {
   wasmPath: '/scram/scramjet.wasm',
   injectPath: '/controller/controller.inject.js',
 };
-const DEFAULT_WISP_URL = 'wss://turningthepagenow.com/wisp';
 
 const loadedScripts = new Map<string, Promise<void>>();
 const activeFrameListeners = new WeakMap<HTMLIFrameElement, () => void>();
@@ -33,13 +32,25 @@ let serviceWorkerRegistrationPromise: Promise<ServiceWorkerRegistration> | null 
 let keepAliveTimer: number | null = null;
 
 function getConfiguredWispUrl(): string {
-  const configured = String((import.meta as any).env?.VITE_WISP_URL || DEFAULT_WISP_URL).trim();
+  const env = (import.meta as any).env || {};
+  const configured = String(env.VITE_WISP_URL || '').trim();
+  const backendOrigin = String(env.VITE_BACKEND_URL || '').trim();
 
   let url: URL;
   try {
-    url = new URL(configured);
+    url = new URL(configured || backendOrigin || window.location.origin);
   } catch {
-    throw new Error('VITE_WISP_URL must be a complete ws:// or wss:// URL.');
+    throw new Error('VITE_WISP_URL or VITE_BACKEND_URL must be a valid URL.');
+  }
+
+  if (!configured) {
+    if (url.protocol !== 'http:' && url.protocol !== 'https:' && url.protocol !== 'ws:' && url.protocol !== 'wss:') {
+      throw new Error('The configured backend URL cannot be used for Wisp.');
+    }
+    url.pathname = '/wisp/';
+    url.search = '';
+    url.hash = '';
+    url.protocol = url.protocol === 'https:' || url.protocol === 'wss:' ? 'wss:' : 'ws:';
   }
 
   if (url.protocol !== 'wss:' && url.protocol !== 'ws:') {
