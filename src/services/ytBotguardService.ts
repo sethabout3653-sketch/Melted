@@ -84,8 +84,8 @@ async function createBotguardSession(): Promise<BotguardSession | null> {
       program: initData.program,
     });
 
-    const webPoSignalOutput: unknown[] = [];
-    const bgResponse = await botguard.snapshot({ webPoSignalOutput });
+    const webPoSignalOutput: any[] = [];
+    const bgResponse = await botguard.snapshot({ webPoSignalOutput: webPoSignalOutput as any });
     if (!bgResponse) return null;
 
     const tokenRes = await fetch('/api/yt-bg-token', {
