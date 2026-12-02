@@ -44,6 +44,12 @@ const HTTP2_INCOMPATIBLE_HOST_SUFFIXES = [
   'youtubei.googleapis.com',
   'youtube-ui.l.google.com',
   'jnn-pa.googleapis.com',
+  'doubleclick.net',
+  'googlesyndication.com',
+  'googleadservices.com',
+  'adservice.google.com',
+  'imasdk.googleapis.com',
+  '2mdn.net',
 ];
 
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
