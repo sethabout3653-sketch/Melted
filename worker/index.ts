@@ -18,7 +18,7 @@ import { proxyFirebaseAuthRequest } from '../functions/utils/firebaseAuthProxy';
 import { SignalingHub } from './signalingHub';
 import { handleWispRequest } from './wispServer';
 
-import { handleSethjetCookieEndpoint, handleSethjetEdgeProxy } from './sethjetEdgeProxy';
+import { handleScramjetCookieEndpoint, handleScramjetEdgeProxy } from './scramjetEdgeProxy';
 
 export { SignalingHub };
 
@@ -27,10 +27,6 @@ interface Env {
   SIGNALING_HUB: {
     idFromName(name: string): unknown;
     get(id: unknown): { fetch(request: Request): Promise<Response> };
-  };
-  SETHJET_COOKIES?: {
-    get(key: string, type: 'json'): Promise<unknown>;
-    put(key: string, value: string): Promise<void>;
   };
   OPENROUTER_API_KEY?: string;
   AI_GATEWAY_API_KEY?: string;
@@ -70,8 +66,8 @@ const routes: Array<{ pattern: RegExp; handler: Handler }> = [
   { pattern: /^\/api\/proxy-stream\/?$/, handler: proxyStream },
   { pattern: /^\/api\/proxy-image\/?$/, handler: proxyImage },
   { pattern: /^\/api\/esrb\/image\/?$/, handler: ({ request }) => esrbImage({ request }) },
-  { pattern: /^\/api\/esrb\/ratings\/?$/, handler: ({ request, env }) => esrbRatings({ request, env }) },
-  { pattern: /^\/api\/webrtc\/ice-servers\/?$/, handler: ({ request, env }) => webrtcIceServers({ request, env }) },
+  { pattern: /^\/api\/esrb\/ratings\/?$/, handler: ({ request, env }) => esrbRatings({ request, env: env as unknown as Record<string, string | undefined> }) },
+  { pattern: /^\/api\/webrtc\/ice-servers\/?$/, handler: ({ request, env }) => webrtcIceServers({ request, env: env as unknown as Record<string, string | undefined> }) },
   { pattern: /^\/api\/epg\/now-next\/?$/, handler: epgNowNext },
   { pattern: /^\/api\/scramjet-http-fallback\/?$/, handler: scramjetHttpFallback },
   { pattern: /^\/api\/ai\/models\/?$/, handler: ({ request, env }) => aiModels({ request, env }) },
@@ -96,12 +92,12 @@ export default {
       return handleWispRequest(request, env);
     }
 
-    if (reqPath === '/__sethjet_cookie') {
-      return handleSethjetCookieEndpoint(request, env);
+    if (reqPath === '/__scramjet_cookie') {
+      return handleScramjetCookieEndpoint(request, env);
     }
 
-    if (reqPath.startsWith('/sethjet-http/')) {
-      return handleSethjetEdgeProxy(request, env, waitUntil);
+    if (reqPath.startsWith('/scramjet-http/')) {
+      return handleScramjetEdgeProxy(request, env, waitUntil);
     }
 
     for (const { pattern, handler } of routes) {
@@ -119,7 +115,7 @@ export default {
         });
       }
 
-      const params = match[1] ? { filename: decodeURIComponent(match[1]) } : {};
+      const params: Record<string, string> = match[1] ? { filename: decodeURIComponent(match[1]) } : {};
       const response = await handler({ request, env, params });
       if (response.status === 101) return response;
 
@@ -142,16 +138,16 @@ export default {
       });
     }
 
-    // If /sethjet/<target> reaches Worker directly without Service Worker controlling,
-    // cleanly 307 redirect once to /sethjet-http/<target> (zero flicker or JS loop).
-    if (reqPath.startsWith('/sethjet/') && !/\.(js|wasm|map|css)$/i.test(reqPath)) {
-      const rest = reqPath.slice('/sethjet/'.length);
-      return Response.redirect(`${url.origin}/sethjet-http/${rest}${url.search}`, 307);
+    // If /scramjet/<target> reaches Worker directly without Service Worker controlling,
+    // cleanly 307 redirect once to /scramjet-http/<target> (zero flicker or JS loop).
+    if (reqPath.startsWith('/scramjet/') && !/\.(js|wasm|map|css)$/i.test(reqPath)) {
+      const rest = reqPath.slice('/scramjet/'.length);
+      return Response.redirect(`${url.origin}/scramjet-http/${rest}${url.search}`, 307);
     }
 
-    // Prevent escaped navigations or search form submissions inside SethJet frames from hitting SPA fallback
+    // Prevent escaped navigations or search form submissions inside Scramjet frames from hitting SPA fallback
     const isInternalStatic =
-      reqPath.startsWith('/sethjet/') ||
+      reqPath.startsWith('/scramjet/') ||
       reqPath.startsWith('/scram/') ||
       reqPath.startsWith('/controller/') ||
       reqPath.startsWith('/utils/') ||
@@ -159,7 +155,7 @@ export default {
       reqPath.startsWith('/proxy-transports/') ||
       reqPath.startsWith('/epoxy/') ||
       reqPath === '/sw.js' ||
-      reqPath === '/sethjet.sw.js' ||
+      reqPath === '/scramjet.sw.js' ||
       reqPath.startsWith('/assets/') ||
       reqPath.startsWith('/embed/') ||
       reqPath.startsWith('/__/auth/') ||
@@ -175,10 +171,10 @@ export default {
 
     if (!isInternalStatic) {
       const referer = request.headers.get('referer') || '';
-      const matchedPrefix = referer.includes('/sethjet-http/')
-        ? '/sethjet-http/'
-        : referer.includes('/sethjet/')
-          ? '/sethjet/'
+      const matchedPrefix = referer.includes('/scramjet-http/')
+        ? '/scramjet-http/'
+        : referer.includes('/scramjet/')
+          ? '/scramjet/'
           : '';
       if (matchedPrefix) {
         try {
@@ -188,7 +184,7 @@ export default {
           if (/^https?:\/\//i.test(decodedUpstream)) {
             const base = new URL(decodedUpstream);
             const resolved = new URL(reqPath + url.search, base.origin);
-            return Response.redirect(`${url.origin}/sethjet-http/${encodeURIComponent(resolved.href)}`, 307);
+            return Response.redirect(`${url.origin}/scramjet-http/${encodeURIComponent(resolved.href)}`, 307);
           }
         } catch {}
       }
@@ -197,7 +193,7 @@ export default {
     const assetRes = await env.ASSETS.fetch(request);
     if (assetRes.status === 101) return assetRes;
     const assetHeaders = new Headers(assetRes.headers);
-    if (reqPath === '/sethjet/sethjet.sw.js' || reqPath === '/sw.js' || reqPath === '/sethjet.sw.js') {
+    if (reqPath === '/sw.js' || reqPath === '/scramjet.sw.js' || reqPath === '/scramjet/scramjet.sw.js') {
       assetHeaders.set('Service-Worker-Allowed', '/');
       assetHeaders.set('Content-Type', 'application/javascript; charset=utf-8');
       assetHeaders.set('Cache-Control', 'no-cache, no-store, must-revalidate');

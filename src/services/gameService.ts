@@ -738,6 +738,8 @@ export function getPlayableGameUrl(game: GameItem): string {
 export function shouldUseScramjetByDefault(game: GameItem): boolean {
   if (!game) return false;
   const name = (game.name || '').toLowerCase().trim();
+  if (name === 'undertale') return false;
+  if (game.source === 'scramjet') return true;
   return (
     name === 'soundboard' ||
     name === 'youtube' ||

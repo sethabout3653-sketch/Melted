@@ -118,12 +118,12 @@ export async function onRequest(context: CFContext): Promise<Response> {
       });
     }
 
-    let bodyBytes: Uint8Array | undefined;
+    let bodyBytes: ArrayBuffer | undefined;
     if (payload.bodyBase64 && method !== 'GET' && method !== 'HEAD') {
       const binStr = atob(payload.bodyBase64);
       const arr = new Uint8Array(binStr.length);
       for (let i = 0; i < binStr.length; i++) arr[i] = binStr.charCodeAt(i);
-      bodyBytes = arr;
+      bodyBytes = arr.buffer;
     }
 
     const upstreamRes = await fetch(targetUrl, {

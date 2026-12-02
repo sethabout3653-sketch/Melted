@@ -14,7 +14,7 @@
   },
   "scripts": {
     "dev": "tsx server.ts",
-    "build:scramjet-assets": "mkdir -p public/scram public/controller public/utils public/proxy-transports public/epoxy && cp -rf node_modules/@mercuryworkshop/scramjet/dist/. public/scram/ && cp -rf node_modules/@mercuryworkshop/scramjet-controller/dist/. public/controller/ && cp -rf node_modules/@mercuryworkshop/scramjet-utils/dist/. public/utils/ && cp -rf node_modules/@mercuryworkshop/proxy-transports/dist/. public/proxy-transports/ && cp -rf node_modules/@mercuryworkshop/epoxy-transport/dist/. public/epoxy/",
+    "build:scramjet-assets": "mkdir -p public/scram public/controller public/utils public/proxy-transports public/epoxy && cp -rf node_modules/@mercuryworkshop/scramjet/dist/. public/scram/ && cp -rf node_modules/@mercuryworkshop/scramjet-controller/dist/. public/controller/ && cp -rf node_modules/@mercuryworkshop/scramjet-utils/dist/. public/utils/ && cp -rf node_modules/@mercuryworkshop/proxy-transports/dist/. public/proxy-transports/ && cp -rf node_modules/@mercuryworkshop/epoxy-transport/dist/. public/epoxy/ && node scripts/patch-scramjet-assets.mjs",
     "build": "npm run build:scramjet-assets && vite build",
     "start": "tsx server.ts",
     "preview": "vite preview",

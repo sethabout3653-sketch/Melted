@@ -18,11 +18,11 @@
       "/__/firebase/*",
       "/ws-db*",
       "/wisp*",
-      "/__sethjet_cookie",
-      "/sethjet/*",
-      "/sethjet-http/*",
+      "/__scramjet_cookie",
+      "/scramjet/*",
+      "/scramjet-http/*",
       "/sw.js",
-      "/sethjet.sw.js"
+      "/scramjet.sw.js"
     ]
   }
 }

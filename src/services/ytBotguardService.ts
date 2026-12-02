@@ -10,6 +10,14 @@ interface BotguardInitResponse {
   interpreterJs?: string;
 }
 
+interface BotguardTokenResponse {
+  ok: boolean;
+  integrityToken?: string;
+  estimatedTtlSecs?: number;
+  mintRefreshThreshold?: number;
+  websafeFallbackToken?: string;
+}
+
 interface BotguardSession {
   visitorData: string;
   minter: WebPoMinter;
@@ -17,15 +25,35 @@ interface BotguardSession {
   expiresAt: number;
 }
 
+export interface YouTubePoContext {
+  visitorData: string;
+  poToken: string;
+}
+
+const DEFAULT_REQUEST_KEY = 'O43z0dpjhgX20SCx4KAo';
+const REFRESH_SKEW_MS = 60_000;
+const VIDEO_TOKEN_TTL_MS = 15 * 60_000;
+const INIT_TIMEOUT_MS = 8_000;
+const VIDEO_ID_REGEX = /^[a-zA-Z0-9_-]{6,20}$/;
+
 let sessionPromise: Promise<BotguardSession | null> | null = null;
 let cachedSession: BotguardSession | null = null;
 const mintedVideoTokens = new Map<string, { token: string; expiresAt: number }>();
 
-async function initializeBotguardSession(): Promise<BotguardSession | null> {
-  if (typeof window === 'undefined') return null;
-  if (cachedSession && cachedSession.expiresAt > Date.now() + 60_000) {
-    return cachedSession;
+function hasValidSession(session: BotguardSession | null): session is BotguardSession {
+  return Boolean(session && session.expiresAt > Date.now() + REFRESH_SKEW_MS);
+}
+
+function pruneExpiredVideoTokens(now = Date.now()): void {
+  for (const [id, entry] of mintedVideoTokens.entries()) {
+    if (entry.expiresAt <= now) {
+      mintedVideoTokens.delete(id);
+    }
   }
+}
+
+async function createBotguardSession(): Promise<BotguardSession | null> {
+  if (typeof window === 'undefined') return null;
 
   try {
     const initRes = await fetch('/api/yt-bg-init', {
@@ -45,7 +73,8 @@ async function initializeBotguardSession(): Promise<BotguardSession | null> {
       return null;
     }
 
-    if (!(window as any)[initData.globalName]) {
+    const globalWin = window as unknown as Record<string, unknown>;
+    if (!globalWin[initData.globalName]) {
       new Function(initData.interpreterJs)();
     }
 
@@ -55,7 +84,7 @@ async function initializeBotguardSession(): Promise<BotguardSession | null> {
       program: initData.program,
     });
 
-    const webPoSignalOutput: any[] = [];
+    const webPoSignalOutput: unknown[] = [];
     const bgResponse = await botguard.snapshot({ webPoSignalOutput });
     if (!bgResponse) return null;
 
@@ -63,20 +92,13 @@ async function initializeBotguardSession(): Promise<BotguardSession | null> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        requestKey: initData.requestKey || 'O43z0dpjhgX20SCx4KAo',
+        requestKey: initData.requestKey || DEFAULT_REQUEST_KEY,
         botguardResponse: bgResponse,
       }),
     });
     if (!tokenRes.ok) return null;
 
-    const tokenData = (await tokenRes.json()) as {
-      ok: boolean;
-      integrityToken?: string;
-      estimatedTtlSecs?: number;
-      mintRefreshThreshold?: number;
-      websafeFallbackToken?: string;
-    };
-
+    const tokenData = (await tokenRes.json()) as BotguardTokenResponse;
     const usableToken = tokenData?.integrityToken || tokenData?.websafeFallbackToken;
     if (!tokenData?.ok || !usableToken || !webPoSignalOutput[0]) {
       return null;
@@ -85,22 +107,28 @@ async function initializeBotguardSession(): Promise<BotguardSession | null> {
     const minter = await WebPoMinter.create(
       {
         integrityToken: tokenData.integrityToken,
-        estimatedTtlSecs: tokenData.estimatedTtlSecs || 43200,
-        mintRefreshThreshold: tokenData.mintRefreshThreshold || 0,
+        estimatedTtlSecs: tokenData.estimatedTtlSecs ?? 43200,
+        mintRefreshThreshold: tokenData.mintRefreshThreshold ?? 0,
         websafeFallbackToken: tokenData.websafeFallbackToken,
       },
       webPoSignalOutput
     );
 
     const sessionPoToken = await minter.mintAsWebsafeString(initData.visitorData);
-    const ttlMs = Math.max(300_000, ((tokenData.estimatedTtlSecs || 3600) - 120) * 1000);
+    if (!sessionPoToken) return null;
+
+    const ttlSecs = tokenData.estimatedTtlSecs ?? 3600;
+    const ttlMs = Math.max(300_000, (ttlSecs - 120) * 1000);
+
     const session: BotguardSession = {
       visitorData: initData.visitorData,
       minter,
       sessionPoToken,
       expiresAt: Date.now() + ttlMs,
     };
+
     cachedSession = session;
+    mintedVideoTokens.clear();
 
     void fetch('/api/yt-po-cache', {
       method: 'POST',
@@ -117,44 +145,68 @@ async function initializeBotguardSession(): Promise<BotguardSession | null> {
   }
 }
 
-export function warmYouTubeBotguard(): void {
-  if (typeof window === 'undefined') return;
-  if (cachedSession && cachedSession.expiresAt > Date.now() + 60_000) return;
+function getOrStartSession(forceRefresh = false): Promise<BotguardSession | null> {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+
+  if (!forceRefresh && hasValidSession(cachedSession)) {
+    return Promise.resolve(cachedSession);
+  }
+
   if (!sessionPromise) {
-    sessionPromise = initializeBotguardSession().finally(() => {
+    sessionPromise = createBotguardSession().finally(() => {
       sessionPromise = null;
     });
   }
+
+  return sessionPromise;
+}
+
+export function warmYouTubeBotguard(): void {
+  if (typeof window === 'undefined') return;
+  if (hasValidSession(cachedSession)) return;
+  void getOrStartSession(false);
+}
+
+export function invalidateYouTubeBotguardSession(): void {
+  cachedSession = null;
+  mintedVideoTokens.clear();
 }
 
 export async function getYouTubePoContextForVideo(
-  videoId?: string | null
-): Promise<{ visitorData: string; poToken: string } | null> {
+  videoId?: string | null,
+  options?: { forceRefresh?: boolean; timeoutMs?: number }
+): Promise<YouTubePoContext | null> {
   if (typeof window === 'undefined') return null;
 
-  let session = cachedSession && cachedSession.expiresAt > Date.now() + 60_000 ? cachedSession : null;
-  if (!session) {
-    if (!sessionPromise) {
-      sessionPromise = initializeBotguardSession().finally(() => {
-        sessionPromise = null;
-      });
-    }
+  const forceRefresh = options?.forceRefresh ?? false;
+  const timeoutMs = options?.timeoutMs ?? INIT_TIMEOUT_MS;
+
+  let session: BotguardSession | null = null;
+  if (!forceRefresh && hasValidSession(cachedSession)) {
+    session = cachedSession;
+  } else {
     session = await Promise.race([
-      sessionPromise,
-      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2500)),
+      getOrStartSession(forceRefresh),
+      new Promise<null>((resolve) => {
+        window.setTimeout(() => resolve(null), timeoutMs);
+      }),
     ]);
   }
+
   if (!session) return null;
 
-  if (!videoId || !/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
+  if (!videoId || !VIDEO_ID_REGEX.test(videoId)) {
     return {
       visitorData: session.visitorData,
       poToken: session.sessionPoToken,
     };
   }
 
+  const now = Date.now();
+  pruneExpiredVideoTokens(now);
+
   const cachedVid = mintedVideoTokens.get(videoId);
-  if (cachedVid && cachedVid.expiresAt > Date.now()) {
+  if (!forceRefresh && cachedVid && cachedVid.expiresAt > now) {
     return {
       visitorData: session.visitorData,
       poToken: cachedVid.token,
@@ -164,13 +216,18 @@ export async function getYouTubePoContextForVideo(
   try {
     const token = await session.minter.mintAsWebsafeString(videoId);
     if (token) {
-      mintedVideoTokens.set(videoId, { token, expiresAt: Date.now() + 15 * 60_000 });
+      mintedVideoTokens.set(videoId, {
+        token,
+        expiresAt: now + VIDEO_TOKEN_TTL_MS,
+      });
       return {
         visitorData: session.visitorData,
         poToken: token,
       };
     }
-  } catch {}
+  } catch {
+    // Fall back to the session PO token if per-video minting fails.
+  }
 
   return {
     visitorData: session.visitorData,

@@ -53,13 +53,7 @@
   Cache-Control: no-cache, no-store, must-revalidate
   Access-Control-Allow-Origin: *
 
-/sethjet.sw.js
-  Content-Type: application/javascript; charset=utf-8
-  Service-Worker-Allowed: /
-  Cache-Control: no-cache, no-store, must-revalidate
-  Access-Control-Allow-Origin: *
-
-/sethjet/sethjet.sw.js
+/scramjet.sw.js
   Content-Type: application/javascript; charset=utf-8
   Service-Worker-Allowed: /
   Cache-Control: no-cache, no-store, must-revalidate
@@ -68,25 +62,25 @@
 /scram/*
   Cross-Origin-Resource-Policy: cross-origin
   Access-Control-Allow-Origin: *
-  Cache-Control: public, max-age=604800
+  Cache-Control: public, max-age=0, must-revalidate
 
 /controller/*
   Cross-Origin-Resource-Policy: cross-origin
   Access-Control-Allow-Origin: *
-  Cache-Control: public, max-age=604800
+  Cache-Control: public, max-age=0, must-revalidate
 
 /utils/*
   Cross-Origin-Resource-Policy: cross-origin
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=604800
 
-/sethjet/*.wasm
+/scramjet/*.wasm
   Content-Type: application/wasm
   Cross-Origin-Resource-Policy: cross-origin
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=604800
 
-/sethjet/*
+/scramjet/*
   Cross-Origin-Resource-Policy: cross-origin
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=86400

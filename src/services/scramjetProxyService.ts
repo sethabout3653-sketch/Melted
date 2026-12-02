@@ -54,14 +54,46 @@ const HTTP2_INCOMPATIBLE_HOST_SUFFIXES = [
 
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
+// Cap request/response body buffering in JS memory to protect browser tabs on long videos
+const MAX_FALLBACK_REQUEST_BYTES = 16 * 1024 * 1024; // 16 MB
+const MAX_FALLBACK_RESPONSE_BYTES = 64 * 1024 * 1024; // 64 MB
+const MAX_BOTGUARD_PARSE_BYTES = 512 * 1024; // 512 KB
+
 const loadedScripts = new Map<string, Promise<void>>();
-const activeFrameListeners = new WeakMap<HTMLIFrameElement, () => void>();
+const activeFrameCleanups = new WeakMap<HTMLIFrameElement, () => void>();
 const activeLaunchTokens = new WeakMap<HTMLIFrameElement, number>();
 const activeFrames = new WeakMap<HTMLIFrameElement, ScramjetFrame>();
 const pendingFrameRemovals = new WeakMap<ScramjetFrame, number>();
+const activeFrameControllers = new WeakMap<HTMLIFrameElement, AbortController>();
+
 let controllerPromise: Promise<ScramjetController> | null = null;
 let serviceWorkerRegistrationPromise: Promise<ServiceWorkerRegistration> | null = null;
 let keepAliveTimer: number | null = null;
+let lastBotguardWarmAt = 0;
+
+function warmYouTubeBotguardThrottled(): void {
+  const now = Date.now();
+  if (now - lastBotguardWarmAt < 15000) return;
+  lastBotguardWarmAt = now;
+  try {
+    warmYouTubeBotguard();
+  } catch {}
+}
+
+function isYouTubeHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase().trim();
+  return (
+    h === 'youtube.com' ||
+    h.endsWith('.youtube.com') ||
+    h === 'youtu.be' ||
+    h.endsWith('.youtu.be') ||
+    h === 'youtube-nocookie.com' ||
+    h.endsWith('.youtube-nocookie.com') ||
+    h === 'youtubei.googleapis.com' ||
+    h.endsWith('.googlevideo.com') ||
+    h === 'googlevideo.com'
+  );
+}
 
 function isHttp2ProblemHost(hostname: string, blockedHosts: Set<string>): boolean {
   const h = hostname.toLowerCase().trim();
@@ -91,110 +123,164 @@ function sanitizeHeadersForHttp2(
   return sanitized;
 }
 
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
+function uint8ToBase64(bytes: Uint8Array): string {
   let binary = '';
-  const chunkSize = 0x8000;
+  const chunkSize = 0x4000; // 16 KB chunks avoid call-stack/arg pressure
   for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    for (let j = 0; j < slice.length; j++) {
+      binary += String.fromCharCode(slice[j]);
+    }
   }
   return btoa(binary);
 }
 
-async function bodyToBase64(body: any): Promise<string | null> {
-  if (body == null) return null;
-  if (typeof body === 'string') {
-    const encoded = new TextEncoder().encode(body);
-    return arrayBufferToBase64(encoded.buffer);
-  }
-  if (body instanceof ArrayBuffer) {
-    return arrayBufferToBase64(body);
-  }
-  if (ArrayBuffer.isView(body)) {
-    const slice = body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
-    return arrayBufferToBase64(slice as ArrayBuffer);
-  }
-  if (typeof Blob !== 'undefined' && body instanceof Blob) {
-    return arrayBufferToBase64(await body.arrayBuffer());
-  }
-  if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) {
-    const encoded = new TextEncoder().encode(body.toString());
-    return arrayBufferToBase64(encoded.buffer);
-  }
-  if (typeof ReadableStream !== 'undefined' && (body instanceof ReadableStream || typeof body?.getReader === 'function')) {
-    try {
-      const buf = await new Response(body).arrayBuffer();
-      return buf.byteLength > 0 ? arrayBufferToBase64(buf) : null;
-    } catch {
-      try {
-        const reader = body.getReader();
-        const chunks: Uint8Array[] = [];
-        let total = 0;
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value) {
-            const u8 = value instanceof Uint8Array ? value : new Uint8Array(value);
-            chunks.push(u8);
-            total += u8.byteLength;
-          }
-        }
-        if (total === 0) return null;
-        const combined = new Uint8Array(total);
-        let offset = 0;
-        for (const chunk of chunks) {
-          combined.set(chunk, offset);
-          offset += chunk.byteLength;
-        }
-        return arrayBufferToBase64(combined.buffer);
-      } catch {
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  return uint8ToBase64(new Uint8Array(buffer));
+}
+
+async function readStreamWithLimit(
+  stream: ReadableStream<Uint8Array>,
+  maxBytes: number,
+  signal?: AbortSignal
+): Promise<Uint8Array | null> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      if (signal?.aborted) {
+        await reader.cancel().catch(() => {});
         return null;
       }
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        const u8 = value instanceof Uint8Array ? value : new Uint8Array(value);
+        total += u8.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error(`Payload exceeded memory safety limit (${maxBytes} bytes).`);
+        }
+        chunks.push(u8);
+      }
     }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {}
   }
+
+  if (total === 0) return null;
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (let i = 0; i < chunks.length; i++) {
+    const chunk = chunks[i];
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+    chunks[i] = new Uint8Array(0);
+  }
+  return combined;
+}
+
+async function bodyToUint8Array(body: any, signal?: AbortSignal): Promise<Uint8Array | null> {
+  if (body == null) return null;
+
+  if (typeof body === 'string') {
+    const encoded = new TextEncoder().encode(body);
+    if (encoded.byteLength > MAX_FALLBACK_REQUEST_BYTES) {
+      throw new Error('Request string exceeded memory safety limit.');
+    }
+    return encoded;
+  }
+
+  if (body instanceof ArrayBuffer) {
+    if (body.byteLength > MAX_FALLBACK_REQUEST_BYTES) {
+      throw new Error('Request ArrayBuffer exceeded memory safety limit.');
+    }
+    return body.byteLength > 0 ? new Uint8Array(body) : null;
+  }
+
+  if (ArrayBuffer.isView(body)) {
+    if (body.byteLength > MAX_FALLBACK_REQUEST_BYTES) {
+      throw new Error('Request view exceeded memory safety limit.');
+    }
+    if (body.byteLength === 0) return null;
+    return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+  }
+
+  if (typeof Blob !== 'undefined' && body instanceof Blob) {
+    if (body.size > MAX_FALLBACK_REQUEST_BYTES) {
+      throw new Error('Request Blob exceeded memory safety limit.');
+    }
+    if (body.size === 0) return null;
+    return new Uint8Array(await body.arrayBuffer());
+  }
+
+  if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) {
+    const encoded = new TextEncoder().encode(body.toString());
+    if (encoded.byteLength > MAX_FALLBACK_REQUEST_BYTES) {
+      throw new Error('Request URLSearchParams exceeded memory safety limit.');
+    }
+    return encoded.byteLength > 0 ? encoded : null;
+  }
+
+  if (typeof ReadableStream !== 'undefined' && body instanceof ReadableStream) {
+    return readStreamWithLimit(body, MAX_FALLBACK_REQUEST_BYTES, signal);
+  }
+
   if (typeof Request !== 'undefined' && body instanceof Request) {
-    try {
-      const buf = await body.arrayBuffer();
-      return buf.byteLength > 0 ? arrayBufferToBase64(buf) : null;
-    } catch {
-      return null;
+    if (body.body) {
+      return readStreamWithLimit(body.body, MAX_FALLBACK_REQUEST_BYTES, signal);
     }
+    const buf = await body.arrayBuffer().catch(() => new ArrayBuffer(0));
+    if (buf.byteLength > MAX_FALLBACK_REQUEST_BYTES) {
+      throw new Error('Request body exceeded memory safety limit.');
+    }
+    return buf.byteLength > 0 ? new Uint8Array(buf) : null;
   }
+
   if (typeof FormData !== 'undefined' && body instanceof FormData) {
-    try {
-      const buf = await new Response(body).arrayBuffer();
-      return buf.byteLength > 0 ? arrayBufferToBase64(buf) : null;
-    } catch {
-      return null;
-    }
+    const encoded = new TextEncoder().encode(new URLSearchParams(body as any).toString());
+    return encoded.byteLength > 0 ? encoded : null;
   }
+
   if (typeof body === 'object') {
-    try {
-      const encoded = new TextEncoder().encode(JSON.stringify(body));
-      return arrayBufferToBase64(encoded.buffer);
-    } catch {
-      return null;
+    const encoded = new TextEncoder().encode(JSON.stringify(body));
+    if (encoded.byteLength > MAX_FALLBACK_REQUEST_BYTES) {
+      throw new Error('Request JSON body exceeded memory safety limit.');
     }
+    return encoded.byteLength > 0 ? encoded : null;
   }
+
   return null;
 }
 
-function extractYoutubeVideoIdFromRemote(remote: URL, bodyBytes?: ArrayBuffer | null): string | null {
+function extractYoutubeVideoIdFromRemote(remote: URL, bodyBytes?: Uint8Array | null): string | null {
   const host = remote.hostname.toLowerCase();
-  if (host === 'youtu.be') {
+  if (host === 'youtu.be' || host.endsWith('.youtu.be')) {
     const seg = remote.pathname.split('/').filter(Boolean)[0];
     return seg && /^[a-zA-Z0-9_-]{6,20}$/.test(seg) ? seg : null;
   }
-  if (!host.endsWith('youtube.com') && !host.endsWith('youtube-nocookie.com') && host !== 'youtubei.googleapis.com') {
+  if (
+    !host.endsWith('youtube.com') &&
+    !host.endsWith('youtube-nocookie.com') &&
+    host !== 'youtubei.googleapis.com'
+  ) {
     return null;
   }
+
   const v = remote.searchParams.get('v');
   if (v && /^[a-zA-Z0-9_-]{6,20}$/.test(v)) return v;
+
   const pm = remote.pathname.match(/^\/(?:shorts|embed|live|v)\/([a-zA-Z0-9_-]{6,20})/);
   if (pm) return pm[1];
+
   if (
     bodyBytes &&
     bodyBytes.byteLength > 0 &&
+    bodyBytes.byteLength <= MAX_BOTGUARD_PARSE_BYTES &&
     (remote.pathname.includes('/youtubei/v1/player') || remote.pathname.includes('/youtubei/v1/reel/reel_item_watch'))
   ) {
     try {
@@ -204,20 +290,8 @@ function extractYoutubeVideoIdFromRemote(remote: URL, bodyBytes?: ArrayBuffer | 
       if (vid && /^[a-zA-Z0-9_-]{6,20}$/.test(vid)) return vid;
     } catch {}
   }
-  return null;
-}
 
-async function bodyToEncoded(body: any): Promise<{ base64: string | null; bytes: ArrayBuffer | null }> {
-  const base64 = await bodyToBase64(body);
-  if (!base64) return { base64: null, bytes: null };
-  try {
-    const bin = atob(base64);
-    const arr = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-    return { base64, bytes: arr.buffer };
-  } catch {
-    return { base64, bytes: null };
-  }
+  return null;
 }
 
 async function fetchViaServerHttpFallback(
@@ -227,22 +301,32 @@ async function fetchViaServerHttpFallback(
   headers: Array<[string, string]>,
   signal?: AbortSignal
 ): Promise<{ body: ArrayBuffer | null; headers: Array<[string, string]>; status: number; statusText: string }> {
-  const { base64: bodyBase64, bytes: bodyBytes } = await bodyToEncoded(body);
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+
+  const bodyBytes = await bodyToUint8Array(body, signal);
+  const bodyBase64 = bodyBytes ? uint8ToBase64(bodyBytes) : null;
+
   const host = remote.hostname.toLowerCase();
-  const isYtHost = host.endsWith('youtube.com') || host.endsWith('youtu.be') || host.endsWith('youtube-nocookie.com') || host === 'youtubei.googleapis.com';
+  const isYtHost = isYouTubeHostname(host);
   const outboundHeaders: Array<[string, string]> = [...headers];
 
   if (isYtHost) {
-    warmYouTubeBotguard();
+    warmYouTubeBotguardThrottled();
     const isPlayerOrPage =
       remote.pathname === '/watch' ||
       remote.pathname.startsWith('/shorts/') ||
       remote.pathname.startsWith('/embed/') ||
       remote.pathname.includes('/youtubei/v1/player') ||
       remote.pathname.includes('/youtubei/v1/reel/reel_item_watch');
+
     if (isPlayerOrPage) {
       const vid = extractYoutubeVideoIdFromRemote(remote, bodyBytes);
-      const poCtx = await getYouTubePoContextForVideo(vid);
+      const poCtx = await getYouTubePoContextForVideo(vid).catch(() => null);
+      if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
       if (poCtx?.poToken) {
         outboundHeaders.push(['x-yt-potoken', poCtx.poToken]);
       }
@@ -262,6 +346,7 @@ async function fetchViaServerHttpFallback(
       bodyBase64,
     }),
     signal,
+    cache: 'no-store',
   });
 
   if (!res.ok) {
@@ -269,13 +354,25 @@ async function fetchViaServerHttpFallback(
     throw new Error(errText || `HTTP fallback failed with status ${res.status}`);
   }
 
-  const buf = await res.arrayBuffer();
+  const contentLengthHeader = Number(res.headers.get('content-length') || '0');
+  if (contentLengthHeader > MAX_FALLBACK_RESPONSE_BYTES) {
+    throw new Error('Fallback response exceeded memory safety limit.');
+  }
+
+  const buf = res.body
+    ? (await readStreamWithLimit(res.body, MAX_FALLBACK_RESPONSE_BYTES, signal))?.buffer ?? new ArrayBuffer(0)
+    : await res.arrayBuffer();
+
   if (buf.byteLength < 4) {
     throw new Error('Invalid Scramjet HTTP fallback frame');
   }
 
   const view = new DataView(buf);
   const metaLen = view.getUint32(0, false);
+  if (metaLen <= 0 || 4 + metaLen > buf.byteLength) {
+    throw new Error('Corrupt Scramjet HTTP fallback frame metadata');
+  }
+
   const metaJson = new TextDecoder().decode(new Uint8Array(buf, 4, metaLen));
   const meta = JSON.parse(metaJson) as {
     status: number;
@@ -283,11 +380,23 @@ async function fetchViaServerHttpFallback(
     headers: Array<[string, string]>;
   };
 
-  const payloadSlice = buf.slice(4 + metaLen);
   const isNullBody = NULL_BODY_STATUSES.has(meta.status) || method.toUpperCase() === 'HEAD';
+  if (isNullBody) {
+    return {
+      body: null,
+      headers: Array.isArray(meta.headers) ? meta.headers : [],
+      status: meta.status,
+      statusText: meta.statusText || '',
+    };
+  }
+
+  // Copy only the payload slice into a fresh ArrayBuffer so the outer frame buffer can be released
+  const payloadView = new Uint8Array(buf, 4 + metaLen);
+  const payloadCopy = new Uint8Array(payloadView.byteLength);
+  payloadCopy.set(payloadView);
 
   return {
-    body: isNullBody ? null : payloadSlice,
+    body: payloadCopy.buffer,
     headers: Array.isArray(meta.headers) ? meta.headers : [],
     status: meta.status,
     statusText: meta.statusText || '',
@@ -358,7 +467,6 @@ class ResilientScramjetTransport {
 
   async init(): Promise<void> {
     this.ready = true;
-    // Connect in the background without blocking Scramjet startup
     void this.ensureWispReady(false).catch(() => {});
   }
 
@@ -369,6 +477,10 @@ class ResilientScramjetTransport {
   }
 
   async request(remote: URL, method: string, body: any, headers: any, signal?: AbortSignal): Promise<any> {
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+
     const cleanHeaders = sanitizeHeadersForHttp2(headers, method);
 
     if (isHttp2ProblemHost(remote.hostname, this.blockedHttp2Hosts)) {
@@ -387,6 +499,10 @@ class ResilientScramjetTransport {
       }
       return response;
     } catch (err: any) {
+      if (signal?.aborted || err?.name === 'AbortError') {
+        throw err;
+      }
+
       const msg = String(err?.message || err || '').toLowerCase();
       const isH2OrTlsError =
         msg.includes('http2') ||
@@ -408,6 +524,9 @@ class ResilientScramjetTransport {
         msg.includes('eof');
 
       if (isH2OrTlsError) {
+        if (this.blockedHttp2Hosts.size > 512) {
+          this.blockedHttp2Hosts.clear();
+        }
         this.blockedHttp2Hosts.add(remote.hostname.toLowerCase());
       }
       if (isWispConnError) {
@@ -430,8 +549,12 @@ class ResilientScramjetTransport {
       void this.ensureWispReady(true).then((ok) => {
         if (closed) return;
         if (!ok || !this.inner) {
-          try { onerror?.(new Error('Wisp WebSocket transport is currently unavailable.')); } catch {}
-          try { onclose?.(1006, 'Wisp unavailable'); } catch {}
+          try {
+            onerror?.(new Error('Wisp WebSocket transport is currently unavailable.'));
+          } catch {}
+          try {
+            onclose?.(1006, 'Wisp unavailable');
+          } catch {}
           return;
         }
         try {
@@ -439,21 +562,26 @@ class ResilientScramjetTransport {
           realSend = s;
           realClose = c;
           for (const queued of sendQueue) {
+            if (closed) break;
             s?.(queued);
           }
           sendQueue = [];
         } catch (err) {
           this.needsReconnect = true;
           this.wispCooldownUntil = Date.now() + 8000;
-          try { onerror?.(err); } catch {}
-          try { onclose?.(1006, 'Wisp connect failed'); } catch {}
+          try {
+            onerror?.(err);
+          } catch {}
+          try {
+            onclose?.(1006, 'Wisp connect failed');
+          } catch {}
         }
       });
 
       return [
         (data: any) => {
           if (realSend) realSend(data);
-          else if (!closed) sendQueue.push(data);
+          else if (!closed && sendQueue.length < 256) sendQueue.push(data);
         },
         (code?: number, reason?: string) => {
           closed = true;
@@ -468,8 +596,12 @@ class ResilientScramjetTransport {
     } catch (err) {
       this.needsReconnect = true;
       this.wispCooldownUntil = Date.now() + 8000;
-      try { onerror?.(err); } catch {}
-      try { onclose?.(1006, 'Wisp connect failed'); } catch {}
+      try {
+        onerror?.(err);
+      } catch {}
+      try {
+        onclose?.(1006, 'Wisp connect failed');
+      } catch {}
       return [() => {}, () => {}];
     }
   }
@@ -524,22 +656,25 @@ function probeWispEndpoint(wispUrl: string, timeoutMs = 2500): Promise<boolean> 
     }
 
     let settled = false;
-    const timeout = window.setTimeout(() => finish(false), timeoutMs);
-
     const finish = (ok: boolean) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timeout);
       if (socket) {
         try {
+          socket.onopen = null;
+          socket.onerror = null;
+          socket.onclose = null;
           if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
             socket.close(1000, 'Wisp endpoint probed');
           }
         } catch {}
+        socket = null;
       }
       resolve(ok);
     };
 
+    const timeout = window.setTimeout(() => finish(false), timeoutMs);
     socket.addEventListener('open', () => finish(true), { once: true });
     socket.addEventListener('error', () => finish(false), { once: true });
     socket.addEventListener('close', () => finish(false), { once: true });
@@ -561,12 +696,38 @@ function loadScript(src: string): Promise<void> {
   if (cached) return cached;
 
   const pending = new Promise<void>((resolve, reject) => {
-    const script = document.createElement('script');
+    const existing = document.querySelector(`script[src="${src}"]`) as HTMLScriptElement | null;
+    if (existing && (existing as any).dataset?.loaded === 'true') {
+      resolve();
+      return;
+    }
+
+    const script = existing || document.createElement('script');
     script.src = src;
     script.async = false;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error(`Failed to load Scramjet runtime file: ${src}`));
-    document.head.appendChild(script);
+
+    const cleanup = () => {
+      script.removeEventListener('load', onLoad);
+      script.removeEventListener('error', onError);
+    };
+
+    const onLoad = () => {
+      cleanup();
+      script.dataset.loaded = 'true';
+      resolve();
+    };
+
+    const onError = () => {
+      cleanup();
+      reject(new Error(`Failed to load Scramjet runtime file: ${src}`));
+    };
+
+    script.addEventListener('load', onLoad, { once: true });
+    script.addEventListener('error', onError, { once: true });
+
+    if (!existing) {
+      document.head.appendChild(script);
+    }
   });
 
   loadedScripts.set(src, pending);
@@ -606,7 +767,7 @@ function waitForServiceWorkerController(registration?: ServiceWorkerRegistration
       }
     };
 
-    const poll = window.setInterval(check, 100);
+    const poll = window.setInterval(check, 150);
     const timeout = window.setTimeout(() => {
       if (done) return;
       done = true;
@@ -629,15 +790,26 @@ export function registerScramjetServiceWorker(): Promise<ServiceWorkerRegistrati
   }
 
   if (!serviceWorkerRegistrationPromise) {
-    serviceWorkerRegistrationPromise = navigator.serviceWorker.register('/sw.js', {
-      scope: '/',
-      updateViaCache: 'none',
-    }).catch((error) => {
-      serviceWorkerRegistrationPromise = null;
-      throw error;
-    });
+    serviceWorkerRegistrationPromise = navigator.serviceWorker
+      .register('/sw.js', {
+        scope: '/',
+        updateViaCache: 'none',
+      })
+      .catch((error) => {
+        serviceWorkerRegistrationPromise = null;
+        throw error;
+      });
   }
   return serviceWorkerRegistrationPromise;
+}
+
+function startKeepAliveOnce(): void {
+  if (keepAliveTimer !== null || typeof document === 'undefined') return;
+  keepAliveTimer = window.setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      navigator.serviceWorker.controller?.postMessage('keepalive');
+    }
+  }, 20000);
 }
 
 async function initializeController(): Promise<ScramjetController> {
@@ -703,11 +875,7 @@ async function initializeController(): Promise<ScramjetController> {
   }
 
   await waitWithTimeout(controller.wait(), 10000, 'Scramjet controller initialization timed out.');
-  if (keepAliveTimer === null) {
-    keepAliveTimer = window.setInterval(() => {
-      navigator.serviceWorker.controller?.postMessage('keepalive');
-    }, 15000);
-  }
+  startKeepAliveOnce();
 
   return controller;
 }
@@ -747,6 +915,29 @@ function normalizeTargetUrl(targetUrl: string): string {
   }
 }
 
+function releaseIframeMediaAndDom(iframe: HTMLIFrameElement): void {
+  try {
+    const doc = iframe.contentDocument;
+    if (doc) {
+      const mediaElements = doc.querySelectorAll('video, audio');
+      mediaElements.forEach((el: any) => {
+        try {
+          el.pause?.();
+          el.removeAttribute('src');
+          el.srcObject = null;
+          el.load?.();
+        } catch {}
+      });
+    }
+  } catch {}
+
+  if (iframe.isConnected) {
+    try {
+      iframe.src = 'about:blank';
+    } catch {}
+  }
+}
+
 export async function launchInScramjetFrame(
   iframe: HTMLIFrameElement,
   targetUrl: string,
@@ -757,15 +948,35 @@ export async function launchInScramjetFrame(
   const launchToken = (activeLaunchTokens.get(iframe) || 0) + 1;
   activeLaunchTokens.set(iframe, launchToken);
 
+  // Cancel any prior in-flight work for this iframe
+  activeFrameControllers.get(iframe)?.abort();
+  const frameAbortController = new AbortController();
+  activeFrameControllers.set(iframe, frameAbortController);
+
+  activeFrameCleanups.get(iframe)?.();
+  activeFrameCleanups.delete(iframe);
+
+  const previousFrame = activeFrames.get(iframe);
+  if (previousFrame) {
+    scheduleFrameRemoval(previousFrame);
+    activeFrames.delete(iframe);
+  }
+
   const normalizedUrl = normalizeTargetUrl(targetUrl);
+  let parsedTarget: URL | null = null;
   try {
-    const u = new URL(normalizedUrl);
-    if (u.hostname.toLowerCase().includes('youtube') || u.hostname.toLowerCase() === 'youtu.be') {
-      warmYouTubeBotguard();
+    parsedTarget = new URL(normalizedUrl);
+    if (isYouTubeHostname(parsedTarget.hostname)) {
+      warmYouTubeBotguardThrottled();
     }
   } catch {}
+
   const controller = await getController();
-  if (activeLaunchTokens.get(iframe) !== launchToken || !iframe.isConnected) {
+  if (
+    activeLaunchTokens.get(iframe) !== launchToken ||
+    frameAbortController.signal.aborted ||
+    !iframe.isConnected
+  ) {
     return { proxiedSrc: '' };
   }
 
@@ -776,21 +987,39 @@ export async function launchInScramjetFrame(
   iframe.setAttribute('allowfullscreen', 'true');
   iframe.setAttribute('loading', 'eager');
 
-  const previousCleanup = activeFrameListeners.get(iframe);
-  previousCleanup?.();
-
-  const previousFrame = activeFrames.get(iframe);
-  if (previousFrame) {
-    scheduleFrameRemoval(previousFrame);
-    activeFrames.delete(iframe);
-  }
-
   const frame = controller.createFrame(iframe);
   activeFrames.set(iframe, frame);
-  const onLoad = () => callbacks?.onNavigate?.(normalizedUrl);
+
+  let lastReportedTitle: string | undefined;
+  const onLoad = () => {
+    if (activeLaunchTokens.get(iframe) !== launchToken || frameAbortController.signal.aborted) return;
+    let title: string | undefined;
+    try {
+      const rawTitle = iframe.contentDocument?.title?.trim();
+      if (rawTitle && rawTitle !== lastReportedTitle) {
+        lastReportedTitle = rawTitle;
+        title = rawTitle;
+      }
+    } catch {}
+    callbacks?.onNavigate?.(normalizedUrl, title);
+  };
+
+  const onMessage = (event: MessageEvent) => {
+    if (activeLaunchTokens.get(iframe) !== launchToken || frameAbortController.signal.aborted) return;
+    if (event.source !== iframe.contentWindow) return;
+    const data = event.data;
+    if (!data || typeof data !== 'object') return;
+    if (data.type === 'open-new-tab' && typeof data.url === 'string') {
+      callbacks?.onOpenNewTab?.(data.url);
+    }
+  };
+
   iframe.addEventListener('load', onLoad);
-  activeFrameListeners.set(iframe, () => {
+  window.addEventListener('message', onMessage);
+
+  activeFrameCleanups.set(iframe, () => {
     iframe.removeEventListener('load', onLoad);
+    window.removeEventListener('message', onMessage);
   });
 
   frame.go(normalizedUrl);
@@ -802,7 +1031,6 @@ function scheduleFrameRemoval(frame: ScramjetFrame): void {
   if (existingTimer !== undefined) {
     window.clearTimeout(existingTimer);
   }
-  // Keep frame registered briefly so in-flight subresources/beacons do not hit "No frame found for request"
   const timerId = window.setTimeout(() => {
     pendingFrameRemovals.delete(frame);
     if (!controllerPromise) return;
@@ -812,7 +1040,7 @@ function scheduleFrameRemoval(frame: ScramjetFrame): void {
         if (index !== -1) controller.frames.splice(index, 1);
       })
       .catch(() => {});
-  }, 5000);
+  }, 2000);
   pendingFrameRemovals.set(frame, timerId);
 }
 
@@ -820,14 +1048,13 @@ export function cleanupScramjetFrame(iframe: HTMLIFrameElement | null): void {
   if (!iframe) return;
 
   activeLaunchTokens.set(iframe, (activeLaunchTokens.get(iframe) || 0) + 1);
-  activeFrameListeners.get(iframe)?.();
-  activeFrameListeners.delete(iframe);
+  activeFrameControllers.get(iframe)?.abort();
+  activeFrameControllers.delete(iframe);
 
-  if (iframe.isConnected) {
-    try {
-      iframe.src = 'about:blank';
-    } catch {}
-  }
+  activeFrameCleanups.get(iframe)?.();
+  activeFrameCleanups.delete(iframe);
+
+  releaseIframeMediaAndDom(iframe);
 
   const frame = activeFrames.get(iframe);
   if (frame) {

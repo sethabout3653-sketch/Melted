@@ -382,7 +382,7 @@ export function mountScramjetHttpFallback(
     }
   });
 
-  app.all(['/scramjet-http/*', '/sethjet-http/*'], async (req, res) => {
+  app.all('/scramjet-http/*', async (req, res) => {
     const targetUrl = decodeScramjetHttpTarget(req.originalUrl || req.url);
     if (!targetUrl) {
       return res.status(400).send('Invalid Scramjet target URL');

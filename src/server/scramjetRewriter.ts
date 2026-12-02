@@ -75,7 +75,7 @@ export function createUrlRewriter(prefix: string): ScramjetHttpUrlRewriter {
 
 export function decodeProxyTargetUrl(
   rawOrPath: string,
-  prefixes: string[] = ['/scramjet-http/', '/scramjet/', '/sethjet-http/', '/sethjet/']
+  prefixes: string[] = ['/scramjet-http/', '/scramjet/']
 ): URL | null {
   try {
     const raw = String(rawOrPath || '');
