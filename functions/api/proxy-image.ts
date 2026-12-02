@@ -1,3 +1,5 @@
+import { withCloudflareEdgeCache } from '../utils/edgeCache';
+
 // Cloudflare image reverse proxy (/api/proxy-image), mirrors the Express handler in src/server/sethsrcEngine.ts
 
 const USER_AGENT =
@@ -19,28 +21,34 @@ export async function onRequest(context: { request: Request }): Promise<Response
     return new Response('Unsupported protocol', { status: 400 });
   }
 
-  try {
-    const upstream = await fetch(parsed.href, {
-      headers: {
-        'User-Agent': USER_AGENT,
-        Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
-      },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!upstream.ok) {
-      return new Response('Failed to fetch image', { status: 404 });
-    }
-    return new Response(upstream.body, {
-      status: 200,
-      headers: {
-        'Content-Type': upstream.headers.get('content-type') || 'image/png',
-        'Access-Control-Allow-Origin': '*',
-        'Cross-Origin-Resource-Policy': 'cross-origin',
-        'Cache-Control': 'public, max-age=86400',
-      },
-    });
-  } catch {
-    return new Response('Failed to fetch image', { status: 404 });
-  }
+  return withCloudflareEdgeCache(
+    context.request,
+    async () => {
+      try {
+        const upstream = await fetch(parsed.href, {
+          headers: {
+            'User-Agent': USER_AGENT,
+            Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
+          },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!upstream.ok) {
+          return new Response('Failed to fetch image', { status: 404 });
+        }
+        return new Response(upstream.body, {
+          status: 200,
+          headers: {
+            'Content-Type': upstream.headers.get('content-type') || 'image/png',
+            'Access-Control-Allow-Origin': '*',
+            'Cross-Origin-Resource-Policy': 'cross-origin',
+            'Cache-Control': 'public, max-age=86400',
+          },
+        });
+      } catch {
+        return new Response('Failed to fetch image', { status: 404 });
+      }
+    },
+    86400
+  );
 }

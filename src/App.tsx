@@ -1,32 +1,23 @@
-import React, { useState, useEffect, useMemo, useDeferredValue, useCallback, useRef } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useMemo, useDeferredValue, useCallback, useRef } from 'react';
 import { Navbar } from './components/Navbar';
 import { AppSidebar, MobileMenu } from './components/AppSidebar';
 import { motion, AnimatePresence } from 'motion/react';
 import { CategoryFilter } from './components/CategoryFilter';
 import { GameCard } from './components/GameCard';
-import { GamePlayer } from './components/GamePlayer';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { ChatView } from './components/ChatView';
-import { AIAssistantView } from './components/AIAssistantView';
-import { FrostHubLoadingScreen } from './components/FrostHubLoadingScreen';
 import { FrostHubLogo } from './components/FrostHubLogo';
 import { InAppNotificationToast } from './components/InAppNotificationToast';
 import { VoiceAudioEngine } from './components/VoiceAudioEngine';
-import { PersistentVoiceDock } from './components/PersistentVoiceDock';
 import { getAllGames, getUGSGames, getCKVGames, mergeUgsGames, deduplicateAcrossLibraries } from './services/gameService';
 import { initEsrbRatingsCache, getCachedGameRating, subscribeToGameRatings } from './services/gameRatingService';
 import { tabTransition } from './utils/animations';
 import { useCloak } from './hooks/useCloak';
-import { registerScramjetServiceWorker } from './services/scramjetProxyService';
 
 import { useGlobalChat } from './hooks/useGlobalChat';
 import { useDeviceAdaptation } from './hooks/useDeviceAdaptation';
 import { useThemeConfig } from './hooks/useThemeConfig';
 import { useFontConfig } from './hooks/useFontConfig';
-import { ThemeSelectorModal } from './components/ThemeSelectorModal';
 import { AppCanvasBackground } from './components/AppCanvasBackground';
-import { MovieView } from './components/MovieView';
-import { LiveTVView } from './components/LiveTVView';
 import {
   getEffectiveUserId,
   getStoredGameFavorites,
@@ -35,6 +26,20 @@ import {
 } from './services/favoritesService';
 import { GameItem, GameCategory, GameLibrarySelection } from './types/game';
 import { Search, ArrowRight, Gamepad2 } from 'lucide-react';
+
+const GamePlayer = lazy(() => import('./components/GamePlayer').then((m) => ({ default: m.GamePlayer })));
+const ChatView = lazy(() => import('./components/ChatView').then((m) => ({ default: m.ChatView })));
+const AIAssistantView = lazy(() => import('./components/AIAssistantView').then((m) => ({ default: m.AIAssistantView })));
+const MovieView = lazy(() => import('./components/MovieView').then((m) => ({ default: m.MovieView })));
+const LiveTVView = lazy(() => import('./components/LiveTVView').then((m) => ({ default: m.LiveTVView })));
+const ThemeSelectorModal = lazy(() => import('./components/ThemeSelectorModal').then((m) => ({ default: m.ThemeSelectorModal })));
+const PersistentVoiceDock = lazy(() => import('./components/PersistentVoiceDock').then((m) => ({ default: m.PersistentVoiceDock })));
+
+const TabLoadingFallback: React.FC = () => (
+  <div className="flex-1 flex items-center justify-center min-h-[240px]">
+    <div className="w-7 h-7 rounded-full border-2 border-slate-300 dark:border-slate-700 border-t-[var(--brand-blue)] animate-spin" />
+  </div>
+);
 
 const PAGE_SIZE = 72;
 
@@ -86,6 +91,7 @@ export default function App() {
   }, []);
 
   const handleOpenThemeSelector = useCallback(() => {
+    setHasOpenedThemeModal(true);
     setIsThemeModalOpen(true);
   }, []);
 
@@ -108,45 +114,69 @@ export default function App() {
   });
 
   useEffect(() => {
-    void registerScramjetServiceWorker().catch((error) => {
-      console.warn('[Scramjet] Service worker update failed:', error);
-    });
-  }, []);
+    let cancelled = false;
+    const scheduleIdle = (fn: () => void, timeoutMs: number) => {
+      const win = typeof window !== 'undefined' ? (window as any) : null;
+      if (win && typeof win.requestIdleCallback === 'function') {
+        const id = win.requestIdleCallback(() => {
+          if (!cancelled) fn();
+        }, { timeout: timeoutMs });
+        return () => win.cancelIdleCallback?.(id);
+      }
+      const id = globalThis.setTimeout(() => {
+        if (!cancelled) fn();
+      }, timeoutMs);
+      return () => globalThis.clearTimeout(id);
+    };
 
-  // Dynamic CDN UGS & CKV refresh in background to load latest games
-
-  useEffect(() => {
-    let isMounted = true;
-    Promise.allSettled([getUGSGames(), getCKVGames()])
-      .then(([ugsResult, ckvResult]) => {
-        if (!isMounted) return;
-        setAllGames((prev) => {
-          let current = prev;
-          if (ugsResult.status === 'fulfilled' && Array.isArray(ugsResult.value)) {
-            current = mergeUgsGames(current, ugsResult.value, 'ugs');
-          }
-          if (ckvResult.status === 'fulfilled' && Array.isArray(ckvResult.value)) {
-            current = mergeUgsGames(current, ckvResult.value, 'ckv');
-          }
-          return current;
+    const cancelSw = scheduleIdle(() => {
+      import('./services/scramjetProxyService')
+        .then(({ registerScramjetServiceWorker }) => registerScramjetServiceWorker())
+        .catch((error) => {
+          console.warn('[Scramjet] Service worker update failed:', error);
         });
-      })
-      .catch((err) => {
-        console.warn('Game dynamic update warning:', err);
-      });
+    }, 800);
+
+    const cancelCatalog = scheduleIdle(() => {
+      Promise.allSettled([getUGSGames(), getCKVGames()])
+        .then(([ugsResult, ckvResult]) => {
+          if (cancelled) return;
+          setAllGames((prev) => {
+            let current = prev;
+            if (ugsResult.status === 'fulfilled' && Array.isArray(ugsResult.value)) {
+              current = mergeUgsGames(current, ugsResult.value, 'ugs');
+            }
+            if (ckvResult.status === 'fulfilled' && Array.isArray(ckvResult.value)) {
+              current = mergeUgsGames(current, ckvResult.value, 'ckv');
+            }
+            return current;
+          });
+        })
+        .catch((err) => {
+          console.warn('Game dynamic update warning:', err);
+        });
+    }, 1500);
 
     return () => {
-      isMounted = false;
+      cancelled = true;
+      cancelSw();
+      cancelCatalog();
     };
   }, []);
 
-  // Load real ESRB ratings cache on startup and re-sync search metadata when updated
+  // Load real ESRB ratings cache after initial render settles
   const [esrbVersion, setEsrbVersion] = useState(0);
   useEffect(() => {
-    void initEsrbRatingsCache();
-    return subscribeToGameRatings(() => {
+    const timer = window.setTimeout(() => {
+      void initEsrbRatingsCache();
+    }, 350);
+    const unsub = subscribeToGameRatings(() => {
       setEsrbVersion((v) => v + 1);
     });
+    return () => {
+      window.clearTimeout(timer);
+      unsub();
+    };
   }, []);
 
 
@@ -168,7 +198,7 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  const [isCatalogLoading, setIsCatalogLoading] = useState(true);
+  const [hasOpenedThemeModal, setHasOpenedThemeModal] = useState(false);
   const [activeGame, setActiveGame] = useState<GameItem | null>(null);
   const [activeMedia, setActiveMedia] = useState<{ title: string; mediaType: 'movie' | 'tv'; season?: number; episode?: number } | null>(null);
 
@@ -188,17 +218,6 @@ export default function App() {
 
   // Multi-Device Adaptation System (Mobile, Tablet, Desktop)
   const deviceInfo = useDeviceAdaptation();
-
-  // Catalog Load dismissal
-  useEffect(() => {
-    const introTimer = setTimeout(() => {
-      setIsCatalogLoading(false);
-    }, 500); // Faster loading for instant feel
-
-    return () => {
-      clearTimeout(introTimer);
-    };
-  }, []);
 
   // Sync game favorites reliably across LocalStorage, backend API, and Firestore
   useEffect(() => {
@@ -538,7 +557,6 @@ export default function App() {
 
   return (
     <>
-      <FrostHubLoadingScreen />
       <AppCanvasBackground themeConfig={themeConfig} isDark={theme === 'dark'} />
       <div 
         className={`relative z-10 text-slate-900 dark:text-slate-100 flex font-sans selection:bg-[var(--brand-blue)] selection:text-white dark:border-slate-900 transition-colors overflow-hidden ${
@@ -583,7 +601,9 @@ export default function App() {
             exit="exit"
             className="flex-1 flex flex-col min-h-0 h-full w-full"
           >
-            <ChatView globalChat={globalChat} initialChannel={targetChatChannel} />
+            <Suspense fallback={<TabLoadingFallback />}>
+              <ChatView globalChat={globalChat} initialChannel={targetChatChannel} />
+            </Suspense>
           </motion.div>
         ) : currentTab === 'ai' ? (
           <motion.div
@@ -594,7 +614,9 @@ export default function App() {
             exit="exit"
             className="flex-1 flex flex-col min-h-0 h-full w-full overflow-hidden"
           >
-            <AIAssistantView />
+            <Suspense fallback={<TabLoadingFallback />}>
+              <AIAssistantView />
+            </Suspense>
           </motion.div>
         ) : currentTab === 'movies' ? (
           <motion.div
@@ -605,7 +627,9 @@ export default function App() {
             exit="exit"
             className="flex-1 flex flex-col min-h-0 h-full w-full overflow-y-auto"
           >
-            <MovieView onActiveMediaChange={setActiveMedia} />
+            <Suspense fallback={<TabLoadingFallback />}>
+              <MovieView onActiveMediaChange={setActiveMedia} />
+            </Suspense>
           </motion.div>
         ) : currentTab === 'tv' ? (
           <motion.div
@@ -616,7 +640,9 @@ export default function App() {
             exit="exit"
             className="flex-1 flex flex-col min-h-0 h-full w-full"
           >
-            <LiveTVView />
+            <Suspense fallback={<TabLoadingFallback />}>
+              <LiveTVView />
+            </Suspense>
           </motion.div>
         ) : currentTab === 'games' ? (
           <motion.main
@@ -858,12 +884,14 @@ export default function App() {
       {/* Game Player Modal */}
       {activeGame && (
         <ErrorBoundary key={activeGame.id} fallback={() => null} onError={handleCloseGame}>
-          <GamePlayer
-            game={activeGame}
-            onClose={handleCloseGame}
-            isFavorite={favorites.includes(activeGame.id)}
-            onToggleFavorite={handleToggleFavorite}
-          />
+          <Suspense fallback={<div className="fixed inset-0 z-[100] bg-[#05070c] flex items-center justify-center"><div className="w-8 h-8 rounded-full border-2 border-slate-700 border-t-[var(--brand-blue)] animate-spin" /></div>}>
+            <GamePlayer
+              game={activeGame}
+              onClose={handleCloseGame}
+              isFavorite={favorites.includes(activeGame.id)}
+              onToggleFavorite={handleToggleFavorite}
+            />
+          </Suspense>
         </ErrorBoundary>
       )}
 
@@ -890,26 +918,32 @@ export default function App() {
 
       {/* Persistent Voice Session Overlay - visible if in voice but NOT on chat tab */}
       {globalChat.isInVideo && currentTab !== 'chat' && (
-        <PersistentVoiceDock
-          globalChat={globalChat}
-          onMaximizeToVoice={() => {
-            setTargetChatChannel('video-general');
-            setCurrentTab('chat');
-          }}
-        />
+        <Suspense fallback={null}>
+          <PersistentVoiceDock
+            globalChat={globalChat}
+            onMaximizeToVoice={() => {
+              setTargetChatChannel('video-general');
+              setCurrentTab('chat');
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Theme & Style Selector Modal */}
-      <ThemeSelectorModal
-        isOpen={isThemeModalOpen}
-        onClose={handleCloseThemeModal}
-        config={themeConfig}
-        onUpdateConfig={updateThemeConfig}
-        onResetTheme={resetTheme}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        cloak={cloak}
-      />
+      {(hasOpenedThemeModal || isThemeModalOpen) && (
+        <Suspense fallback={null}>
+          <ThemeSelectorModal
+            isOpen={isThemeModalOpen}
+            onClose={handleCloseThemeModal}
+            config={themeConfig}
+            onUpdateConfig={updateThemeConfig}
+            onResetTheme={resetTheme}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            cloak={cloak}
+          />
+        </Suspense>
+      )}
 
       </div>
     </>

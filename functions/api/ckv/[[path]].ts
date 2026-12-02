@@ -1,8 +1,10 @@
+import { withCloudflareEdgeCache } from '../../utils/edgeCache';
+
 // Cloudflare Pages/Workers Edge Handler: CKV Game Stream Proxy (/api/ckv/*)
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
-export async function onRequest(context: {
+async function fetchCkvAsset(context: {
   request?: Request;
   params: { path?: string | string[] };
 }): Promise<Response> {
@@ -61,4 +63,14 @@ export async function onRequest(context: {
   } catch {
     return new Response('Error proxying CKV game file', { status: 500 });
   }
+}
+
+export async function onRequest(context: {
+  request?: Request;
+  params: { path?: string | string[] };
+}): Promise<Response> {
+  if (!context.request) {
+    return fetchCkvAsset(context);
+  }
+  return withCloudflareEdgeCache(context.request, () => fetchCkvAsset(context), 86400);
 }

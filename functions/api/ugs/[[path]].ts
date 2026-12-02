@@ -1,3 +1,5 @@
+import { withCloudflareEdgeCache } from '../../utils/edgeCache';
+
 // Cloudflare Pages/Workers Edge Handler: UGS Game Stream Proxy (/api/ugs/*)
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -40,7 +42,7 @@ function injectScaffoldingProtection(html: string, scriptProxyUrl: string): stri
   return updated;
 }
 
-export async function onRequest(context: {
+async function fetchUgsAsset(context: {
   request?: Request;
   params: { path?: string | string[] };
 }): Promise<Response> {
@@ -133,4 +135,14 @@ export async function onRequest(context: {
   } catch {
     return new Response('Error proxying UGS game file', { status: 500 });
   }
+}
+
+export async function onRequest(context: {
+  request?: Request;
+  params: { path?: string | string[] };
+}): Promise<Response> {
+  if (!context.request) {
+    return fetchUgsAsset(context);
+  }
+  return withCloudflareEdgeCache(context.request, () => fetchUgsAsset(context), 86400);
 }

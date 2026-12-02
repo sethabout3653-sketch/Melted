@@ -26,7 +26,12 @@
     "/sethjet.sw.js",
     "/favicon.ico",
     "/manifest.webmanifest",
+    "/esrb-cache.json",
+    "/epg-cache.json",
     "/*.png",
-    "/*.svg"
+    "/*.svg",
+    "/*.webp",
+    "/*.woff2",
+    "/*.mp3"
   ]
 }

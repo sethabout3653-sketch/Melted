@@ -1,7 +1,8 @@
+import { withCloudflareEdgeCache } from '../../utils/edgeCache';
+
 // Cloudflare Pages Function: Raw Game Stream Proxy
 // Streams HTML games directly with permissive headers and edge caching
-export async function onRequest(context: { params: { filename: string } }): Promise<Response> {
-  let filename = context.params.filename;
+async function fetchRawGameHtml(filename: string): Promise<Response> {
   if (!filename) {
     return new Response('Invalid game filename', { status: 400 });
   }
@@ -176,4 +177,12 @@ window.addEventListener('message',function(e){
   } catch (error: any) {
     return new Response(`Error streaming game: ${error?.message || error}`, { status: 500 });
   }
+}
+
+export async function onRequest(context: { request?: Request; params: { filename: string } }): Promise<Response> {
+  const filename = context.params.filename;
+  if (!context.request) {
+    return fetchRawGameHtml(filename);
+  }
+  return withCloudflareEdgeCache(context.request, () => fetchRawGameHtml(filename), 2592000);
 }

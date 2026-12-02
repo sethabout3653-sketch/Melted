@@ -2,6 +2,7 @@
 // Combines the pre-enriched /epg-cache.json snapshot with live Edge feeds (Adult Swim + Pluto TV JSON API),
 // rolling continuity if the snapshot ages, and accurate ratings for ALL channels.
 
+import { withCloudflareEdgeCache } from '../../utils/edgeCache';
 import {
   EpgProgramme,
   ChannelNowNext,
@@ -195,7 +196,7 @@ function nowNextFor(list: EpgProgramme[], nowMs: number): ChannelNowNext {
   return next ? { now, next } : { now };
 }
 
-export async function onRequest(context: EpgContext): Promise<Response> {
+async function handleEpgNowNext(context: EpgContext): Promise<Response> {
   try {
     const [snapshot, liveEdge] = await Promise.all([
       loadSnapshot(context),
@@ -330,4 +331,8 @@ export async function onRequest(context: EpgContext): Promise<Response> {
       headers: { 'Content-Type': 'application/json; charset=utf-8' },
     });
   }
+}
+
+export async function onRequest(context: EpgContext): Promise<Response> {
+  return withCloudflareEdgeCache(context.request, () => handleEpgNowNext(context), 30);
 }

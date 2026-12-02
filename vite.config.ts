@@ -32,7 +32,8 @@ export default defineConfig(({ mode }) => {
       'process.env.OPENROUTER_API_KEY': JSON.stringify(openRouterKey),
     },
     envPrefix: ['VITE_', 'OPENROUTER_'],
-    plugins: [dyadComponentTagger(), 
+    plugins: [
+      dyadComponentTagger(),
       react(),
       tailwindcss(),
       copyEpgCachePlugin(),
@@ -40,6 +41,65 @@ export default defineConfig(({ mode }) => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
+      },
+    },
+    build: {
+      target: 'es2022',
+      cssCodeSplit: true,
+      chunkSizeWarningLimit: 1000,
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (
+              id.includes('node_modules/react/') ||
+              id.includes('node_modules/react-dom/') ||
+              id.includes('node_modules/scheduler/')
+            ) {
+              return 'vendor-react';
+            }
+            if (id.includes('node_modules/firebase/') || id.includes('node_modules/@firebase/')) {
+              return 'vendor-firebase';
+            }
+            if (id.includes('node_modules/motion/') || id.includes('node_modules/framer-motion/')) {
+              return 'vendor-motion';
+            }
+            if (id.includes('node_modules/hls.js/')) {
+              return 'vendor-hls';
+            }
+            if (
+              id.includes('node_modules/katex/') ||
+              id.includes('node_modules/react-markdown/') ||
+              id.includes('node_modules/remark-') ||
+              id.includes('node_modules/rehype-') ||
+              id.includes('node_modules/unified/') ||
+              id.includes('node_modules/micromark') ||
+              id.includes('node_modules/mdast') ||
+              id.includes('node_modules/hast')
+            ) {
+              return 'vendor-markdown';
+            }
+            if (id.includes('node_modules/lucide-react/')) {
+              return 'vendor-icons';
+            }
+            if (
+              id.includes('/src/data/channels.ts') ||
+              id.includes('/src/data/freeTvChannels.json') ||
+              id.includes('/src/data/rokuChannels.json') ||
+              id.includes('/src/data/samsungChannels.json')
+            ) {
+              return 'data-tv-channels';
+            }
+            if (
+              id.includes('/src/data/gnMathGames.json') ||
+              id.includes('/src/data/ugsGames.json') ||
+              id.includes('/src/data/ckvGames.json') ||
+              id.includes('/src/data/luminBuiltinGames.json') ||
+              id.includes('/src/data/gnMathFileMap.json')
+            ) {
+              return 'data-games';
+            }
+          },
+        },
       },
     },
     server: {

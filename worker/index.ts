@@ -63,7 +63,7 @@ const routes: Array<{ pattern: RegExp; handler: Handler }> = [
         headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
       }),
   },
-  { pattern: /^\/api\/raw\/(.+)\/?$/, handler: ({ params }) => raw({ params: { filename: params.filename } }) },
+  { pattern: /^\/api\/raw\/(.+)\/?$/, handler: ({ request, params }) => raw({ request, params: { filename: params.filename } }) },
   { pattern: /^\/api\/ugs\/(.+)\/?$/, handler: ({ request, params }) => ugs({ request, params: { path: params.filename } }) },
   { pattern: /^\/api\/ckv\/(.+)\/?$/, handler: ({ request, params }) => ckv({ request, params: { path: params.filename } }) },
   { pattern: /^\/api\/cover\/(.+)\/?$/, handler: ({ request, params }) => cover({ request, params: { path: params.filename } }) },
@@ -203,6 +203,23 @@ export default {
       assetHeaders.set('Cache-Control', 'no-cache, no-store, must-revalidate');
     } else if (reqPath.endsWith('.wasm')) {
       assetHeaders.set('Content-Type', 'application/wasm');
+      assetHeaders.set('Cache-Control', 'public, max-age=604800');
+    } else if (reqPath.startsWith('/assets/') && !reqPath.startsWith('/assets/cloaks/')) {
+      assetHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
+    } else if (
+      reqPath.startsWith('/scram/') ||
+      reqPath.startsWith('/controller/') ||
+      reqPath.startsWith('/utils/') ||
+      reqPath.startsWith('/proxy-transports/') ||
+      reqPath.startsWith('/epoxy/')
+    ) {
+      assetHeaders.set('Cache-Control', 'public, max-age=604800');
+    } else if (reqPath === '/esrb-cache.json' || reqPath === '/epg-cache.json') {
+      assetHeaders.set('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
+    } else if (/\.(png|svg|ico|webp|woff2)$/i.test(reqPath)) {
+      assetHeaders.set('Cache-Control', 'public, max-age=604800');
+    } else if (reqPath === '/' || reqPath === '/index.html') {
+      assetHeaders.set('Cache-Control', 'public, max-age=0, must-revalidate');
     }
     if (!assetHeaders.has('Access-Control-Allow-Origin')) {
       assetHeaders.set('Access-Control-Allow-Origin', '*');
