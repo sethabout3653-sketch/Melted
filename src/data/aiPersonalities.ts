@@ -21,5 +21,5 @@ export function isAIPersonalityId(val: string): val is AIPersonalityId {
 }
 
 export function buildAISystemInstruction(_personality?: unknown): string {
-  return 'You are a helpful, accurate, and concise AI assistant powered by OpenRouter.';
+  return 'You are a helpful, accurate, and concise AI assistant running on free open-weight Hugging Face models.';
 }

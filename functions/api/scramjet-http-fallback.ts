@@ -1,0 +1,161 @@
+interface CFContext {
+  request: Request;
+}
+
+const CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+};
+
+const HOP_BY_HOP_REQUEST_HEADERS = new Set([
+  'host',
+  'connection',
+  'keep-alive',
+  'proxy-connection',
+  'transfer-encoding',
+  'upgrade',
+  'te',
+  'content-length',
+  'accept-encoding',
+]);
+
+const STRIPPED_RESPONSE_HEADERS = new Set([
+  'content-encoding',
+  'content-length',
+  'transfer-encoding',
+  'connection',
+  'keep-alive',
+  'x-frame-options',
+  'content-security-policy',
+  'content-security-policy-report-only',
+  'cross-origin-opener-policy',
+  'cross-origin-embedder-policy',
+  'cross-origin-resource-policy',
+]);
+
+export async function onRequest(context: CFContext): Promise<Response> {
+  const { request } = context;
+
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
+
+  if (request.method !== 'POST') {
+    return new Response(JSON.stringify({ error: 'Method not allowed' }), {
+      status: 405,
+      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+    });
+  }
+
+  try {
+    const payload = (await request.json().catch(() => ({}))) as {
+      url?: string;
+      method?: string;
+      headers?: Array<[string, string]> | Record<string, string>;
+      bodyBase64?: string | null;
+    };
+
+    const targetUrl = String(payload.url || '').trim();
+    if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+      return new Response(JSON.stringify({ error: 'Invalid target URL' }), {
+        status: 400,
+        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const method = String(payload.method || 'GET').toUpperCase();
+    const outHeaders = new Headers();
+
+    const rawHeaders = Array.isArray(payload.headers)
+      ? payload.headers
+      : payload.headers && typeof payload.headers === 'object'
+        ? Object.entries(payload.headers)
+        : [];
+
+    for (const [k, v] of rawHeaders) {
+      const lower = String(k || '').toLowerCase().trim();
+      if (!lower || lower.startsWith(':') || HOP_BY_HOP_REQUEST_HEADERS.has(lower)) continue;
+      if (v != null && String(v) !== '') {
+        try {
+          outHeaders.set(lower, String(v));
+        } catch {}
+      }
+    }
+
+    if (!outHeaders.has('user-agent')) {
+      outHeaders.set(
+        'user-agent',
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
+      );
+    }
+
+    let bodyBytes: Uint8Array | undefined;
+    if (payload.bodyBase64 && method !== 'GET' && method !== 'HEAD') {
+      const binStr = atob(payload.bodyBase64);
+      const arr = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) arr[i] = binStr.charCodeAt(i);
+      bodyBytes = arr;
+    }
+
+    const upstreamRes = await fetch(targetUrl, {
+      method,
+      headers: outHeaders,
+      body: bodyBytes,
+      redirect: 'manual',
+    });
+
+    const respHeaders: Array<[string, string]> = [];
+    const setCookies = (upstreamRes.headers as any).getSetCookie?.() as string[] | undefined;
+    if (Array.isArray(setCookies)) {
+      for (const cookie of setCookies) {
+        respHeaders.push(['set-cookie', cookie]);
+      }
+    }
+
+    upstreamRes.headers.forEach((val, key) => {
+      const lower = key.toLowerCase();
+      if (lower === 'set-cookie' && Array.isArray(setCookies)) return;
+      if (STRIPPED_RESPONSE_HEADERS.has(lower)) return;
+      respHeaders.push([key, val]);
+    });
+
+    const isNullBodyStatus =
+      upstreamRes.status === 101 ||
+      upstreamRes.status === 204 ||
+      upstreamRes.status === 205 ||
+      upstreamRes.status === 304;
+
+    const rawBody =
+      isNullBodyStatus || method === 'HEAD'
+        ? new Uint8Array(0)
+        : new Uint8Array(await upstreamRes.arrayBuffer());
+
+    const metaBytes = new TextEncoder().encode(
+      JSON.stringify({
+        status: upstreamRes.status,
+        statusText: upstreamRes.statusText || '',
+        headers: respHeaders,
+      })
+    );
+
+    const framed = new Uint8Array(4 + metaBytes.length + rawBody.length);
+    new DataView(framed.buffer).setUint32(0, metaBytes.length, false);
+    framed.set(metaBytes, 4);
+    framed.set(rawBody, 4 + metaBytes.length);
+
+    return new Response(framed, {
+      status: 200,
+      headers: {
+        ...CORS_HEADERS,
+        'Content-Type': 'application/octet-stream',
+        'Cache-Control': 'no-store',
+      },
+    });
+  } catch (err: any) {
+    return new Response(JSON.stringify({ error: err?.message || 'Fallback fetch failed' }), {
+      status: 502,
+      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+    });
+  }
+}

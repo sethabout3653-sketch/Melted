@@ -17,7 +17,7 @@ export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
   try {
-    const body = (req.body || {}) as OpenRouterFilePayload & { openRouterApiKey?: string };
+    const body = (req.body || {}) as OpenRouterFilePayload & { openRouterApiKey?: string; huggingFaceApiKey?: string };
 
     const hasFileContent = Boolean(
       body.imageDataUrl ||
@@ -32,25 +32,19 @@ export default async function handler(req: any, res: any) {
       return res.status(400).json({ error: 'Attach a file or provide a prompt to analyze.' });
     }
 
-    const openRouterKey = extractOpenRouterKey(
+    const hfKey = extractOpenRouterKey(
       typeof process !== 'undefined' ? (process.env as Record<string, string | undefined>) : {},
-      body.openRouterApiKey
+      body.huggingFaceApiKey || body.openRouterApiKey
     );
 
-    if (!openRouterKey) {
-      return res.status(503).json({
-        error: 'OpenRouter API Key is not configured on the server. Add OPENROUTER_API_KEY to your environment secrets.',
-      });
-    }
-
     const result = await runOpenRouterFileAnalysis({
-      openRouterKey,
+      huggingFaceKey: hfKey,
       payload: body,
     });
 
     if (!result.reply) {
       return res.status(502).json({
-        error: result.errorDetail || 'OpenRouter could not analyze this file. Please try again.',
+        error: result.errorDetail || 'Free AI could not analyze this file. Please try again.',
       });
     }
 

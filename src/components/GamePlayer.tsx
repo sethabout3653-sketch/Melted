@@ -222,14 +222,9 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
           if (!active) return;
           // Note: Keep isLoadingProxy=true until iframe onLoad fires so user never sees a bare black screen
         } catch (err: any) {
-          console.warn('[GamePlayer] Scramjet unavailable; opening the original game URL:', err);
+          console.warn('[GamePlayer] Scramjet launch error:', err);
           if (!active) return;
           setIsLoadingProxy(false);
-          if (fallbackUrl) {
-            setUseScramjet(false);
-            setDirectUrl(fallbackUrl);
-            return;
-          }
           setErrorDetail(String(err?.message || '').trim());
           setHasError(true);
         }

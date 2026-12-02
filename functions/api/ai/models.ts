@@ -1,4 +1,4 @@
-import { extractOpenRouterKey, FALLBACK_OPENROUTER_MODELS } from '../../../src/utils/openRouterEdgeHelper';
+import { extractHuggingFaceKey, FALLBACK_HUGGINGFACE_MODELS, getAllFreeModels } from '../../../src/utils/openRouterEdgeHelper';
 
 interface CFContext {
   request: Request;
@@ -19,14 +19,18 @@ export async function onRequest(context: CFContext): Promise<Response> {
   }
 
   const url = new URL(request.url);
-  const openRouterKey = extractOpenRouterKey(env, url.searchParams.get('apiKey') || undefined);
+  const hfKey = extractHuggingFaceKey(env, url.searchParams.get('apiKey') || undefined);
+  const models = await getAllFreeModels().catch(() => FALLBACK_HUGGINGFACE_MODELS);
 
   return new Response(
     JSON.stringify({
       success: true,
-      hasKey: Boolean(openRouterKey),
-      models: FALLBACK_OPENROUTER_MODELS,
-      source: 'curated-free',
+      hasKey: true,
+      hasToken: Boolean(hfKey),
+      freeForever: true,
+      count: models.length,
+      models,
+      source: 'free-forever-huggingface',
     }),
     { status: 200, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } }
   );

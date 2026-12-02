@@ -23,6 +23,28 @@ const SCRAMJET_CONFIG = {
   injectPath: '/controller/controller.inject.js',
 };
 
+const H2_FORBIDDEN_HEADERS = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-connection',
+  'transfer-encoding',
+  'upgrade',
+  'te',
+  'host',
+]);
+
+const HTTP2_INCOMPATIBLE_HOST_SUFFIXES = [
+  'youtube.com',
+  'youtu.be',
+  'youtube-nocookie.com',
+  'googlevideo.com',
+  'ytimg.com',
+  'ggpht.com',
+  'youtubei.googleapis.com',
+];
+
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
 const loadedScripts = new Map<string, Promise<void>>();
 const activeFrameListeners = new WeakMap<HTMLIFrameElement, () => void>();
 const activeLaunchTokens = new WeakMap<HTMLIFrameElement, number>();
@@ -30,6 +52,174 @@ const activeFrames = new WeakMap<HTMLIFrameElement, ScramjetFrame>();
 let controllerPromise: Promise<ScramjetController> | null = null;
 let serviceWorkerRegistrationPromise: Promise<ServiceWorkerRegistration> | null = null;
 let keepAliveTimer: number | null = null;
+
+function isHttp2ProblemHost(hostname: string, blockedHosts: Set<string>): boolean {
+  const h = hostname.toLowerCase().trim();
+  if (blockedHosts.has(h)) return true;
+  return HTTP2_INCOMPATIBLE_HOST_SUFFIXES.some((suffix) => h === suffix || h.endsWith('.' + suffix));
+}
+
+function sanitizeHeadersForHttp2(
+  headers: Array<[string, string]> | Record<string, string> | Iterable<[string, string]>,
+  method: string
+): Array<[string, string]> {
+  const entries = Array.isArray(headers)
+    ? headers
+    : typeof (headers as any)?.[Symbol.iterator] === 'function'
+      ? Array.from(headers as Iterable<[string, string]>)
+      : Object.entries(headers || {});
+
+  const upperMethod = String(method || 'GET').toUpperCase();
+  const sanitized: Array<[string, string]> = [];
+  for (const [rawKey, rawVal] of entries) {
+    const key = String(rawKey || '').toLowerCase().trim();
+    if (!key || key.startsWith(':') || H2_FORBIDDEN_HEADERS.has(key)) continue;
+    if (key === 'content-length' && (upperMethod === 'GET' || upperMethod === 'HEAD')) continue;
+    if (rawVal == null) continue;
+    sanitized.push([key, String(rawVal)]);
+  }
+  return sanitized;
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function bodyToBase64(body: any): Promise<string | null> {
+  if (body == null) return null;
+  if (typeof body === 'string') {
+    const encoded = new TextEncoder().encode(body);
+    return arrayBufferToBase64(encoded.buffer);
+  }
+  if (body instanceof ArrayBuffer) {
+    return arrayBufferToBase64(body);
+  }
+  if (ArrayBuffer.isView(body)) {
+    const slice = body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
+    return arrayBufferToBase64(slice as ArrayBuffer);
+  }
+  if (body instanceof Blob) {
+    return arrayBufferToBase64(await body.arrayBuffer());
+  }
+  return null;
+}
+
+async function fetchViaServerHttpFallback(
+  remote: URL,
+  method: string,
+  body: any,
+  headers: Array<[string, string]>,
+  signal?: AbortSignal
+): Promise<{ body: ArrayBuffer | null; headers: Array<[string, string]>; status: number; statusText: string }> {
+  const bodyBase64 = await bodyToBase64(body);
+  const res = await fetch('/api/scramjet-http-fallback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      url: remote.href,
+      method,
+      headers,
+      bodyBase64,
+    }),
+    signal,
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(errText || `HTTP fallback failed with status ${res.status}`);
+  }
+
+  const buf = await res.arrayBuffer();
+  if (buf.byteLength < 4) {
+    throw new Error('Invalid Scramjet HTTP fallback frame');
+  }
+
+  const view = new DataView(buf);
+  const metaLen = view.getUint32(0, false);
+  const metaJson = new TextDecoder().decode(new Uint8Array(buf, 4, metaLen));
+  const meta = JSON.parse(metaJson) as {
+    status: number;
+    statusText: string;
+    headers: Array<[string, string]>;
+  };
+
+  const payloadSlice = buf.slice(4 + metaLen);
+  const isNullBody = NULL_BODY_STATUSES.has(meta.status) || method.toUpperCase() === 'HEAD';
+
+  return {
+    body: isNullBody ? null : payloadSlice,
+    headers: Array.isArray(meta.headers) ? meta.headers : [],
+    status: meta.status,
+    statusText: meta.statusText || '',
+  };
+}
+
+class ResilientScramjetTransport {
+  private inner: any;
+  private blockedHttp2Hosts = new Set<string>();
+  public ready = false;
+  public client_version: any;
+
+  constructor(inner: any) {
+    this.inner = inner;
+    this.client_version = inner.client_version;
+  }
+
+  async init(): Promise<void> {
+    await this.inner.init();
+    this.ready = true;
+  }
+
+  async meta(): Promise<void> {
+    if (typeof this.inner.meta === 'function') {
+      await this.inner.meta();
+    }
+  }
+
+  async request(remote: URL, method: string, body: any, headers: any, signal?: AbortSignal): Promise<any> {
+    const cleanHeaders = sanitizeHeadersForHttp2(headers, method);
+
+    if (isHttp2ProblemHost(remote.hostname, this.blockedHttp2Hosts)) {
+      return fetchViaServerHttpFallback(remote, method, body, cleanHeaders, signal);
+    }
+
+    try {
+      const response = await this.inner.request(remote, method, body, cleanHeaders, signal);
+      if (response && NULL_BODY_STATUSES.has(response.status)) {
+        return { ...response, body: null };
+      }
+      return response;
+    } catch (err: any) {
+      const msg = String(err?.message || err || '').toLowerCase();
+      const isTransportOrH2Error =
+        msg.includes('http2') ||
+        msg.includes('protocol_error') ||
+        msg.includes('hyper') ||
+        msg.includes('sendrequest') ||
+        msg.includes('reset(') ||
+        msg.includes('goaway') ||
+        msg.includes('closure invoked') ||
+        msg.includes('tls') ||
+        msg.includes('eof');
+
+      if (isTransportOrH2Error) {
+        this.blockedHttp2Hosts.add(remote.hostname.toLowerCase());
+      }
+      return fetchViaServerHttpFallback(remote, method, body, cleanHeaders, signal);
+    }
+  }
+
+  connect(url: URL, protocols: string[], requestHeaders: any, onopen: any, onmessage: any, onclose: any, onerror: any) {
+    const cleanHeaders = sanitizeHeadersForHttp2(requestHeaders, 'GET');
+    return this.inner.connect(url, protocols, cleanHeaders, onopen, onmessage, onclose, onerror);
+  }
+}
 
 function getConfiguredWispUrl(): string {
   const env = (import.meta as any).env || {};
@@ -183,9 +373,12 @@ async function initializeController(): Promise<ScramjetController> {
 
   const epoxyModuleUrl = new URL('/epoxy/index.mjs', window.location.origin).href;
   const { default: EpoxyTransport } = await import(/* @vite-ignore */ epoxyModuleUrl);
+  const rawEpoxy = new EpoxyTransport({ wisp, wisp_v2: false });
+  const resilientTransport = new ResilientScramjetTransport(rawEpoxy);
+
   const controller = new Controller({
     serviceworker,
-    transport: new EpoxyTransport({ wisp, wisp_v2: false }),
+    transport: resilientTransport,
     config: SCRAMJET_CONFIG,
   }) as ScramjetController;
 

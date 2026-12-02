@@ -1,6 +1,6 @@
 import {
-  extractOpenRouterKey,
-  runOpenRouterFileAnalysis,
+  extractHuggingFaceKey,
+  runHuggingFaceFileAnalysis,
   type OpenRouterFilePayload,
 } from '../../../../src/utils/openRouterEdgeHelper';
 
@@ -30,6 +30,7 @@ export async function onRequest(context: CFContext): Promise<Response> {
   try {
     const body = (await request.json().catch(() => ({}))) as OpenRouterFilePayload & {
       openRouterApiKey?: string;
+      huggingFaceApiKey?: string;
     };
 
     const hasFileContent = Boolean(
@@ -45,22 +46,16 @@ export async function onRequest(context: CFContext): Promise<Response> {
       return jsonResponse({ error: 'Attach a file or provide a prompt to analyze.' }, 400);
     }
 
-    const openRouterKey = extractOpenRouterKey(env, body.openRouterApiKey);
-    if (!openRouterKey) {
-      return jsonResponse(
-        { error: 'OpenRouter API Key is not configured on Cloudflare. Add OPENROUTER_API_KEY in Cloudflare environment variables.' },
-        503
-      );
-    }
+    const hfKey = extractHuggingFaceKey(env, body.huggingFaceApiKey || body.openRouterApiKey);
 
-    const result = await runOpenRouterFileAnalysis({
-      openRouterKey,
+    const result = await runHuggingFaceFileAnalysis({
+      huggingFaceKey: hfKey,
       payload: body,
     });
 
     if (!result.reply) {
       return jsonResponse(
-        { error: result.errorDetail || 'OpenRouter could not analyze this file. Please try again.' },
+        { error: result.errorDetail || 'Free AI could not analyze this file. Please try again.' },
         502
       );
     }

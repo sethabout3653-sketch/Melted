@@ -1,4 +1,4 @@
-import { extractOpenRouterKey, runOpenRouterAssistantEdge } from '../../../src/utils/openRouterEdgeHelper';
+import { extractHuggingFaceKey, runHuggingFaceAssistantEdge } from '../../../src/utils/openRouterEdgeHelper';
 
 interface CFContext {
   request: Request;
@@ -29,9 +29,11 @@ export async function onRequest(context: CFContext): Promise<Response> {
     const body = (await request.json().catch(() => ({}))) as {
       prompt?: string;
       history?: Array<{ role?: string; text?: string }>;
+      huggingFaceApiKey?: string;
       openRouterApiKey?: string;
       model?: string;
       searchMode?: 'auto' | 'always' | 'off';
+      reasoning?: boolean;
     };
 
     const prompt = body?.prompt;
@@ -42,28 +44,21 @@ export async function onRequest(context: CFContext): Promise<Response> {
       });
     }
 
-    const openRouterKey = extractOpenRouterKey(env, body.openRouterApiKey);
-    if (!openRouterKey) {
-      return new Response(
-        JSON.stringify({
-          error: 'OpenRouter API Key is not configured on Cloudflare. Add OPENROUTER_API_KEY in Worker/Pages secrets and redeploy.',
-        }),
-        { status: 503, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } }
-      );
-    }
+    const hfKey = extractHuggingFaceKey(env, body.huggingFaceApiKey || body.openRouterApiKey);
 
-    const result = await runOpenRouterAssistantEdge({
-      openRouterKey,
+    const result = await runHuggingFaceAssistantEdge({
+      huggingFaceKey: hfKey,
       prompt,
       history: body.history,
       model: body.model,
       searchMode: body.searchMode,
+      reasoning: Boolean(body.reasoning),
     });
 
     if (!result.reply) {
       return new Response(
         JSON.stringify({
-          error: result.errorDetail || 'OpenRouter API request failed or timed out. Please check your OpenRouter API key.',
+          error: result.errorDetail || 'Free AI models are temporarily busy. Please try again.',
         }),
         { status: 502, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } }
       );
@@ -73,6 +68,8 @@ export async function onRequest(context: CFContext): Promise<Response> {
       JSON.stringify({
         success: true,
         reply: result.reply,
+        thinking: result.thinking,
+        modelUsed: result.modelUsed,
         sources: result.sources,
         steps: result.steps,
       }),

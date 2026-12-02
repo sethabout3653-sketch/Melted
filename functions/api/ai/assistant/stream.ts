@@ -1,4 +1,4 @@
-import { extractOpenRouterKey, runOpenRouterAssistantEdge } from '../../../../src/utils/openRouterEdgeHelper';
+import { extractHuggingFaceKey, runHuggingFaceAssistantEdge } from '../../../../src/utils/openRouterEdgeHelper';
 
 interface CFContext {
   request: Request;
@@ -28,9 +28,11 @@ export async function onRequest(context: CFContext): Promise<Response> {
   const body = (await request.json().catch(() => ({}))) as {
     prompt?: string;
     history?: Array<{ role?: string; text?: string }>;
+    huggingFaceApiKey?: string;
     openRouterApiKey?: string;
     model?: string;
     searchMode?: 'auto' | 'always' | 'off';
+    reasoning?: boolean;
   };
 
   const encoder = new TextEncoder();
@@ -51,29 +53,24 @@ export async function onRequest(context: CFContext): Promise<Response> {
           return;
         }
 
-        const openRouterKey = extractOpenRouterKey(env, body.openRouterApiKey);
-        if (!openRouterKey) {
-          sendEvent({
-            type: 'error',
-            error: 'OpenRouter API Key is not configured on Cloudflare. Add OPENROUTER_API_KEY in Worker/Pages secrets and redeploy.',
-          });
-          controller.close();
-          return;
-        }
+        const hfKey = extractHuggingFaceKey(env, body.huggingFaceApiKey || body.openRouterApiKey);
 
-        const result = await runOpenRouterAssistantEdge({
-          openRouterKey,
+        const result = await runHuggingFaceAssistantEdge({
+          huggingFaceKey: hfKey,
           prompt,
           history: body.history,
           model: body.model,
           searchMode: body.searchMode,
+          reasoning: Boolean(body.reasoning),
           onStep: (step) => sendEvent({ type: 'step', ...step }),
+          onThinking: (text) => sendEvent({ type: 'thinking', text }),
+          onToken: (text) => sendEvent({ type: 'token', text }),
         });
 
         if (!result.reply) {
           sendEvent({
             type: 'error',
-            error: result.errorDetail || 'OpenRouter API request failed or timed out. Please check your OpenRouter API key.',
+            error: result.errorDetail || 'Free AI models are temporarily busy. Please try again.',
           });
           controller.close();
           return;
@@ -82,6 +79,8 @@ export async function onRequest(context: CFContext): Promise<Response> {
         sendEvent({
           type: 'done',
           reply: result.reply,
+          thinking: result.thinking,
+          modelUsed: result.modelUsed,
           sources: result.sources,
           steps: result.steps,
         });

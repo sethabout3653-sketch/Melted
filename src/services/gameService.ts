@@ -737,18 +737,7 @@ export function getPlayableGameUrl(game: GameItem): string {
  */
 export function shouldUseScramjetByDefault(game: GameItem): boolean {
   if (!game) return false;
-  const name = (game.name || '').toLowerCase().trim();
-  if (name === 'undertale' || game.url?.includes('undertale-webportforfrosthub')) {
-    return false;
-  }
-  if (game.source === 'scramjet') return true;
-  const scramjetAllowed = new Set([
-    'soundboard',
-    'deltarune',
-    'youtube',
-    'duckduckgo',
-  ]);
-  return scramjetAllowed.has(name);
+  return true;
 }
 
 /**

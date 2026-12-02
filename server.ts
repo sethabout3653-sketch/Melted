@@ -27,18 +27,14 @@ import { Ytdl, Client as YtdlClient } from '@distube/ytdl-core';
 import { resolveWithYoutubeiJs } from './src/server/youtubeBoost';
 import { processGameHtml, getScaffoldingBuffer } from './src/server/scaffoldingLoader';
 import {
-  FALLBACK_OPENROUTER_MODELS,
-  OPENROUTER_CHAT_URL,
-  OPENROUTER_MODEL,
-  runOpenRouterFileAnalysis,
-  searchWebEdge,
-  shouldSearchWeb,
+  extractHuggingFaceKey,
+  FALLBACK_HUGGINGFACE_MODELS,
+  getAllFreeModels,
+  runHuggingFaceAssistantEdge,
+  runHuggingFaceFileAnalysis,
   type OpenRouterFilePayload,
-  type WebSearchResult,
 } from './src/utils/openRouterEdgeHelper';
 import { initSethsrcEngine } from './src/server/sethsrcEngine';
-
-import { buildAISystemInstruction } from './src/data/aiAssistantPrompt';
 import {
   ESRB_ORIGIN,
   OFFICIAL_ESRB_IMAGE_PATHS,
@@ -2158,31 +2154,51 @@ app.get('/api/giphy/search', async (req, res) => {
   }
 });
 
-function readOpenRouterApiKey(requestKey?: string): string {
+function readEnvFileValue(filePath: string, targetKeys: string[]): string {
   try {
-    const keyFilePath = path.resolve(__dirname, 'keyforopenrouter.txt');
-    if (fs.existsSync(keyFilePath)) {
-      const fileKey = fs.readFileSync(keyFilePath, 'utf8').replace(/^["']|["']$/g, '').trim();
-      if (fileKey) return fileKey;
+    if (!fs.existsSync(filePath)) return '';
+    const content = fs.readFileSync(filePath, 'utf8');
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eqIdx = line.indexOf('=');
+      if (eqIdx === -1) continue;
+      const key = line.slice(0, eqIdx).trim();
+      if (!targetKeys.includes(key)) continue;
+      const val = line.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '').trim();
+      if (val && !val.includes('your_')) return val;
     }
   } catch {}
-
-  return (
-    process.env.OPENROUTER_API_KEY ||
-    process.env.VITE_OPENROUTER_API_KEY ||
-    requestKey ||
-    ''
-  ).replace(/^["']|["']$/g, '').trim();
+  return '';
 }
 
-app.get('/api/ai/models', (req, res) => {
-  const hasKey = Boolean(readOpenRouterApiKey(req.query.apiKey as string));
-  res.json({ success: true, hasKey, models: FALLBACK_OPENROUTER_MODELS, source: 'curated-free' });
+function readHuggingFaceApiKey(requestKey?: string): string {
+  const fromEnv = extractHuggingFaceKey(process.env as Record<string, any>);
+  if (fromEnv) return fromEnv;
+
+  const hfKeys = [
+    'HUGGINGFACE_ACCESS_TOKEN',
+    'HF_TOKEN',
+    'HUGGINGFACE_API_KEY',
+    'HUGGINGFACE_TOKEN',
+    'HF_ACCESS_TOKEN',
+    'VITE_HUGGINGFACE_ACCESS_TOKEN',
+  ];
+  for (const envFile of ['.env.local', '.env']) {
+    const val = readEnvFileValue(path.resolve(__dirname, envFile), hfKeys);
+    if (val) return val;
+  }
+
+  return extractHuggingFaceKey(undefined, requestKey);
+}
+
+app.get('/api/ai/models', async (req, res) => {
+  const hasKey = Boolean(readHuggingFaceApiKey(req.query.apiKey as string));
+  const models = await getAllFreeModels().catch(() => FALLBACK_HUGGINGFACE_MODELS);
+  res.json({ success: true, hasKey: true, hasToken: hasKey, freeForever: true, count: models.length, models, source: 'free-forever-huggingface' });
 });
 
-const searchWeb = searchWebEdge;
-
-// AI Assistant SSE Streaming Endpoint - Live step-by-step thinking & web search
+// AI Assistant SSE Streaming Endpoint - Live step-by-step thinking, real reasoning trace & web search
 app.post('/api/ai/assistant/stream', async (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
@@ -2205,140 +2221,43 @@ app.post('/api/ai/assistant/stream', async (req, res) => {
   };
 
   try {
-    const { prompt, history, openRouterApiKey, model: customModel, searchMode } = req.body;
+    const { prompt, history, huggingFaceApiKey, openRouterApiKey, model: customModel, searchMode, reasoning } = req.body || {};
     if (!prompt) {
       sendEvent({ type: 'error', error: 'Missing prompt' });
       return res.end();
     }
 
-    const completedSteps: Array<{ id: string; title: string; detail: string; icon: string; timestamp: number }> = [];
+    const hfKey = readHuggingFaceApiKey((huggingFaceApiKey || openRouterApiKey) as string);
 
-    const recordStep = (id: string, title: string, detail: string, icon: string, extra: any = {}) => {
-      const stepObj = { id, title, detail, icon, timestamp: Date.now(), ...extra };
-      completedSteps.push(stepObj);
-      sendEvent({ type: 'step', ...stepObj });
-    };
+    const result = await runHuggingFaceAssistantEdge({
+      huggingFaceKey: hfKey,
+      prompt,
+      history,
+      model: customModel,
+      searchMode,
+      reasoning: Boolean(reasoning),
+      onStep: (step) => sendEvent({ type: 'step', ...step }),
+      onThinking: (text) => sendEvent({ type: 'thinking', text }),
+      onToken: (text) => sendEvent({ type: 'token', text }),
+    });
 
-    // Step 1: Logic starting...
+    if (isAborted) return res.end();
 
-    // Auto-detect OpenRouter API Key from keyforopenrouter.txt or environment
-    const openRouterKey = readOpenRouterApiKey(openRouterApiKey as string);
-
-    if (!openRouterKey) {
+    if (!result.reply) {
       sendEvent({
         type: 'error',
-        error: 'OpenRouter API Key is not configured on the server. Please add OPENROUTER_API_KEY to your server environment secrets.',
+        error: result.errorDetail || 'Free AI models are temporarily busy. Please try again.',
       });
       return res.end();
     }
 
-    // Step 2: Determine Web Search requirement
-    let searchResults: WebSearchResult[] = [];
-    const needsSearch = shouldSearchWeb(prompt, searchMode);
-
-    if (needsSearch && !isAborted) {
-      recordStep('searching', 'Searching the Web', `Querying live web sources for "${prompt}"...`, 'search', { query: prompt });
-      searchResults = await searchWeb(prompt);
-
-      if (searchResults.length > 0) {
-        const sourceNames = searchResults.map((s) => s.title).join(', ');
-        recordStep(
-          'reading',
-          'Reading Sources',
-          `Scanned ${searchResults.length} live sources (${sourceNames}). Extracting relevant facts...`,
-          'globe',
-          { sources: searchResults.map((s) => ({ title: s.title, url: s.url })) }
-        );
-      } else {
-        recordStep('reading', 'Direct Knowledge', 'Consulting OpenRouter model...', 'cpu');
-      }
-    }
-
-    if (isAborted) return res.end();
-
-    // Step 3: Synthesis with OpenRouter
-    const targetModel = typeof customModel === 'string' && customModel.trim() ? customModel.trim() : OPENROUTER_MODEL;
-    recordStep('synthesizing', 'Synthesizing Answer', `Formulating direct response with ${targetModel}...`, 'sparkles');
-
-    const systemInstruction = buildAISystemInstruction();
-
-    let searchContext = '';
-    if (searchResults.length > 0) {
-      searchContext = `\n\n[Live Web Search Context for "${prompt}"]:\n` +
-        searchResults.map((r, i) => `[Source ${i + 1}] (${r.title} - ${r.url}): ${r.snippet}`).join('\n') +
-        `\nUse the above live web facts to answer accurately and concisely.`;
-    }
-
-    const chatMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-      { role: 'system', content: systemInstruction + searchContext },
-    ];
-
-    if (Array.isArray(history) && history.length > 0) {
-      for (const msg of history) {
-        if (msg.role && msg.text) {
-          chatMessages.push({
-            role: msg.role === 'user' ? 'user' : 'assistant',
-            content: msg.text,
-          });
-        }
-      }
-    }
-
-    chatMessages.push({ role: 'user', content: prompt });
-
-    let replyText = '';
-
-    if (!isAborted) {
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 9000);
-
-        const openRouterRes = await fetch(OPENROUTER_CHAT_URL, {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${openRouterKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            model: targetModel,
-            messages: chatMessages,
-            temperature: 0.3,
-            max_tokens: 1024,
-          }),
-          signal: controller.signal,
-        });
-
-        clearTimeout(timeoutId);
-
-        if (openRouterRes.ok) {
-          const data = await openRouterRes.json();
-          const text = data.choices?.[0]?.message?.content;
-          if (text) replyText = text.trim();
-        } else {
-          const errBody = await openRouterRes.text().catch(() => '');
-          console.warn(`[OpenRouter AI Stream] returned ${openRouterRes.status}:`, errBody.slice(0, 150));
-        }
-      } catch (mErr: any) {
-        console.warn('[OpenRouter AI Stream] fetch failed:', mErr?.message || mErr);
-      }
-    }
-
-    if (isAborted) return res.end();
-
-    if (!replyText) {
-      sendEvent({
-        type: 'error',
-        error: 'OpenRouter API request failed or timed out. Please check your OpenRouter API key.',
-      });
-      return res.end();
-    }
-
-    // Step 4: Done event
     sendEvent({
       type: 'done',
-      reply: replyText,
-      sources: searchResults.map((s) => ({ title: s.title, url: s.url })),
-      steps: completedSteps,
+      reply: result.reply,
+      thinking: result.thinking,
+      modelUsed: result.modelUsed,
+      sources: result.sources,
+      steps: result.steps,
     });
     res.end();
   } catch (err: any) {
@@ -2348,10 +2267,13 @@ app.post('/api/ai/assistant/stream', async (req, res) => {
   }
 });
 
-// Analyze any attached image or file via OpenRouter models.
-const handleOpenRouterFileAnalysisRoute = async (req: express.Request, res: express.Response) => {
+// Analyze any attached image or file via free Hugging Face models.
+const handleHuggingFaceFileAnalysisRoute = async (req: express.Request, res: express.Response) => {
   try {
-    const body = (req.body || {}) as OpenRouterFilePayload & { openRouterApiKey?: string };
+    const body = (req.body || {}) as OpenRouterFilePayload & {
+      huggingFaceApiKey?: string;
+      openRouterApiKey?: string;
+    };
     const hasFileContent = Boolean(
       body.imageDataUrl ||
         (Array.isArray(body.previewImageUrls) && body.previewImageUrls.length > 0) ||
@@ -2365,141 +2287,61 @@ const handleOpenRouterFileAnalysisRoute = async (req: express.Request, res: expr
       return res.status(400).json({ error: 'Attach a file or provide a prompt to analyze.' });
     }
 
-    const openRouterKey = readOpenRouterApiKey(body.openRouterApiKey);
-    if (!openRouterKey) {
-      return res.status(503).json({
-        error: 'OpenRouter API Key is not configured on the server. Add OPENROUTER_API_KEY to your server environment secrets.',
-      });
-    }
+    const hfKey = readHuggingFaceApiKey(body.huggingFaceApiKey || body.openRouterApiKey);
 
-    const result = await runOpenRouterFileAnalysis({
-      openRouterKey,
+    const result = await runHuggingFaceFileAnalysis({
+      huggingFaceKey: hfKey,
       payload: body,
     });
 
     if (!result.reply) {
       return res.status(502).json({
-        error: result.errorDetail || 'OpenRouter could not analyze this file. Please try again.',
+        error: result.errorDetail || 'Free AI could not analyze this file. Please try again.',
       });
     }
 
-    return res.json({ success: true, reply: result.reply, modelUsed: result.modelUsed });
+    return res.json({ success: true, reply: result.reply, thinking: result.thinking, modelUsed: result.modelUsed });
   } catch (err: any) {
     console.error('AI File Analysis Error:', err);
     return res.status(500).json({ error: err?.message || 'File analysis failed.' });
   }
 };
 
-app.post('/api/ai/assistant/vision', handleOpenRouterFileAnalysisRoute);
-app.post('/api/ai/assistant/file', handleOpenRouterFileAnalysisRoute);
+app.post('/api/ai/assistant/vision', handleHuggingFaceFileAnalysisRoute);
+app.post('/api/ai/assistant/file', handleHuggingFaceFileAnalysisRoute);
 
-// AI Study Assistant Endpoint (Standard JSON) - Powered exclusively by OpenRouter with Web Search
+// AI Study Assistant Endpoint (Standard JSON) - Powered by Free-Forever Hugging Face Models with Web Search
 app.post('/api/ai/assistant', async (req, res) => {
   try {
-    const { prompt, history, openRouterApiKey, model: customModel, searchMode } = req.body;
+    const { prompt, history, huggingFaceApiKey, openRouterApiKey, model: customModel, searchMode, reasoning } = req.body || {};
     if (!prompt) {
       return res.status(400).json({ error: 'Missing prompt' });
     }
 
-    const systemInstruction = buildAISystemInstruction();
+    const hfKey = readHuggingFaceApiKey((huggingFaceApiKey || openRouterApiKey) as string);
 
-    // Auto-detect OpenRouter API Key from keyforopenrouter.txt or server environment secrets
-    const openRouterKey = readOpenRouterApiKey(openRouterApiKey as string);
+    const result = await runHuggingFaceAssistantEdge({
+      huggingFaceKey: hfKey,
+      prompt,
+      history,
+      model: customModel,
+      searchMode,
+      reasoning: Boolean(reasoning),
+    });
 
-    if (!openRouterKey) {
-      return res.status(503).json({
-        error: 'OpenRouter API Key is not configured on the server. Please add OPENROUTER_API_KEY to your server environment secrets.',
-      });
-    }
-
-    let searchResults: WebSearchResult[] = [];
-    const steps: Array<{ id: string; title: string; detail: string; icon: string; timestamp: number }> = [];
-
-    if (shouldSearchWeb(prompt, searchMode)) {
-      steps.push({ id: 'searching', title: 'Searching the Web', detail: `Querying for "${prompt}"`, icon: 'search', timestamp: Date.now() });
-      searchResults = await searchWeb(prompt);
-      if (searchResults.length > 0) {
-        steps.push({
-          id: 'reading',
-          title: 'Reading Sources',
-          detail: `Analyzed ${searchResults.length} live sources`,
-          icon: 'globe',
-          timestamp: Date.now(),
-        });
-      }
-    }
-
-    let searchContext = '';
-    if (searchResults.length > 0) {
-      searchContext = `\n\n[Live Web Search Context for "${prompt}"]:\n` +
-        searchResults.map((r, i) => `[Source ${i + 1}] (${r.title} - ${r.url}): ${r.snippet}`).join('\n') +
-        `\nUse the above live web facts to answer accurately and concisely.`;
-    }
-
-    const chatMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-      { role: 'system', content: systemInstruction + searchContext },
-    ];
-
-    if (Array.isArray(history) && history.length > 0) {
-      for (const msg of history) {
-        if (msg.role && msg.text) {
-          chatMessages.push({
-            role: msg.role === 'user' ? 'user' : 'assistant',
-            content: msg.text,
-          });
-        }
-      }
-    }
-
-    chatMessages.push({ role: 'user', content: prompt });
-
-    const targetModel = typeof customModel === 'string' && customModel.trim() ? customModel.trim() : OPENROUTER_MODEL;
-    let replyText = '';
-
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 9000);
-
-      const openRouterRes = await fetch(OPENROUTER_CHAT_URL, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${openRouterKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: targetModel,
-          messages: chatMessages,
-          temperature: 0.3,
-          max_tokens: 1024,
-        }),
-        signal: controller.signal,
-      });
-
-      clearTimeout(timeoutId);
-
-      if (openRouterRes.ok) {
-        const data = await openRouterRes.json();
-        const text = data.choices?.[0]?.message?.content;
-        if (text) replyText = text.trim();
-      } else {
-        const errBody = await openRouterRes.text().catch(() => '');
-        console.warn(`[OpenRouter AI] returned ${openRouterRes.status}:`, errBody.slice(0, 150));
-      }
-    } catch (mErr: any) {
-      console.warn('[OpenRouter AI] fetch failed:', mErr?.message || mErr);
-    }
-
-    if (!replyText) {
+    if (!result.reply) {
       return res.status(502).json({
-        error: 'OpenRouter API request failed or timed out. Please check your OpenRouter API key.',
+        error: result.errorDetail || 'Free AI models are temporarily busy. Please try again.',
       });
     }
 
     res.json({
       success: true,
-      reply: replyText,
-      sources: searchResults.map((s) => ({ title: s.title, url: s.url })),
-      steps,
+      reply: result.reply,
+      thinking: result.thinking,
+      modelUsed: result.modelUsed,
+      sources: result.sources,
+      steps: result.steps,
     });
   } catch (err: any) {
     console.error('AI Assistant API Error:', err);
@@ -2925,6 +2767,124 @@ setInterval(function(){
   } catch (error: any) {
     console.error(`Error loading game ${rawPath}:`, error);
     res.status(500).send(`Error streaming game: ${error?.message || error}`);
+  }
+});
+
+const SCRAMJET_STRIPPED_REQ_HEADERS = new Set([
+  'host',
+  'connection',
+  'keep-alive',
+  'proxy-connection',
+  'transfer-encoding',
+  'upgrade',
+  'te',
+  'content-length',
+  'accept-encoding',
+]);
+
+const SCRAMJET_STRIPPED_RES_HEADERS = new Set([
+  'content-encoding',
+  'content-length',
+  'transfer-encoding',
+  'connection',
+  'keep-alive',
+  'x-frame-options',
+  'content-security-policy',
+  'content-security-policy-report-only',
+  'cross-origin-opener-policy',
+  'cross-origin-embedder-policy',
+  'cross-origin-resource-policy',
+]);
+
+app.post('/api/scramjet-http-fallback', async (req, res) => {
+  try {
+    const { url, method: rawMethod, headers: rawHeaders, bodyBase64 } = req.body || {};
+    const targetUrl = String(url || '').trim();
+    if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+      return res.status(400).json({ error: 'Invalid target URL' });
+    }
+
+    const method = String(rawMethod || 'GET').toUpperCase();
+    const outHeaders = new Headers();
+    const headerEntries: Array<[string, string]> = Array.isArray(rawHeaders)
+      ? rawHeaders
+      : rawHeaders && typeof rawHeaders === 'object'
+        ? Object.entries(rawHeaders)
+        : [];
+
+    for (const [k, v] of headerEntries) {
+      const lower = String(k || '').toLowerCase().trim();
+      if (!lower || lower.startsWith(':') || SCRAMJET_STRIPPED_REQ_HEADERS.has(lower)) continue;
+      if (v != null && String(v) !== '') {
+        try {
+          outHeaders.set(lower, String(v));
+        } catch {}
+      }
+    }
+
+    if (!outHeaders.has('user-agent')) {
+      outHeaders.set(
+        'user-agent',
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
+      );
+    }
+
+    const bodyBuf =
+      bodyBase64 && method !== 'GET' && method !== 'HEAD'
+        ? Buffer.from(String(bodyBase64), 'base64')
+        : undefined;
+
+    const upstreamRes = await fetch(targetUrl, {
+      method,
+      headers: outHeaders,
+      body: bodyBuf,
+      redirect: 'manual',
+    });
+
+    const respHeaders: Array<[string, string]> = [];
+    const setCookies = (upstreamRes.headers as any).getSetCookie?.() as string[] | undefined;
+    if (Array.isArray(setCookies)) {
+      for (const cookie of setCookies) {
+        respHeaders.push(['set-cookie', cookie]);
+      }
+    }
+
+    upstreamRes.headers.forEach((val, key) => {
+      const lower = key.toLowerCase();
+      if (lower === 'set-cookie' && Array.isArray(setCookies)) return;
+      if (SCRAMJET_STRIPPED_RES_HEADERS.has(lower)) return;
+      respHeaders.push([key, val]);
+    });
+
+    const isNullBodyStatus =
+      upstreamRes.status === 101 ||
+      upstreamRes.status === 204 ||
+      upstreamRes.status === 205 ||
+      upstreamRes.status === 304;
+
+    const rawBody =
+      isNullBodyStatus || method === 'HEAD'
+        ? Buffer.alloc(0)
+        : Buffer.from(await upstreamRes.arrayBuffer());
+
+    const metaBytes = Buffer.from(
+      JSON.stringify({
+        status: upstreamRes.status,
+        statusText: upstreamRes.statusText || '',
+        headers: respHeaders,
+      }),
+      'utf8'
+    );
+
+    const lenPrefix = Buffer.alloc(4);
+    lenPrefix.writeUInt32BE(metaBytes.length, 0);
+    const framed = Buffer.concat([lenPrefix, metaBytes, rawBody]);
+
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(200).send(framed);
+  } catch (err: any) {
+    return res.status(502).json({ error: err?.message || 'Scramjet fallback fetch failed' });
   }
 });
 
