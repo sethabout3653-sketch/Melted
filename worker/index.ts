@@ -13,6 +13,7 @@ import { onRequest as aiAssistantStream } from '../functions/api/ai/assistant/st
 import { onRequest as esrbImage } from '../functions/api/esrb/image';
 import { onRequest as esrbRatings } from '../functions/api/esrb/ratings';
 import { onRequest as webrtcIceServers } from '../functions/api/webrtc/ice-servers';
+import { onRequest as scramjetHttpFallback } from '../functions/api/scramjet-http-fallback';
 import { proxyFirebaseAuthRequest } from '../functions/utils/firebaseAuthProxy';
 import { SignalingHub } from './signalingHub';
 import { handleWispRequest } from './wispServer';
@@ -72,6 +73,7 @@ const routes: Array<{ pattern: RegExp; handler: Handler }> = [
   { pattern: /^\/api\/esrb\/ratings\/?$/, handler: ({ request, env }) => esrbRatings({ request, env }) },
   { pattern: /^\/api\/webrtc\/ice-servers\/?$/, handler: ({ request, env }) => webrtcIceServers({ request, env }) },
   { pattern: /^\/api\/epg\/now-next\/?$/, handler: epgNowNext },
+  { pattern: /^\/api\/scramjet-http-fallback\/?$/, handler: scramjetHttpFallback },
   { pattern: /^\/api\/ai\/models\/?$/, handler: ({ request, env }) => aiModels({ request, env }) },
   { pattern: /^\/api\/ai\/assistant\/vision\/?$/, handler: ({ request, env }) => aiAssistantVision({ request, env }) },
   { pattern: /^\/api\/ai\/assistant\/file\/?$/, handler: ({ request, env }) => aiAssistantVision({ request, env }) },
@@ -150,6 +152,10 @@ export default {
     // Prevent escaped navigations or search form submissions inside SethJet frames from hitting SPA fallback
     const isInternalStatic =
       reqPath.startsWith('/sethjet/') ||
+      reqPath.startsWith('/scram/') ||
+      reqPath.startsWith('/controller/') ||
+      reqPath.startsWith('/utils/') ||
+      reqPath.startsWith('/wisp') ||
       reqPath.startsWith('/proxy-transports/') ||
       reqPath.startsWith('/epoxy/') ||
       reqPath === '/sw.js' ||

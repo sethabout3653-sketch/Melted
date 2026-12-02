@@ -5,6 +5,8 @@ import { fileURLToPath } from 'url';
 import fs from 'fs';
 import http from 'http';
 import https from 'https';
+import net from 'net';
+import dns from 'dns';
 import tls from 'tls';
 import zlib from 'zlib';
 import { promisify } from 'util';
@@ -16,10 +18,11 @@ import { scramjetPath } from '@mercuryworkshop/scramjet/path';
 import { controllerPath } from '@mercuryworkshop/scramjet-controller/path';
 
 import { createSplitRoutingWispTCPSocket, dialSocks5Tunnel } from './src/server/wispSocks5Socket';
-import { unfilteredLookup } from './src/server/dohResolver';
+import { resolveUnfilteredIp, unfilteredLookup } from './src/server/dohResolver';
 import {
   enforceSafeSearchOffUrl,
   enforceSafeSearchOffCookieString,
+  mapSafeSearchRestrictedHost,
   sanitizeSafeSearchSetCookie,
   sanitizeSafeSearchLocation,
 } from './src/utils/safeSearchOff';
@@ -2888,6 +2891,11 @@ app.post('/api/scramjet-http-fallback', async (req, res) => {
   }
 });
 
+// Non-WebSocket GET/HEAD check on /wisp and /wisp/
+app.all(['/wisp', '/wisp/*'], (_req, res) => {
+  res.status(200).type('text/plain').send('Wisp Server Active');
+});
+
 // Catch-all for API routes to never return HTML
 app.all('/api/*', (req, res) => {
   res.status(404).json({ error: `API route ${req.method} ${req.originalUrl || req.path} not found` });
@@ -2899,11 +2907,24 @@ async function startServer() {
 
   initWebSocketDatabase(server);
 
-  // Configure wisp-js server options for optimal proxying and compatibility
+  // Configure wisp-js server options for optimal proxying and IPv4-first / DoH compatibility
   if (wispServer.options) {
     wispServer.options.allow_tcp_streams = true;
     wispServer.options.allow_udp_streams = true;
     wispServer.options.allow_direct_ip = true;
+    wispServer.options.dns_result_order = 'ipv4first';
+    wispServer.options.dns_method = async (hostname: string) => {
+      const mapped = mapSafeSearchRestrictedHost(String(hostname || '').trim());
+      if (net.isIP(mapped)) return mapped;
+      const dohIp = await resolveUnfilteredIp(mapped, 4).catch(() => null);
+      if (dohIp) return dohIp;
+      try {
+        const res4 = await dns.promises.lookup(mapped, { family: 4 });
+        if (res4?.address) return res4.address;
+      } catch {}
+      const resAny = await dns.promises.lookup(mapped);
+      return resAny.address;
+    };
   }
 
   // Unified WebSocket upgrade router (/ws-db and /wisp/) supporting secure wss:// connections
@@ -2912,7 +2933,7 @@ async function startServer() {
     const reqUrl = req.url || '/';
     const pathname = reqUrl.split('?')[0];
 
-    if (pathname.startsWith('/socket.io/')) {
+    if (pathname === '/socket.io' || pathname.startsWith('/socket.io/')) {
       return;
     }
 
@@ -2924,6 +2945,10 @@ async function startServer() {
     // Route /wisp/ specifically to wisp-js with split-routing SOCKS5 support for Google/YouTube/CAPTCHA
     if (req.url && (req.url.endsWith('/wisp/') || pathname.endsWith('/wisp/') || pathname === '/wisp' || pathname.startsWith('/wisp/'))) {
       req.url = '/wisp/';
+      const reqProto = String(req.headers['sec-websocket-protocol'] || '').toLowerCase();
+      if (wispServer.options) {
+        wispServer.options.wisp_version = reqProto.includes('wisp-v2') ? 2 : 1;
+      }
       const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
       const clientKey = forwarded || req.socket.remoteAddress || 'default';
       (wispServer.routeRequest as any)(req, socket, head, {

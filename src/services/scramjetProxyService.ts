@@ -161,24 +161,76 @@ async function fetchViaServerHttpFallback(
 }
 
 class ResilientScramjetTransport {
-  private inner: any;
+  private inner: any = null;
+  private createInner: () => any;
+  private wispUrl: string;
   private blockedHttp2Hosts = new Set<string>();
+  private wispCooldownUntil = 0;
+  private needsReconnect = false;
+  private initPromise: Promise<boolean> | null = null;
   public ready = false;
   public client_version: any;
 
-  constructor(inner: any) {
-    this.inner = inner;
-    this.client_version = inner.client_version;
+  constructor(wispUrl: string, createInner: () => any) {
+    this.wispUrl = wispUrl;
+    this.createInner = createInner;
+    const initial = createInner();
+    this.inner = initial;
+    this.client_version = initial.client_version;
+  }
+
+  private async ensureWispReady(forceProbe = false): Promise<boolean> {
+    const now = Date.now();
+    if (!this.needsReconnect && this.inner?.client && now >= this.wispCooldownUntil) {
+      return true;
+    }
+    if (now < this.wispCooldownUntil) {
+      return false;
+    }
+    if (this.initPromise) {
+      return this.initPromise;
+    }
+
+    this.initPromise = (async () => {
+      try {
+        if (forceProbe || this.needsReconnect) {
+          const ok = await probeWispEndpoint(this.wispUrl, 2500);
+          if (!ok) {
+            this.wispCooldownUntil = Date.now() + 12000;
+            this.needsReconnect = true;
+            return false;
+          }
+        }
+
+        const nextInner = this.createInner();
+        await nextInner.init();
+        this.inner = nextInner;
+        this.client_version = nextInner.client_version;
+        this.needsReconnect = false;
+        this.wispCooldownUntil = 0;
+        return true;
+      } catch (err) {
+        console.warn('[Scramjet] Wisp transport init/reconnect failed, using HTTP fallback:', err);
+        this.wispCooldownUntil = Date.now() + 12000;
+        this.needsReconnect = true;
+        return false;
+      } finally {
+        this.initPromise = null;
+      }
+    })();
+
+    return this.initPromise;
   }
 
   async init(): Promise<void> {
-    await this.inner.init();
+    this.needsReconnect = true;
+    await this.ensureWispReady(true);
     this.ready = true;
   }
 
   async meta(): Promise<void> {
-    if (typeof this.inner.meta === 'function') {
-      await this.inner.meta();
+    if (typeof this.inner?.meta === 'function') {
+      await this.inner.meta().catch(() => {});
     }
   }
 
@@ -186,6 +238,11 @@ class ResilientScramjetTransport {
     const cleanHeaders = sanitizeHeadersForHttp2(headers, method);
 
     if (isHttp2ProblemHost(remote.hostname, this.blockedHttp2Hosts)) {
+      return fetchViaServerHttpFallback(remote, method, body, cleanHeaders, signal);
+    }
+
+    const wispReady = await this.ensureWispReady(false);
+    if (!wispReady || !this.inner) {
       return fetchViaServerHttpFallback(remote, method, body, cleanHeaders, signal);
     }
 
@@ -197,19 +254,31 @@ class ResilientScramjetTransport {
       return response;
     } catch (err: any) {
       const msg = String(err?.message || err || '').toLowerCase();
-      const isTransportOrH2Error =
+      const isH2OrTlsError =
         msg.includes('http2') ||
         msg.includes('protocol_error') ||
         msg.includes('hyper') ||
         msg.includes('sendrequest') ||
         msg.includes('reset(') ||
         msg.includes('goaway') ||
+        msg.includes('tls');
+
+      const isWispConnError =
+        msg.includes('wisp') ||
+        msg.includes('websocket') ||
         msg.includes('closure invoked') ||
-        msg.includes('tls') ||
+        msg.includes('dropped') ||
+        msg.includes('disconnected') ||
+        msg.includes('failed to connect') ||
+        msg.includes('broken pipe') ||
         msg.includes('eof');
 
-      if (isTransportOrH2Error) {
+      if (isH2OrTlsError) {
         this.blockedHttp2Hosts.add(remote.hostname.toLowerCase());
+      }
+      if (isWispConnError) {
+        this.needsReconnect = true;
+        this.wispCooldownUntil = Date.now() + 8000;
       }
       return fetchViaServerHttpFallback(remote, method, body, cleanHeaders, signal);
     }
@@ -217,7 +286,58 @@ class ResilientScramjetTransport {
 
   connect(url: URL, protocols: string[], requestHeaders: any, onopen: any, onmessage: any, onclose: any, onerror: any) {
     const cleanHeaders = sanitizeHeadersForHttp2(requestHeaders, 'GET');
-    return this.inner.connect(url, protocols, cleanHeaders, onopen, onmessage, onclose, onerror);
+
+    if (this.needsReconnect || !this.inner?.client) {
+      let closed = false;
+      let sendQueue: any[] = [];
+      let realSend: ((data: any) => void) | null = null;
+      let realClose: ((code?: number, reason?: string) => void) | null = null;
+
+      void this.ensureWispReady(true).then((ok) => {
+        if (closed) return;
+        if (!ok || !this.inner) {
+          try { onerror?.(new Error('Wisp WebSocket transport is currently unavailable.')); } catch {}
+          try { onclose?.(1006, 'Wisp unavailable'); } catch {}
+          return;
+        }
+        try {
+          const [s, c] = this.inner.connect(url, protocols, cleanHeaders, onopen, onmessage, onclose, onerror);
+          realSend = s;
+          realClose = c;
+          for (const queued of sendQueue) {
+            s?.(queued);
+          }
+          sendQueue = [];
+        } catch (err) {
+          this.needsReconnect = true;
+          this.wispCooldownUntil = Date.now() + 8000;
+          try { onerror?.(err); } catch {}
+          try { onclose?.(1006, 'Wisp connect failed'); } catch {}
+        }
+      });
+
+      return [
+        (data: any) => {
+          if (realSend) realSend(data);
+          else if (!closed) sendQueue.push(data);
+        },
+        (code?: number, reason?: string) => {
+          closed = true;
+          sendQueue = [];
+          realClose?.(code, reason);
+        },
+      ];
+    }
+
+    try {
+      return this.inner.connect(url, protocols, cleanHeaders, onopen, onmessage, onclose, onerror);
+    } catch (err) {
+      this.needsReconnect = true;
+      this.wispCooldownUntil = Date.now() + 8000;
+      try { onerror?.(err); } catch {}
+      try { onclose?.(1006, 'Wisp connect failed'); } catch {}
+      return [() => {}, () => {}];
+    }
   }
 }
 
@@ -228,57 +348,67 @@ function getConfiguredWispUrl(): string {
 
   let url: URL;
   try {
-    url = new URL(configured || backendOrigin || window.location.origin);
+    url = new URL(configured || backendOrigin || window.location.origin, window.location.origin);
   } catch {
     throw new Error('VITE_WISP_URL or VITE_BACKEND_URL must be a valid URL.');
   }
 
+  if (url.protocol === 'https:') url.protocol = 'wss:';
+  else if (url.protocol === 'http:') url.protocol = 'ws:';
+
+  if (url.protocol !== 'wss:' && url.protocol !== 'ws:') {
+    throw new Error('VITE_WISP_URL must use the ws://, wss://, http://, or https:// protocol.');
+  }
+
   if (!configured) {
-    if (url.protocol !== 'http:' && url.protocol !== 'https:' && url.protocol !== 'ws:' && url.protocol !== 'wss:') {
-      throw new Error('The configured backend URL cannot be used for Wisp.');
-    }
     url.pathname = '/wisp/';
     url.search = '';
     url.hash = '';
-    url.protocol = url.protocol === 'https:' || url.protocol === 'wss:' ? 'wss:' : 'ws:';
+  } else {
+    if (!url.pathname || url.pathname === '/') {
+      url.pathname = '/wisp/';
+    } else if (!url.pathname.endsWith('/')) {
+      url.pathname = `${url.pathname}/`;
+    }
   }
 
-  if (url.protocol !== 'wss:' && url.protocol !== 'ws:') {
-    throw new Error('VITE_WISP_URL must use the ws:// or wss:// protocol.');
-  }
   if (url.protocol === 'ws:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
-    throw new Error('Use wss:// for remote Wisp servers.');
+    url.protocol = 'wss:';
   }
 
   return url.href;
 }
 
-function verifyWispEndpoint(wispUrl: string, timeoutMs = 7000): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    const socket = new WebSocket(wispUrl);
-    let settled = false;
-    const timeout = window.setTimeout(() => {
-      finish(new Error('Wisp WebSocket handshake timed out.'));
-    }, timeoutMs);
+function probeWispEndpoint(wispUrl: string, timeoutMs = 2500): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    let socket: WebSocket | null = null;
+    try {
+      socket = new WebSocket(wispUrl);
+    } catch {
+      resolve(false);
+      return;
+    }
 
-    const finish = (error?: Error) => {
+    let settled = false;
+    const timeout = window.setTimeout(() => finish(false), timeoutMs);
+
+    const finish = (ok: boolean) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timeout);
-      if (error) {
-        try { socket.close(); } catch {}
-        reject(error);
-      } else {
-        socket.close(1000, 'Wisp endpoint verified');
-        resolve();
+      if (socket) {
+        try {
+          if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
+            socket.close(1000, 'Wisp endpoint probed');
+          }
+        } catch {}
       }
+      resolve(ok);
     };
 
-    socket.addEventListener('open', () => finish(), { once: true });
-    socket.addEventListener('error', () => finish(new Error('Wisp endpoint did not accept a WebSocket upgrade.')), { once: true });
-    socket.addEventListener('close', () => {
-      if (!settled) finish(new Error('Wisp endpoint closed before completing its WebSocket handshake.'));
-    }, { once: true });
+    socket.addEventListener('open', () => finish(true), { once: true });
+    socket.addEventListener('error', () => finish(false), { once: true });
+    socket.addEventListener('close', () => finish(false), { once: true });
   });
 }
 
@@ -310,28 +440,52 @@ function loadScript(src: string): Promise<void> {
   return pending;
 }
 
-function waitForServiceWorkerController(timeoutMs = 10000): Promise<ServiceWorker> {
+function waitForServiceWorkerController(registration?: ServiceWorkerRegistration, timeoutMs = 10000): Promise<ServiceWorker> {
   const expectedScriptUrl = new URL('/sw.js', window.location.origin).href;
-  const currentController = navigator.serviceWorker.controller;
-  if (currentController?.scriptURL === expectedScriptUrl) {
-    return Promise.resolve(currentController);
+  const pickActive = (): ServiceWorker | null => {
+    const ctrl = navigator.serviceWorker.controller;
+    if (ctrl?.scriptURL === expectedScriptUrl) return ctrl;
+    const regActive = registration?.active;
+    if (ctrl && regActive && ctrl === regActive) return ctrl;
+    return null;
+  };
+
+  const immediate = pickActive();
+  if (immediate) {
+    return Promise.resolve(immediate);
   }
 
   return new Promise<ServiceWorker>((resolve, reject) => {
-    const onControllerChange = () => {
-      const controller = navigator.serviceWorker.controller;
-      if (!controller || controller.scriptURL !== expectedScriptUrl) return;
+    let done = false;
+    const cleanup = () => {
       window.clearTimeout(timeout);
-      navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
-      resolve(controller);
+      window.clearInterval(poll);
+      navigator.serviceWorker.removeEventListener('controllerchange', check);
+    };
+    const check = () => {
+      if (done) return;
+      const found = pickActive();
+      if (found) {
+        done = true;
+        cleanup();
+        resolve(found);
+      }
     };
 
+    const poll = window.setInterval(check, 100);
     const timeout = window.setTimeout(() => {
-      navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+      if (done) return;
+      done = true;
+      cleanup();
+      if (registration?.active?.scriptURL === expectedScriptUrl) {
+        resolve(registration.active);
+        return;
+      }
       reject(new Error('Scramjet service worker did not take control of this page. Reload and try again.'));
     }, timeoutMs);
 
-    navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+    navigator.serviceWorker.addEventListener('controllerchange', check);
+    check();
   });
 }
 
@@ -358,10 +512,9 @@ async function initializeController(): Promise<ScramjetController> {
   }
 
   const wisp = getConfiguredWispUrl();
-  await verifyWispEndpoint(wisp);
-  await registerScramjetServiceWorker();
+  const registration = await registerScramjetServiceWorker();
   await navigator.serviceWorker.ready;
-  const serviceworker = await waitForServiceWorkerController();
+  const serviceworker = await waitForServiceWorkerController(registration);
   await loadScript('/scram/scramjet.js');
   await loadScript('/controller/controller.api.js');
   await loadScript('/utils/scramjet-utils.js');
@@ -373,8 +526,10 @@ async function initializeController(): Promise<ScramjetController> {
 
   const epoxyModuleUrl = new URL('/epoxy/index.mjs', window.location.origin).href;
   const { default: EpoxyTransport } = await import(/* @vite-ignore */ epoxyModuleUrl);
-  const rawEpoxy = new EpoxyTransport({ wisp, wisp_v2: false });
-  const resilientTransport = new ResilientScramjetTransport(rawEpoxy);
+  const resilientTransport = new ResilientScramjetTransport(
+    wisp,
+    () => new EpoxyTransport({ wisp, wisp_v2: false })
+  );
 
   const controller = new Controller({
     serviceworker,

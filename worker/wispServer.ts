@@ -345,28 +345,18 @@ export async function handleWispRequest(request: Request, env?: any): Promise<Re
     stream.closed = true;
     streams.delete(streamId);
 
+    if (reason !== undefined) {
+      sendClose(streamId, reason);
+    }
+
     try {
       await stream.writer.close().catch(() => {});
       await stream.reader.cancel().catch(() => {});
       stream.socket.close();
     } catch {}
-
-    if (reason !== undefined) {
-      sendClose(streamId, reason);
-    }
   };
 
-  // Heartbeat interval to beat Cloudflare's 100-second idle timeout
-  const heartbeatInterval = setInterval(() => {
-    try {
-      server.send(JSON.stringify({ type: 'ping' }));
-    } catch {
-      clearInterval(heartbeatInterval);
-    }
-  }, 35000);
-
   const cleanupAll = () => {
-    clearInterval(heartbeatInterval);
     for (const id of Array.from(streams.keys())) {
       void closeStream(id);
     }
@@ -415,9 +405,9 @@ export async function handleWispRequest(request: Request, env?: any): Promise<Re
 
     if (rawBytes.length < 5) return;
 
+    const view = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
     const packetType = rawBytes[0];
-    const streamId =
-      rawBytes[1] | (rawBytes[2] << 8) | (rawBytes[3] << 16) | (rawBytes[4] << 24);
+    const streamId = view.getUint32(1, true);
 
     switch (packetType) {
       case PACKET_TYPE_CONNECT: {
@@ -432,7 +422,7 @@ export async function handleWispRequest(request: Request, env?: any): Promise<Re
         }
 
         const streamType = rawBytes[5]; // 0x01 = TCP, 0x02 = UDP
-        const port = rawBytes[6] | (rawBytes[7] << 8);
+        const port = view.getUint16(6, true);
         if (streamType !== 0x01) {
           sendClose(streamId, CLOSE_REASON_INCOMPATIBLE_EXT);
           return;
@@ -503,6 +493,13 @@ export async function handleWispRequest(request: Request, env?: any): Promise<Re
             } else {
               // Direct connect() through Cloudflare Worker for normal fast web traffic
               socket = await openOutboundSocket(targetHost, port);
+            }
+
+            if ((socket as any)?.opened && typeof (socket as any).opened.then === 'function') {
+              await Promise.race([
+                (socket as any).opened,
+                new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Outbound TCP connect timed out')), 12000)),
+              ]);
             }
 
             const streamWriter = socket.writable.getWriter();
@@ -598,11 +595,25 @@ export async function handleWispRequest(request: Request, env?: any): Promise<Re
     }
   });
 
+  const requestedProtocol = request.headers.get('Sec-WebSocket-Protocol');
+  const responseHeaders: Record<string, string> = {};
+  if (requestedProtocol) {
+    const tokens = requestedProtocol
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (tokens.includes('wisp-v2')) {
+      responseHeaders['Sec-WebSocket-Protocol'] = 'wisp-v2';
+    } else if (tokens.includes('wisp-v1')) {
+      responseHeaders['Sec-WebSocket-Protocol'] = 'wisp-v1';
+    } else if (tokens.length > 0) {
+      responseHeaders['Sec-WebSocket-Protocol'] = tokens[0];
+    }
+  }
+
   return new Response(null, {
     status: 101,
     webSocket: client,
-    headers: {
-      'Sec-WebSocket-Protocol': request.headers.get('Sec-WebSocket-Protocol') || 'wisp-v1',
-    },
+    headers: responseHeaders,
   });
 }

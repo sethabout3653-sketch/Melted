@@ -1,3 +1,4 @@
+import dns from 'dns';
 import net from 'net';
 import { resolveUnfilteredIp } from './dohResolver';
 import { mapSafeSearchRestrictedHost } from '../utils/safeSearchOff';
@@ -292,6 +293,45 @@ export function createSplitRoutingWispTCPSocket(clientKey = 'default') {
       this.data_queue = new AsyncDataQueue(this.recv_buffer_size);
     }
 
+    private connectTcpTarget(host: string, port: number, timeoutMs = 10000): Promise<net.Socket> {
+      return new Promise<net.Socket>((resolve, reject) => {
+        const sock = new net.Socket();
+        let settled = false;
+        sock.setNoDelay(true);
+        sock.setTimeout(timeoutMs, () => {
+          if (settled) return;
+          settled = true;
+          sock.removeAllListeners();
+          sock.destroy();
+          reject(new Error(`TCP connect timeout to ${host}:${port}`));
+        });
+        sock.once('connect', () => {
+          if (settled) return;
+          settled = true;
+          sock.setTimeout(0);
+          sock.removeAllListeners('error');
+          sock.removeAllListeners('close');
+          resolve(sock);
+        });
+        sock.once('error', (err) => {
+          if (settled) return;
+          settled = true;
+          sock.setTimeout(0);
+          sock.removeAllListeners();
+          sock.destroy();
+          reject(err || new Error(`TCP error connecting to ${host}:${port}`));
+        });
+        sock.once('close', (hadError) => {
+          if (settled) return;
+          settled = true;
+          sock.setTimeout(0);
+          sock.removeAllListeners();
+          reject(new Error(hadError ? `TCP connect failed to ${host}:${port}` : `TCP closed connecting to ${host}:${port}`));
+        });
+        sock.connect({ host, port });
+      });
+    }
+
     async connect(ipOverride: string | null = null): Promise<void> {
       const targetHostname = mapSafeSearchRestrictedHost(this.hostname);
       const useSocks5 = isHighSecurityDomain(targetHostname) && socks5Pool.length > 0;
@@ -313,34 +353,47 @@ export function createSplitRoutingWispTCPSocket(clientKey = 'default') {
         }
       }
 
-      const dohIp = !ipOverride ? await resolveUnfilteredIp(targetHostname).catch(() => null) : null;
-      const host = ipOverride || dohIp || targetHostname;
-      await new Promise<void>((resolve, reject) => {
-        const sock = new net.Socket();
-        sock.setNoDelay(true);
-        sock.on('connect', () => {
+      const candidates: string[] = [];
+      if (ipOverride && net.isIPv4(ipOverride)) {
+        candidates.push(ipOverride);
+      }
+
+      const dohIp = await resolveUnfilteredIp(targetHostname, 4).catch(() => null);
+      if (dohIp && !candidates.includes(dohIp)) {
+        candidates.push(dohIp);
+      }
+
+      if (ipOverride && !candidates.includes(ipOverride)) {
+        candidates.push(ipOverride);
+      }
+
+      if (candidates.length === 0 || (!net.isIP(targetHostname) && !candidates.some((c) => net.isIPv4(c)))) {
+        try {
+          const v4 = await dns.promises.lookup(targetHostname, { family: 4 });
+          if (v4?.address && !candidates.includes(v4.address)) {
+            candidates.push(v4.address);
+          }
+        } catch {}
+      }
+
+      if (!candidates.includes(targetHostname)) {
+        candidates.push(targetHostname);
+      }
+
+      let lastErr: Error | null = null;
+      for (const host of candidates) {
+        try {
+          const sock = await this.connectTcpTarget(host, this.port);
           this.socket = sock;
           this.connected = true;
-          resolve();
-        });
-        sock.on('data', (data) => {
-          this.data_queue.put(data);
-        });
-        sock.on('close', (hadError) => {
-          if (hadError && !this.connected) reject(new Error(`TCP connect failed to ${host}:${this.port}`));
-          else this.data_queue.close();
-          this.socket = null;
-        });
-        sock.on('error', () => {
-          if (!this.connected) reject(new Error(`TCP error connecting to ${host}:${this.port}`));
-        });
-        sock.on('end', () => {
-          if (!this.socket) return;
-          this.socket.destroy();
-          this.socket = null;
-        });
-        sock.connect({ host, port: this.port });
-      });
+          this.attachSocketEvents(sock);
+          return;
+        } catch (err: any) {
+          lastErr = err instanceof Error ? err : new Error(String(err));
+        }
+      }
+
+      throw lastErr || new Error(`TCP connect failed to ${targetHostname}:${this.port}`);
     }
 
     private attachSocketEvents(sock: net.Socket): void {
@@ -366,7 +419,7 @@ export function createSplitRoutingWispTCPSocket(clientKey = 'default') {
     }
 
     async send(data: Uint8Array | Buffer): Promise<void> {
-      if (!this.socket) return;
+      if (!this.socket || this.socket.destroyed) return;
       await new Promise<void>((resolve) => {
         this.socket!.write(data, () => resolve());
       });
@@ -375,10 +428,18 @@ export function createSplitRoutingWispTCPSocket(clientKey = 'default') {
     async close(): Promise<void> {
       this.data_queue.close();
       if (!this.socket) return;
-      try {
-        this.socket.end();
-      } catch {}
+      const sock = this.socket;
       this.socket = null;
+      try {
+        sock.end();
+        setTimeout(() => {
+          try {
+            if (!sock.destroyed) sock.destroy();
+          } catch {}
+        }, 500).unref?.();
+      } catch {
+        try { sock.destroy(); } catch {}
+      }
     }
 
     pause(): void {
