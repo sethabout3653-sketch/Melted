@@ -4,6 +4,9 @@ import { getYouTubePoContextForVideo, warmYouTubeBotguard } from './ytBotguardSe
 export interface ScramjetFrameCallbacks {
   onNavigate?: (url: string, title?: string) => void;
   onOpenNewTab?: (url: string) => void;
+  onFrameCrash?: (url: string) => void;
+  /** Set true only if you explicitly want new-tab requests to open outside the frame */
+  allowExternalNewTab?: boolean;
 }
 
 interface ScramjetFrame {
@@ -54,10 +57,10 @@ const HTTP2_INCOMPATIBLE_HOST_SUFFIXES = [
 
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
-// Memory safety caps for long videos and large responses
-const MAX_FALLBACK_REQUEST_BYTES = 16 * 1024 * 1024; // 16 MB
-const MAX_FALLBACK_RESPONSE_BYTES = 64 * 1024 * 1024; // 64 MB
-const MAX_BOTGUARD_PARSE_BYTES = 512 * 1024; // 512 KB
+// Conservative memory caps to reduce tab OOM crashes during video playback
+const MAX_FALLBACK_REQUEST_BYTES = 8 * 1024 * 1024; // 8 MB
+const MAX_FALLBACK_RESPONSE_BYTES = 24 * 1024 * 1024; // 24 MB
+const MAX_BOTGUARD_PARSE_BYTES = 256 * 1024; // 256 KB
 
 const loadedScripts = new Map<string, Promise<void>>();
 const activeFrameCleanups = new WeakMap<HTMLIFrameElement, () => void>();
@@ -398,21 +401,21 @@ async function fetchViaServerHttpFallback(
     throw new Error('Fallback response exceeded memory safety limit.');
   }
 
-  const buf = res.body
-    ? (await readStreamWithLimit(res.body, MAX_FALLBACK_RESPONSE_BYTES, signal))?.buffer ?? new ArrayBuffer(0)
-    : await res.arrayBuffer();
+  const rawBytes = res.body
+    ? await readStreamWithLimit(res.body, MAX_FALLBACK_RESPONSE_BYTES, signal)
+    : new Uint8Array(await res.arrayBuffer());
 
-  if (buf.byteLength < 4) {
+  if (!rawBytes || rawBytes.byteLength < 4) {
     throw new Error('Invalid Scramjet HTTP fallback frame');
   }
 
-  const view = new DataView(buf);
+  const view = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
   const metaLen = view.getUint32(0, false);
-  if (metaLen <= 0 || 4 + metaLen > buf.byteLength) {
+  if (metaLen <= 0 || 4 + metaLen > rawBytes.byteLength) {
     throw new Error('Corrupt Scramjet HTTP fallback frame metadata');
   }
 
-  const metaJson = new TextDecoder().decode(new Uint8Array(buf, 4, metaLen));
+  const metaJson = new TextDecoder().decode(rawBytes.subarray(4, 4 + metaLen));
   const meta = JSON.parse(metaJson) as {
     status: number;
     statusText: string;
@@ -429,9 +432,9 @@ async function fetchViaServerHttpFallback(
     };
   }
 
-  const payloadView = new Uint8Array(buf, 4 + metaLen);
-  const payloadCopy = new Uint8Array(payloadView.byteLength);
-  payloadCopy.set(payloadView);
+  const payloadSlice = rawBytes.subarray(4 + metaLen);
+  const payloadCopy = new Uint8Array(payloadSlice.byteLength);
+  payloadCopy.set(payloadSlice);
 
   return {
     body: payloadCopy.buffer,
@@ -981,6 +984,45 @@ function normalizeTargetUrl(targetUrl: string): string {
   }
 }
 
+function navigateFrameSafely(frame: ScramjetFrame, rawUrl: string): void {
+  if (!rawUrl || isExtensionOrInternalScheme(rawUrl)) return;
+  try {
+    const nextUrl = normalizeTargetUrl(rawUrl);
+    frame.go(nextUrl);
+  } catch {}
+}
+
+function enforceSameFrameNavigationInDom(iframe: HTMLIFrameElement, frame: ScramjetFrame): void {
+  try {
+    const win = iframe.contentWindow as any;
+    const doc = iframe.contentDocument;
+    if (!win || !doc) return;
+
+    doc.querySelectorAll('a[target="_blank"], a[target="_new"], a[target="_top"], a[target="_parent"]').forEach((el) => {
+      el.setAttribute('target', '_self');
+    });
+
+    try {
+      const origOpen = win.open;
+      if (typeof origOpen === 'function' && !(origOpen as any).__scramjetSameFrameWrapped) {
+        const wrappedOpen = function (this: any, url?: string | URL) {
+          if (typeof url === 'string' && url.trim()) {
+            navigateFrameSafely(frame, url);
+            return win;
+          }
+          if (url instanceof URL) {
+            navigateFrameSafely(frame, url.href);
+            return win;
+          }
+          return null;
+        };
+        (wrappedOpen as any).__scramjetSameFrameWrapped = true;
+        win.open = wrappedOpen;
+      }
+    } catch {}
+  } catch {}
+}
+
 function releaseIframeMediaAndDom(iframe: HTMLIFrameElement): void {
   try {
     const doc = iframe.contentDocument;
@@ -1045,7 +1087,6 @@ export async function launchInScramjetFrame(
     return { proxiedSrc: '' };
   }
 
-  // Keep allowed features clean without deprecated/unrecognized vr or pointer-lock warnings
   iframe.setAttribute(
     'allow',
     'fullscreen; autoplay; gamepad; clipboard-write; clipboard-read; encrypted-media; picture-in-picture; microphone; camera; display-capture; web-share'
@@ -1053,7 +1094,6 @@ export async function launchInScramjetFrame(
   iframe.setAttribute('allowfullscreen', 'true');
   iframe.setAttribute('loading', 'eager');
 
-  // If sandbox is set on the iframe, ensure scripts and same-origin frame access aren't blocked
   const sandboxAttr = iframe.getAttribute('sandbox');
   if (sandboxAttr !== null) {
     const tokens = new Set(sandboxAttr.split(/\s+/).filter(Boolean));
@@ -1066,8 +1106,29 @@ export async function launchInScramjetFrame(
   activeFrames.set(iframe, frame);
 
   let lastReportedTitle: string | undefined;
+  let crashNotified = false;
+
   const onLoad = () => {
     if (activeLaunchTokens.get(iframe) !== launchToken || frameAbortController.signal.aborted) return;
+    enforceSameFrameNavigationInDom(iframe, frame);
+
+    // Detect if the inner window was destroyed/crashed after a prior load
+    try {
+      if (!iframe.contentWindow || iframe.contentWindow.closed) {
+        if (!crashNotified) {
+          crashNotified = true;
+          callbacks?.onFrameCrash?.(normalizedUrl);
+        }
+        return;
+      }
+    } catch {
+      if (!crashNotified) {
+        crashNotified = true;
+        callbacks?.onFrameCrash?.(normalizedUrl);
+      }
+      return;
+    }
+
     let title: string | undefined;
     try {
       const rawTitle = iframe.contentDocument?.title?.trim();
@@ -1085,7 +1146,11 @@ export async function launchInScramjetFrame(
     const data = event.data;
     if (!data || typeof data !== 'object') return;
     if (data.type === 'open-new-tab' && typeof data.url === 'string') {
-      callbacks?.onOpenNewTab?.(data.url);
+      if (callbacks?.allowExternalNewTab && callbacks?.onOpenNewTab) {
+        callbacks.onOpenNewTab(data.url);
+      } else {
+        navigateFrameSafely(frame, data.url);
+      }
     }
   };
 
