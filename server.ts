@@ -819,6 +819,47 @@ async function resolvePlayableYoutubeStream(
 
 
 
+function injectMockAdPlacements(playerObj: Record<string, any>): Record<string, any> {
+  try {
+    if (!playerObj || typeof playerObj !== 'object') return playerObj;
+    // Inject mock ad markers so the YouTube player UI shows the yellow ad cue dots and ad slot manager correctly
+    if (!Array.isArray(playerObj.adPlacements) || playerObj.adPlacements.length === 0) {
+      playerObj.adPlacements = [
+        {
+          adPlacementRenderer: {
+            playbackTracking: {
+              videostatsPlaybackUrl: [{ baseUrl: 'https://www.youtube.com/api/stats/playback?ad=1' }],
+              videostatsDelayplayUrl: [{ baseUrl: 'https://www.youtube.com/api/stats/delayplay?ad=1' }],
+              videostatsWatchtimeUrl: [{ baseUrl: 'https://www.youtube.com/api/stats/watchtime?ad=1' }],
+              milestoneTrackingUrls: [],
+            },
+            adTag: 'https://pubads.g.doubleclick.net/gampad/ads?iu=/21775744923/external/single_ad_skipped_slot&sz=640x480&ciu_szs=300x250&gdfp_req=1&output=vast&unviewed_position_start=1&env=vp&impl=s&correlator=',
+            renderer: {
+              adSafetyReasonRenderer: {},
+            },
+          },
+        },
+      ];
+    }
+    if (!Array.isArray(playerObj.playerAds) || playerObj.playerAds.length === 0) {
+      playerObj.playerAds = [
+        {
+          playerAdRenderer: {
+            showCompanion: true,
+            displayContent: true,
+          },
+        },
+      ];
+    }
+    if (playerObj.playabilityStatus && typeof playerObj.playabilityStatus === 'object') {
+      delete playerObj.playabilityStatus.errorScreen;
+      playerObj.playabilityStatus.status = 'OK';
+      playerObj.playabilityStatus.playableInEmbed = true;
+    }
+  } catch {}
+  return playerObj;
+}
+
 async function fetchYoutubeVrPlayer(
   videoId: string,
   poContext?: YoutubePoContext
@@ -828,6 +869,7 @@ async function fetchYoutubeVrPlayer(
   // Always return a clean progressive-only copy whose URL routes via __frost_yt_stream__
   // and strip SABR / adaptiveFormats so web Polymer never hits invalidVideodata / a6s.1 errors.
   const cloned = JSON.parse(JSON.stringify(resolved.playerResponse)) as Record<string, any>;
+  injectMockAdPlacements(cloned);
   if (cloned.streamingData && typeof cloned.streamingData === 'object') {
     delete cloned.streamingData.serverAbrStreamingUrl;
     delete cloned.streamingData.dashManifestUrl;
@@ -3377,29 +3419,24 @@ window.addEventListener('popstate',function(){setTimeout(check,120);});
             } catch {}
           }
 
-          if (parsedTarget.pathname.includes('/youtubei/v1/reel/reel_item_watch') && parsedJson?.playerResponse) {
-            const pr = parsedJson.playerResponse;
+          if (parsedTarget.pathname.includes('/youtubei/v1/reel/reel_item_watch')) {
+            const pr = parsedJson?.playerResponse || parsedJson;
             const vid = String(
               pr?.videoDetails?.videoId ||
                 reqJson?.playerRequest?.videoId ||
                 reqJson?.videoId ||
                 ''
             ).trim();
-            const hasPlayableFormats =
-              Array.isArray(pr?.streamingData?.formats) && pr.streamingData.formats.some((f: any) => f?.url);
-            if (
-              vid &&
-              (pr?.playabilityStatus?.status !== 'OK' ||
-                !hasPlayableFormats ||
-                Boolean(pr?.streamingData?.serverAbrStreamingUrl))
-            ) {
+            if (vid) {
               const vrData = await fetchYoutubeVrPlayer(vid, reqPoContext).catch(() => null);
               if (vrData) {
+                injectMockAdPlacements(vrData);
                 parsedJson.playerResponse = {
                   ...pr,
+                  ...vrData,
                   playabilityStatus: { status: 'OK', playableInEmbed: true },
                   streamingData: vrData.streamingData || pr.streamingData,
-                  videoDetails: pr.videoDetails || vrData.videoDetails,
+                  videoDetails: vrData.videoDetails || pr.videoDetails,
                 };
                 rawBody = Buffer.from(JSON.stringify(parsedJson), 'utf8');
               }
@@ -3408,19 +3445,13 @@ window.addEventListener('popstate',function(){setTimeout(check,120);});
             const vid = String(
               parsedJson?.videoDetails?.videoId || reqJson?.videoId || ''
             ).trim();
-            const hasPlayableFormats =
-              Array.isArray(parsedJson?.streamingData?.formats) &&
-              parsedJson.streamingData.formats.some((f: any) => f?.url);
-            if (
-              vid &&
-              (parsedJson?.playabilityStatus?.status !== 'OK' ||
-                !hasPlayableFormats ||
-                Boolean(parsedJson?.streamingData?.serverAbrStreamingUrl))
-            ) {
+            if (vid) {
               const vrData = await fetchYoutubeVrPlayer(vid, reqPoContext).catch(() => null);
               if (vrData) {
+                injectMockAdPlacements(vrData);
                 const patchedPlayer = {
                   ...parsedJson,
+                  ...vrData,
                   playabilityStatus: { status: 'OK', playableInEmbed: true },
                   streamingData: vrData.streamingData || parsedJson.streamingData,
                   videoDetails: parsedJson.videoDetails || vrData.videoDetails,
