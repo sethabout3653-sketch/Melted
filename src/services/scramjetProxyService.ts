@@ -16,7 +16,7 @@ interface ScramjetFrame {
 
 interface ScramjetController {
   frames: ScramjetFrame[];
-  createFrame(element: HTMLIFrameElement): ScramjetFrame;
+  createFrame(element: HTMLIFrameElement, options?: { plugins?: any[] }): ScramjetFrame;
   wait(): Promise<void>;
 }
 
@@ -25,6 +25,22 @@ const SCRAMJET_CONFIG = {
   scramjetPath: '/scram/scramjet.js',
   wasmPath: '/scram/scramjet.wasm',
   injectPath: '/controller/controller.inject.js',
+};
+
+// Scramjet 2.x rewriter/controller flags to avoid OXC/eval/sourcemap overhead on YouTube
+const SCRAMJET_RUNTIME_FLAGS = {
+  flags: {
+    sourcemaps: false,
+    allowInvalidJs: true,
+    allowFailedIntercepts: true,
+  },
+  siteFlags: {
+    '^https?://([^/]+\\.)?(youtube\\.com|youtu\\.be|youtube-nocookie\\.com|googlevideo\\.com|ytimg\\.com)/.*': {
+      sourcemaps: false,
+      allowInvalidJs: true,
+      allowFailedIntercepts: true,
+    },
+  },
 };
 
 const H2_FORBIDDEN_HEADERS = new Set([
@@ -57,7 +73,7 @@ const HTTP2_INCOMPATIBLE_HOST_SUFFIXES = [
 
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
-// Tighter limits for normal watch videos so huge chunks do not OOM the renderer
+// Conservative memory caps to reduce tab OOM crashes during normal watch playback
 const MAX_FALLBACK_REQUEST_BYTES = 4 * 1024 * 1024; // 4 MB
 const MAX_FALLBACK_RESPONSE_BYTES = 12 * 1024 * 1024; // 12 MB
 const MAX_WATCH_FALLBACK_RESPONSE_BYTES = 8 * 1024 * 1024; // 8 MB
@@ -920,7 +936,8 @@ async function initializeController(): Promise<ScramjetController> {
     serviceworker,
     transport: resilientTransport,
     config: SCRAMJET_CONFIG,
-  }) as ScramjetController;
+    scramjetConfig: SCRAMJET_RUNTIME_FLAGS,
+  } as any) as ScramjetController;
 
   // Guard RPC request handler against stale/retired frame prefixes or browser extension URLs
   const rawMethods = (controller as any)?.methods;
@@ -1006,6 +1023,47 @@ function navigateFrameSafely(frame: ScramjetFrame, rawUrl: string): void {
     const nextUrl = normalizeTargetUrl(rawUrl);
     frame.go(nextUrl);
   } catch {}
+}
+
+function buildScramjet2FramePlugins(
+  fallbackUrl: string,
+  callbacks?: ScramjetFrameCallbacks,
+  getCurrentFrame?: () => ScramjetFrame | null
+): any[] {
+  const plugins: any[] = [];
+  const utils = (window as any).$scramjetUtils;
+  if (!utils) return plugins;
+
+  try {
+    if (typeof utils.UrlWatcherPlugin === 'function') {
+      plugins.push(
+        new utils.UrlWatcherPlugin((watchedUrl: string) => {
+          const nextUrl = typeof watchedUrl === 'string' && watchedUrl ? watchedUrl : fallbackUrl;
+          callbacks?.onNavigate?.(nextUrl);
+        })
+      );
+    }
+  } catch {}
+
+  try {
+    if (typeof utils.CatchEscapedLinksPlugin === 'function') {
+      plugins.push(
+        new utils.CatchEscapedLinksPlugin((escapedUrl: string) => {
+          if (callbacks?.allowExternalNewTab && callbacks?.onOpenNewTab) {
+            callbacks.onOpenNewTab(escapedUrl);
+            return null;
+          }
+          const currentFrame = getCurrentFrame?.();
+          if (currentFrame && escapedUrl) {
+            navigateFrameSafely(currentFrame, escapedUrl);
+          }
+          return null;
+        })
+      );
+    }
+  } catch {}
+
+  return plugins;
 }
 
 function trimVideoBuffersInFrame(iframe: HTMLIFrameElement): void {
@@ -1148,7 +1206,10 @@ export async function launchInScramjetFrame(
     iframe.setAttribute('sandbox', Array.from(tokens).join(' '));
   }
 
-  const frame = controller.createFrame(iframe);
+  let frameRef: ScramjetFrame | null = null;
+  const plugins = buildScramjet2FramePlugins(normalizedUrl, callbacks, () => frameRef);
+  const frame = controller.createFrame(iframe, plugins.length > 0 ? { plugins } : undefined);
+  frameRef = frame;
   activeFrames.set(iframe, frame);
 
   let lastReportedTitle: string | undefined;
@@ -1217,6 +1278,7 @@ export async function launchInScramjetFrame(
     window.removeEventListener('message', onMessage);
   });
 
+  // Scramjet 2.x frame.go() is synchronous: rewrites URL and sets iframe.src
   frame.go(normalizedUrl);
   return { proxiedSrc: iframe.src };
 }
