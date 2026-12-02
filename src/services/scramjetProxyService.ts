@@ -57,9 +57,10 @@ const HTTP2_INCOMPATIBLE_HOST_SUFFIXES = [
 
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
-// Conservative memory caps to reduce tab OOM crashes during video playback
-const MAX_FALLBACK_REQUEST_BYTES = 8 * 1024 * 1024; // 8 MB
-const MAX_FALLBACK_RESPONSE_BYTES = 24 * 1024 * 1024; // 24 MB
+// Tighter limits for normal watch videos so huge chunks do not OOM the renderer
+const MAX_FALLBACK_REQUEST_BYTES = 4 * 1024 * 1024; // 4 MB
+const MAX_FALLBACK_RESPONSE_BYTES = 12 * 1024 * 1024; // 12 MB
+const MAX_WATCH_FALLBACK_RESPONSE_BYTES = 8 * 1024 * 1024; // 8 MB
 const MAX_BOTGUARD_PARSE_BYTES = 256 * 1024; // 256 KB
 
 const loadedScripts = new Map<string, Promise<void>>();
@@ -138,6 +139,17 @@ function isYouTubeHostname(hostname: string): boolean {
     h === 'youtubei.googleapis.com' ||
     h.endsWith('.googlevideo.com') ||
     h === 'googlevideo.com'
+  );
+}
+
+function isWatchOrPlaybackUrl(remote: URL): boolean {
+  const host = remote.hostname.toLowerCase();
+  return (
+    remote.pathname === '/watch' ||
+    remote.pathname === '/videoplayback' ||
+    remote.pathname.includes('/youtubei/v1/player') ||
+    host.endsWith('.googlevideo.com') ||
+    host === 'googlevideo.com'
   );
 }
 
@@ -396,13 +408,17 @@ async function fetchViaServerHttpFallback(
     throw new Error(errText || `HTTP fallback failed with status ${res.status}`);
   }
 
+  const maxRespBytes = isWatchOrPlaybackUrl(remote)
+    ? MAX_WATCH_FALLBACK_RESPONSE_BYTES
+    : MAX_FALLBACK_RESPONSE_BYTES;
+
   const contentLengthHeader = Number(res.headers.get('content-length') || '0');
-  if (contentLengthHeader > MAX_FALLBACK_RESPONSE_BYTES) {
+  if (contentLengthHeader > maxRespBytes) {
     throw new Error('Fallback response exceeded memory safety limit.');
   }
 
   const rawBytes = res.body
-    ? await readStreamWithLimit(res.body, MAX_FALLBACK_RESPONSE_BYTES, signal)
+    ? await readStreamWithLimit(res.body, maxRespBytes, signal)
     : new Uint8Array(await res.arrayBuffer());
 
   if (!rawBytes || rawBytes.byteLength < 4) {
@@ -992,6 +1008,36 @@ function navigateFrameSafely(frame: ScramjetFrame, rawUrl: string): void {
   } catch {}
 }
 
+function trimVideoBuffersInFrame(iframe: HTMLIFrameElement): void {
+  try {
+    const doc = iframe.contentDocument;
+    if (!doc) return;
+    const videos = doc.querySelectorAll('video');
+    videos.forEach((vid: any) => {
+      try {
+        if (vid.preload && vid.preload !== 'metadata') {
+          vid.preload = 'metadata';
+        }
+        const ms = vid.srcObject || (vid as any)._ms;
+        if (ms && typeof ms.remove === 'function' && typeof vid.currentTime === 'number') {
+          const keepAfter = Math.max(0, vid.currentTime - 15);
+          for (let i = 0; i < (ms.sourceBuffers?.length || 0); i++) {
+            const sb = ms.sourceBuffers[i];
+            if (sb && !sb.updating && sb.buffered && sb.buffered.length > 0) {
+              const start = sb.buffered.start(0);
+              if (keepAfter > start + 10) {
+                try {
+                  sb.remove(start, keepAfter);
+                } catch {}
+              }
+            }
+          }
+        }
+      } catch {}
+    });
+  } catch {}
+}
+
 function enforceSameFrameNavigationInDom(iframe: HTMLIFrameElement, frame: ScramjetFrame): void {
   try {
     const win = iframe.contentWindow as any;
@@ -1108,11 +1154,19 @@ export async function launchInScramjetFrame(
   let lastReportedTitle: string | undefined;
   let crashNotified = false;
 
+  const bufferTrimInterval = window.setInterval(() => {
+    if (activeLaunchTokens.get(iframe) !== launchToken || frameAbortController.signal.aborted) {
+      window.clearInterval(bufferTrimInterval);
+      return;
+    }
+    trimVideoBuffersInFrame(iframe);
+  }, 10000);
+
   const onLoad = () => {
     if (activeLaunchTokens.get(iframe) !== launchToken || frameAbortController.signal.aborted) return;
     enforceSameFrameNavigationInDom(iframe, frame);
+    trimVideoBuffersInFrame(iframe);
 
-    // Detect if the inner window was destroyed/crashed after a prior load
     try {
       if (!iframe.contentWindow || iframe.contentWindow.closed) {
         if (!crashNotified) {
@@ -1158,6 +1212,7 @@ export async function launchInScramjetFrame(
   window.addEventListener('message', onMessage);
 
   activeFrameCleanups.set(iframe, () => {
+    window.clearInterval(bufferTrimInterval);
     iframe.removeEventListener('load', onLoad);
     window.removeEventListener('message', onMessage);
   });
