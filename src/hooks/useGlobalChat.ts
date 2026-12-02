@@ -68,7 +68,7 @@ export function useGlobalChat({
   firebaseUserId?: string | null;
 }) {
   const [currentUser, setCurrentUser] = useState(() => {
-    // Clean up legacy frosted_ keys without touching saved favorites, game saves, or SethJet cookies
+    // Clean up legacy frosted_ keys without touching saved favorites, game saves, or Scramjet cookies
     try {
       const allKeys = Object.keys(localStorage);
       allKeys.forEach((key) => {

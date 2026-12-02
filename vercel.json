@@ -3,9 +3,9 @@
   "outputDirectory": "dist",
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/$1" },
-    { "source": "/__sethjet_cookie", "destination": "/api/__sethjet_cookie" },
-    { "source": "/sethjet-http/(.*)", "destination": "/api/sethjet-http?__sj_prefix=/sethjet-http/&__sj_rest=$1" },
-    { "source": "/((?!api/|sethjet/|sethjet-http/|proxy-transports/|epoxy/|sw.js|sethjet.sw.js|assets/|.*\\.).*)", "destination": "/index.html" }
+    { "source": "/__scramjet_cookie", "destination": "/api/__scramjet_cookie" },
+    { "source": "/scramjet-http/(.*)", "destination": "/api/scramjet-http?__sj_prefix=/scramjet-http/&__sj_rest=$1" },
+    { "source": "/((?!api/|scramjet/|scramjet-http/|proxy-transports/|epoxy/|sw.js|scramjet.sw.js|assets/|.*\\.).*)", "destination": "/index.html" }
   ],
   "headers": [
     {
@@ -18,7 +18,7 @@
       ]
     },
     {
-      "source": "/sethjet/sethjet.sw.js",
+      "source": "/scramjet/scramjet.sw.js",
       "headers": [
         { "key": "Content-Type", "value": "application/javascript; charset=utf-8" },
         { "key": "Service-Worker-Allowed", "value": "/" },
@@ -27,7 +27,7 @@
       ]
     },
     {
-      "source": "/sethjet/(.*)\\.wasm",
+      "source": "/scramjet/(.*)\\.wasm",
       "headers": [
         { "key": "Content-Type", "value": "application/wasm" },
         { "key": "Cross-Origin-Resource-Policy", "value": "cross-origin" },
@@ -36,7 +36,7 @@
       ]
     },
     {
-      "source": "/sethjet/(.*)",
+      "source": "/scramjet/(.*)",
       "headers": [
         { "key": "Cross-Origin-Resource-Policy", "value": "cross-origin" },
         { "key": "Access-Control-Allow-Origin", "value": "*" }
@@ -59,16 +59,7 @@
       ]
     },
     {
-      "source": "/libcurl/(.*)\\.wasm",
-      "headers": [
-        { "key": "Content-Type", "value": "application/wasm" },
-        { "key": "Cross-Origin-Resource-Policy", "value": "cross-origin" },
-        { "key": "Access-Control-Allow-Origin", "value": "*" },
-        { "key": "Cache-Control", "value": "public, max-age=604800" }
-      ]
-    },
-    {
-      "source": "/libcurl/(.*)",
+      "source": "/proxy-transports/(.*)",
       "headers": [
         { "key": "Cross-Origin-Resource-Policy", "value": "cross-origin" },
         { "key": "Access-Control-Allow-Origin", "value": "*" }

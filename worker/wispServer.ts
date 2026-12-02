@@ -1,5 +1,5 @@
 // Cloudflare Worker Wisp v1/v2 Server with SOCKS5 Split-Routing & connect()
-// Pairs with SethJet (Epoxy + Wisp) transport proxying
+// Pairs with Scramjet (Epoxy + Wisp) transport proxying
 //
 // Features:
 // 1. High-speed Wisp protocol handling over Cloudflare WebSocketPair.
