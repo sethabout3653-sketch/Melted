@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  Heart, 
-  RotateCw, 
-  Maximize2, 
-  Minimize2, 
-  X, 
+import {
+  Heart,
+  RotateCw,
+  Maximize2,
+  Minimize2,
+  X,
   AlertCircle,
   ShieldAlert
 } from 'lucide-react';
@@ -55,6 +55,11 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isLoadingProxy, setIsLoadingProxy] = useState(false);
   const [showKeybindsModal, setShowKeybindsModal] = useState(false);
+  const [ytBypassOverlay, setYtBypassOverlay] = useState<{
+    videoId: string;
+    isShorts: boolean;
+    rect: { left: number; top: number; width: number; height: number } | null;
+  } | null>(null);
   const gameControls = getGameControls(game.name);
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -70,6 +75,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
       setRatingInfo(cached);
       setAgeConfirmed(!cached?.requiresGate);
       setUseScramjet(shouldUseScramjetByDefault(game));
+      setYtBypassOverlay(null);
       setReloadNonce(0);
     }
 
@@ -88,7 +94,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
     };
   }, [game]);
 
-  // Background Auto-Save Sync Listener from Iframe Game Stream
+  // Background Auto-Save Sync Listener from Iframe Game Stream + YouTube Bot-Gate Bypass
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (!event.data) return;
@@ -96,12 +102,32 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
         storeGameSave(game.id, game.name, event.data.data);
       } else if (event.data.type === 'FROSTED_SAVE_UPDATE' && event.data.key) {
         storeGameSave(game.id, game.name, { [event.data.key]: event.data.value });
+      } else if (event.data.type === 'FROST_YT_BOT_BYPASS' && typeof event.data.videoId === 'string') {
+        const vid = event.data.videoId.trim();
+        if (/^[a-zA-Z0-9_-]{6,20}$/.test(vid)) {
+          const r = event.data.rect;
+          setYtBypassOverlay({
+            videoId: vid,
+            isShorts: Boolean(event.data.isShorts),
+            rect:
+              r &&
+              typeof r.width === 'number' &&
+              typeof r.height === 'number' &&
+              r.width >= 160 &&
+              r.height >= 160
+                ? { left: r.left, top: r.top, width: r.width, height: r.height }
+                : null,
+          });
+        }
+      } else if (event.data.type === 'FROST_YT_BOT_CLEAR') {
+        setYtBypassOverlay(null);
       }
     };
     window.addEventListener('message', handleMessage);
     return () => {
       window.removeEventListener('message', handleMessage);
       flushPendingSaves(game.id, game.name);
+      setYtBypassOverlay(null);
     };
   }, [game.id, game.name]);
 
@@ -228,7 +254,6 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
           setErrorDetail(String(err?.message || '').trim());
           setHasError(true);
         }
-
       }, 0);
 
       // Ensure loading overlay never gets stuck indefinitely
@@ -275,39 +300,40 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
   const reloadGame = () => {
     setHasError(false);
     setErrorDetail('');
+    setYtBypassOverlay(null);
     setReloadNonce((n) => n + 1);
   };
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#05070c] p-0 sm:p-4">
-      
+
       {/* Outer Game Theater Frame: Edge-to-edge on mobile, theater framed on desktop */}
-      <div 
+      <div
         ref={containerRef}
         className={`relative flex flex-col bg-black overflow-hidden ${
-          isFullscreen 
-            ? 'h-[100dvh] w-screen border-none rounded-none' 
+          isFullscreen
+            ? 'h-[100dvh] w-screen border-none rounded-none'
             : 'w-full h-[100dvh] sm:h-auto sm:max-w-5xl sm:aspect-video sm:max-h-[85vh] bg-white dark:bg-slate-900 rounded-none sm:rounded-2xl shadow-2xl'
         }`}
       >
-        
+
         {/* Top Header Bar: ONLY shown when NOT fullscreen */}
         {!isFullscreen && (
           <div className="flex items-center justify-between px-3 sm:px-4 py-2 sm:py-3 pt-[max(0.5rem,env(safe-area-inset-top))] sm:pt-3 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800 select-none gap-2 shrink-0 transition-colors">
-            
+
             {/* Left info */}
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
               <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0 border border-slate-200 dark:border-slate-700 shadow-sm">
-                <img 
-                  src={game.localCover || game.resolvedCover || game.cover || game.fallbackCover || ''} 
-                  alt={game.name} 
+                <img
+                  src={game.localCover || game.resolvedCover || game.cover || game.fallbackCover || ''}
+                  alt={game.name}
                   referrerPolicy="no-referrer"
                   onError={(e) => {
                     if (game.fallbackCover && e.currentTarget.src !== game.fallbackCover) {
                       e.currentTarget.src = game.fallbackCover;
                     }
                   }}
-                  className="w-full h-full object-cover" 
+                  className="w-full h-full object-cover"
                 />
               </div>
               <div className="min-w-0 flex items-center gap-2.5">
@@ -334,7 +360,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
 
             {/* Right Controls */}
             <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-              
+
               {/* Favorite Button */}
               <button
                 type="button"
@@ -358,7 +384,6 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
               >
                 <RotateCw className="w-4 h-4" />
               </button>
-
 
               {/* Fullscreen button */}
               <button
@@ -385,9 +410,8 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
           </div>
         )}
 
-
         {/* Game Canvas Container: Isolated hardware layer for steady 60+ fps gameplay */}
-        <div 
+        <div
           className="relative flex-1 w-full h-full bg-black overflow-hidden"
           style={{ contain: 'strict', isolation: 'isolate' }}
           onClick={() => {
@@ -399,7 +423,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
             }
           }}
         >
-          
+
           {/* Floating exit fullscreen button (no backdrop-blur over gameplay surface) */}
           {isFullscreen && (
             <div className="absolute top-3 right-3 z-30 opacity-90 sm:opacity-0 sm:hover:opacity-100 transition-opacity duration-150 flex items-center gap-2">
@@ -498,88 +522,123 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
               className="w-full h-full border-none outline-none"
               allow="fullscreen; autoplay; gamepad; focus-without-user-activation; clipboard-read; clipboard-write; microphone; camera; pointer-lock; xr-spatial-tracking; screen-wake-lock; display-capture; encrypted-media; picture-in-picture; midi; accelerometer; gyroscope; speaker-selection"
               allowFullScreen
-                onLoad={() => {
-                  setIsLoadingProxy(false);
-                  // Silently restore saved game data into iframe scope on load
-                  if (iframeRef.current?.contentWindow) {
-                    const win = iframeRef.current.contentWindow;
-                    restoreAutoSaveToIframe(game.id, win);
+              onLoad={() => {
+                setIsLoadingProxy(false);
+                // Silently restore saved game data into iframe scope on load
+                if (iframeRef.current?.contentWindow) {
+                  const win = iframeRef.current.contentWindow;
+                  restoreAutoSaveToIframe(game.id, win);
 
-                    if (useScramjet) {
-                      try {
-                        const doc = iframeRef.current.contentDocument || win.document;
-                        if (doc) {
-                          const bodyText = (doc.body?.textContent || '').trim();
-                          const isSpaClone =
-                            Boolean(doc.getElementById('root')) &&
-                            ((doc.title || '').toLowerCase().includes('frosthub') ||
-                              Boolean(doc.querySelector('script[src*="/assets/index-"], script[src*="/src/main.tsx"]')));
-                          if (isSpaClone || bodyText.includes('This page could not load inside the proxy frame')) {
-                            setHasError(true);
-                            setErrorDetail('Proxy route escaped to app shell. Click Try again to reload cleanly.');
-                            return;
-                          }
-                          if (bodyText.includes('Scramjet Proxy Error') || bodyText.includes("Page couldn't load")) {
-                            setHasError(true);
-                            setErrorDetail(bodyText.slice(0, 200));
-                            return;
-                          }
-                        }
-                      } catch {}
-                    }
-
-                    // Inject Scaffolding compatibility layer for direct non-Scramjet frames when same-origin
-                    if (!useScramjet) {
-                      try {
-                        const doc = iframeRef.current.contentDocument || iframeRef.current.contentWindow?.document;
-                        if (doc) {
-                          const isSpaClone =
-                            Boolean(doc.getElementById('root')) &&
-                            ((doc.title || '').toLowerCase().includes('frosthub') ||
-                              Boolean(doc.querySelector('script[src*="/assets/index-"], script[src*="/src/main.tsx"]')));
-                          if (isSpaClone) {
-                            const upstreamFallback = resolveUgsUrl(game.url);
-                            if (
-                              (game.source === 'ugs' || game.source === 'CKV' || game.url.startsWith('/ugs/') || game.url.startsWith('/ckv/')) &&
-                              upstreamFallback &&
-                              upstreamFallback !== directUrl
-                            ) {
-                              setDirectUrl(upstreamFallback);
-                              return;
-                            }
-                            setHasError(true);
-                            setErrorDetail('Game proxy endpoint returned the app shell instead of game files.');
-                            return;
-                          }
-                          import('../utils/scaffolding-loader').then(({ injectScaffolding }) => {
-                            injectScaffolding(doc);
-                          });
-                          injectGameInputBridge(doc, win);
-                        }
-                      } catch {
-                        // Cross-origin frames restrict document access by browser security design; ignore silently.
-                      }
-                    } else {
-                      try {
-                        const doc = iframeRef.current.contentDocument || win.document;
-                        if (doc) {
-                          injectGameInputBridge(doc, win);
-                        }
-                      } catch {}
-                    }
-
+                  if (useScramjet) {
                     try {
-                      iframeRef.current.focus();
-                      win.focus();
+                      const doc = iframeRef.current.contentDocument || win.document;
+                      if (doc) {
+                        const bodyText = (doc.body?.textContent || '').trim();
+                        const isSpaClone =
+                          Boolean(doc.getElementById('root')) &&
+                          ((doc.title || '').toLowerCase().includes('frosthub') ||
+                            Boolean(doc.querySelector('script[src*="/assets/index-"], script[src*="/src/main.tsx"]')));
+                        if (isSpaClone || bodyText.includes('This page could not load inside the proxy frame')) {
+                          setHasError(true);
+                          setErrorDetail('Proxy route escaped to app shell. Click Try again to reload cleanly.');
+                          return;
+                        }
+                        if (bodyText.includes('Scramjet Proxy Error') || bodyText.includes("Page couldn't load")) {
+                          setHasError(true);
+                          setErrorDetail(bodyText.slice(0, 200));
+                          return;
+                        }
+                      }
                     } catch {}
                   }
-                }}
-                onError={() => {
-                  setIsLoadingProxy(false);
-                  setHasError(true);
-                }}
-              />
-            )}
+
+                  // Inject Scaffolding compatibility layer for direct non-Scramjet frames when same-origin
+                  if (!useScramjet) {
+                    try {
+                      const doc = iframeRef.current.contentDocument || iframeRef.current.contentWindow?.document;
+                      if (doc) {
+                        const isSpaClone =
+                          Boolean(doc.getElementById('root')) &&
+                          ((doc.title || '').toLowerCase().includes('frosthub') ||
+                            Boolean(doc.querySelector('script[src*="/assets/index-"], script[src*="/src/main.tsx"]')));
+                        if (isSpaClone) {
+                          const upstreamFallback = resolveUgsUrl(game.url);
+                          if (
+                            (game.source === 'ugs' || game.source === 'CKV' || game.url.startsWith('/ugs/') || game.url.startsWith('/ckv/')) &&
+                            upstreamFallback &&
+                            upstreamFallback !== directUrl
+                          ) {
+                            setDirectUrl(upstreamFallback);
+                            return;
+                          }
+                          setHasError(true);
+                          setErrorDetail('Game proxy endpoint returned the app shell instead of game files.');
+                          return;
+                        }
+                        import('../utils/scaffolding-loader').then(({ injectScaffolding }) => {
+                          injectScaffolding(doc);
+                        });
+                        injectGameInputBridge(doc, win);
+                      }
+                    } catch {
+                      // Cross-origin frames restrict document access by browser security design; ignore silently.
+                    }
+                  } else {
+                    try {
+                      const doc = iframeRef.current.contentDocument || win.document;
+                      if (doc) {
+                        injectGameInputBridge(doc, win);
+                      }
+                    } catch {}
+                  }
+
+                  try {
+                    iframeRef.current.focus();
+                    win.focus();
+                  } catch {}
+                }
+              }}
+              onError={() => {
+                setIsLoadingProxy(false);
+                setHasError(true);
+              }}
+            />
+          )}
+
+          {/* Targeted in-place YouTube Bot-Check Unblocker (only renders inside the blocked video box while Scramjet runs the rest of YouTube) */}
+          {ageConfirmed && ytBypassOverlay && !hasError && (
+            <iframe
+              key={`yt-unblock-${ytBypassOverlay.videoId}`}
+              src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytBypassOverlay.videoId)}?autoplay=1&playsinline=1&rel=0&modestbranding=1`}
+              title={`Video ${ytBypassOverlay.videoId}`}
+              className="absolute z-[15] border-none bg-black rounded-lg shadow-2xl"
+              style={
+                ytBypassOverlay.rect
+                  ? {
+                      left: `${Math.max(0, ytBypassOverlay.rect.left)}px`,
+                      top: `${Math.max(0, ytBypassOverlay.rect.top)}px`,
+                      width: `${ytBypassOverlay.rect.width}px`,
+                      height: `${ytBypassOverlay.rect.height}px`,
+                    }
+                  : ytBypassOverlay.isShorts
+                    ? {
+                        left: '50%',
+                        top: '8px',
+                        transform: 'translateX(-50%)',
+                        width: 'min(400px, 90%)',
+                        height: 'calc(100% - 16px)',
+                      }
+                    : {
+                        left: '0px',
+                        top: '56px',
+                        width: '100%',
+                        height: 'min(62%, calc(100% - 56px))',
+                      }
+              }
+              allow="autoplay; encrypted-media; picture-in-picture; fullscreen; web-share"
+              allowFullScreen
+            />
+          )}
 
           {/* Loading overlay while Scramjet initializes & connects */}
           {ageConfirmed && isLoadingProxy && !hasError && (

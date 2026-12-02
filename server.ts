@@ -27,7 +27,11 @@ import {
   sanitizeSafeSearchLocation,
 } from './src/utils/safeSearchOff';
 import { Ytdl, Client as YtdlClient } from '@distube/ytdl-core';
-import { resolveWithYoutubeiJs } from './src/server/youtubeBoost';
+import {
+  createYoutubeBotguardChallenge,
+  resolveWithYoutubeiJs,
+  type YoutubePoContext,
+} from './src/server/youtubeBoost';
 import { processGameHtml, getScaffoldingBuffer } from './src/server/scaffoldingLoader';
 import {
   extractHuggingFaceKey,
@@ -202,6 +206,12 @@ interface ResolvedYoutubeStream {
 
 const ytStreamCache = new Map<string, ResolvedYoutubeStream>();
 const ytStreamPending = new Map<string, Promise<ResolvedYoutubeStream | null>>();
+let cachedBrowserPoContext: {
+  visitorData: string;
+  sessionPoToken: string;
+  expiresAt: number;
+} | null = null;
+
 function getYtStickyProxySlots(): Array<string | null> {
   const configured = getProxyPoolList();
   return [...configured, null];
@@ -544,10 +554,23 @@ async function verifyYoutubeStreamUrl(
   }
 }
 
-async function resolvePlayableYoutubeStream(videoId: string, forceRefresh = false): Promise<ResolvedYoutubeStream | null> {
+async function resolvePlayableYoutubeStream(
+  videoId: string,
+  forceRefresh = false,
+  poContext?: YoutubePoContext
+): Promise<ResolvedYoutubeStream | null> {
   if (!videoId || !/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
     return null;
   }
+
+  const effectivePo: YoutubePoContext | undefined = poContext?.poToken
+    ? poContext
+    : cachedBrowserPoContext && cachedBrowserPoContext.expiresAt > Date.now()
+      ? {
+          poToken: cachedBrowserPoContext.sessionPoToken,
+          visitorData: cachedBrowserPoContext.visitorData,
+        }
+      : undefined;
 
   if (!forceRefresh) {
     const cached = ytStreamCache.get(videoId);
@@ -565,6 +588,59 @@ async function resolvePlayableYoutubeStream(videoId: string, forceRefresh = fals
     for (const proxyUrlStr of getYtStickyProxySlots()) {
       const tunnelFetch = createTunnelFetch(proxyUrlStr);
 
+      // Strategy 0: Browser-minted BotGuard WebPO token over MWEB / WEB when available
+      if (effectivePo?.poToken) {
+        try {
+          const poYti = await resolveWithYoutubeiJs(
+            videoId,
+            proxyUrlStr || 'direct',
+            tunnelFetch,
+            effectivePo
+          );
+          if (poYti?.streamUrl) {
+            const check = await verifyYoutubeStreamUrl(poYti.streamUrl, proxyUrlStr);
+            if (check.ok) {
+              const syntheticPoPlayer: Record<string, any> = {
+                playabilityStatus: { status: 'OK', playableInEmbed: true },
+                videoDetails: {
+                  videoId,
+                  title: poYti.title,
+                  author: poYti.author,
+                  lengthSeconds: poYti.lengthSeconds,
+                  isLiveContent: poYti.isLive,
+                },
+                streamingData: {
+                  expiresInSeconds: '21540',
+                  formats: [
+                    {
+                      itag: poYti.itag,
+                      url: `https://www.youtube.com/__frost_yt_stream__?v=${encodeURIComponent(videoId)}`,
+                      mimeType: poYti.mimeType,
+                      width: poYti.width,
+                      height: poYti.height,
+                      qualityLabel: poYti.qualityLabel,
+                      contentLength: check.contentLength ? String(check.contentLength) : undefined,
+                    },
+                  ],
+                  adaptiveFormats: [],
+                },
+              };
+              const entry: ResolvedYoutubeStream = {
+                videoId,
+                url: poYti.streamUrl,
+                proxyUrlStr,
+                contentType: check.contentType,
+                contentLength: check.contentLength,
+                playerResponse: syntheticPoPlayer,
+                expiresAt: Date.now() + 20 * 60 * 1000,
+              };
+              ytStreamCache.set(videoId, entry);
+              return entry;
+            }
+          }
+        } catch {}
+      }
+
       // Strategy 1: ANDROID_VR client over this sticky slot (excels on music & Vevo videos without PO token)
       try {
         const vrRes = await tunnelFetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
@@ -573,9 +649,13 @@ async function resolvePlayableYoutubeStream(videoId: string, forceRefresh = fals
             'Content-Type': 'application/json',
             'User-Agent':
               'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+            ...(effectivePo?.visitorData ? { 'X-Goog-Visitor-Id': effectivePo.visitorData } : {}),
           },
           body: JSON.stringify({
             videoId,
+            ...(effectivePo?.poToken
+              ? { serviceIntegrityDimensions: { poToken: effectivePo.poToken } }
+              : {}),
             context: {
               client: {
                 clientName: 'ANDROID_VR',
@@ -586,6 +666,7 @@ async function resolvePlayableYoutubeStream(videoId: string, forceRefresh = fals
                 osVersion: '12L',
                 hl: 'en',
                 gl: 'US',
+                ...(effectivePo?.visitorData ? { visitorData: effectivePo.visitorData } : {}),
               },
             },
           }),
@@ -615,7 +696,7 @@ async function resolvePlayableYoutubeStream(videoId: string, forceRefresh = fals
 
       // Strategy 1b: youtubei.js Innertube resolver (deciphers signatures & multiple clients)
       try {
-        const ytiRes = await resolveWithYoutubeiJs(videoId, proxyUrlStr || 'direct', tunnelFetch);
+        const ytiRes = await resolveWithYoutubeiJs(videoId, proxyUrlStr || 'direct', tunnelFetch, effectivePo);
         if (ytiRes?.streamUrl) {
           const check = await verifyYoutubeStreamUrl(ytiRes.streamUrl, proxyUrlStr);
           if (check.ok) {
@@ -663,7 +744,13 @@ async function resolvePlayableYoutubeStream(videoId: string, forceRefresh = fals
       try {
         const ytdl = new Ytdl({
           fetch: tunnelFetch,
-          clients: [YtdlClient.WebEmbedded, YtdlClient.Tv, YtdlClient.Mweb],
+          clients: [
+            YtdlClient.WebEmbedded,
+            YtdlClient.Tv,
+            YtdlClient.Mweb,
+            YtdlClient.VisionOS,
+            YtdlClient.WebCreator,
+          ],
           lang: 'en',
           country: 'US',
           timeoutMs: 8000,
@@ -732,8 +819,11 @@ async function resolvePlayableYoutubeStream(videoId: string, forceRefresh = fals
 
 
 
-async function fetchYoutubeVrPlayer(videoId: string): Promise<Record<string, any> | null> {
-  const resolved = await resolvePlayableYoutubeStream(videoId);
+async function fetchYoutubeVrPlayer(
+  videoId: string,
+  poContext?: YoutubePoContext
+): Promise<Record<string, any> | null> {
+  const resolved = await resolvePlayableYoutubeStream(videoId, false, poContext);
   if (!resolved) return null;
   // Always return a clean progressive-only copy whose URL routes via __frost_yt_stream__
   // and strip SABR / adaptiveFormats so web Polymer never hits invalidVideodata / a6s.1 errors.
@@ -1302,6 +1392,86 @@ app.use('/api', (req, res, next) => {
     return res.sendStatus(200);
   }
   next();
+});
+
+// Browser-attested BotGuard WebPO endpoints (keeps Google WAA IP matching the server IP)
+app.post('/api/yt-bg-init', async (_req, res) => {
+  try {
+    const tunnelFetch = createTunnelFetch(getYtStickyProxySlots()[0] || null);
+    const challenge = await createYoutubeBotguardChallenge(tunnelFetch);
+    if (!challenge) {
+      return res.json({ ok: false });
+    }
+    const scriptRes = await tunnelFetch(challenge.interpreterUrl, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+      },
+    });
+    if (!scriptRes.ok) {
+      return res.json({ ok: false });
+    }
+    const interpreterJs = await scriptRes.text();
+    return res.json({
+      ok: true,
+      visitorData: challenge.visitorData,
+      requestKey: challenge.requestKey || 'O43z0dpjhgX20SCx4KAo',
+      globalName: challenge.globalName,
+      program: challenge.program,
+      interpreterJs,
+    });
+  } catch {
+    return res.json({ ok: false });
+  }
+});
+
+app.post('/api/yt-bg-token', async (req, res) => {
+  try {
+    const requestKey = String(req.body?.requestKey || 'O43z0dpjhgX20SCx4KAo');
+    const botguardResponse = String(req.body?.botguardResponse || '');
+    if (!botguardResponse) {
+      return res.status(400).json({ ok: false });
+    }
+    const tunnelFetch = createTunnelFetch(getYtStickyProxySlots()[0] || null);
+    const waaRes = await tunnelFetch(
+      'https://jnn-pa.googleapis.com/$rpc/google.internal.waa.v1.Waa/GenerateIT',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json+protobuf',
+          'x-goog-api-key': 'AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw',
+          'x-user-agent': 'grpc-web-javascript/0.1',
+        },
+        body: JSON.stringify([requestKey, botguardResponse]),
+      }
+    );
+    if (!waaRes.ok) {
+      return res.json({ ok: false });
+    }
+    const data = (await waaRes.json()) as [string?, number?, number?, string?];
+    return res.json({
+      ok: Boolean(data?.[0] || data?.[3]),
+      integrityToken: data?.[0] || undefined,
+      estimatedTtlSecs: data?.[1] || 43200,
+      mintRefreshThreshold: data?.[2] || 0,
+      websafeFallbackToken: data?.[3] || undefined,
+    });
+  } catch {
+    return res.json({ ok: false });
+  }
+});
+
+app.post('/api/yt-po-cache', (req, res) => {
+  const visitorData = String(req.body?.visitorData || '').trim();
+  const sessionPoToken = String(req.body?.sessionPoToken || '').trim();
+  if (visitorData && sessionPoToken) {
+    cachedBrowserPoContext = {
+      visitorData,
+      sessionPoToken,
+      expiresAt: Date.now() + 25 * 60_000,
+    };
+  }
+  res.json({ ok: true });
 });
 
 // YouTube player fallback for Epoxy/Wisp client requests that encounter bot-gate LOGIN_REQUIRED
@@ -2799,93 +2969,479 @@ const SCRAMJET_STRIPPED_RES_HEADERS = new Set([
   'cross-origin-resource-policy',
 ]);
 
+function extractYoutubeVideoIdFromTarget(urlObj: URL): string | null {
+  const host = urlObj.hostname.toLowerCase();
+  if (host === 'youtu.be') {
+    const seg = urlObj.pathname.split('/').filter(Boolean)[0];
+    return seg && /^[a-zA-Z0-9_-]{6,20}$/.test(seg) ? seg : null;
+  }
+  if (!host.endsWith('youtube.com') && !host.endsWith('youtube-nocookie.com')) {
+    return null;
+  }
+  const vParam = urlObj.searchParams.get('v');
+  if (vParam && /^[a-zA-Z0-9_-]{6,20}$/.test(vParam)) {
+    return vParam;
+  }
+  const pathMatch = urlObj.pathname.match(/^\/(?:shorts|embed|live|v)\/([a-zA-Z0-9_-]{6,20})/);
+  return pathMatch ? pathMatch[1] : null;
+}
+
+function sendFramedFallbackResponse(
+  res: express.Response,
+  status: number,
+  statusText: string,
+  headers: Array<[string, string]>,
+  rawBody: Buffer
+) {
+  const metaBytes = Buffer.from(
+    JSON.stringify({
+      status,
+      statusText: statusText || '',
+      headers,
+    }),
+    'utf8'
+  );
+  const lenPrefix = Buffer.alloc(4);
+  lenPrefix.writeUInt32BE(metaBytes.length, 0);
+  const framed = Buffer.concat([lenPrefix, metaBytes, rawBody]);
+
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('Cache-Control', 'no-store');
+  return res.status(200).send(framed);
+}
+
 app.post('/api/scramjet-http-fallback', async (req, res) => {
   try {
     const { url, method: rawMethod, headers: rawHeaders, bodyBase64 } = req.body || {};
-    const targetUrl = String(url || '').trim();
-    if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+    const targetUrlStr = String(url || '').trim();
+    if (!targetUrlStr || !/^https?:\/\//i.test(targetUrlStr)) {
       return res.status(400).json({ error: 'Invalid target URL' });
     }
 
+    const parsedTarget = new URL(targetUrlStr);
+    const targetHost = parsedTarget.hostname.toLowerCase();
     const method = String(rawMethod || 'GET').toUpperCase();
-    const outHeaders = new Headers();
+
     const headerEntries: Array<[string, string]> = Array.isArray(rawHeaders)
       ? rawHeaders
       : rawHeaders && typeof rawHeaders === 'object'
         ? Object.entries(rawHeaders)
         : [];
 
+    const outHeadersObj: Record<string, string> = {};
+    let ytPoTokenFromClient = '';
+    let ytVisitorDataFromClient = '';
     for (const [k, v] of headerEntries) {
       const lower = String(k || '').toLowerCase().trim();
       if (!lower || lower.startsWith(':') || SCRAMJET_STRIPPED_REQ_HEADERS.has(lower)) continue;
+      if (lower === 'x-yt-potoken') {
+        ytPoTokenFromClient = String(v || '').trim();
+        continue;
+      }
+      if (lower === 'x-yt-visitor-data') {
+        ytVisitorDataFromClient = String(v || '').trim();
+        continue;
+      }
       if (v != null && String(v) !== '') {
-        try {
-          outHeaders.set(lower, String(v));
-        } catch {}
+        outHeadersObj[lower] = String(v);
       }
     }
+    const reqPoContext: YoutubePoContext | undefined =
+      ytPoTokenFromClient || ytVisitorDataFromClient
+        ? {
+            poToken: ytPoTokenFromClient || undefined,
+            visitorData: ytVisitorDataFromClient || undefined,
+          }
+        : undefined;
 
-    if (!outHeaders.has('user-agent')) {
-      outHeaders.set(
-        'user-agent',
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
+    if (!outHeadersObj['user-agent']) {
+      outHeadersObj['user-agent'] =
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+    }
+
+    // Prevent YouTube's inner ServiceWorker from registering and locking the proxied tab into an offline cache
+    if (
+      (targetHost === 'www.youtube.com' || targetHost === 'm.youtube.com' || targetHost === 'youtube.com') &&
+      parsedTarget.pathname === '/sw.js'
+    ) {
+      return sendFramedFallbackResponse(
+        res,
+        404,
+        'Not Found',
+        [['content-type', 'text/plain; charset=utf-8']],
+        Buffer.from('YouTube inner service worker disabled inside proxy', 'utf8')
       );
     }
+
+    // Serve virtual progressive MP4 stream chunks for patched YouTube Watch & Shorts playback
+    if (
+      (targetHost === 'www.youtube.com' || targetHost === 'm.youtube.com' || targetHost === 'youtube.com') &&
+      parsedTarget.pathname === '/__frost_yt_stream__'
+    ) {
+      const videoId = String(parsedTarget.searchParams.get('v') || '').trim();
+      if (!videoId || !/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
+        return sendFramedFallbackResponse(
+          res,
+          400,
+          'Bad Request',
+          [['content-type', 'text/plain']],
+          Buffer.from('Invalid videoId', 'utf8')
+        );
+      }
+
+      const streamAttempt = async (forceRefresh: boolean) => {
+        const resolved = await resolvePlayableYoutubeStream(videoId, forceRefresh);
+        if (!resolved) return null;
+
+        const reqRange = outHeadersObj['range'] || '';
+        let clampedRange = 'bytes=0-2097151';
+        const openMatch = reqRange.match(/^bytes=(\d+)-(\d*)$/i);
+        if (openMatch) {
+          const start = Number(openMatch[1]);
+          const reqEnd = openMatch[2] ? Number(openMatch[2]) : start + 2 * 1024 * 1024 - 1;
+          const cappedEnd = Math.min(reqEnd, start + 4 * 1024 * 1024 - 1);
+          clampedRange = `bytes=${start}-${Math.max(start, cappedEnd)}`;
+        } else if (resolved.contentLength && resolved.contentLength < 2 * 1024 * 1024) {
+          clampedRange = `bytes=0-${resolved.contentLength - 1}`;
+        }
+
+        const up = await openProxyHttpStream(
+          resolved.url,
+          resolved.proxyUrlStr,
+          method === 'HEAD' ? 'HEAD' : 'GET',
+          {
+            'user-agent': outHeadersObj['user-agent'],
+            referer: 'https://www.youtube.com/',
+            'accept-encoding': 'identity',
+            range: clampedRange,
+          },
+          null,
+          25000,
+          5
+        );
+
+        if ((up.status === 403 || up.status === 410) && !forceRefresh) {
+          up.stream.resume();
+          up.cleanup();
+          return { retry: true as const };
+        }
+
+        const chunks: Buffer[] = [];
+        if (method !== 'HEAD') {
+          await new Promise<void>((resolve, reject) => {
+            up.stream.on('data', (c: Buffer) => chunks.push(c));
+            up.stream.on('end', () => resolve());
+            up.stream.on('error', reject);
+          });
+        } else {
+          up.stream.resume();
+        }
+        up.cleanup();
+
+        const respHeaders: Array<[string, string]> = [
+          ['content-type', String(up.headers['content-type'] || resolved.contentType || 'video/mp4')],
+          ['accept-ranges', 'bytes'],
+          ['cache-control', 'no-store'],
+        ];
+        if (up.headers['content-range']) {
+          respHeaders.push(['content-range', String(up.headers['content-range'])]);
+        }
+        const rawBody = method === 'HEAD' ? Buffer.alloc(0) : Buffer.concat(chunks);
+        return {
+          retry: false as const,
+          status: up.status,
+          statusText: up.statusText,
+          headers: respHeaders,
+          body: rawBody,
+        };
+      };
+
+      let result = await streamAttempt(false);
+      if (result?.retry) {
+        result = await streamAttempt(true);
+      }
+      if (!result || result.retry) {
+        return sendFramedFallbackResponse(
+          res,
+          502,
+          'Bad Gateway',
+          [['content-type', 'text/plain']],
+          Buffer.from('Unable to resolve playable YouTube stream', 'utf8')
+        );
+      }
+      return sendFramedFallbackResponse(res, result.status, result.statusText, result.headers, result.body);
+    }
+
+    const isMediaHost = targetHost.endsWith('googlevideo.com');
+    outHeadersObj['accept-encoding'] = isMediaHost ? 'identity' : 'gzip, deflate, br';
 
     const bodyBuf =
       bodyBase64 && method !== 'GET' && method !== 'HEAD'
         ? Buffer.from(String(bodyBase64), 'base64')
-        : undefined;
+        : null;
 
-    const upstreamRes = await fetch(targetUrl, {
+    if (bodyBuf && !outHeadersObj['content-length']) {
+      outHeadersObj['content-length'] = String(bodyBuf.length);
+    } else if (method === 'GET' || method === 'HEAD') {
+      delete outHeadersObj['content-length'];
+    }
+
+    const sessionId =
+      outHeadersObj['cookie']?.match(/VISITOR_INFO1_LIVE=([^;]+)/)?.[1] ||
+      req.ip ||
+      'default';
+
+    // Use performRawUpstreamRequest (maxHeaderSize: 131072, unfilteredLookup, sticky SOCKS5/HTTP pool, compression decode)
+    const upstream = await performRawUpstreamRequest(
+      parsedTarget,
       method,
-      headers: outHeaders,
-      body: bodyBuf,
-      redirect: 'manual',
-    });
+      outHeadersObj,
+      bodyBuf,
+      45000,
+      sessionId,
+      0
+    );
 
     const respHeaders: Array<[string, string]> = [];
-    const setCookies = (upstreamRes.headers as any).getSetCookie?.() as string[] | undefined;
-    if (Array.isArray(setCookies)) {
-      for (const cookie of setCookies) {
-        respHeaders.push(['set-cookie', cookie]);
+    for (let i = 0; i < upstream.rawHeaders.length - 1; i += 2) {
+      const k = upstream.rawHeaders[i];
+      const v = upstream.rawHeaders[i + 1];
+      const lower = k.toLowerCase();
+      if (SCRAMJET_STRIPPED_RES_HEADERS.has(lower)) continue;
+      respHeaders.push([k, v]);
+    }
+
+    const isNullBodyStatus =
+      upstream.status === 101 ||
+      upstream.status === 204 ||
+      upstream.status === 205 ||
+      upstream.status === 304;
+
+    let rawBody = isNullBodyStatus || method === 'HEAD' ? Buffer.alloc(0) : upstream.body;
+
+    // Transparently patch YouTube watch / Shorts / embed HTML & player / reel_item_watch JSON when bot-gated or SABR-only
+    const contentTypeHeader =
+      respHeaders.find(([k]) => k.toLowerCase() === 'content-type')?.[1]?.toLowerCase() || '';
+    const isYoutubeHost =
+      targetHost.endsWith('youtube.com') ||
+      targetHost.endsWith('youtube-nocookie.com') ||
+      targetHost === 'youtubei.googleapis.com';
+
+    if (isYoutubeHost && rawBody.length > 0 && upstream.status === 200) {
+      try {
+        if (contentTypeHeader.includes('text/html')) {
+          let html = rawBody.toString('utf8');
+          const vid = extractYoutubeVideoIdFromTarget(parsedTarget);
+          if (vid) {
+            const needsPatch =
+              html.includes('ytInitialPlayerResponse') &&
+              (html.includes('"LOGIN_REQUIRED"') ||
+                html.includes('"UNPLAYABLE"') ||
+                html.includes('"ERROR"') ||
+                html.includes('serverAbrStreamingUrl') ||
+                !html.includes('"formats":'));
+            if (needsPatch) {
+              const vrData = await fetchYoutubeVrPlayer(vid, reqPoContext).catch(() => null);
+              if (vrData) {
+                const patchedHtml = patchYtInitialPlayerResponseHtml(html, vrData);
+                if (patchedHtml) {
+                  html = patchedHtml;
+                }
+              }
+            }
+          }
+
+          // Always inject YouTube bot-gate detector into YouTube HTML inside Scramjet so if any
+          // watch/Shorts video hits "Sign in to confirm you're not a bot", FrostHub unblocks the player seamlessly.
+          if (!html.includes('__FROST_YT_BOT_BYPASS__')) {
+            const bypassScript = `<script id="__FROST_YT_BOT_BYPASS__">(function(){try{
+var lastSent='';
+function extractVid(){
+  try{
+    var candidates=[];
+    try{if(window.$scramjet&&window.$scramjet.location&&window.$scramjet.location.href)candidates.push(String(window.$scramjet.location.href));}catch(e){}
+    candidates.push(String(location.href||''));
+    try{if(document.baseURI)candidates.push(String(document.baseURI));}catch(e){}
+    for(var c=0;c<candidates.length;c++){
+      var raw=candidates[c];
+      if(!raw)continue;
+      var href=raw;
+      if(href.indexOf('https%3A')!==-1||href.indexOf('http%3A')!==-1){
+        try{href=decodeURIComponent(href);}catch(e){}
+      }
+      var m=href.match(/https?:\\/\\/(?:www\\.|m\\.|music\\.)?youtube\\.com\\/[^\\s"'<>]*/i);
+      var target=m?m[0]:href;
+      var u=new URL(target);
+      var v=u.searchParams.get('v');
+      if(v&&/^[a-zA-Z0-9_-]{6,20}$/.test(v))return {vid:v,shorts:false};
+      var sm=u.pathname.match(/^\\/shorts\\/([a-zA-Z0-9_-]{6,20})/);
+      if(sm)return {vid:sm[1],shorts:true};
+      var em=u.pathname.match(/^\\/(?:embed|live)\\/([a-zA-Z0-9_-]{6,20})/);
+      if(em)return {vid:em[1],shorts:false};
+    }
+  }catch(e){}
+  return null;
+}
+function findPlayerEl(isShorts){
+  var selectors=isShorts
+    ?['#shorts-player','ytd-reel-video-renderer[is-active] #player-container','.reel-video-in-sequence[is-active]','#player-container','#player-container-id','ytm-player']
+    :['#movie_player','#player-container-inner','ytd-player','#player-container-id','ytm-player','.player-container','#player'];
+  for(var i=0;i<selectors.length;i++){
+    var el=document.querySelector(selectors[i]);
+    if(el){
+      var r=el.getBoundingClientRect();
+      if(r&&r.width>=160&&r.height>=160)return el;
+    }
+  }
+  return null;
+}
+function isVideoPlaying(){
+  var vids=document.querySelectorAll('video');
+  for(var i=0;i<vids.length;i++){
+    var vd=vids[i];
+    if(vd&&vd.videoWidth>0&&vd.readyState>=2&&!vd.error)return true;
+  }
+  return false;
+}
+function hasBotGateError(vid){
+  try{
+    var pr=window.ytInitialPlayerResponse;
+    var prVid=pr&&pr.videoDetails&&pr.videoDetails.videoId;
+    var st=pr&&pr.playabilityStatus&&pr.playabilityStatus.status;
+    var rs=(pr&&pr.playabilityStatus&&pr.playabilityStatus.reason)||'';
+    if((!prVid||prVid===vid)&&(st==='LOGIN_REQUIRED'||rs.toLowerCase().indexOf('not a bot')!==-1)&&!isVideoPlaying())return true;
+  }catch(e){}
+  var errEls=document.querySelectorAll('#error-screen, yt-player-error-message-renderer, ytd-player-error-message-renderer, ytm-player-error-message-renderer, ytd-enforcement-message-view-model, ytm-enforcement-message-view-model, yt-enforcement-message-view-model, .ytp-error, .yt-playability-error-supported-renderers, #player, #player-container-id');
+  for(var i=0;i<errEls.length;i++){
+    var el=errEls[i];
+    if(!el)continue;
+    var stStyle=getComputedStyle(el);
+    if(stStyle&&stStyle.display!=='none'&&stStyle.visibility!=='hidden'){
+      var txt=(el.textContent||'').toLowerCase();
+      if(txt.indexOf('not a bot')!==-1||txt.indexOf('sign in to confirm')!==-1||txt.indexOf('confirm you')!==-1||txt.indexOf('login_required')!==-1){
+        return true;
+      }
+    }
+  }
+  return false;
+}
+function check(){
+  var info=extractVid();
+  if(!info){
+    if(lastSent!=='clear'){lastSent='clear';window.parent&&window.parent.postMessage({type:'FROST_YT_BOT_CLEAR'},'*');}
+    return;
+  }
+  if(isVideoPlaying()){
+    if(lastSent!=='clear'){lastSent='clear';window.parent&&window.parent.postMessage({type:'FROST_YT_BOT_CLEAR'},'*');}
+    return;
+  }
+  if(hasBotGateError(info.vid)){
+    var pEl=findPlayerEl(info.shorts);
+    var r=pEl?pEl.getBoundingClientRect():null;
+    var key=info.vid+':'+(info.shorts?1:0)+':'+(r?Math.round(r.left)+','+Math.round(r.top)+','+Math.round(r.width)+','+Math.round(r.height):'full');
+    if(lastSent!==key){
+      lastSent=key;
+      window.parent&&window.parent.postMessage({
+        type:'FROST_YT_BOT_BYPASS',
+        videoId:info.vid,
+        isShorts:info.shorts,
+        rect:r?{left:r.left,top:r.top,width:r.width,height:r.height}:null
+      },'*');
+    }
+  }else if(lastSent&&lastSent!=='clear'&&lastSent.indexOf(info.vid+':')!==0){
+    lastSent='clear';
+    window.parent&&window.parent.postMessage({type:'FROST_YT_BOT_CLEAR'},'*');
+  }
+}
+setInterval(check,350);
+window.addEventListener('yt-navigate-finish',function(){setTimeout(check,120);setTimeout(check,600);});
+window.addEventListener('popstate',function(){setTimeout(check,120);});
+}catch(e){}})();</script>`;
+            if (html.includes('</body>')) {
+              html = html.replace('</body>', `${bypassScript}</body>`);
+            } else {
+              html += bypassScript;
+            }
+          }
+          rawBody = Buffer.from(html, 'utf8');
+        } else if (
+          contentTypeHeader.includes('application/json') &&
+          (parsedTarget.pathname.includes('/youtubei/v1/player') ||
+            parsedTarget.pathname.includes('/youtubei/v1/reel/reel_item_watch'))
+        ) {
+          const parsedJson = JSON.parse(rawBody.toString('utf8')) as Record<string, any>;
+          let reqJson: Record<string, any> | null = null;
+          if (bodyBuf && bodyBuf.length > 0) {
+            try {
+              reqJson = JSON.parse(bodyBuf.toString('utf8'));
+            } catch {}
+          }
+
+          if (parsedTarget.pathname.includes('/youtubei/v1/reel/reel_item_watch') && parsedJson?.playerResponse) {
+            const pr = parsedJson.playerResponse;
+            const vid = String(
+              pr?.videoDetails?.videoId ||
+                reqJson?.playerRequest?.videoId ||
+                reqJson?.videoId ||
+                ''
+            ).trim();
+            const hasPlayableFormats =
+              Array.isArray(pr?.streamingData?.formats) && pr.streamingData.formats.some((f: any) => f?.url);
+            if (
+              vid &&
+              (pr?.playabilityStatus?.status !== 'OK' ||
+                !hasPlayableFormats ||
+                Boolean(pr?.streamingData?.serverAbrStreamingUrl))
+            ) {
+              const vrData = await fetchYoutubeVrPlayer(vid, reqPoContext).catch(() => null);
+              if (vrData) {
+                parsedJson.playerResponse = {
+                  ...pr,
+                  playabilityStatus: { status: 'OK', playableInEmbed: true },
+                  streamingData: vrData.streamingData || pr.streamingData,
+                  videoDetails: pr.videoDetails || vrData.videoDetails,
+                };
+                rawBody = Buffer.from(JSON.stringify(parsedJson), 'utf8');
+              }
+            }
+          } else if (parsedTarget.pathname.includes('/youtubei/v1/player')) {
+            const vid = String(
+              parsedJson?.videoDetails?.videoId || reqJson?.videoId || ''
+            ).trim();
+            const hasPlayableFormats =
+              Array.isArray(parsedJson?.streamingData?.formats) &&
+              parsedJson.streamingData.formats.some((f: any) => f?.url);
+            if (
+              vid &&
+              (parsedJson?.playabilityStatus?.status !== 'OK' ||
+                !hasPlayableFormats ||
+                Boolean(parsedJson?.streamingData?.serverAbrStreamingUrl))
+            ) {
+              const vrData = await fetchYoutubeVrPlayer(vid, reqPoContext).catch(() => null);
+              if (vrData) {
+                const patchedPlayer = {
+                  ...parsedJson,
+                  playabilityStatus: { status: 'OK', playableInEmbed: true },
+                  streamingData: vrData.streamingData || parsedJson.streamingData,
+                  videoDetails: parsedJson.videoDetails || vrData.videoDetails,
+                };
+                rawBody = Buffer.from(JSON.stringify(patchedPlayer), 'utf8');
+              }
+            }
+          }
+        }
+      } catch {
+        // Keep original body if patching/parsing fails
       }
     }
 
-    upstreamRes.headers.forEach((val, key) => {
-      const lower = key.toLowerCase();
-      if (lower === 'set-cookie' && Array.isArray(setCookies)) return;
-      if (SCRAMJET_STRIPPED_RES_HEADERS.has(lower)) return;
-      respHeaders.push([key, val]);
-    });
-
-    const isNullBodyStatus =
-      upstreamRes.status === 101 ||
-      upstreamRes.status === 204 ||
-      upstreamRes.status === 205 ||
-      upstreamRes.status === 304;
-
-    const rawBody =
-      isNullBodyStatus || method === 'HEAD'
-        ? Buffer.alloc(0)
-        : Buffer.from(await upstreamRes.arrayBuffer());
-
-    const metaBytes = Buffer.from(
-      JSON.stringify({
-        status: upstreamRes.status,
-        statusText: upstreamRes.statusText || '',
-        headers: respHeaders,
-      }),
-      'utf8'
+    return sendFramedFallbackResponse(
+      res,
+      upstream.status,
+      upstream.statusText,
+      respHeaders,
+      rawBody
     );
-
-    const lenPrefix = Buffer.alloc(4);
-    lenPrefix.writeUInt32BE(metaBytes.length, 0);
-    const framed = Buffer.concat([lenPrefix, metaBytes, rawBody]);
-
-    res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Cache-Control', 'no-store');
-    return res.status(200).send(framed);
   } catch (err: any) {
     return res.status(502).json({ error: err?.message || 'Scramjet fallback fetch failed' });
   }

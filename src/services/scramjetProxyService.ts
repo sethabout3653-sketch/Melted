@@ -1,4 +1,5 @@
 import { enforceSafeSearchOffUrl } from '../utils/safeSearchOff';
+import { getYouTubePoContextForVideo, warmYouTubeBotguard } from './ytBotguardService';
 
 export interface ScramjetFrameCallbacks {
   onNavigate?: (url: string, title?: string) => void;
@@ -41,6 +42,8 @@ const HTTP2_INCOMPATIBLE_HOST_SUFFIXES = [
   'ytimg.com',
   'ggpht.com',
   'youtubei.googleapis.com',
+  'youtube-ui.l.google.com',
+  'jnn-pa.googleapis.com',
 ];
 
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
@@ -49,6 +52,7 @@ const loadedScripts = new Map<string, Promise<void>>();
 const activeFrameListeners = new WeakMap<HTMLIFrameElement, () => void>();
 const activeLaunchTokens = new WeakMap<HTMLIFrameElement, number>();
 const activeFrames = new WeakMap<HTMLIFrameElement, ScramjetFrame>();
+const pendingFrameRemovals = new WeakMap<ScramjetFrame, number>();
 let controllerPromise: Promise<ScramjetController> | null = null;
 let serviceWorkerRegistrationPromise: Promise<ServiceWorkerRegistration> | null = null;
 let keepAliveTimer: number | null = null;
@@ -104,10 +108,110 @@ async function bodyToBase64(body: any): Promise<string | null> {
     const slice = body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
     return arrayBufferToBase64(slice as ArrayBuffer);
   }
-  if (body instanceof Blob) {
+  if (typeof Blob !== 'undefined' && body instanceof Blob) {
     return arrayBufferToBase64(await body.arrayBuffer());
   }
+  if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) {
+    const encoded = new TextEncoder().encode(body.toString());
+    return arrayBufferToBase64(encoded.buffer);
+  }
+  if (typeof ReadableStream !== 'undefined' && (body instanceof ReadableStream || typeof body?.getReader === 'function')) {
+    try {
+      const buf = await new Response(body).arrayBuffer();
+      return buf.byteLength > 0 ? arrayBufferToBase64(buf) : null;
+    } catch {
+      try {
+        const reader = body.getReader();
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            const u8 = value instanceof Uint8Array ? value : new Uint8Array(value);
+            chunks.push(u8);
+            total += u8.byteLength;
+          }
+        }
+        if (total === 0) return null;
+        const combined = new Uint8Array(total);
+        let offset = 0;
+        for (const chunk of chunks) {
+          combined.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        return arrayBufferToBase64(combined.buffer);
+      } catch {
+        return null;
+      }
+    }
+  }
+  if (typeof Request !== 'undefined' && body instanceof Request) {
+    try {
+      const buf = await body.arrayBuffer();
+      return buf.byteLength > 0 ? arrayBufferToBase64(buf) : null;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof FormData !== 'undefined' && body instanceof FormData) {
+    try {
+      const buf = await new Response(body).arrayBuffer();
+      return buf.byteLength > 0 ? arrayBufferToBase64(buf) : null;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof body === 'object') {
+    try {
+      const encoded = new TextEncoder().encode(JSON.stringify(body));
+      return arrayBufferToBase64(encoded.buffer);
+    } catch {
+      return null;
+    }
+  }
   return null;
+}
+
+function extractYoutubeVideoIdFromRemote(remote: URL, bodyBytes?: ArrayBuffer | null): string | null {
+  const host = remote.hostname.toLowerCase();
+  if (host === 'youtu.be') {
+    const seg = remote.pathname.split('/').filter(Boolean)[0];
+    return seg && /^[a-zA-Z0-9_-]{6,20}$/.test(seg) ? seg : null;
+  }
+  if (!host.endsWith('youtube.com') && !host.endsWith('youtube-nocookie.com') && host !== 'youtubei.googleapis.com') {
+    return null;
+  }
+  const v = remote.searchParams.get('v');
+  if (v && /^[a-zA-Z0-9_-]{6,20}$/.test(v)) return v;
+  const pm = remote.pathname.match(/^\/(?:shorts|embed|live|v)\/([a-zA-Z0-9_-]{6,20})/);
+  if (pm) return pm[1];
+  if (
+    bodyBytes &&
+    bodyBytes.byteLength > 0 &&
+    (remote.pathname.includes('/youtubei/v1/player') || remote.pathname.includes('/youtubei/v1/reel/reel_item_watch'))
+  ) {
+    try {
+      const txt = new TextDecoder().decode(bodyBytes);
+      const parsed = JSON.parse(txt);
+      const vid = String(parsed?.videoId || parsed?.playerRequest?.videoId || '').trim();
+      if (vid && /^[a-zA-Z0-9_-]{6,20}$/.test(vid)) return vid;
+    } catch {}
+  }
+  return null;
+}
+
+async function bodyToEncoded(body: any): Promise<{ base64: string | null; bytes: ArrayBuffer | null }> {
+  const base64 = await bodyToBase64(body);
+  if (!base64) return { base64: null, bytes: null };
+  try {
+    const bin = atob(base64);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return { base64, bytes: arr.buffer };
+  } catch {
+    return { base64, bytes: null };
+  }
 }
 
 async function fetchViaServerHttpFallback(
@@ -117,14 +221,38 @@ async function fetchViaServerHttpFallback(
   headers: Array<[string, string]>,
   signal?: AbortSignal
 ): Promise<{ body: ArrayBuffer | null; headers: Array<[string, string]>; status: number; statusText: string }> {
-  const bodyBase64 = await bodyToBase64(body);
+  const { base64: bodyBase64, bytes: bodyBytes } = await bodyToEncoded(body);
+  const host = remote.hostname.toLowerCase();
+  const isYtHost = host.endsWith('youtube.com') || host.endsWith('youtu.be') || host.endsWith('youtube-nocookie.com') || host === 'youtubei.googleapis.com';
+  const outboundHeaders: Array<[string, string]> = [...headers];
+
+  if (isYtHost) {
+    warmYouTubeBotguard();
+    const isPlayerOrPage =
+      remote.pathname === '/watch' ||
+      remote.pathname.startsWith('/shorts/') ||
+      remote.pathname.startsWith('/embed/') ||
+      remote.pathname.includes('/youtubei/v1/player') ||
+      remote.pathname.includes('/youtubei/v1/reel/reel_item_watch');
+    if (isPlayerOrPage) {
+      const vid = extractYoutubeVideoIdFromRemote(remote, bodyBytes);
+      const poCtx = await getYouTubePoContextForVideo(vid);
+      if (poCtx?.poToken) {
+        outboundHeaders.push(['x-yt-potoken', poCtx.poToken]);
+      }
+      if (poCtx?.visitorData) {
+        outboundHeaders.push(['x-yt-visitor-data', poCtx.visitorData]);
+      }
+    }
+  }
+
   const res = await fetch('/api/scramjet-http-fallback', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       url: remote.href,
       method,
-      headers,
+      headers: outboundHeaders,
       bodyBase64,
     }),
     signal,
@@ -537,6 +665,31 @@ async function initializeController(): Promise<ScramjetController> {
     config: SCRAMJET_CONFIG,
   }) as ScramjetController;
 
+  // Guard RPC request handler against stale/retired frame prefixes throwing "No frame found for request"
+  const rawMethods = (controller as any)?.methods;
+  if (rawMethods && typeof rawMethods.request === 'function') {
+    const origRequest = rawMethods.request.bind(controller);
+    rawMethods.request = async (data: any) => {
+      try {
+        return await origRequest(data);
+      } catch (err: any) {
+        const msg = String(err?.message || err || '');
+        if (msg.includes('No frame found for request')) {
+          return [
+            {
+              body: null,
+              status: 204,
+              statusText: 'No Content',
+              headers: [['cache-control', 'no-store']],
+            },
+            [],
+          ];
+        }
+        throw err;
+      }
+    };
+  }
+
   await waitWithTimeout(controller.wait(), 10000, 'Scramjet controller initialization timed out.');
   if (keepAliveTimer === null) {
     keepAliveTimer = window.setInterval(() => {
@@ -586,6 +739,12 @@ export async function launchInScramjetFrame(
   activeLaunchTokens.set(iframe, launchToken);
 
   const normalizedUrl = normalizeTargetUrl(targetUrl);
+  try {
+    const u = new URL(normalizedUrl);
+    if (u.hostname.toLowerCase().includes('youtube') || u.hostname.toLowerCase() === 'youtu.be') {
+      warmYouTubeBotguard();
+    }
+  } catch {}
   const controller = await getController();
   if (activeLaunchTokens.get(iframe) !== launchToken || !iframe.isConnected) {
     return { proxiedSrc: '' };
@@ -601,6 +760,12 @@ export async function launchInScramjetFrame(
   const previousCleanup = activeFrameListeners.get(iframe);
   previousCleanup?.();
 
+  const previousFrame = activeFrames.get(iframe);
+  if (previousFrame) {
+    scheduleFrameRemoval(previousFrame);
+    activeFrames.delete(iframe);
+  }
+
   const frame = controller.createFrame(iframe);
   activeFrames.set(iframe, frame);
   const onLoad = () => callbacks?.onNavigate?.(normalizedUrl);
@@ -613,6 +778,25 @@ export async function launchInScramjetFrame(
   return { proxiedSrc: iframe.src };
 }
 
+function scheduleFrameRemoval(frame: ScramjetFrame): void {
+  const existingTimer = pendingFrameRemovals.get(frame);
+  if (existingTimer !== undefined) {
+    window.clearTimeout(existingTimer);
+  }
+  // Keep frame registered briefly so in-flight subresources/beacons do not hit "No frame found for request"
+  const timerId = window.setTimeout(() => {
+    pendingFrameRemovals.delete(frame);
+    if (!controllerPromise) return;
+    void controllerPromise
+      .then((controller) => {
+        const index = controller.frames.indexOf(frame);
+        if (index !== -1) controller.frames.splice(index, 1);
+      })
+      .catch(() => {});
+  }, 5000);
+  pendingFrameRemovals.set(frame, timerId);
+}
+
 export function cleanupScramjetFrame(iframe: HTMLIFrameElement | null): void {
   if (!iframe) return;
 
@@ -620,18 +804,15 @@ export function cleanupScramjetFrame(iframe: HTMLIFrameElement | null): void {
   activeFrameListeners.get(iframe)?.();
   activeFrameListeners.delete(iframe);
 
-  const frame = activeFrames.get(iframe);
-  if (frame && controllerPromise) {
-    void controllerPromise.then((controller) => {
-      const index = controller.frames.indexOf(frame);
-      if (index !== -1) controller.frames.splice(index, 1);
-    }).catch(() => {});
-  }
-  activeFrames.delete(iframe);
-
   if (iframe.isConnected) {
     try {
       iframe.src = 'about:blank';
     } catch {}
+  }
+
+  const frame = activeFrames.get(iframe);
+  if (frame) {
+    scheduleFrameRemoval(frame);
+    activeFrames.delete(iframe);
   }
 }

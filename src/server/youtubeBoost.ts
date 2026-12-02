@@ -13,18 +13,28 @@ export interface YoutubeBoostResult {
   itag: number;
 }
 
+export interface YoutubePoContext {
+  poToken?: string;
+  visitorData?: string;
+}
+
 const innertubeByKey = new Map<string, Promise<Innertube>>();
 
 async function getInnertubeInstance(
   proxyKey: string,
-  customFetch: typeof fetch
+  customFetch: typeof fetch,
+  poContext?: YoutubePoContext
 ): Promise<Innertube> {
-  const existing = innertubeByKey.get(proxyKey);
+  const cacheKey = poContext?.poToken
+    ? `${proxyKey}::pot:${poContext.poToken.slice(0, 16)}`
+    : proxyKey;
+
+  const existing = innertubeByKey.get(cacheKey);
   if (existing) {
     try {
       return await existing;
     } catch {
-      innertubeByKey.delete(proxyKey);
+      innertubeByKey.delete(cacheKey);
     }
   }
 
@@ -36,29 +46,59 @@ async function getInnertubeInstance(
     client_type: ClientType.WEB,
     lang: 'en',
     location: 'US',
+    ...(poContext?.poToken ? { po_token: poContext.poToken } : {}),
+    ...(poContext?.visitorData ? { visitor_data: poContext.visitorData } : {}),
   });
-  innertubeByKey.set(proxyKey, created);
+  innertubeByKey.set(cacheKey, created);
   return created;
+}
+
+export async function createYoutubeBotguardChallenge(customFetch: typeof fetch): Promise<{
+  visitorData: string;
+  globalName: string;
+  program: string;
+  interpreterUrl: string;
+  requestKey?: string;
+} | null> {
+  try {
+    const yt = await getInnertubeInstance('bg-challenge', customFetch);
+    const visitorData = yt.session?.context?.client?.visitorData || '';
+    const challRes = await yt.getAttestationChallenge('ENGAGEMENT_TYPE_UNBOUND');
+    const bgChall = (challRes as any)?.bg_challenge;
+    const rawUrl =
+      bgChall?.interpreter_url?.private_do_not_access_or_else_trusted_resource_url_wrapped_value || '';
+    const interpreterUrl = rawUrl.startsWith('//') ? `https:${rawUrl}` : rawUrl;
+    if (!visitorData || !bgChall?.global_name || !bgChall?.program || !interpreterUrl) {
+      return null;
+    }
+    return {
+      visitorData,
+      globalName: String(bgChall.global_name),
+      program: String(bgChall.program),
+      interpreterUrl,
+      requestKey: typeof bgChall.request_key === 'string' ? bgChall.request_key : undefined,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function resolveWithYoutubeiJs(
   videoId: string,
   proxyKey: string,
-  customFetch: typeof fetch
+  customFetch: typeof fetch,
+  poContext?: YoutubePoContext
 ): Promise<YoutubeBoostResult | null> {
   try {
-    const yt = await getInnertubeInstance(proxyKey, customFetch);
-    const clients: Array<'ANDROID_VR' | 'TV' | 'WEB_EMBEDDED' | 'IOS' | 'WEB'> = [
-      'ANDROID_VR',
-      'TV',
-      'WEB_EMBEDDED',
-      'IOS',
-      'WEB',
-    ];
+    const yt = await getInnertubeInstance(proxyKey, customFetch, poContext);
+    const clients: Array<'ANDROID_VR' | 'IOS' | 'TV' | 'TV_EMBEDDED' | 'WEB_EMBEDDED' | 'MWEB' | 'WEB'> =
+      poContext?.poToken
+        ? ['MWEB', 'WEB', 'WEB_EMBEDDED', 'ANDROID_VR', 'TV', 'TV_EMBEDDED', 'IOS']
+        : ['ANDROID_VR', 'IOS', 'TV', 'TV_EMBEDDED', 'WEB_EMBEDDED', 'MWEB', 'WEB'];
 
     for (const client of clients) {
       try {
-        const info = await yt.getBasicInfo(videoId, { client });
+        const info = await yt.getBasicInfo(videoId, { client: client as any });
         const playability = info.playability_status?.status;
         if (playability && playability !== 'OK') continue;
 
@@ -96,3 +136,4 @@ export async function resolveWithYoutubeiJs(
   } catch {}
   return null;
 }
+

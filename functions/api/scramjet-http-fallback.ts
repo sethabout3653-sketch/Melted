@@ -90,6 +90,34 @@ export async function onRequest(context: CFContext): Promise<Response> {
       );
     }
 
+    const parsedTarget = new URL(targetUrl);
+    const targetHost = parsedTarget.hostname.toLowerCase();
+    if (
+      (targetHost === 'www.youtube.com' || targetHost === 'm.youtube.com' || targetHost === 'youtube.com') &&
+      parsedTarget.pathname === '/sw.js'
+    ) {
+      const msg = new TextEncoder().encode('YouTube inner service worker disabled inside proxy');
+      const metaBytes = new TextEncoder().encode(
+        JSON.stringify({
+          status: 404,
+          statusText: 'Not Found',
+          headers: [['content-type', 'text/plain; charset=utf-8']],
+        })
+      );
+      const framed = new Uint8Array(4 + metaBytes.length + msg.length);
+      new DataView(framed.buffer).setUint32(0, metaBytes.length, false);
+      framed.set(metaBytes, 4);
+      framed.set(msg, 4 + metaBytes.length);
+      return new Response(framed, {
+        status: 200,
+        headers: {
+          ...CORS_HEADERS,
+          'Content-Type': 'application/octet-stream',
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+
     let bodyBytes: Uint8Array | undefined;
     if (payload.bodyBase64 && method !== 'GET' && method !== 'HEAD') {
       const binStr = atob(payload.bodyBase64);
