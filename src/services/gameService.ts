@@ -737,7 +737,8 @@ export function getPlayableGameUrl(game: GameItem): string {
  */
 export function shouldUseScramjetByDefault(game: GameItem): boolean {
   if (!game) return false;
-  return true;
+  const name = (game.name || '').toLowerCase().trim();
+  return name === 'soundboard' || name === 'youtube' || name === 'duckduckgo';
 }
 
 /**

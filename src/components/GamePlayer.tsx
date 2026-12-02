@@ -322,17 +322,19 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
 
             {/* Left info */}
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0 border border-slate-200 dark:border-slate-700 shadow-sm">
+              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl overflow-hidden bg-slate-900/90 dark:bg-[#0c0d14] shrink-0 border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-center p-1">
                 <img
-                  src={game.localCover || game.resolvedCover || game.cover || game.fallbackCover || ''}
+                  src={game.resolvedCover || game.cover || game.fallbackCover || ''}
                   alt={game.name}
                   referrerPolicy="no-referrer"
                   onError={(e) => {
                     if (game.fallbackCover && e.currentTarget.src !== game.fallbackCover) {
                       e.currentTarget.src = game.fallbackCover;
+                    } else {
+                      e.currentTarget.style.display = 'none';
                     }
                   }}
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-contain"
                 />
               </div>
               <div className="min-w-0 flex items-center gap-2.5">
