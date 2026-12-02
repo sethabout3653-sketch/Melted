@@ -100,7 +100,7 @@ export const GameCard: React.FC<GameCardProps & { variant?: 'standard' | 'large'
               {game.name}
             </span>
           </div>
-        ) : game.source === 'scramjet' || currentCover.endsWith('.svg') || currentCover.includes('duckduckgo') || currentCover.includes('youtube') || currentCover.includes('google') || currentCover.includes('gemini') || currentCover.includes('soundboard') ? (
+        ) : game.source === 'scramjet' || currentCover.endsWith('.svg') || currentCover.includes('duckduckgo') || currentCover.includes('youtube') || currentCover.includes('tiktok') || currentCover.includes('google') || currentCover.includes('gemini') || currentCover.includes('soundboard') ? (
           <div className="w-full h-full flex items-center justify-center p-3.5 sm:p-4 bg-slate-900/90 dark:bg-[#0c0d14]">
             <img
               src={currentCover}

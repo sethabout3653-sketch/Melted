@@ -131,11 +131,14 @@ export default function App() {
 
     const cancelSw = scheduleIdle(() => {
       import('./services/scramjetProxyService')
-        .then(({ registerScramjetServiceWorker }) => registerScramjetServiceWorker())
+        .then(({ registerScramjetServiceWorker, warmScramjet }) => {
+          registerScramjetServiceWorker().catch(() => {});
+          warmScramjet();
+        })
         .catch((error) => {
-          console.warn('[Scramjet] Service worker update failed:', error);
+          console.warn('[Scramjet] Background pre-warm failed:', error);
         });
-    }, 800);
+    }, 600);
 
     const cancelCatalog = scheduleIdle(() => {
       Promise.allSettled([getUGSGames(), getCKVGames()])

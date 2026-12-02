@@ -322,16 +322,16 @@ class ResilientScramjetTransport {
     this.initPromise = (async () => {
       try {
         if (forceProbe || this.needsReconnect) {
-          const ok = await probeWispEndpoint(this.wispUrl, 2500);
+          const ok = await probeWispEndpoint(this.wispUrl, 800);
           if (!ok) {
-            this.wispCooldownUntil = Date.now() + 12000;
+            this.wispCooldownUntil = Date.now() + 10000;
             this.needsReconnect = true;
             return false;
           }
         }
 
         const nextInner = this.createInner();
-        await nextInner.init();
+        await waitWithTimeout(nextInner.init(), 1500, 'Epoxy transport init timeout');
         this.inner = nextInner;
         this.client_version = nextInner.client_version;
         this.needsReconnect = false;
@@ -339,7 +339,7 @@ class ResilientScramjetTransport {
         return true;
       } catch (err) {
         console.warn('[Scramjet] Wisp transport init/reconnect failed, using HTTP fallback:', err);
-        this.wispCooldownUntil = Date.now() + 12000;
+        this.wispCooldownUntil = Date.now() + 10000;
         this.needsReconnect = true;
         return false;
       } finally {
@@ -351,9 +351,9 @@ class ResilientScramjetTransport {
   }
 
   async init(): Promise<void> {
-    this.needsReconnect = true;
-    await this.ensureWispReady(true);
     this.ready = true;
+    // Connect in the background without blocking Scramjet startup
+    void this.ensureWispReady(false).catch(() => {});
   }
 
   async meta(): Promise<void> {
@@ -640,20 +640,26 @@ async function initializeController(): Promise<ScramjetController> {
   }
 
   const wisp = getConfiguredWispUrl();
-  const registration = await registerScramjetServiceWorker();
-  await navigator.serviceWorker.ready;
-  const serviceworker = await waitForServiceWorkerController(registration);
-  await loadScript('/scram/scramjet.js');
-  await loadScript('/controller/controller.api.js');
-  await loadScript('/utils/scramjet-utils.js');
+  const epoxyModuleUrl = new URL('/epoxy/index.mjs', window.location.origin).href;
+
+  const [serviceworker, , , , epoxyModule] = await Promise.all([
+    (async () => {
+      const registration = await registerScramjetServiceWorker();
+      await navigator.serviceWorker.ready;
+      return waitForServiceWorkerController(registration);
+    })(),
+    loadScript('/scram/scramjet.js'),
+    loadScript('/controller/controller.api.js'),
+    loadScript('/utils/scramjet-utils.js'),
+    import(/* @vite-ignore */ epoxyModuleUrl),
+  ]);
 
   const Controller = (window as any).$scramjetController?.Controller;
   if (typeof Controller !== 'function') {
     throw new Error('Scramjet controller bundle did not initialize.');
   }
 
-  const epoxyModuleUrl = new URL('/epoxy/index.mjs', window.location.origin).href;
-  const { default: EpoxyTransport } = await import(/* @vite-ignore */ epoxyModuleUrl);
+  const EpoxyTransport = epoxyModule?.default;
   const resilientTransport = new ResilientScramjetTransport(
     wisp,
     () => new EpoxyTransport({ wisp, wisp_v2: false })
@@ -698,6 +704,13 @@ async function initializeController(): Promise<ScramjetController> {
   }
 
   return controller;
+}
+
+export function warmScramjet(): void {
+  if (typeof window === 'undefined') return;
+  void getController().catch((error) => {
+    console.warn('[Scramjet] Warm-up notice:', error);
+  });
 }
 
 function getController(): Promise<ScramjetController> {

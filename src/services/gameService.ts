@@ -738,7 +738,13 @@ export function getPlayableGameUrl(game: GameItem): string {
 export function shouldUseScramjetByDefault(game: GameItem): boolean {
   if (!game) return false;
   const name = (game.name || '').toLowerCase().trim();
-  return name === 'soundboard' || name === 'youtube' || name === 'duckduckgo';
+  return (
+    name === 'soundboard' ||
+    name === 'youtube' ||
+    name === 'duckduckgo' ||
+    name === 'tiktok' ||
+    name === 'tik tok'
+  );
 }
 
 /**
@@ -749,6 +755,9 @@ export function getScramjetTargetUrl(game: GameItem): string {
   const name = (game.name || '').toLowerCase().trim();
   if (name === 'undertale') {
     return 'https://sethabout3653-sketch.github.io/undertale-webportforfrosthub/';
+  }
+  if (name === 'tiktok' || name === 'tik tok') {
+    return 'https://www.tiktok.com';
   }
   if (game.url && (game.url.startsWith('http://') || game.url.startsWith('https://'))) {
     return game.url;
@@ -813,9 +822,9 @@ function generateSoundboardSvgCover(): string {
 
 export const FEATURED_APP_CONFIG = {
   tiktok: {
-    name: 'Soundboard 2 ',
-    url: 'https://www.soundboardguys.com',
-    coverUrl: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSV-0qsakVXtbgjO5dYAWUse_0I8vWZJwuE88NkBZY8Og&s',
+    name: 'Tiktok',
+    url: 'https://www.tiktok.com',
+    coverUrl: '/assets/tiktok.png',
   },
   soundboard: {
     name: 'Soundboard',
@@ -899,6 +908,22 @@ const BUILTIN_SCRAMJET_GAMES: GameItem[] = [
     fallbackCover: '/assets/duckduckgo.svg',
     localCover: '/assets/duckduckgo.png',
     resolvedUrl: FEATURED_APP_CONFIG.duckduckgo.url,
+  },
+  {
+    id: 900008,
+    name: FEATURED_APP_CONFIG.tiktok.name,
+    cover: FEATURED_APP_CONFIG.tiktok.coverUrl,
+    url: FEATURED_APP_CONFIG.tiktok.url,
+    author: 'TikTok Pte. Ltd.',
+    special: ['tiktok', 'tik tok', 'video', 'shorts', 'reels', 'social', 'music', 'scramjet'],
+    featured: true,
+    source: 'scramjet',
+    library: 'gn-math',
+    category: 'Featured',
+    resolvedCover: '/assets/tiktok.png',
+    fallbackCover: '/assets/tiktok.svg',
+    localCover: '/assets/tiktok.png',
+    resolvedUrl: FEATURED_APP_CONFIG.tiktok.url,
   },
   {
     id: 900004,
