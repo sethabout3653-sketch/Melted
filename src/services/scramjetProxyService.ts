@@ -27,7 +27,6 @@ const SCRAMJET_CONFIG = {
   injectPath: '/controller/controller.inject.js',
 };
 
-// Scramjet 2.x rewriter/controller flags to avoid OXC/eval/sourcemap overhead on YouTube
 const SCRAMJET_RUNTIME_FLAGS = {
   flags: {
     sourcemaps: false,
@@ -75,8 +74,8 @@ const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
 // Conservative memory caps to reduce tab OOM crashes during normal watch playback
 const MAX_FALLBACK_REQUEST_BYTES = 4 * 1024 * 1024; // 4 MB
-const MAX_FALLBACK_RESPONSE_BYTES = 12 * 1024 * 1024; // 12 MB
-const MAX_WATCH_FALLBACK_RESPONSE_BYTES = 8 * 1024 * 1024; // 8 MB
+const MAX_FALLBACK_RESPONSE_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_WATCH_FALLBACK_RESPONSE_BYTES = 4 * 1024 * 1024; // 4 MB
 const MAX_BOTGUARD_PARSE_BYTES = 256 * 1024; // 256 KB
 
 const loadedScripts = new Map<string, Promise<void>>();
@@ -90,11 +89,11 @@ let controllerPromise: Promise<ScramjetController> | null = null;
 let serviceWorkerRegistrationPromise: Promise<ServiceWorkerRegistration> | null = null;
 let keepAliveTimer: number | null = null;
 
-// Botguard warmup backoff state so missing /api/yt-bg-init (404) never spams requests
+// Circuit breaker so a missing /api/yt-bg-init route (404) never spams requests
 let lastBotguardWarmAt = 0;
 let botguardBackoffUntil = 0;
 let botguardConsecutiveFailures = 0;
-let botguardEndpointMissing = false;
+let botguardDisabled = false;
 
 function isExtensionOrInternalScheme(urlStr: string): boolean {
   const s = String(urlStr || '').trim().toLowerCase();
@@ -107,11 +106,26 @@ function isExtensionOrInternalScheme(urlStr: string): boolean {
   );
 }
 
+function tripBotguardCircuit(errOrStatus?: unknown): void {
+  const text = String((errOrStatus as any)?.message || (errOrStatus as any)?.status || errOrStatus || '');
+  if (text.includes('404') || text.includes('Not Found')) {
+    botguardDisabled = true;
+    return;
+  }
+  botguardConsecutiveFailures += 1;
+  if (botguardConsecutiveFailures >= 2) {
+    botguardDisabled = true;
+    return;
+  }
+  const backoffMs = Math.min(300000, 30000 * 2 ** botguardConsecutiveFailures);
+  botguardBackoffUntil = Date.now() + backoffMs;
+}
+
 function warmYouTubeBotguardSafe(): void {
-  if (botguardEndpointMissing) return;
+  if (botguardDisabled) return;
   const now = Date.now();
   if (now < botguardBackoffUntil) return;
-  if (now - lastBotguardWarmAt < 30000) return;
+  if (now - lastBotguardWarmAt < 60000) return;
   lastBotguardWarmAt = now;
 
   try {
@@ -119,27 +133,29 @@ function warmYouTubeBotguardSafe(): void {
     if (result && typeof result.then === 'function') {
       void result
         .then((res: any) => {
-          if (res && typeof res.status === 'number' && res.status === 404) {
-            botguardEndpointMissing = true;
+          if (res && typeof res.status === 'number' && (res.status === 404 || res.status >= 400)) {
+            tripBotguardCircuit(res.status);
             return;
           }
           botguardConsecutiveFailures = 0;
           botguardBackoffUntil = 0;
         })
         .catch((err: any) => {
-          const msg = String(err?.message || err || '');
-          if (msg.includes('404')) {
-            botguardEndpointMissing = true;
-            return;
-          }
-          botguardConsecutiveFailures += 1;
-          const backoffMs = Math.min(300000, 15000 * 2 ** Math.min(botguardConsecutiveFailures, 4));
-          botguardBackoffUntil = Date.now() + backoffMs;
+          tripBotguardCircuit(err);
         });
     }
-  } catch {
-    botguardConsecutiveFailures += 1;
-    botguardBackoffUntil = Date.now() + 30000;
+  } catch (err) {
+    tripBotguardCircuit(err);
+  }
+}
+
+async function getYouTubePoContextSafe(videoId: string | null) {
+  if (botguardDisabled || !videoId) return null;
+  try {
+    return await getYouTubePoContextForVideo(videoId);
+  } catch (err) {
+    tripBotguardCircuit(err);
+    return null;
   }
 }
 
@@ -382,7 +398,7 @@ async function fetchViaServerHttpFallback(
   const isYtHost = isYouTubeHostname(host);
   const outboundHeaders: Array<[string, string]> = [...headers];
 
-  if (isYtHost) {
+  if (isYtHost && !botguardDisabled) {
     warmYouTubeBotguardSafe();
     const isPlayerOrPage =
       remote.pathname === '/watch' ||
@@ -391,9 +407,9 @@ async function fetchViaServerHttpFallback(
       remote.pathname.includes('/youtubei/v1/player') ||
       remote.pathname.includes('/youtubei/v1/reel/reel_item_watch');
 
-    if (isPlayerOrPage && !botguardEndpointMissing) {
+    if (isPlayerOrPage && !botguardDisabled) {
       const vid = extractYoutubeVideoIdFromRemote(remote, bodyBytes);
-      const poCtx = await getYouTubePoContextForVideo(vid).catch(() => null);
+      const poCtx = await getYouTubePoContextSafe(vid);
       if (signal?.aborted) {
         throw new DOMException('Aborted', 'AbortError');
       }
@@ -939,7 +955,6 @@ async function initializeController(): Promise<ScramjetController> {
     scramjetConfig: SCRAMJET_RUNTIME_FLAGS,
   } as any) as ScramjetController;
 
-  // Guard RPC request handler against stale/retired frame prefixes or browser extension URLs
   const rawMethods = (controller as any)?.methods;
   if (rawMethods && typeof rawMethods.request === 'function') {
     const origRequest = rawMethods.request.bind(controller);
@@ -1010,6 +1025,10 @@ function normalizeTargetUrl(targetUrl: string): string {
     throw new Error('Scramjet only supports HTTP and HTTPS targets.');
   }
 
+  if (isYouTubeHostname(url.hostname) && url.searchParams.get('app') === 'desktop') {
+    url.searchParams.delete('app');
+  }
+
   try {
     return enforceSafeSearchOffUrl(url).href;
   } catch {
@@ -1064,36 +1083,6 @@ function buildScramjet2FramePlugins(
   } catch {}
 
   return plugins;
-}
-
-function trimVideoBuffersInFrame(iframe: HTMLIFrameElement): void {
-  try {
-    const doc = iframe.contentDocument;
-    if (!doc) return;
-    const videos = doc.querySelectorAll('video');
-    videos.forEach((vid: any) => {
-      try {
-        if (vid.preload && vid.preload !== 'metadata') {
-          vid.preload = 'metadata';
-        }
-        const ms = vid.srcObject || (vid as any)._ms;
-        if (ms && typeof ms.remove === 'function' && typeof vid.currentTime === 'number') {
-          const keepAfter = Math.max(0, vid.currentTime - 15);
-          for (let i = 0; i < (ms.sourceBuffers?.length || 0); i++) {
-            const sb = ms.sourceBuffers[i];
-            if (sb && !sb.updating && sb.buffered && sb.buffered.length > 0) {
-              const start = sb.buffered.start(0);
-              if (keepAfter > start + 10) {
-                try {
-                  sb.remove(start, keepAfter);
-                } catch {}
-              }
-            }
-          }
-        }
-      } catch {}
-    });
-  } catch {}
 }
 
 function enforceSameFrameNavigationInDom(iframe: HTMLIFrameElement, frame: ScramjetFrame): void {
@@ -1191,12 +1180,14 @@ export async function launchInScramjetFrame(
     return { proxiedSrc: '' };
   }
 
+  const isYtWatch = Boolean(parsedTarget && isYouTubeHostname(parsedTarget.hostname) && parsedTarget.pathname === '/watch');
+
   iframe.setAttribute(
     'allow',
-    'fullscreen; autoplay; gamepad; clipboard-write; clipboard-read; encrypted-media; picture-in-picture; microphone; camera; display-capture; web-share'
+    'fullscreen; autoplay; gamepad; clipboard-write; clipboard-read; encrypted-media; picture-in-picture; web-share'
   );
   iframe.setAttribute('allowfullscreen', 'true');
-  iframe.setAttribute('loading', 'eager');
+  iframe.setAttribute('loading', isYtWatch ? 'lazy' : 'eager');
 
   const sandboxAttr = iframe.getAttribute('sandbox');
   if (sandboxAttr !== null) {
@@ -1215,18 +1206,9 @@ export async function launchInScramjetFrame(
   let lastReportedTitle: string | undefined;
   let crashNotified = false;
 
-  const bufferTrimInterval = window.setInterval(() => {
-    if (activeLaunchTokens.get(iframe) !== launchToken || frameAbortController.signal.aborted) {
-      window.clearInterval(bufferTrimInterval);
-      return;
-    }
-    trimVideoBuffersInFrame(iframe);
-  }, 10000);
-
   const onLoad = () => {
     if (activeLaunchTokens.get(iframe) !== launchToken || frameAbortController.signal.aborted) return;
     enforceSameFrameNavigationInDom(iframe, frame);
-    trimVideoBuffersInFrame(iframe);
 
     try {
       if (!iframe.contentWindow || iframe.contentWindow.closed) {
@@ -1273,12 +1255,10 @@ export async function launchInScramjetFrame(
   window.addEventListener('message', onMessage);
 
   activeFrameCleanups.set(iframe, () => {
-    window.clearInterval(bufferTrimInterval);
     iframe.removeEventListener('load', onLoad);
     window.removeEventListener('message', onMessage);
   });
 
-  // Scramjet 2.x frame.go() is synchronous: rewrites URL and sets iframe.src
   frame.go(normalizedUrl);
   return { proxiedSrc: iframe.src };
 }
