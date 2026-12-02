@@ -54,7 +54,7 @@ const HTTP2_INCOMPATIBLE_HOST_SUFFIXES = [
 
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
-// Cap request/response body buffering in JS memory to protect browser tabs on long videos
+// Memory safety caps for long videos and large responses
 const MAX_FALLBACK_REQUEST_BYTES = 16 * 1024 * 1024; // 16 MB
 const MAX_FALLBACK_RESPONSE_BYTES = 64 * 1024 * 1024; // 64 MB
 const MAX_BOTGUARD_PARSE_BYTES = 512 * 1024; // 512 KB
@@ -69,15 +69,58 @@ const activeFrameControllers = new WeakMap<HTMLIFrameElement, AbortController>()
 let controllerPromise: Promise<ScramjetController> | null = null;
 let serviceWorkerRegistrationPromise: Promise<ServiceWorkerRegistration> | null = null;
 let keepAliveTimer: number | null = null;
-let lastBotguardWarmAt = 0;
 
-function warmYouTubeBotguardThrottled(): void {
+// Botguard warmup backoff state so missing /api/yt-bg-init (404) never spams requests
+let lastBotguardWarmAt = 0;
+let botguardBackoffUntil = 0;
+let botguardConsecutiveFailures = 0;
+let botguardEndpointMissing = false;
+
+function isExtensionOrInternalScheme(urlStr: string): boolean {
+  const s = String(urlStr || '').trim().toLowerCase();
+  return (
+    s.startsWith('chrome-extension://') ||
+    s.startsWith('moz-extension://') ||
+    s.startsWith('safari-extension://') ||
+    s.startsWith('edge-extension://') ||
+    s.startsWith('extension://')
+  );
+}
+
+function warmYouTubeBotguardSafe(): void {
+  if (botguardEndpointMissing) return;
   const now = Date.now();
-  if (now - lastBotguardWarmAt < 15000) return;
+  if (now < botguardBackoffUntil) return;
+  if (now - lastBotguardWarmAt < 30000) return;
   lastBotguardWarmAt = now;
+
   try {
-    warmYouTubeBotguard();
-  } catch {}
+    const result: any = warmYouTubeBotguard?.();
+    if (result && typeof result.then === 'function') {
+      void result
+        .then((res: any) => {
+          if (res && typeof res.status === 'number' && res.status === 404) {
+            botguardEndpointMissing = true;
+            return;
+          }
+          botguardConsecutiveFailures = 0;
+          botguardBackoffUntil = 0;
+        })
+        .catch((err: any) => {
+          const msg = String(err?.message || err || '');
+          if (msg.includes('404')) {
+            botguardEndpointMissing = true;
+            return;
+          }
+          botguardConsecutiveFailures += 1;
+          const backoffMs = Math.min(300000, 15000 * 2 ** Math.min(botguardConsecutiveFailures, 4));
+          botguardBackoffUntil = Date.now() + backoffMs;
+        });
+    }
+  } catch {
+    botguardConsecutiveFailures += 1;
+    botguardBackoffUntil = Date.now() + 30000;
+  }
 }
 
 function isYouTubeHostname(hostname: string): boolean {
@@ -125,7 +168,7 @@ function sanitizeHeadersForHttp2(
 
 function uint8ToBase64(bytes: Uint8Array): string {
   let binary = '';
-  const chunkSize = 0x4000; // 16 KB chunks avoid call-stack/arg pressure
+  const chunkSize = 0x4000;
   for (let i = 0; i < bytes.length; i += chunkSize) {
     const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
     for (let j = 0; j < slice.length; j++) {
@@ -133,10 +176,6 @@ function uint8ToBase64(bytes: Uint8Array): string {
     }
   }
   return btoa(binary);
-}
-
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  return uint8ToBase64(new Uint8Array(buffer));
 }
 
 async function readStreamWithLimit(
@@ -313,7 +352,7 @@ async function fetchViaServerHttpFallback(
   const outboundHeaders: Array<[string, string]> = [...headers];
 
   if (isYtHost) {
-    warmYouTubeBotguardThrottled();
+    warmYouTubeBotguardSafe();
     const isPlayerOrPage =
       remote.pathname === '/watch' ||
       remote.pathname.startsWith('/shorts/') ||
@@ -321,7 +360,7 @@ async function fetchViaServerHttpFallback(
       remote.pathname.includes('/youtubei/v1/player') ||
       remote.pathname.includes('/youtubei/v1/reel/reel_item_watch');
 
-    if (isPlayerOrPage) {
+    if (isPlayerOrPage && !botguardEndpointMissing) {
       const vid = extractYoutubeVideoIdFromRemote(remote, bodyBytes);
       const poCtx = await getYouTubePoContextForVideo(vid).catch(() => null);
       if (signal?.aborted) {
@@ -390,7 +429,6 @@ async function fetchViaServerHttpFallback(
     };
   }
 
-  // Copy only the payload slice into a fresh ArrayBuffer so the outer frame buffer can be released
   const payloadView = new Uint8Array(buf, 4 + metaLen);
   const payloadCopy = new Uint8Array(payloadView.byteLength);
   payloadCopy.set(payloadView);
@@ -481,6 +519,15 @@ class ResilientScramjetTransport {
       throw new DOMException('Aborted', 'AbortError');
     }
 
+    if (isExtensionOrInternalScheme(remote.href)) {
+      return {
+        body: null,
+        status: 204,
+        statusText: 'No Content',
+        headers: [],
+      };
+    }
+
     const cleanHeaders = sanitizeHeadersForHttp2(headers, method);
 
     if (isHttp2ProblemHost(remote.hostname, this.blockedHttp2Hosts)) {
@@ -538,6 +585,13 @@ class ResilientScramjetTransport {
   }
 
   connect(url: URL, protocols: string[], requestHeaders: any, onopen: any, onmessage: any, onclose: any, onerror: any) {
+    if (isExtensionOrInternalScheme(url.href)) {
+      try {
+        onclose?.(1000, 'Ignored extension socket');
+      } catch {}
+      return [() => {}, () => {}];
+    }
+
     const cleanHeaders = sanitizeHeadersForHttp2(requestHeaders, 'GET');
 
     if (this.needsReconnect || !this.inner?.client) {
@@ -849,12 +903,24 @@ async function initializeController(): Promise<ScramjetController> {
     config: SCRAMJET_CONFIG,
   }) as ScramjetController;
 
-  // Guard RPC request handler against stale/retired frame prefixes throwing "No frame found for request"
+  // Guard RPC request handler against stale/retired frame prefixes or browser extension URLs
   const rawMethods = (controller as any)?.methods;
   if (rawMethods && typeof rawMethods.request === 'function') {
     const origRequest = rawMethods.request.bind(controller);
     rawMethods.request = async (data: any) => {
       try {
+        const targetUrl = String(data?.url || data?.remote || '');
+        if (targetUrl && isExtensionOrInternalScheme(targetUrl)) {
+          return [
+            {
+              body: null,
+              status: 204,
+              statusText: 'No Content',
+              headers: [['cache-control', 'no-store']],
+            },
+            [],
+          ];
+        }
         return await origRequest(data);
       } catch (err: any) {
         const msg = String(err?.message || err || '');
@@ -948,7 +1014,6 @@ export async function launchInScramjetFrame(
   const launchToken = (activeLaunchTokens.get(iframe) || 0) + 1;
   activeLaunchTokens.set(iframe, launchToken);
 
-  // Cancel any prior in-flight work for this iframe
   activeFrameControllers.get(iframe)?.abort();
   const frameAbortController = new AbortController();
   activeFrameControllers.set(iframe, frameAbortController);
@@ -967,7 +1032,7 @@ export async function launchInScramjetFrame(
   try {
     parsedTarget = new URL(normalizedUrl);
     if (isYouTubeHostname(parsedTarget.hostname)) {
-      warmYouTubeBotguardThrottled();
+      warmYouTubeBotguardSafe();
     }
   } catch {}
 
@@ -980,12 +1045,22 @@ export async function launchInScramjetFrame(
     return { proxiedSrc: '' };
   }
 
+  // Keep allowed features clean without deprecated/unrecognized vr or pointer-lock warnings
   iframe.setAttribute(
     'allow',
     'fullscreen; autoplay; gamepad; clipboard-write; clipboard-read; encrypted-media; picture-in-picture; microphone; camera; display-capture; web-share'
   );
   iframe.setAttribute('allowfullscreen', 'true');
   iframe.setAttribute('loading', 'eager');
+
+  // If sandbox is set on the iframe, ensure scripts and same-origin frame access aren't blocked
+  const sandboxAttr = iframe.getAttribute('sandbox');
+  if (sandboxAttr !== null) {
+    const tokens = new Set(sandboxAttr.split(/\s+/).filter(Boolean));
+    tokens.add('allow-scripts');
+    tokens.add('allow-same-origin');
+    iframe.setAttribute('sandbox', Array.from(tokens).join(' '));
+  }
 
   const frame = controller.createFrame(iframe);
   activeFrames.set(iframe, frame);
