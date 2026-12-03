@@ -14,9 +14,9 @@ export interface CloakPreset {
 export const CLOAK_PRESETS: CloakPreset[] = [
   {
     id: 'default',
-    name: 'FrostHub',
-    title: 'FrostHub — Unblocked Games & Arcades',
-    favicon: '/assets/cloaks/frosthub.svg',
+    name: 'Frosted',
+    title: 'Frosted',
+    favicon: '/assets/cloaks/snowflake.svg',
   },
   {
     id: 'google',
