@@ -14,7 +14,6 @@ import {
   getScramjetTargetUrl,
   resolveUgsUrl,
   shouldUseScramjetByDefault,
-  shouldUseUltravioletByDefault,
 } from '../services/gameService';
 import {
   fetchSingleEsrbRating,
@@ -25,10 +24,6 @@ import {
   launchInScramjetFrame,
   cleanupScramjetFrame,
 } from '../services/scramjetProxyService';
-import {
-  launchInUltravioletFrame,
-  cleanupUltravioletFrame,
-} from '../services/ultravioletProxyService';
 import { storeGameSave, restoreAutoSaveToIframe, flushPendingSaves } from '../services/saveService';
 import { getGameControls } from '../services/gameControlsService';
 import { GameControlsOverlay } from './GameControlsOverlay';
@@ -68,7 +63,6 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
   const initialRating = game.rating || getCachedGameRating(game.name) || null;
   const [ratingInfo, setRatingInfo] = useState<GameRatingInfo | null>(initialRating);
   const [ageConfirmed, setAgeConfirmed] = useState<boolean>(() => !initialRating?.requiresGate);
-  const [useUltraviolet, setUseUltraviolet] = useState<boolean>(() => shouldUseUltravioletByDefault(game));
   const [useScramjet, setUseScramjet] = useState<boolean>(() => shouldUseScramjetByDefault(game));
   const [directUrl, setDirectUrl] = useState<string>('');
   const [reloadNonce, setReloadNonce] = useState<number>(0);
@@ -90,7 +84,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
 
   const scramjetTargetPreview = getScramjetTargetUrl(game);
   const isLazyWatchFrame = Boolean(
-    (useUltraviolet || useScramjet) &&
+    useScramjet &&
       scramjetTargetPreview &&
       isYouTubeWatchTarget(scramjetTargetPreview)
   );
@@ -103,7 +97,6 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
       prevGameIdRef.current = game.id;
       setRatingInfo(cached);
       setAgeConfirmed(!cached?.requiresGate);
-      setUseUltraviolet(shouldUseUltravioletByDefault(game));
       setUseScramjet(shouldUseScramjetByDefault(game));
       setYtBypassOverlay(null);
       setHasError(false);
@@ -267,45 +260,6 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
     const fallbackUrl = getPlayableGameUrl(game);
     const scramjetTarget = getScramjetTargetUrl(game);
 
-    if (useUltraviolet && scramjetTarget) {
-      setDirectUrl('');
-      setIsLoadingProxy(true);
-
-      const targetIframe = iframeRef.current;
-      const launchTimer = window.setTimeout(async () => {
-        if (!active || !targetIframe) return;
-        try {
-          await launchInUltravioletFrame(targetIframe, scramjetTarget, {
-            onFrameCrash: () => {
-              if (!active) return;
-              setIsLoadingProxy(false);
-              setErrorDetail('YouTube stopped responding inside the Ultraviolet frame. Click Try again.');
-              setHasError(true);
-            },
-          });
-        } catch (err: any) {
-          console.warn('[GamePlayer] Ultraviolet launch error:', err);
-          if (!active) return;
-          setIsLoadingProxy(false);
-          setErrorDetail(String(err?.message || '').trim());
-          setHasError(true);
-        }
-      }, 0);
-
-      const safetyTimer = window.setTimeout(() => {
-        if (active) {
-          setIsLoadingProxy(false);
-        }
-      }, 16000);
-
-      return () => {
-        active = false;
-        window.clearTimeout(launchTimer);
-        window.clearTimeout(safetyTimer);
-        cleanupUltravioletFrame(targetIframe);
-      };
-    }
-
     if (useScramjet && scramjetTarget) {
       setDirectUrl('');
       setIsLoadingProxy(true);
@@ -320,7 +274,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
               setIsLoadingProxy(false);
               setErrorDetail(
                 isYouTubeWatchTarget(crashedUrl)
-                  ? 'YouTube watch page ran out of frame memory. Try reloading or switching videos.'
+                  ? 'YouTube watch page ran out of frame memory. Try reloading or switching to embed mode.'
                   : 'The embedded page stopped responding inside the proxy frame.'
               );
               setHasError(true);
@@ -360,7 +314,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
     return () => {
       active = false;
     };
-  }, [game.id, game.resolvedUrl, game.url, game.name, useUltraviolet, useScramjet, reloadNonce, ageConfirmed]);
+  }, [game.id, game.resolvedUrl, game.url, game.name, useScramjet, reloadNonce, ageConfirmed]);
 
   if (!game) return null;
 
@@ -591,12 +545,12 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
           )}
 
           {/* Iframe (strictly rendered only after ageConfirmed) */}
-          {ageConfirmed && (useUltraviolet || useScramjet || directUrl) && (
+          {ageConfirmed && (useScramjet || directUrl) && (
             <iframe
               data-frosthub-embed="true"
-              key={`${game.id}-${useUltraviolet ? 'uv' : useScramjet ? 'sj' : 'direct'}-${reloadNonce}`}
+              key={`${game.id}-${useScramjet ? 'sj' : 'direct'}-${reloadNonce}`}
               ref={iframeRef}
-              src={useUltraviolet || useScramjet ? undefined : (reloadNonce > 0 && directUrl ? `${directUrl}${directUrl.includes('?') ? '&' : '?'}reload=${reloadNonce}` : directUrl)}
+              src={useScramjet ? undefined : (reloadNonce > 0 && directUrl ? `${directUrl}${directUrl.includes('?') ? '&' : '?'}reload=${reloadNonce}` : directUrl)}
               title={game.name}
               tabIndex={0}
               loading={isLazyWatchFrame ? 'lazy' : 'eager'}
@@ -609,7 +563,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
                   const win = iframeRef.current.contentWindow;
                   restoreAutoSaveToIframe(game.id, win);
 
-                  if (useUltraviolet || useScramjet) {
+                  if (useScramjet) {
                     try {
                       const doc = iframeRef.current.contentDocument || win.document;
                       if (doc) {
@@ -626,14 +580,13 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
                         }
                         if (
                           bodyText.includes('Scramjet Proxy Error') ||
-                          bodyText.includes("Page couldn't load") ||
-                          (bodyText.includes('Error processing your request') && bodyText.includes('Ultraviolet'))
+                          bodyText.includes("Page couldn't load")
                         ) {
                           setHasError(true);
                           setErrorDetail(bodyText.slice(0, 200));
                           return;
                         }
-                        if (!useUltraviolet && !isLazyWatchFrame) {
+                        if (!isLazyWatchFrame) {
                           injectGameInputBridge(doc, win);
                         }
                       }

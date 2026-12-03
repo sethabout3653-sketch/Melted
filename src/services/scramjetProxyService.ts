@@ -50,6 +50,9 @@ const H2_FORBIDDEN_HEADERS = new Set([
   'upgrade',
   'te',
   'host',
+  'youtube-restrict',
+  'x-youtube-restrict',
+  'sec-youtube-restrict',
 ]);
 
 const HTTP2_INCOMPATIBLE_HOST_SUFFIXES = [
@@ -456,42 +459,104 @@ export async function fetchViaServerHttpFallback(
     ? await readStreamWithLimit(res.body, maxRespBytes, signal)
     : new Uint8Array(await res.arrayBuffer());
 
-  if (!rawBytes || rawBytes.byteLength < 4) {
-    throw new Error('Invalid Scramjet HTTP fallback frame');
-  }
-
-  const view = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
-  const metaLen = view.getUint32(0, false);
-  if (metaLen <= 0 || 4 + metaLen > rawBytes.byteLength) {
-    throw new Error('Corrupt Scramjet HTTP fallback frame metadata');
-  }
-
-  const metaJson = new TextDecoder().decode(rawBytes.subarray(4, 4 + metaLen));
-  const meta = JSON.parse(metaJson) as {
-    status: number;
-    statusText: string;
-    headers: Array<[string, string]>;
-  };
-
-  const isNullBody = NULL_BODY_STATUSES.has(meta.status) || method.toUpperCase() === 'HEAD';
-  if (isNullBody) {
+  if (!rawBytes || rawBytes.byteLength === 0) {
     return {
       body: null,
+      headers: [],
+      status: res.status || 204,
+      statusText: res.statusText || 'No Content',
+    };
+  }
+
+  let isFramed = false;
+  let meta: { status: number; statusText: string; headers: Array<[string, string]> } | null = null;
+
+  if (rawBytes.byteLength >= 4) {
+    const metaLen =
+      ((rawBytes[0] << 24) >>> 0) +
+      (rawBytes[1] << 16) +
+      (rawBytes[2] << 8) +
+      rawBytes[3];
+
+    if (metaLen > 0 && metaLen <= 65536 && 4 + metaLen <= rawBytes.byteLength) {
+      try {
+        const slice = rawBytes.subarray(4, 4 + metaLen);
+        if (slice[0] === 0x7b && slice[slice.length - 1] === 0x7d) {
+          const metaJson = new TextDecoder().decode(slice);
+          meta = JSON.parse(metaJson);
+          if (meta && typeof meta.status === 'number' && Array.isArray(meta.headers)) {
+            isFramed = true;
+          }
+        }
+      } catch {}
+    }
+  }
+
+  if (isFramed && meta) {
+    const isNullBody = NULL_BODY_STATUSES.has(meta.status) || method.toUpperCase() === 'HEAD';
+    if (isNullBody) {
+      return {
+        body: null,
+        headers: Array.isArray(meta.headers) ? meta.headers : [],
+        status: meta.status,
+        statusText: meta.statusText || '',
+      };
+    }
+
+    const metaLen =
+      ((rawBytes[0] << 24) >>> 0) +
+      (rawBytes[1] << 16) +
+      (rawBytes[2] << 8) +
+      rawBytes[3];
+
+    const payloadSlice = rawBytes.subarray(4 + metaLen);
+    const payloadCopy = new Uint8Array(payloadSlice.byteLength);
+    payloadCopy.set(payloadSlice);
+
+    return {
+      body: payloadCopy.buffer,
       headers: Array.isArray(meta.headers) ? meta.headers : [],
       status: meta.status,
       statusText: meta.statusText || '',
     };
   }
 
-  const payloadSlice = rawBytes.subarray(4 + metaLen);
-  const payloadCopy = new Uint8Array(payloadSlice.byteLength);
-  payloadCopy.set(payloadSlice);
+  // Graceful Unframed / JSON / Direct body fallback: Never throw "Corrupt Scramjet HTTP fallback frame metadata"
+  try {
+    const text = new TextDecoder().decode(rawBytes);
+    if (text.startsWith('{')) {
+      const json = JSON.parse(text);
+      if (json && json.error) {
+        return {
+          body: new TextEncoder().encode(String(json.error)).buffer,
+          headers: [['content-type', 'text/plain; charset=utf-8']],
+          status: 502,
+          statusText: 'Bad Gateway',
+        };
+      }
+      if (json && typeof json.status === 'number' && Array.isArray(json.headers)) {
+        return {
+          body: json.body ? new TextEncoder().encode(String(json.body)).buffer : null,
+          headers: json.headers,
+          status: json.status,
+          statusText: json.statusText || '',
+        };
+      }
+    }
+  } catch {}
+
+  const fallbackHeaders: Array<[string, string]> = [];
+  res.headers.forEach((val, key) => {
+    fallbackHeaders.push([key.toLowerCase(), val]);
+  });
+
+  const explicitBuffer = new Uint8Array(rawBytes).buffer;
 
   return {
-    body: payloadCopy.buffer,
-    headers: Array.isArray(meta.headers) ? meta.headers : [],
-    status: meta.status,
-    statusText: meta.statusText || '',
+    body: explicitBuffer,
+    headers: fallbackHeaders,
+    status: res.status || 200,
+    statusText: res.statusText || 'OK',
   };
 }
 
@@ -1066,8 +1131,27 @@ export function normalizeTargetUrl(targetUrl: string): string {
     throw new Error('Scramjet only supports HTTP and HTTPS targets.');
   }
 
-  if (isYouTubeHostname(url.hostname) && url.searchParams.get('app') === 'desktop') {
-    url.searchParams.delete('app');
+  if (isYouTubeHostname(url.hostname)) {
+    if (url.searchParams.get('app') === 'desktop') {
+      url.searchParams.delete('app');
+    }
+    const host = url.hostname.toLowerCase();
+    if (host === 'youtu.be' || host.endsWith('.youtu.be')) {
+      const seg = url.pathname.split('/').filter(Boolean)[0];
+      if (seg && /^[a-zA-Z0-9_-]{6,20}$/.test(seg)) {
+        url = new URL(`https://www.youtube-nocookie.com/embed/${seg}?autoplay=1`);
+      }
+    } else if (url.pathname === '/watch') {
+      const v = url.searchParams.get('v');
+      if (v && /^[a-zA-Z0-9_-]{6,20}$/.test(v)) {
+        url = new URL(`https://www.youtube-nocookie.com/embed/${v}?autoplay=1`);
+      }
+    } else {
+      const sm = url.pathname.match(/^\/shorts\/([a-zA-Z0-9_-]{6,20})/);
+      if (sm) {
+        url = new URL(`https://www.youtube-nocookie.com/embed/${sm[1]}?autoplay=1`);
+      }
+    }
   }
 
   try {
@@ -1098,7 +1182,17 @@ function buildScramjet2FramePlugins(
     if (typeof utils.UrlWatcherPlugin === 'function') {
       plugins.push(
         new utils.UrlWatcherPlugin((watchedUrl: string) => {
-          const nextUrl = typeof watchedUrl === 'string' && watchedUrl ? watchedUrl : fallbackUrl;
+          let nextUrl = typeof watchedUrl === 'string' && watchedUrl ? watchedUrl : fallbackUrl;
+          try {
+            const u = new URL(nextUrl, window.location.href);
+            if (isYouTubeHostname(u.hostname) && (u.pathname === '/watch' || u.pathname.startsWith('/shorts/'))) {
+              const currentFrame = getCurrentFrame?.();
+              if (currentFrame) {
+                navigateFrameSafely(currentFrame, nextUrl);
+                return;
+              }
+            }
+          } catch {}
           callbacks?.onNavigate?.(nextUrl);
         })
       );
@@ -1135,6 +1229,32 @@ function enforceSameFrameNavigationInDom(iframe: HTMLIFrameElement, frame: Scram
     doc.querySelectorAll('a[target="_blank"], a[target="_new"], a[target="_top"], a[target="_parent"]').forEach((el) => {
       el.setAttribute('target', '_self');
     });
+
+    if (!(win as any).__scramjetYtClickIntercepted) {
+      (win as any).__scramjetYtClickIntercepted = true;
+      doc.addEventListener(
+        'click',
+        (ev: MouseEvent) => {
+          const target = ev.target as HTMLElement | null;
+          const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null;
+          if (!anchor) return;
+          const href = anchor.getAttribute('href') || anchor.href;
+          if (!href) return;
+          try {
+            const parsed = new URL(href, win.location.href);
+            if (isYouTubeHostname(parsed.hostname) && (parsed.pathname === '/watch' || parsed.pathname.startsWith('/shorts/'))) {
+              const vid = parsed.searchParams.get('v') || parsed.pathname.match(/^\/shorts\/([a-zA-Z0-9_-]{6,20})/)?.[1];
+              if (vid && /^[a-zA-Z0-9_-]{6,20}$/.test(vid)) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                navigateFrameSafely(frame, `https://www.youtube-nocookie.com/embed/${vid}?autoplay=1`);
+              }
+            }
+          } catch {}
+        },
+        true
+      );
+    }
 
     try {
       const origOpen = win.open;

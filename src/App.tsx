@@ -139,13 +139,6 @@ export default function App() {
         .catch((error) => {
           console.warn('[Scramjet] Background pre-warm failed:', error);
         });
-      import('./services/ultravioletProxyService')
-        .then(({ warmUltraviolet }) => {
-          warmUltraviolet();
-        })
-        .catch((error) => {
-          console.warn('[Ultraviolet] Background pre-warm failed:', error);
-        });
     }, 600);
 
     const cancelCatalog = scheduleIdle(() => {

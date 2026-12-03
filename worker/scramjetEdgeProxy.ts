@@ -231,6 +231,9 @@ const SKIP_REQUEST_HEADERS = new Set([
   'sec-fetch-dest',
   'sec-fetch-user',
   'upgrade-insecure-requests',
+  'youtube-restrict',
+  'x-youtube-restrict',
+  'sec-youtube-restrict',
 ]);
 
 export async function handleScramjetCookieEndpoint(request: Request, env?: EdgeEnv): Promise<Response> {
@@ -305,6 +308,27 @@ export async function handleScramjetEdgeProxy(
     });
   }
 
+  const targetHost = targetUrl.hostname.toLowerCase();
+  if (
+    (targetHost === 'www.youtube.com' || targetHost === 'm.youtube.com' || targetHost === 'youtube.com' || targetHost.endsWith('.youtube.com')) &&
+    (targetUrl.pathname === '/watch' || targetUrl.pathname.startsWith('/shorts/'))
+  ) {
+    let videoId = targetUrl.searchParams.get('v');
+    if (!videoId && targetUrl.pathname.startsWith('/shorts/')) {
+      videoId = targetUrl.pathname.split('/shorts/')[1]?.split('/')[0] || null;
+    }
+    if (videoId && /^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
+      const embedTarget = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?autoplay=1`;
+      return new Response(null, {
+        status: 307,
+        headers: {
+          Location: `${SCRAMJET_HTTP_PREFIX}${encodeURIComponent(embedTarget)}`,
+          'Access-Control-Allow-Origin': '*',
+        },
+      });
+    }
+  }
+
   const { sid, isNew } = getOrCreateSessionId(request);
   let cookieJar = await loadCookieJar(sid, env);
 
@@ -344,9 +368,12 @@ export async function handleScramjetEdgeProxy(
     upHeaders.set('Origin', targetUrl.origin);
   }
 
-  const cookieStr = buildCookieHeaderForTarget(cookieJar, targetUrl);
+  const rawCookieStr = buildCookieHeaderForTarget(cookieJar, targetUrl);
+  const cookieStr = enforceSafeSearchOffCookieString(targetUrl.hostname, rawCookieStr || '');
   if (cookieStr) {
     upHeaders.set('Cookie', cookieStr);
+  } else if (targetUrl.hostname.includes('youtube.com') || targetUrl.hostname.includes('youtube-nocookie.com')) {
+    upHeaders.set('Cookie', 'PREF=f2=0&f6=400&f5=30000&tz=UTC&hl=en&gl=US');
   }
 
   try {

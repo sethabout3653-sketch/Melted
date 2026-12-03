@@ -19,8 +19,6 @@
     "/scramjet/*.map",
     "/proxy-transports/*",
     "/epoxy/*",
-    "/uv/*",
-    "/baremux/*",
     "/scram/*",
     "/controller/*",
     "/utils/*",

@@ -154,8 +154,6 @@ export default {
       reqPath.startsWith('/wisp') ||
       reqPath.startsWith('/proxy-transports/') ||
       reqPath.startsWith('/epoxy/') ||
-      reqPath.startsWith('/uv/') ||
-      reqPath.startsWith('/baremux/') ||
       reqPath === '/sw.js' ||
       reqPath === '/scramjet.sw.js' ||
       reqPath.startsWith('/assets/') ||
@@ -209,9 +207,7 @@ export default {
       reqPath.startsWith('/controller/') ||
       reqPath.startsWith('/utils/') ||
       reqPath.startsWith('/proxy-transports/') ||
-      reqPath.startsWith('/epoxy/') ||
-      reqPath.startsWith('/uv/') ||
-      reqPath.startsWith('/baremux/')
+      reqPath.startsWith('/epoxy/')
     ) {
       assetHeaders.set('Cache-Control', 'public, max-age=604800');
     } else if (reqPath === '/esrb-cache.json' || reqPath === '/epg-cache.json') {

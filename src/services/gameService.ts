@@ -750,30 +750,62 @@ export function isYouTubeTargetUrl(rawUrl: string): boolean {
   }
 }
 
-/**
- * YouTube exclusively runs through Ultraviolet + BotGuard WebPO.
- */
-export function shouldUseUltravioletByDefault(game: GameItem): boolean {
-  if (!game) return false;
-  const name = (game.name || '').toLowerCase().trim();
-  if (name === 'youtube') return true;
-  const target = getScramjetTargetUrl(game);
-  return Boolean(target && isYouTubeTargetUrl(target));
+export function convertYouTubeWatchToEmbed(rawUrl: string): string {
+  if (!rawUrl) return '';
+  try {
+    const parsed = new URL(
+      rawUrl,
+      typeof window !== 'undefined' ? window.location.href : 'https://www.youtube.com'
+    );
+    const host = parsed.hostname.toLowerCase();
+    const isYt =
+      host === 'youtube.com' ||
+      host.endsWith('.youtube.com') ||
+      host === 'youtu.be' ||
+      host.endsWith('.youtu.be') ||
+      host === 'youtube-nocookie.com' ||
+      host.endsWith('.youtube-nocookie.com');
+
+    if (!isYt) return rawUrl;
+
+    if (host === 'youtu.be' || host.endsWith('.youtu.be')) {
+      const seg = parsed.pathname.split('/').filter(Boolean)[0];
+      if (seg && /^[a-zA-Z0-9_-]{6,20}$/.test(seg)) {
+        return `https://www.youtube-nocookie.com/embed/${seg}?autoplay=1`;
+      }
+    }
+
+    if (parsed.pathname === '/watch') {
+      const v = parsed.searchParams.get('v');
+      if (v && /^[a-zA-Z0-9_-]{6,20}$/.test(v)) {
+        return `https://www.youtube-nocookie.com/embed/${v}?autoplay=1`;
+      }
+    }
+
+    const sm = parsed.pathname.match(/^\/shorts\/([a-zA-Z0-9_-]{6,20})/);
+    if (sm) {
+      return `https://www.youtube-nocookie.com/embed/${sm[1]}?autoplay=1`;
+    }
+
+    return rawUrl;
+  } catch {
+    return rawUrl;
+  }
 }
 
 /**
  * GN-Math native games run directly by default.
- * Featured apps (Soundboard, DuckDuckGo, Gemini) and proxy apps run via Scramjet by default.
- * YouTube runs exclusively via Ultraviolet, and Undertale runs directly.
+ * Featured apps (Soundboard, YouTube, DuckDuckGo, Gemini) and proxy apps run via Scramjet by default.
+ * Undertale runs directly via the official webport without Scramjet.
  */
 export function shouldUseScramjetByDefault(game: GameItem): boolean {
   if (!game) return false;
-  if (shouldUseUltravioletByDefault(game)) return false;
   const name = (game.name || '').toLowerCase().trim();
   if (name === 'undertale') return false;
   if (game.source === 'scramjet') return true;
   return (
     name === 'soundboard' ||
+    name === 'youtube' ||
     name === 'duckduckgo'
   );
 }
@@ -787,17 +819,18 @@ export function getScramjetTargetUrl(game: GameItem): string {
   if (name === 'undertale') {
     return 'https://sethabout3653-sketch.github.io/undertale-webportforfrosthub/';
   }
+  let target = '';
   if (game.url && (game.url.startsWith('http://') || game.url.startsWith('https://'))) {
-    return game.url;
-  }
-  if (game.source === 'CKV' || game.url.startsWith('/ckv/')) {
+    target = game.url;
+  } else if (game.source === 'CKV' || game.url.startsWith('/ckv/')) {
     const clean = game.url.replace(/^\/ckv\//, '').replace(/^\//, '');
-    return `https://wanocapy.github.io/ChickenKingsVault/${clean}`;
+    target = `https://wanocapy.github.io/ChickenKingsVault/${clean}`;
+  } else if (game.source === 'ugs' || game.url.startsWith('/ugs/')) {
+    target = resolveUgsUrl(game.url);
+  } else {
+    target = game.resolvedUrl || resolveGameUrl(game.url, game.id);
   }
-  if (game.source === 'ugs' || game.url.startsWith('/ugs/')) {
-    return resolveUgsUrl(game.url);
-  }
-  return game.resolvedUrl || resolveGameUrl(game.url, game.id);
+  return convertYouTubeWatchToEmbed(target);
 }
 
 function generateSoundboardSvgCover(): string {

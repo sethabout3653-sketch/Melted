@@ -1,3 +1,5 @@
+import { enforceSafeSearchOffCookieString } from '../../src/utils/safeSearchOff';
+
 interface CFContext {
   request: Request;
 }
@@ -18,6 +20,9 @@ const HOP_BY_HOP_REQUEST_HEADERS = new Set([
   'te',
   'content-length',
   'accept-encoding',
+  'youtube-restrict',
+  'x-youtube-restrict',
+  'sec-youtube-restrict',
 ]);
 
 const STRIPPED_RESPONSE_HEADERS = new Set([
@@ -92,6 +97,15 @@ export async function onRequest(context: CFContext): Promise<Response> {
 
     const parsedTarget = new URL(targetUrl);
     const targetHost = parsedTarget.hostname.toLowerCase();
+
+    // Ensure SafeSearch & YouTube Restricted Mode are bypassed on Cloudflare
+    if (outHeaders.has('cookie')) {
+      const sanitizedCookie = enforceSafeSearchOffCookieString(targetHost, outHeaders.get('cookie') || '');
+      outHeaders.set('cookie', sanitizedCookie);
+    } else if (targetHost.includes('youtube.com') || targetHost.includes('youtube-nocookie.com') || targetHost.includes('googlevideo.com')) {
+      outHeaders.set('cookie', 'PREF=f2=0&f6=400&f5=30000&tz=UTC&hl=en&gl=US');
+    }
+
     if (
       (targetHost === 'www.youtube.com' || targetHost === 'm.youtube.com' || targetHost === 'youtube.com') &&
       parsedTarget.pathname === '/sw.js'
@@ -104,18 +118,59 @@ export async function onRequest(context: CFContext): Promise<Response> {
           headers: [['content-type', 'text/plain; charset=utf-8']],
         })
       );
-      const framed = new Uint8Array(4 + metaBytes.length + msg.length);
-      new DataView(framed.buffer).setUint32(0, metaBytes.length, false);
+      const metaLen = metaBytes.length;
+      const framed = new Uint8Array(4 + metaLen + msg.length);
+      framed[0] = (metaLen >>> 24) & 0xff;
+      framed[1] = (metaLen >>> 16) & 0xff;
+      framed[2] = (metaLen >>> 8) & 0xff;
+      framed[3] = metaLen & 0xff;
       framed.set(metaBytes, 4);
-      framed.set(msg, 4 + metaBytes.length);
+      framed.set(msg, 4 + metaLen);
       return new Response(framed, {
         status: 200,
         headers: {
           ...CORS_HEADERS,
           'Content-Type': 'application/octet-stream',
-          'Cache-Control': 'no-store',
+          'Cache-Control': 'no-store, no-transform',
         },
       });
+    }
+
+    if (
+      (targetHost === 'www.youtube.com' || targetHost === 'm.youtube.com' || targetHost === 'youtube.com') &&
+      parsedTarget.pathname === '/watch'
+    ) {
+      const v = parsedTarget.searchParams.get('v');
+      if (v && /^[a-zA-Z0-9_-]{6,20}$/.test(v)) {
+        const embedUrl = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(v)}?autoplay=1`;
+        const msg = new TextEncoder().encode(`Redirecting to embed player: ${embedUrl}`);
+        const metaBytes = new TextEncoder().encode(
+          JSON.stringify({
+            status: 302,
+            statusText: 'Found',
+            headers: [
+              ['location', embedUrl],
+              ['content-type', 'text/plain; charset=utf-8'],
+            ],
+          })
+        );
+        const metaLen = metaBytes.length;
+        const framed = new Uint8Array(4 + metaLen + msg.length);
+        framed[0] = (metaLen >>> 24) & 0xff;
+        framed[1] = (metaLen >>> 16) & 0xff;
+        framed[2] = (metaLen >>> 8) & 0xff;
+        framed[3] = metaLen & 0xff;
+        framed.set(metaBytes, 4);
+        framed.set(msg, 4 + metaLen);
+        return new Response(framed, {
+          status: 200,
+          headers: {
+            ...CORS_HEADERS,
+            'Content-Type': 'application/octet-stream',
+            'Cache-Control': 'no-store, no-transform',
+          },
+        });
+      }
     }
 
     let bodyBytes: ArrayBuffer | undefined;
@@ -167,17 +222,21 @@ export async function onRequest(context: CFContext): Promise<Response> {
       })
     );
 
-    const framed = new Uint8Array(4 + metaBytes.length + rawBody.length);
-    new DataView(framed.buffer).setUint32(0, metaBytes.length, false);
+    const metaLen = metaBytes.length;
+    const framed = new Uint8Array(4 + metaLen + rawBody.length);
+    framed[0] = (metaLen >>> 24) & 0xff;
+    framed[1] = (metaLen >>> 16) & 0xff;
+    framed[2] = (metaLen >>> 8) & 0xff;
+    framed[3] = metaLen & 0xff;
     framed.set(metaBytes, 4);
-    framed.set(rawBody, 4 + metaBytes.length);
+    framed.set(rawBody, 4 + metaLen);
 
     return new Response(framed, {
       status: 200,
       headers: {
         ...CORS_HEADERS,
         'Content-Type': 'application/octet-stream',
-        'Cache-Control': 'no-store',
+        'Cache-Control': 'no-store, no-transform',
       },
     });
   } catch (err: any) {

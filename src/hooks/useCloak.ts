@@ -1,8 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { GameItem } from '../types/game';
-import { shouldUseScramjetByDefault, shouldUseUltravioletByDefault, getScramjetTargetUrl, getPlayableGameUrl } from '../services/gameService';
+import { shouldUseScramjetByDefault, getScramjetTargetUrl, getPlayableGameUrl } from '../services/gameService';
 import { launchInScramjetFrame } from '../services/scramjetProxyService';
-import { launchInUltravioletFrame } from '../services/ultravioletProxyService';
 
 
 export interface CloakPreset {
@@ -453,9 +452,8 @@ export function launchAboutBlank(gameUrl: string, gameTitle: string) {
 
 export async function launchGameInNewTab(game: GameItem) {
   const gameTitle = game.name || 'Game';
-  const useUltraviolet = shouldUseUltravioletByDefault(game);
   const useScramjet = shouldUseScramjetByDefault(game);
-  const targetUrl = useUltraviolet || useScramjet ? getScramjetTargetUrl(game) : getPlayableGameUrl(game);
+  const targetUrl = useScramjet ? getScramjetTargetUrl(game) : getPlayableGameUrl(game);
 
   try {
     const win = window.open('about:blank', '_blank');
@@ -495,14 +493,7 @@ export async function launchGameInNewTab(game: GameItem) {
     win.document.body.style.backgroundColor = '#000';
     win.document.body.appendChild(iframe);
 
-    if (useUltraviolet && targetUrl) {
-      try {
-        await launchInUltravioletFrame(iframe, targetUrl);
-      } catch (error) {
-        console.warn('[Cloak] Ultraviolet unavailable; opening the original URL:', error);
-        iframe.src = targetUrl;
-      }
-    } else if (useScramjet && targetUrl) {
+    if (useScramjet && targetUrl) {
       try {
         await launchInScramjetFrame(iframe, targetUrl);
       } catch (error) {
