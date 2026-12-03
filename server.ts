@@ -3035,26 +3035,7 @@ app.post('/api/scramjet-http-fallback', async (req, res) => {
       );
     }
 
-    // Convert YouTube watch pages to embed/ so Scramjet v2.1.0 WASM rewriter never crashes on broken eval() anti-bot scripts
-    if (
-      (targetHost === 'www.youtube.com' || targetHost === 'm.youtube.com' || targetHost === 'youtube.com') &&
-      parsedTarget.pathname === '/watch'
-    ) {
-      const videoId = String(parsedTarget.searchParams.get('v') || '').trim();
-      if (videoId && /^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
-        const embedUrl = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?autoplay=1`;
-        return sendFramedFallbackResponse(
-          res,
-          302,
-          'Found',
-          [
-            ['location', embedUrl],
-            ['content-type', 'text/plain; charset=utf-8'],
-          ],
-          Buffer.from(`Redirecting to embed player: ${embedUrl}`, 'utf8')
-        );
-      }
-    }
+
 
     // Serve clean progressive BotGuard-verified playerResponse JSON for in-page SPA fallback recovery
     if (
