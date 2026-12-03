@@ -14,6 +14,7 @@ import {
   getScramjetTargetUrl,
   resolveUgsUrl,
   shouldUseScramjetByDefault,
+  shouldUseUltravioletByDefault,
 } from '../services/gameService';
 import {
   fetchSingleEsrbRating,
@@ -24,6 +25,10 @@ import {
   launchInScramjetFrame,
   cleanupScramjetFrame,
 } from '../services/scramjetProxyService';
+import {
+  launchInUltravioletFrame,
+  cleanupUltravioletFrame,
+} from '../services/ultravioletProxyService';
 import { storeGameSave, restoreAutoSaveToIframe, flushPendingSaves } from '../services/saveService';
 import { getGameControls } from '../services/gameControlsService';
 import { GameControlsOverlay } from './GameControlsOverlay';
@@ -63,6 +68,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
   const initialRating = game.rating || getCachedGameRating(game.name) || null;
   const [ratingInfo, setRatingInfo] = useState<GameRatingInfo | null>(initialRating);
   const [ageConfirmed, setAgeConfirmed] = useState<boolean>(() => !initialRating?.requiresGate);
+  const [useUltraviolet, setUseUltraviolet] = useState<boolean>(() => shouldUseUltravioletByDefault(game));
   const [useScramjet, setUseScramjet] = useState<boolean>(() => shouldUseScramjetByDefault(game));
   const [directUrl, setDirectUrl] = useState<string>('');
   const [reloadNonce, setReloadNonce] = useState<number>(0);
@@ -83,9 +89,13 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
   const prevGameIdRef = useRef<number | string | null>(null);
 
   const scramjetTargetPreview = getScramjetTargetUrl(game);
-  const isLazyWatchFrame = Boolean(useScramjet && scramjetTargetPreview && isYouTubeWatchTarget(scramjetTargetPreview));
+  const isLazyWatchFrame = Boolean(
+    (useUltraviolet || useScramjet) &&
+      scramjetTargetPreview &&
+      isYouTubeWatchTarget(scramjetTargetPreview)
+  );
 
-  // Sync default Scramjet mode and fetch real ESRB rating whenever switching to a different game
+  // Sync default proxy mode and fetch real ESRB rating whenever switching to a different game
   useEffect(() => {
     let active = true;
     const cached = game.rating || getCachedGameRating(game.name) || null;
@@ -93,6 +103,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
       prevGameIdRef.current = game.id;
       setRatingInfo(cached);
       setAgeConfirmed(!cached?.requiresGate);
+      setUseUltraviolet(shouldUseUltravioletByDefault(game));
       setUseScramjet(shouldUseScramjetByDefault(game));
       setYtBypassOverlay(null);
       setHasError(false);
@@ -256,6 +267,45 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
     const fallbackUrl = getPlayableGameUrl(game);
     const scramjetTarget = getScramjetTargetUrl(game);
 
+    if (useUltraviolet && scramjetTarget) {
+      setDirectUrl('');
+      setIsLoadingProxy(true);
+
+      const targetIframe = iframeRef.current;
+      const launchTimer = window.setTimeout(async () => {
+        if (!active || !targetIframe) return;
+        try {
+          await launchInUltravioletFrame(targetIframe, scramjetTarget, {
+            onFrameCrash: () => {
+              if (!active) return;
+              setIsLoadingProxy(false);
+              setErrorDetail('YouTube stopped responding inside the Ultraviolet frame. Click Try again.');
+              setHasError(true);
+            },
+          });
+        } catch (err: any) {
+          console.warn('[GamePlayer] Ultraviolet launch error:', err);
+          if (!active) return;
+          setIsLoadingProxy(false);
+          setErrorDetail(String(err?.message || '').trim());
+          setHasError(true);
+        }
+      }, 0);
+
+      const safetyTimer = window.setTimeout(() => {
+        if (active) {
+          setIsLoadingProxy(false);
+        }
+      }, 16000);
+
+      return () => {
+        active = false;
+        window.clearTimeout(launchTimer);
+        window.clearTimeout(safetyTimer);
+        cleanupUltravioletFrame(targetIframe);
+      };
+    }
+
     if (useScramjet && scramjetTarget) {
       setDirectUrl('');
       setIsLoadingProxy(true);
@@ -310,7 +360,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
     return () => {
       active = false;
     };
-  }, [game.id, game.resolvedUrl, game.url, game.name, useScramjet, reloadNonce, ageConfirmed]);
+  }, [game.id, game.resolvedUrl, game.url, game.name, useUltraviolet, useScramjet, reloadNonce, ageConfirmed]);
 
   if (!game) return null;
 
@@ -541,12 +591,12 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
           )}
 
           {/* Iframe (strictly rendered only after ageConfirmed) */}
-          {ageConfirmed && (useScramjet || directUrl) && (
+          {ageConfirmed && (useUltraviolet || useScramjet || directUrl) && (
             <iframe
               data-frosthub-embed="true"
-              key={`${game.id}-${useScramjet ? 'sj' : 'direct'}-${reloadNonce}`}
+              key={`${game.id}-${useUltraviolet ? 'uv' : useScramjet ? 'sj' : 'direct'}-${reloadNonce}`}
               ref={iframeRef}
-              src={useScramjet ? undefined : (reloadNonce > 0 && directUrl ? `${directUrl}${directUrl.includes('?') ? '&' : '?'}reload=${reloadNonce}` : directUrl)}
+              src={useUltraviolet || useScramjet ? undefined : (reloadNonce > 0 && directUrl ? `${directUrl}${directUrl.includes('?') ? '&' : '?'}reload=${reloadNonce}` : directUrl)}
               title={game.name}
               tabIndex={0}
               loading={isLazyWatchFrame ? 'lazy' : 'eager'}
@@ -559,7 +609,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
                   const win = iframeRef.current.contentWindow;
                   restoreAutoSaveToIframe(game.id, win);
 
-                  if (useScramjet) {
+                  if (useUltraviolet || useScramjet) {
                     try {
                       const doc = iframeRef.current.contentDocument || win.document;
                       if (doc) {
@@ -567,18 +617,23 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
                         const isSpaClone =
                           Boolean(doc.getElementById('root')) &&
                           ((doc.title || '').toLowerCase().includes('frosthub') ||
+                            (doc.title || '').toLowerCase() === 'frosted' ||
                             Boolean(doc.querySelector('script[src*="/assets/index-"], script[src*="/src/main.tsx"]')));
                         if (isSpaClone || bodyText.includes('This page could not load inside the proxy frame')) {
                           setHasError(true);
                           setErrorDetail('Proxy route escaped to app shell. Click Try again to reload cleanly.');
                           return;
                         }
-                        if (bodyText.includes('Scramjet Proxy Error') || bodyText.includes("Page couldn't load")) {
+                        if (
+                          bodyText.includes('Scramjet Proxy Error') ||
+                          bodyText.includes("Page couldn't load") ||
+                          (bodyText.includes('Error processing your request') && bodyText.includes('Ultraviolet'))
+                        ) {
                           setHasError(true);
                           setErrorDetail(bodyText.slice(0, 200));
                           return;
                         }
-                        if (!isLazyWatchFrame) {
+                        if (!useUltraviolet && !isLazyWatchFrame) {
                           injectGameInputBridge(doc, win);
                         }
                       }
@@ -628,13 +683,15 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
             />
           )}
 
-          {/* Targeted in-place YouTube Bot-Check Unblocker (only renders inside the blocked video box while Scramjet runs the rest of YouTube) */}
+          {/* Targeted in-place YouTube Stream Unblocker (only renders inside the video box if native player fails; uses /api/yt-stream with zero bot verification) */}
           {ageConfirmed && ytBypassOverlay && !hasError && (
-            <iframe
+            <video
               key={`yt-unblock-${ytBypassOverlay.videoId}`}
-              src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytBypassOverlay.videoId)}?autoplay=1&playsinline=1&rel=0&modestbranding=1`}
-              title={`Video ${ytBypassOverlay.videoId}`}
-              className="absolute z-[15] border-none bg-black rounded-lg shadow-2xl"
+              src={`/api/yt-stream?v=${encodeURIComponent(ytBypassOverlay.videoId)}`}
+              controls
+              autoPlay
+              playsInline
+              className="absolute z-[15] bg-black rounded-lg shadow-2xl object-contain"
               style={
                 ytBypassOverlay.rect
                   ? {
@@ -658,8 +715,6 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
                         height: 'min(62%, calc(100% - 56px))',
                       }
               }
-              allow="autoplay; encrypted-media; picture-in-picture; fullscreen; web-share"
-              allowFullScreen
             />
           )}
 

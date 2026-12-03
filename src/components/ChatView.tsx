@@ -3642,7 +3642,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                   className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold shadow-sm transition-colors cursor-pointer disabled:opacity-50"
                 >
                   <GoogleLogoIcon className="w-4 h-4 shrink-0" />
-                  <span>{isSigningInWithGoogle ? 'Connecting Google Account...' : 'Sign in to FrostHub with Google'}</span>
+                  <span>{isSigningInWithGoogle ? 'Connecting Google Account...' : 'Sign in to Frosted with Google'}</span>
                 </button>
               )}
 

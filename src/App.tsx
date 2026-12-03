@@ -6,6 +6,7 @@ import { CategoryFilter } from './components/CategoryFilter';
 import { GameCard } from './components/GameCard';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FrostHubLogo } from './components/FrostHubLogo';
+import { FrostHubLoadingScreen } from './components/FrostHubLoadingScreen';
 import { InAppNotificationToast } from './components/InAppNotificationToast';
 import { VoiceAudioEngine } from './components/VoiceAudioEngine';
 import { getAllGames, getUGSGames, getCKVGames, mergeUgsGames, deduplicateAcrossLibraries } from './services/gameService';
@@ -137,6 +138,13 @@ export default function App() {
         })
         .catch((error) => {
           console.warn('[Scramjet] Background pre-warm failed:', error);
+        });
+      import('./services/ultravioletProxyService')
+        .then(({ warmUltraviolet }) => {
+          warmUltraviolet();
+        })
+        .catch((error) => {
+          console.warn('[Ultraviolet] Background pre-warm failed:', error);
         });
     }, 600);
 
@@ -560,6 +568,7 @@ export default function App() {
 
   return (
     <>
+      <FrostHubLoadingScreen />
       <AppCanvasBackground themeConfig={themeConfig} isDark={theme === 'dark'} />
       <div 
         className={`relative z-10 text-slate-900 dark:text-slate-100 flex font-sans selection:bg-[var(--brand-blue)] selection:text-white dark:border-slate-900 transition-colors overflow-hidden ${

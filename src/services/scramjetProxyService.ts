@@ -121,7 +121,7 @@ function tripBotguardCircuit(errOrStatus?: unknown): void {
   botguardBackoffUntil = Date.now() + backoffMs;
 }
 
-function warmYouTubeBotguardSafe(): void {
+export function warmYouTubeBotguardSafe(): void {
   if (botguardDisabled) return;
   const now = Date.now();
   if (now < botguardBackoffUntil) return;
@@ -149,7 +149,7 @@ function warmYouTubeBotguardSafe(): void {
   }
 }
 
-async function getYouTubePoContextSafe(videoId: string | null) {
+export async function getYouTubePoContextSafe(videoId: string | null) {
   if (botguardDisabled || !videoId) return null;
   try {
     return await getYouTubePoContextForVideo(videoId);
@@ -191,8 +191,8 @@ function isHttp2ProblemHost(hostname: string, blockedHosts: Set<string>): boolea
   return HTTP2_INCOMPATIBLE_HOST_SUFFIXES.some((suffix) => h === suffix || h.endsWith('.' + suffix));
 }
 
-function sanitizeHeadersForHttp2(
-  headers: Array<[string, string]> | Record<string, string> | Iterable<[string, string]>,
+export function sanitizeHeadersForHttp2(
+  headers: Array<[string, string]> | Record<string, string | string[]> | Iterable<[string, string]>,
   method: string
 ): Array<[string, string]> {
   const entries = Array.isArray(headers)
@@ -208,7 +208,10 @@ function sanitizeHeadersForHttp2(
     if (!key || key.startsWith(':') || H2_FORBIDDEN_HEADERS.has(key)) continue;
     if (key === 'content-length' && (upperMethod === 'GET' || upperMethod === 'HEAD')) continue;
     if (rawVal == null) continue;
-    sanitized.push([key, String(rawVal)]);
+    const valStr = Array.isArray(rawVal)
+      ? rawVal.join(key === 'cookie' ? '; ' : ', ')
+      : String(rawVal);
+    sanitized.push([key, valStr]);
   }
   return sanitized;
 }
@@ -380,7 +383,7 @@ function extractYoutubeVideoIdFromRemote(remote: URL, bodyBytes?: Uint8Array | n
   return null;
 }
 
-async function fetchViaServerHttpFallback(
+export async function fetchViaServerHttpFallback(
   remote: URL,
   method: string,
   body: any,
@@ -724,7 +727,7 @@ const WISP_CANDIDATES = [
 let cachedBestWispUrl: string | null = null;
 let wispSelectionPromise: Promise<string> | null = null;
 
-async function getConfiguredWispUrl(): Promise<string> {
+export async function getConfiguredWispUrl(): Promise<string> {
   const env = (import.meta as any).env || {};
   const customConfigured = String(env.VITE_WISP_URL || '').trim();
   if (customConfigured) {
@@ -834,7 +837,7 @@ function waitWithTimeout<T>(promise: Promise<T>, timeoutMs: number, message: str
   });
 }
 
-function loadScript(src: string): Promise<void> {
+export function loadScript(src: string): Promise<void> {
   const cached = loadedScripts.get(src);
   if (cached) return cached;
 
@@ -878,7 +881,7 @@ function loadScript(src: string): Promise<void> {
   return pending;
 }
 
-function waitForServiceWorkerController(registration?: ServiceWorkerRegistration, timeoutMs = 10000): Promise<ServiceWorker> {
+export function waitForServiceWorkerController(registration?: ServiceWorkerRegistration, timeoutMs = 10000): Promise<ServiceWorker> {
   const expectedScriptUrl = new URL('/sw.js', window.location.origin).href;
   const pickActive = (): ServiceWorker | null => {
     const ctrl = navigator.serviceWorker.controller;
@@ -1052,7 +1055,7 @@ function getController(): Promise<ScramjetController> {
   return controllerPromise;
 }
 
-function normalizeTargetUrl(targetUrl: string): string {
+export function normalizeTargetUrl(targetUrl: string): string {
   let url: URL;
   try {
     url = new URL(targetUrl, window.location.href);

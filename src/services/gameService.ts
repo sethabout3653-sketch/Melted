@@ -730,19 +730,50 @@ export function getPlayableGameUrl(game: GameItem): string {
   return resolveGameUrl(game.url, game.id);
 }
 
+export function isYouTubeTargetUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(
+      rawUrl,
+      typeof window !== 'undefined' ? window.location.href : 'https://localhost'
+    );
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'youtube.com' ||
+      host.endsWith('.youtube.com') ||
+      host === 'youtu.be' ||
+      host.endsWith('.youtu.be') ||
+      host === 'youtube-nocookie.com' ||
+      host.endsWith('.youtube-nocookie.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * YouTube exclusively runs through Ultraviolet + BotGuard WebPO.
+ */
+export function shouldUseUltravioletByDefault(game: GameItem): boolean {
+  if (!game) return false;
+  const name = (game.name || '').toLowerCase().trim();
+  if (name === 'youtube') return true;
+  const target = getScramjetTargetUrl(game);
+  return Boolean(target && isYouTubeTargetUrl(target));
+}
+
 /**
  * GN-Math native games run directly by default.
- * Featured apps (Soundboard, YouTube) and proxy apps run via Scramjet by default.
- * Undertale runs directly via the official webport without Scramjet.
+ * Featured apps (Soundboard, DuckDuckGo, Gemini) and proxy apps run via Scramjet by default.
+ * YouTube runs exclusively via Ultraviolet, and Undertale runs directly.
  */
 export function shouldUseScramjetByDefault(game: GameItem): boolean {
   if (!game) return false;
+  if (shouldUseUltravioletByDefault(game)) return false;
   const name = (game.name || '').toLowerCase().trim();
   if (name === 'undertale') return false;
   if (game.source === 'scramjet') return true;
   return (
     name === 'soundboard' ||
-    name === 'youtube' ||
     name === 'duckduckgo'
   );
 }

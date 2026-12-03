@@ -3001,11 +3001,24 @@ app.post('/api/scramjet-http-fallback', async (req, res) => {
             poToken: ytPoTokenFromClient || undefined,
             visitorData: ytVisitorDataFromClient || undefined,
           }
-        : undefined;
+        : cachedBrowserPoContext && cachedBrowserPoContext.expiresAt > Date.now()
+          ? {
+              poToken: cachedBrowserPoContext.sessionPoToken,
+              visitorData: cachedBrowserPoContext.visitorData,
+            }
+          : undefined;
 
     if (!outHeadersObj['user-agent']) {
       outHeadersObj['user-agent'] =
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+    }
+
+    if (
+      (targetHost.endsWith('youtube.com') || targetHost === 'youtubei.googleapis.com') &&
+      reqPoContext?.visitorData &&
+      !outHeadersObj['x-goog-visitor-id']
+    ) {
+      outHeadersObj['x-goog-visitor-id'] = reqPoContext.visitorData;
     }
 
     // Prevent YouTube's inner ServiceWorker from registering and locking the proxied tab into an offline cache
@@ -3019,6 +3032,50 @@ app.post('/api/scramjet-http-fallback', async (req, res) => {
         'Not Found',
         [['content-type', 'text/plain; charset=utf-8']],
         Buffer.from('YouTube inner service worker disabled inside proxy', 'utf8')
+      );
+    }
+
+    // Serve clean progressive BotGuard-verified playerResponse JSON for in-page SPA fallback recovery
+    if (
+      (targetHost === 'www.youtube.com' || targetHost === 'm.youtube.com' || targetHost === 'youtube.com') &&
+      parsedTarget.pathname === '/__frost_yt_player__'
+    ) {
+      const videoId = String(parsedTarget.searchParams.get('v') || '').trim();
+      if (!videoId || !/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
+        return sendFramedFallbackResponse(
+          res,
+          400,
+          'Bad Request',
+          [['content-type', 'application/json; charset=utf-8']],
+          Buffer.from(JSON.stringify({ error: 'Invalid videoId' }), 'utf8')
+        );
+      }
+      const streamHost: 'www.youtube.com' | 'm.youtube.com' | 'youtube.com' =
+        targetHost === 'm.youtube.com'
+          ? 'm.youtube.com'
+          : targetHost === 'youtube.com'
+            ? 'youtube.com'
+            : 'www.youtube.com';
+      const vrData = await fetchYoutubeVrPlayer(videoId, reqPoContext, streamHost).catch(() => null);
+      if (!vrData) {
+        return sendFramedFallbackResponse(
+          res,
+          502,
+          'Bad Gateway',
+          [['content-type', 'application/json; charset=utf-8']],
+          Buffer.from(JSON.stringify({ error: 'Unable to resolve player' }), 'utf8')
+        );
+      }
+      return sendFramedFallbackResponse(
+        res,
+        200,
+        'OK',
+        [
+          ['content-type', 'application/json; charset=utf-8'],
+          ['cache-control', 'no-store'],
+          ['access-control-allow-origin', '*'],
+        ],
+        Buffer.from(JSON.stringify(vrData), 'utf8')
       );
     }
 
@@ -3147,12 +3204,41 @@ app.post('/api/scramjet-http-fallback', async (req, res) => {
     const isMediaHost = targetHost.endsWith('googlevideo.com');
     outHeadersObj['accept-encoding'] = isMediaHost ? 'identity' : 'gzip, deflate, br';
 
-    const bodyBuf =
+    let bodyBuf =
       bodyBase64 && method !== 'GET' && method !== 'HEAD'
         ? Buffer.from(String(bodyBase64), 'base64')
         : null;
 
-    if (bodyBuf && !outHeadersObj['content-length']) {
+    // Attach browser-attested BotGuard WebPO token + visitorData directly into Innertube player/reel POST payloads
+    if (
+      bodyBuf &&
+      reqPoContext &&
+      (targetHost.endsWith('youtube.com') || targetHost === 'youtubei.googleapis.com') &&
+      (parsedTarget.pathname.includes('/youtubei/v1/player') ||
+        parsedTarget.pathname.includes('/youtubei/v1/reel/reel_item_watch'))
+    ) {
+      try {
+        const parsedReq = JSON.parse(bodyBuf.toString('utf8')) as Record<string, any>;
+        if (parsedReq && typeof parsedReq === 'object') {
+          if (reqPoContext.poToken) {
+            parsedReq.serviceIntegrityDimensions = {
+              ...(parsedReq.serviceIntegrityDimensions || {}),
+              poToken: reqPoContext.poToken,
+            };
+          }
+          if (reqPoContext.visitorData) {
+            parsedReq.context = parsedReq.context || {};
+            parsedReq.context.client = parsedReq.context.client || {};
+            if (!parsedReq.context.client.visitorData) {
+              parsedReq.context.client.visitorData = reqPoContext.visitorData;
+            }
+          }
+          bodyBuf = Buffer.from(JSON.stringify(parsedReq), 'utf8');
+        }
+      } catch {}
+    }
+
+    if (bodyBuf) {
       outHeadersObj['content-length'] = String(bodyBuf.length);
     } else if (method === 'GET' || method === 'HEAD') {
       delete outHeadersObj['content-length'];
@@ -3216,6 +3302,9 @@ app.post('/api/scramjet-http-fallback', async (req, res) => {
               (html.includes('"LOGIN_REQUIRED"') ||
                 html.includes('"UNPLAYABLE"') ||
                 html.includes('"ERROR"') ||
+                html.includes('not a bot') ||
+                html.includes('Sign in to confirm') ||
+                html.includes('confirm you') ||
                 html.includes('serverAbrStreamingUrl') ||
                 !html.includes('"formats":'));
             if (needsPatch) {
@@ -3244,8 +3333,11 @@ app.post('/api/scramjet-http-fallback', async (req, res) => {
 
           if (parsedTarget.pathname.includes('/youtubei/v1/reel/reel_item_watch')) {
             const pr = parsedJson?.playerResponse || parsedJson;
+            const prReason = String(pr?.playabilityStatus?.reason || '').toLowerCase();
             const isAlreadyDirectPlayable =
               pr?.playabilityStatus?.status === 'OK' &&
+              !prReason.includes('bot') &&
+              !prReason.includes('sign in') &&
               !pr?.streamingData?.serverAbrStreamingUrl &&
               Array.isArray(pr?.streamingData?.formats) &&
               pr.streamingData.formats.some((f: any) => typeof f?.url === 'string' && f.url.startsWith('http'));
@@ -3278,8 +3370,11 @@ app.post('/api/scramjet-http-fallback', async (req, res) => {
             const vid = String(
               parsedJson?.videoDetails?.videoId || reqJson?.videoId || ''
             ).trim();
+            const playerReason = String(parsedJson?.playabilityStatus?.reason || '').toLowerCase();
             const isAlreadyDirectPlayable =
               parsedJson?.playabilityStatus?.status === 'OK' &&
+              !playerReason.includes('bot') &&
+              !playerReason.includes('sign in') &&
               !parsedJson?.streamingData?.serverAbrStreamingUrl &&
               Array.isArray(parsedJson?.streamingData?.formats) &&
               parsedJson.streamingData.formats.some(
@@ -3368,7 +3463,11 @@ try {
 
   var isYt = false;
   try {
-    var h = (location.hostname || '').toLowerCase();
+    var h = '';
+    try { h = (window.__uv && window.__uv.location && window.__uv.location.hostname) || ''; } catch(e) {}
+    if (!h) { try { h = (window.$scramjet && window.$scramjet.location && window.$scramjet.location.hostname) || ''; } catch(e) {} }
+    if (!h) { try { h = location.hostname || ''; } catch(e) {} }
+    h = String(h).toLowerCase();
     isYt = h.indexOf('youtube.com') !== -1 || h.indexOf('youtu.be') !== -1;
   } catch(e) {}
 
@@ -3394,9 +3493,70 @@ try {
 
   if (isYt) {
     var lastSent = '';
+    // Intercept in-page /youtubei/v1/player & reel_item_watch responses so any bot-gate status is replaced inline
+    try {
+      var origFetch = window.fetch;
+      if (typeof origFetch === 'function' && !origFetch.__frostYtWrapped) {
+        var wrappedFetch = function(input, init) {
+          var urlStr = '';
+          try { urlStr = typeof input === 'string' ? input : (input && input.url) || ''; } catch(e) {}
+          var p = origFetch.apply(this, arguments);
+          if (urlStr.indexOf('/youtubei/v1/player') === -1 && urlStr.indexOf('/youtubei/v1/reel/reel_item_watch') === -1) {
+            return p;
+          }
+          return p.then(function(resp) {
+            try {
+              var cloned = resp.clone();
+              return cloned.json().then(function(json) {
+                var isReel = urlStr.indexOf('reel_item_watch') !== -1;
+                var pr = isReel ? (json && json.playerResponse) || json : json;
+                var st = pr && pr.playabilityStatus && pr.playabilityStatus.status;
+                var rs = String((pr && pr.playabilityStatus && pr.playabilityStatus.reason) || '').toLowerCase();
+                var needsFix = !st || st !== 'OK' || rs.indexOf('bot') !== -1 || rs.indexOf('sign in') !== -1 || Boolean(pr && pr.streamingData && pr.streamingData.serverAbrStreamingUrl);
+                var vid = (pr && pr.videoDetails && pr.videoDetails.videoId) || '';
+                if (!vid && init && typeof init.body === 'string') {
+                  try {
+                    var reqObj = JSON.parse(init.body);
+                    vid = (reqObj && (reqObj.videoId || (reqObj.playerRequest && reqObj.playerRequest.videoId))) || '';
+                  } catch(e) {}
+                }
+                if (!needsFix || !vid || !/^[a-zA-Z0-9_-]{6,20}$/.test(vid)) return resp;
+                var fallbackUrl = '/__frost_yt_player__?v=' + encodeURIComponent(vid);
+                return origFetch.call(window, fallbackUrl, { method: 'GET' }).then(function(fbRes) {
+                  if (!fbRes || !fbRes.ok) return resp;
+                  return fbRes.json().then(function(vr) {
+                    if (!vr || !vr.streamingData) return resp;
+                    if (isReel) {
+                      json.playerResponse = Object.assign({}, pr, {
+                        playabilityStatus: { status: 'OK', playableInEmbed: true },
+                        streamingData: vr.streamingData,
+                        videoDetails: pr.videoDetails || vr.videoDetails,
+                        playerConfig: vr.playerConfig || pr.playerConfig
+                      });
+                    } else {
+                      json = Object.assign({}, json, {
+                        playabilityStatus: { status: 'OK', playableInEmbed: true },
+                        streamingData: vr.streamingData,
+                        videoDetails: json.videoDetails || vr.videoDetails,
+                        playerConfig: vr.playerConfig || json.playerConfig
+                      });
+                    }
+                    return new Response(JSON.stringify(json), { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } });
+                  });
+                }).catch(function() { return resp; });
+              }).catch(function() { return resp; });
+            } catch(e) { return resp; }
+          });
+        };
+        wrappedFetch.__frostYtWrapped = true;
+        window.fetch = wrappedFetch;
+      }
+    } catch(e) {}
+
     function extractVid() {
       try {
         var candidates = [];
+        try { if (window.__uv && window.__uv.location && window.__uv.location.href) candidates.push(String(window.__uv.location.href)); } catch(e) {}
         try { if (window.$scramjet && window.$scramjet.location && window.$scramjet.location.href) candidates.push(String(window.$scramjet.location.href)); } catch(e) {}
         candidates.push(String(location.href || ''));
         try { if (document.baseURI) candidates.push(String(document.baseURI)); } catch(e) {}
@@ -3618,6 +3778,8 @@ async function startServer() {
     const reqPath = req.path || '';
     if (
       reqPath.startsWith('/sethjet') ||
+      reqPath.startsWith('/uv') ||
+      reqPath.startsWith('/baremux') ||
       reqPath.startsWith('/proxy-transports') ||
       reqPath.startsWith('/epoxy') ||
       reqPath === '/__sethjet_cookie' ||

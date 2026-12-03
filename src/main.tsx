@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { FrostHubLogo } from './components/FrostHubLogo.tsx';
-import { completeAuthBridgePopup, isAuthBridgePopup } from './services/firebase.ts';
+import { completeAuthBridgePopup, isAuthBridgePopup, notifyAuthBridgeReady } from './services/firebase.ts';
 import { installWasmWebSocketGuard } from './utils/wasmWsGuard.ts';
 import './index.css';
 
@@ -75,6 +75,7 @@ const FrostHubAuthBridgeScreen: React.FC = () => {
   };
 
   useEffect(() => {
+    notifyAuthBridgeReady();
     const timer = window.setTimeout(() => {
       void handleLaunch();
     }, 80);
@@ -88,13 +89,13 @@ const FrostHubAuthBridgeScreen: React.FC = () => {
           <FrostHubLogo size="md" />
         </div>
         <div className="space-y-1.5">
-          <h1 className="text-base font-bold text-white">FrostHub Google Sign-In</h1>
+          <h1 className="text-base font-bold text-white">Frosted Google Sign-In</h1>
           <p className="text-xs text-slate-400 leading-relaxed">
             {status === 'loading'
-              ? 'Connecting your Google account to FrostHub...'
+              ? 'Connecting your Google account to Frosted...'
               : status === 'done'
-                ? 'Signed in! Returning you to FrostHub...'
-                : 'Continue with your Google account to sync your FrostHub profile across sessions.'}
+                ? 'Signed in! Returning you to Frosted...'
+                : 'Continue with your Google account to sync your Frosted profile across sessions.'}
           </p>
         </div>
 

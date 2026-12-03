@@ -95,6 +95,16 @@
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=604800
 
+/uv/*
+  Cross-Origin-Resource-Policy: cross-origin
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=0, must-revalidate
+
+/baremux/*
+  Cross-Origin-Resource-Policy: cross-origin
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=604800
+
 /api/raw/*
   Content-Type: text/html; charset=utf-8
   Access-Control-Allow-Origin: *
