@@ -3488,6 +3488,9 @@ try {
       if (hasBotGateError(info.vid)) {
         var pEl = findPlayerEl(info.shorts);
         var r = pEl ? pEl.getBoundingClientRect() : null;
+        if (!r || r.width < 160 || r.height < 160) {
+          r = { left: 0, top: 56, width: window.innerWidth || 640, height: Math.max(240, (window.innerHeight || 480) - 56) };
+        }
         var key = info.vid + ':' + (info.shorts ? 1 : 0) + ':' + (r ? Math.round(r.left) + ',' + Math.round(r.top) + ',' + Math.round(r.width) + ',' + Math.round(r.height) : 'full');
         if (lastSent !== key) {
           lastSent = key;
