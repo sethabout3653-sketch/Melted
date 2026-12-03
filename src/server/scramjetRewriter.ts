@@ -82,8 +82,12 @@ export function decodeProxyTargetUrl(
     for (const pfx of prefixes) {
       const idx = raw.indexOf(pfx);
       if (idx === -1) continue;
-      const after = raw.slice(idx + pfx.length);
+      let after = raw.slice(idx + pfx.length);
       if (!after) return null;
+
+      try {
+        after = decodeURIComponent(after);
+      } catch {}
 
       const hashIdx = after.indexOf('#');
       const noHash = hashIdx !== -1 ? after.slice(0, hashIdx) : after;
@@ -92,9 +96,9 @@ export function decodeProxyTargetUrl(
       const encodedPart = qIdx !== -1 ? noHash.slice(0, qIdx) : noHash;
       const extraQuery = qIdx !== -1 ? noHash.slice(qIdx + 1) : '';
 
-      let decoded = encodedPart;
+      let decoded = encodedPart.trim();
       try {
-        decoded = decodeURIComponent(encodedPart);
+        decoded = decodeURIComponent(decoded);
       } catch {}
 
       decoded = decoded
@@ -104,21 +108,30 @@ export function decodeProxyTargetUrl(
       if (!/^https?:\/\//i.test(decoded)) {
         if (decoded.startsWith('//')) decoded = `https:${decoded}`;
         else if (/^[a-z0-9.-]+\.[a-z]{2,}(?:\/|$|:|\?)/i.test(decoded)) decoded = `https://${decoded}`;
-        else return null;
+        else {
+          const match = decoded.match(/(https?:\/\/[^\s]+)/i);
+          if (match && match[1]) {
+            decoded = match[1];
+          } else {
+            return null;
+          }
+        }
       }
 
       if (extraQuery) {
-        const parsedBase = new URL(decoded);
-        const filteredPairs = extraQuery
-          .split('&')
-          .filter((pair) => pair && !/^__sj_(?:boot|mode)=/i.test(pair));
-        if (filteredPairs.length > 0) {
-          const extraParams = new URLSearchParams(filteredPairs.join('&'));
-          extraParams.forEach((v, k) => {
-            parsedBase.searchParams.set(k, v);
-          });
-          decoded = parsedBase.href;
-        }
+        try {
+          const parsedBase = new URL(decoded);
+          const filteredPairs = extraQuery
+            .split('&')
+            .filter((pair) => pair && !/^__sj_(?:boot|mode)=/i.test(pair));
+          if (filteredPairs.length > 0) {
+            const extraParams = new URLSearchParams(filteredPairs.join('&'));
+            extraParams.forEach((v, k) => {
+              parsedBase.searchParams.set(k, v);
+            });
+            decoded = parsedBase.href;
+          }
+        } catch {}
       }
 
       const parsed = new URL(decoded);
