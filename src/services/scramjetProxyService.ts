@@ -1135,23 +1135,6 @@ export function normalizeTargetUrl(targetUrl: string): string {
     if (url.searchParams.get('app') === 'desktop') {
       url.searchParams.delete('app');
     }
-    const host = url.hostname.toLowerCase();
-    if (host === 'youtu.be' || host.endsWith('.youtu.be')) {
-      const seg = url.pathname.split('/').filter(Boolean)[0];
-      if (seg && /^[a-zA-Z0-9_-]{6,20}$/.test(seg)) {
-        url = new URL(`https://www.youtube-nocookie.com/embed/${seg}?autoplay=1`);
-      }
-    } else if (url.pathname === '/watch') {
-      const v = url.searchParams.get('v');
-      if (v && /^[a-zA-Z0-9_-]{6,20}$/.test(v)) {
-        url = new URL(`https://www.youtube-nocookie.com/embed/${v}?autoplay=1`);
-      }
-    } else {
-      const sm = url.pathname.match(/^\/shorts\/([a-zA-Z0-9_-]{6,20})/);
-      if (sm) {
-        url = new URL(`https://www.youtube-nocookie.com/embed/${sm[1]}?autoplay=1`);
-      }
-    }
   }
 
   try {
@@ -1182,17 +1165,7 @@ function buildScramjet2FramePlugins(
     if (typeof utils.UrlWatcherPlugin === 'function') {
       plugins.push(
         new utils.UrlWatcherPlugin((watchedUrl: string) => {
-          let nextUrl = typeof watchedUrl === 'string' && watchedUrl ? watchedUrl : fallbackUrl;
-          try {
-            const u = new URL(nextUrl, window.location.href);
-            if (isYouTubeHostname(u.hostname) && (u.pathname === '/watch' || u.pathname.startsWith('/shorts/'))) {
-              const currentFrame = getCurrentFrame?.();
-              if (currentFrame) {
-                navigateFrameSafely(currentFrame, nextUrl);
-                return;
-              }
-            }
-          } catch {}
+          const nextUrl = typeof watchedUrl === 'string' && watchedUrl ? watchedUrl : fallbackUrl;
           callbacks?.onNavigate?.(nextUrl);
         })
       );
@@ -1229,32 +1202,6 @@ function enforceSameFrameNavigationInDom(iframe: HTMLIFrameElement, frame: Scram
     doc.querySelectorAll('a[target="_blank"], a[target="_new"], a[target="_top"], a[target="_parent"]').forEach((el) => {
       el.setAttribute('target', '_self');
     });
-
-    if (!(win as any).__scramjetYtClickIntercepted) {
-      (win as any).__scramjetYtClickIntercepted = true;
-      doc.addEventListener(
-        'click',
-        (ev: MouseEvent) => {
-          const target = ev.target as HTMLElement | null;
-          const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null;
-          if (!anchor) return;
-          const href = anchor.getAttribute('href') || anchor.href;
-          if (!href) return;
-          try {
-            const parsed = new URL(href, win.location.href);
-            if (isYouTubeHostname(parsed.hostname) && (parsed.pathname === '/watch' || parsed.pathname.startsWith('/shorts/'))) {
-              const vid = parsed.searchParams.get('v') || parsed.pathname.match(/^\/shorts\/([a-zA-Z0-9_-]{6,20})/)?.[1];
-              if (vid && /^[a-zA-Z0-9_-]{6,20}$/.test(vid)) {
-                ev.preventDefault();
-                ev.stopPropagation();
-                navigateFrameSafely(frame, `https://www.youtube-nocookie.com/embed/${vid}?autoplay=1`);
-              }
-            }
-          } catch {}
-        },
-        true
-      );
-    }
 
     try {
       const origOpen = win.open;
@@ -1341,14 +1288,12 @@ export async function launchInScramjetFrame(
     return { proxiedSrc: '' };
   }
 
-  const isYtWatch = Boolean(parsedTarget && isYouTubeHostname(parsedTarget.hostname) && parsedTarget.pathname === '/watch');
-
   iframe.setAttribute(
     'allow',
     'fullscreen; autoplay; gamepad; clipboard-write; clipboard-read; encrypted-media; picture-in-picture; web-share'
   );
   iframe.setAttribute('allowfullscreen', 'true');
-  iframe.setAttribute('loading', isYtWatch ? 'lazy' : 'eager');
+  iframe.setAttribute('loading', 'eager');
 
   const sandboxAttr = iframe.getAttribute('sandbox');
   if (sandboxAttr !== null) {

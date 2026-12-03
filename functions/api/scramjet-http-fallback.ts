@@ -136,43 +136,6 @@ export async function onRequest(context: CFContext): Promise<Response> {
       });
     }
 
-    if (
-      (targetHost === 'www.youtube.com' || targetHost === 'm.youtube.com' || targetHost === 'youtube.com') &&
-      parsedTarget.pathname === '/watch'
-    ) {
-      const v = parsedTarget.searchParams.get('v');
-      if (v && /^[a-zA-Z0-9_-]{6,20}$/.test(v)) {
-        const embedUrl = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(v)}?autoplay=1`;
-        const msg = new TextEncoder().encode(`Redirecting to embed player: ${embedUrl}`);
-        const metaBytes = new TextEncoder().encode(
-          JSON.stringify({
-            status: 302,
-            statusText: 'Found',
-            headers: [
-              ['location', embedUrl],
-              ['content-type', 'text/plain; charset=utf-8'],
-            ],
-          })
-        );
-        const metaLen = metaBytes.length;
-        const framed = new Uint8Array(4 + metaLen + msg.length);
-        framed[0] = (metaLen >>> 24) & 0xff;
-        framed[1] = (metaLen >>> 16) & 0xff;
-        framed[2] = (metaLen >>> 8) & 0xff;
-        framed[3] = metaLen & 0xff;
-        framed.set(metaBytes, 4);
-        framed.set(msg, 4 + metaLen);
-        return new Response(framed, {
-          status: 200,
-          headers: {
-            ...CORS_HEADERS,
-            'Content-Type': 'application/octet-stream',
-            'Cache-Control': 'no-store, no-transform',
-          },
-        });
-      }
-    }
-
     let bodyBytes: ArrayBuffer | undefined;
     if (payload.bodyBase64 && method !== 'GET' && method !== 'HEAD') {
       const binStr = atob(payload.bodyBase64);

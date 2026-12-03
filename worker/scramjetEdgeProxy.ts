@@ -308,27 +308,6 @@ export async function handleScramjetEdgeProxy(
     });
   }
 
-  const targetHost = targetUrl.hostname.toLowerCase();
-  if (
-    (targetHost === 'www.youtube.com' || targetHost === 'm.youtube.com' || targetHost === 'youtube.com' || targetHost.endsWith('.youtube.com')) &&
-    (targetUrl.pathname === '/watch' || targetUrl.pathname.startsWith('/shorts/'))
-  ) {
-    let videoId = targetUrl.searchParams.get('v');
-    if (!videoId && targetUrl.pathname.startsWith('/shorts/')) {
-      videoId = targetUrl.pathname.split('/shorts/')[1]?.split('/')[0] || null;
-    }
-    if (videoId && /^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
-      const embedTarget = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?autoplay=1`;
-      return new Response(null, {
-        status: 307,
-        headers: {
-          Location: `${SCRAMJET_HTTP_PREFIX}${encodeURIComponent(embedTarget)}`,
-          'Access-Control-Allow-Origin': '*',
-        },
-      });
-    }
-  }
-
   const { sid, isNew } = getOrCreateSessionId(request);
   let cookieJar = await loadCookieJar(sid, env);
 

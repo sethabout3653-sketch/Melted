@@ -37,23 +37,6 @@ interface GamePlayerProps {
   isFavorite: boolean;
 }
 
-function isYouTubeWatchTarget(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl, window.location.href);
-    const host = parsed.hostname.toLowerCase();
-    const isYt =
-      host === 'youtube.com' ||
-      host.endsWith('.youtube.com') ||
-      host === 'youtu.be' ||
-      host.endsWith('.youtu.be') ||
-      host === 'youtube-nocookie.com' ||
-      host.endsWith('.youtube-nocookie.com');
-    return isYt && parsed.pathname === '/watch';
-  } catch {
-    return false;
-  }
-}
-
 export const GamePlayer: React.FC<GamePlayerProps> = ({
   game,
   onClose,
@@ -81,13 +64,6 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const prevGameIdRef = useRef<number | string | null>(null);
-
-  const scramjetTargetPreview = getScramjetTargetUrl(game);
-  const isLazyWatchFrame = Boolean(
-    useScramjet &&
-      scramjetTargetPreview &&
-      isYouTubeWatchTarget(scramjetTargetPreview)
-  );
 
   // Sync default proxy mode and fetch real ESRB rating whenever switching to a different game
   useEffect(() => {
@@ -269,14 +245,10 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
         if (!active || !targetIframe) return;
         try {
           await launchInScramjetFrame(targetIframe, scramjetTarget, {
-            onFrameCrash: (crashedUrl) => {
+            onFrameCrash: () => {
               if (!active) return;
               setIsLoadingProxy(false);
-              setErrorDetail(
-                isYouTubeWatchTarget(crashedUrl)
-                  ? 'YouTube watch page ran out of frame memory. Try reloading or switching to embed mode.'
-                  : 'The embedded page stopped responding inside the proxy frame.'
-              );
+              setErrorDetail('The embedded page stopped responding inside the proxy frame.');
               setHasError(true);
             },
           });
@@ -553,7 +525,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
               src={useScramjet ? undefined : (reloadNonce > 0 && directUrl ? `${directUrl}${directUrl.includes('?') ? '&' : '?'}reload=${reloadNonce}` : directUrl)}
               title={game.name}
               tabIndex={0}
-              loading={isLazyWatchFrame ? 'lazy' : 'eager'}
+              loading="eager"
               className="w-full h-full border-none outline-none"
               allow="fullscreen; autoplay; gamepad; clipboard-read; clipboard-write; microphone; camera; pointer-lock; display-capture; encrypted-media; picture-in-picture"
               allowFullScreen
@@ -586,9 +558,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
                           setErrorDetail(bodyText.slice(0, 200));
                           return;
                         }
-                        if (!isLazyWatchFrame) {
-                          injectGameInputBridge(doc, win);
-                        }
+                        injectGameInputBridge(doc, win);
                       }
                     } catch {}
                   } else {

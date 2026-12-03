@@ -16,6 +16,7 @@ import { resolveDynamicIceServers } from './functions/api/webrtc/ice-servers';
 import { server as wispServer } from '@mercuryworkshop/wisp-js/server';
 import { scramjetPath } from '@mercuryworkshop/scramjet/path';
 import { controllerPath } from '@mercuryworkshop/scramjet-controller/path';
+import { patchScramjetRuntimeJs, patchScramjetControllerApiJs } from './src/server/scramjetRuntimePatch';
 
 import { createSplitRoutingWispTCPSocket, dialSocks5Tunnel } from './src/server/wispSocks5Socket';
 import { resolveUnfilteredIp, unfilteredLookup } from './src/server/dohResolver';
@@ -166,12 +167,44 @@ app.use(['/__/auth', '/__/firebase'], async (req, res) => {
 });
 
 // Serve the pinned Scramjet runtime packages used by the root service worker.
-const setRuntimeAssetHeaders = (_req: express.Request, res: express.Response, next: express.NextFunction) => {
+const setRuntimeAssetHeaders = (req: express.Request, res: express.Response, next: express.NextFunction) => {
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Cache-Control', 'public, max-age=86400');
+  if (/\.(js|mjs)$/i.test(req.path)) {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  } else {
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+  }
   next();
 };
+
+const patchedScramjetAssets = new Map<string, string>();
+const servePatchedRuntimeFile = (
+  baseDir: string,
+  fileName: string,
+  patcher: (code: string) => string
+) => (_req: express.Request, res: express.Response, next: express.NextFunction) => {
+  try {
+    const fullPath = path.join(baseDir, fileName);
+    let patched = patchedScramjetAssets.get(fullPath);
+    if (patched === undefined) {
+      if (!fs.existsSync(fullPath)) return next();
+      patched = patcher(fs.readFileSync(fullPath, 'utf8'));
+      patchedScramjetAssets.set(fullPath, patched);
+    }
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    return res.send(patched);
+  } catch {
+    return next();
+  }
+};
+
+app.get('/scram/scramjet.js', servePatchedRuntimeFile(scramjetPath, 'scramjet.js', patchScramjetRuntimeJs));
+app.get('/scram/scramjet.mjs', servePatchedRuntimeFile(scramjetPath, 'scramjet.mjs', patchScramjetRuntimeJs));
+app.get('/controller/controller.api.js', servePatchedRuntimeFile(controllerPath, 'controller.api.js', patchScramjetControllerApiJs));
 
 app.use('/scram', setRuntimeAssetHeaders, express.static(scramjetPath));
 app.use('/controller', setRuntimeAssetHeaders, express.static(controllerPath));

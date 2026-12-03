@@ -750,49 +750,6 @@ export function isYouTubeTargetUrl(rawUrl: string): boolean {
   }
 }
 
-export function convertYouTubeWatchToEmbed(rawUrl: string): string {
-  if (!rawUrl) return '';
-  try {
-    const parsed = new URL(
-      rawUrl,
-      typeof window !== 'undefined' ? window.location.href : 'https://www.youtube.com'
-    );
-    const host = parsed.hostname.toLowerCase();
-    const isYt =
-      host === 'youtube.com' ||
-      host.endsWith('.youtube.com') ||
-      host === 'youtu.be' ||
-      host.endsWith('.youtu.be') ||
-      host === 'youtube-nocookie.com' ||
-      host.endsWith('.youtube-nocookie.com');
-
-    if (!isYt) return rawUrl;
-
-    if (host === 'youtu.be' || host.endsWith('.youtu.be')) {
-      const seg = parsed.pathname.split('/').filter(Boolean)[0];
-      if (seg && /^[a-zA-Z0-9_-]{6,20}$/.test(seg)) {
-        return `https://www.youtube-nocookie.com/embed/${seg}?autoplay=1`;
-      }
-    }
-
-    if (parsed.pathname === '/watch') {
-      const v = parsed.searchParams.get('v');
-      if (v && /^[a-zA-Z0-9_-]{6,20}$/.test(v)) {
-        return `https://www.youtube-nocookie.com/embed/${v}?autoplay=1`;
-      }
-    }
-
-    const sm = parsed.pathname.match(/^\/shorts\/([a-zA-Z0-9_-]{6,20})/);
-    if (sm) {
-      return `https://www.youtube-nocookie.com/embed/${sm[1]}?autoplay=1`;
-    }
-
-    return rawUrl;
-  } catch {
-    return rawUrl;
-  }
-}
-
 /**
  * GN-Math native games run directly by default.
  * Featured apps (Soundboard, YouTube, DuckDuckGo, Gemini) and proxy apps run via Scramjet by default.
@@ -830,7 +787,7 @@ export function getScramjetTargetUrl(game: GameItem): string {
   } else {
     target = game.resolvedUrl || resolveGameUrl(game.url, game.id);
   }
-  return convertYouTubeWatchToEmbed(target);
+  return target;
 }
 
 function generateSoundboardSvgCover(): string {
