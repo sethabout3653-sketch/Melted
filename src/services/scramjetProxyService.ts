@@ -712,42 +712,80 @@ class ResilientScramjetTransport {
   }
 }
 
-function getConfiguredWispUrl(): string {
+const WISP_CANDIDATES = [
+  'wss://diamondstudsbaseball.com/wisp/',
+  'wss://turningthepagenow.com/wisp/',
+  'wss://themannastore.com/wisp/',
+  'wss://21baseballacademy.com/wisp/',
+  'wss://theavancehotel.com/wisp/',
+  'wss://broughton-hotel.com/wisp/',
+];
+
+let cachedBestWispUrl: string | null = null;
+let wispSelectionPromise: Promise<string> | null = null;
+
+async function getConfiguredWispUrl(): Promise<string> {
   const env = (import.meta as any).env || {};
-  const configured = String(env.VITE_WISP_URL || '').trim();
-  const backendOrigin = String(env.VITE_BACKEND_URL || '').trim();
-
-  let url: URL;
-  try {
-    url = new URL(configured || backendOrigin || window.location.origin, window.location.origin);
-  } catch {
-    throw new Error('VITE_WISP_URL or VITE_BACKEND_URL must be a valid URL.');
+  const customConfigured = String(env.VITE_WISP_URL || '').trim();
+  if (customConfigured) {
+    try {
+      const u = new URL(customConfigured, window.location.origin);
+      if (u.protocol === 'https:') u.protocol = 'wss:';
+      if (u.protocol === 'http:') u.protocol = 'ws:';
+      if (!u.pathname || u.pathname === '/') u.pathname = '/wisp/';
+      return u.href;
+    } catch {}
   }
 
-  if (url.protocol === 'https:') url.protocol = 'wss:';
-  else if (url.protocol === 'http:') url.protocol = 'ws:';
+  if (cachedBestWispUrl) return cachedBestWispUrl;
+  if (wispSelectionPromise) return wispSelectionPromise;
 
-  if (url.protocol !== 'wss:' && url.protocol !== 'ws:') {
-    throw new Error('VITE_WISP_URL must use the ws://, wss://, http://, or https:// protocol.');
-  }
+  wispSelectionPromise = (async () => {
+    const promises = WISP_CANDIDATES.map((wispUrl) => {
+      return new Promise<string>((resolve) => {
+        let ws: WebSocket | null = null;
+        try {
+          ws = new WebSocket(wispUrl);
+        } catch {
+          resolve('');
+          return;
+        }
+        let settled = false;
+        const done = (success: boolean) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          if (ws) {
+            try {
+              ws.onopen = null;
+              ws.onerror = null;
+              ws.onclose = null;
+              if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+                ws.close(1000, 'probe');
+              }
+            } catch {}
+            ws = null;
+          }
+          resolve(success ? wispUrl : '');
+        };
+        const timer = window.setTimeout(() => done(false), 1200);
+        ws.addEventListener('open', () => done(true), { once: true });
+        ws.addEventListener('error', () => done(false), { once: true });
+        ws.addEventListener('close', () => done(false), { once: true });
+      });
+    });
 
-  if (!configured) {
-    url.pathname = '/wisp/';
-    url.search = '';
-    url.hash = '';
-  } else {
-    if (!url.pathname || url.pathname === '/') {
-      url.pathname = '/wisp/';
-    } else if (!url.pathname.endsWith('/')) {
-      url.pathname = `${url.pathname}/`;
+    const results = await Promise.all(promises);
+    const valid = results.filter(Boolean);
+    if (valid.length > 0) {
+      cachedBestWispUrl = valid[0];
+      return cachedBestWispUrl;
     }
-  }
+    cachedBestWispUrl = WISP_CANDIDATES[0];
+    return cachedBestWispUrl;
+  })();
 
-  if (url.protocol === 'ws:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
-    url.protocol = 'wss:';
-  }
-
-  return url.href;
+  return wispSelectionPromise;
 }
 
 function probeWispEndpoint(wispUrl: string, timeoutMs = 2500): Promise<boolean> {
@@ -922,7 +960,7 @@ async function initializeController(): Promise<ScramjetController> {
     throw new Error('This browser does not support service workers required by Scramjet.');
   }
 
-  const wisp = getConfiguredWispUrl();
+  const wisp = await getConfiguredWispUrl();
   const epoxyModuleUrl = new URL('/epoxy/index.mjs', window.location.origin).href;
 
   const [serviceworker, , , , epoxyModule] = await Promise.all([
