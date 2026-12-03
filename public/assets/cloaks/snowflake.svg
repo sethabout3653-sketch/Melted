@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <g fill="none" stroke="#ffffff" stroke-width="32" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Main axes -->
+    <line x1="256" y1="32" x2="256" y2="480" />
+    <line x1="32" y1="256" x2="480" y2="256" />
+    <line x1="88" y1="88" x2="424" y2="424" />
+    <line x1="88" y1="424" x2="424" y2="88" />
+
+    <!-- Branch ornaments on vertical axis -->
+    <path d="M256 96 L210 142 M256 96 L302 142" />
+    <path d="M256 160 L220 196 M256 160 L292 196" />
+    <path d="M256 416 L210 370 M256 416 L302 370" />
+    <path d="M256 352 L220 316 M256 352 L292 316" />
+
+    <!-- Branch ornaments on horizontal axis -->
+    <path d="M96 256 L142 210 M96 256 L142 302" />
+    <path d="M160 256 L196 220 M160 256 L196 292" />
+    <path d="M416 256 L370 210 M416 256 L370 302" />
+    <path d="M352 256 L316 220 M352 256 L316 292" />
+
+    <!-- Branch ornaments on diagonal axes -->
+    <path d="M118 118 L168 134 M118 118 L134 168" />
+    <path d="M168 168 L198 178 M168 168 L178 198" />
+    <path d="M394 394 L344 378 M394 394 L378 344" />
+    <path d="M344 344 L314 334 M344 344 L334 314" />
+
+    <path d="M394 118 L344 134 M394 118 L378 168" />
+    <path d="M344 168 L314 178 M344 168 L334 198" />
+    <path d="M118 394 L168 378 M118 394 L134 344" />
+    <path d="M168 344 L198 334 M168 344 L178 314" />
+  </g>
+  <circle cx="256" cy="256" r="32" fill="#ffffff" />
+</svg>
