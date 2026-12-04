@@ -106,6 +106,10 @@ async function persistCookies(
 ): Promise<Record<string, EdgeStoredCookie>> {
   const existing = await loadCookieJar(sid, env);
   const merged = { ...existing, ...incoming };
+  if (edgeCookieMemory.size > 200) {
+    const oldestKey = edgeCookieMemory.keys().next().value;
+    if (oldestKey) edgeCookieMemory.delete(oldestKey);
+  }
   edgeCookieMemory.set(sid, merged);
 
   if (env?.SIGNALING_HUB) {
@@ -438,20 +442,24 @@ export async function handleScramjetEdgeProxy(
     const isHtml = ct.includes('text/html') || ct.includes('application/xhtml+xml');
     const isCss = ct.includes('text/css');
     const isJs = ct.includes('javascript') || ct.includes('ecmascript');
+    const contentLen = Number(upRes.headers.get('content-length') || '0');
+    const EDGE_REWRITE_MAX_BYTES = 2 * 1024 * 1024; // 2 MB cap to protect Cloudflare 128 MB RAM limit
 
-    if (isHtml || isCss || isJs) {
+    if ((isHtml || isCss || isJs) && (!contentLen || contentLen <= EDGE_REWRITE_MAX_BYTES)) {
       outHeaders.delete('content-encoding');
       outHeaders.delete('content-length');
       let text = await upRes.text();
-      if (isHtml) {
-        text = rewriteHtml(text, targetUrl, {
-          prefix: SCRAMJET_HTTP_PREFIX,
-          cookieDump: dumpCookiesForHost(cookieJar, targetUrl),
-        });
-      } else if (isCss) {
-        text = rewriteCss(text, targetUrl, SCRAMJET_HTTP_PREFIX);
-      } else if (isJs) {
-        text = rewriteJsWithEsmUrls(text, targetUrl, SCRAMJET_HTTP_PREFIX, false);
+      if (text.length <= EDGE_REWRITE_MAX_BYTES) {
+        if (isHtml) {
+          text = rewriteHtml(text, targetUrl, {
+            prefix: SCRAMJET_HTTP_PREFIX,
+            cookieDump: dumpCookiesForHost(cookieJar, targetUrl),
+          });
+        } else if (isCss) {
+          text = rewriteCss(text, targetUrl, SCRAMJET_HTTP_PREFIX);
+        } else if (isJs) {
+          text = rewriteJsWithEsmUrls(text, targetUrl, SCRAMJET_HTTP_PREFIX, false);
+        }
       }
 
       return new Response(text, {

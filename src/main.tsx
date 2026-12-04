@@ -119,6 +119,72 @@ const FrostHubAuthBridgeScreen: React.FC = () => {
   );
 };
 
+const SCRAMJET_SW_VERSION = 'v2.0.2';
+
+async function autoCleanScramjet(version: string): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  const KEY = 'scramjet_sw_version';
+  try {
+    if (window.localStorage.getItem(KEY) === version) return false;
+  } catch {
+    return false;
+  }
+
+  let hadStaleSw = false;
+  let hadStaleCaches = false;
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      hadStaleSw = registrations.length > 0;
+      await Promise.all(registrations.map((reg) => reg.unregister().catch(() => false)));
+    }
+  } catch {}
+
+  try {
+    if ('caches' in window) {
+      const cacheKeys = await caches.keys();
+      hadStaleCaches = cacheKeys.length > 0;
+      await Promise.all(cacheKeys.map((key) => caches.delete(key).catch(() => false)));
+    }
+  } catch {}
+
+  try {
+    if (typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
+      const dbs = await indexedDB.databases();
+      const scramjetDbs = dbs
+        .map((db) => db.name)
+        .filter((name): name is string => Boolean(name && /scramjet|bare|epoxy|libcurl/i.test(name)));
+      await Promise.all(
+        scramjetDbs.map(
+          (name) =>
+            new Promise<void>((resolve) => {
+              try {
+                const req = indexedDB.deleteDatabase(name);
+                req.onsuccess = () => resolve();
+                req.onerror = () => resolve();
+                req.onblocked = () => resolve();
+              } catch {
+                resolve();
+              }
+            })
+        )
+      );
+    }
+  } catch {}
+
+  try {
+    window.localStorage.setItem(KEY, version);
+  } catch {}
+
+  if (hadStaleSw || hadStaleCaches) {
+    window.location.reload();
+    return true;
+  }
+
+  return false;
+}
+
 let isNestedFrostHubEmbed = false;
 try {
   isNestedFrostHubEmbed =
@@ -141,9 +207,17 @@ if (isAuthBridgePopup()) {
     </div>
   );
 } else {
-  createRoot(document.getElementById('root')!).render(
-    <ErrorBoundary>
-      <App />
-    </ErrorBoundary>
-  );
+  void (async () => {
+    const reloading = await Promise.race<boolean>([
+      autoCleanScramjet(SCRAMJET_SW_VERSION),
+      new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), 2000)),
+    ]).catch(() => false);
+    if (reloading) return;
+
+    createRoot(document.getElementById('root')!).render(
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
+    );
+  })();
 }

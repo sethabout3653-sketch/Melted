@@ -172,11 +172,6 @@ export async function onRequest(context: CFContext): Promise<Response> {
       upstreamRes.status === 205 ||
       upstreamRes.status === 304;
 
-    const rawBody =
-      isNullBodyStatus || method === 'HEAD'
-        ? new Uint8Array(0)
-        : new Uint8Array(await upstreamRes.arrayBuffer());
-
     const metaBytes = new TextEncoder().encode(
       JSON.stringify({
         status: upstreamRes.status,
@@ -186,15 +181,58 @@ export async function onRequest(context: CFContext): Promise<Response> {
     );
 
     const metaLen = metaBytes.length;
-    const framed = new Uint8Array(4 + metaLen + rawBody.length);
-    framed[0] = (metaLen >>> 24) & 0xff;
-    framed[1] = (metaLen >>> 16) & 0xff;
-    framed[2] = (metaLen >>> 8) & 0xff;
-    framed[3] = metaLen & 0xff;
-    framed.set(metaBytes, 4);
-    framed.set(rawBody, 4 + metaLen);
+    const headerFrame = new Uint8Array(4 + metaLen);
+    headerFrame[0] = (metaLen >>> 24) & 0xff;
+    headerFrame[1] = (metaLen >>> 16) & 0xff;
+    headerFrame[2] = (metaLen >>> 8) & 0xff;
+    headerFrame[3] = metaLen & 0xff;
+    headerFrame.set(metaBytes, 4);
 
-    return new Response(framed, {
+    if (isNullBodyStatus || method === 'HEAD' || !upstreamRes.body) {
+      return new Response(headerFrame, {
+        status: 200,
+        headers: {
+          ...CORS_HEADERS,
+          'Content-Type': 'application/octet-stream',
+          'Cache-Control': 'no-store, no-transform',
+        },
+      });
+    }
+
+    const upstreamReader = upstreamRes.body.getReader();
+    let headerSent = false;
+
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (!headerSent) {
+          headerSent = true;
+          controller.enqueue(headerFrame);
+          return;
+        }
+        try {
+          while (true) {
+            const { done, value } = await upstreamReader.read();
+            if (done) {
+              controller.close();
+              return;
+            }
+            if (value && value.byteLength > 0) {
+              controller.enqueue(value);
+              return;
+            }
+          }
+        } catch (err) {
+          controller.error(err);
+        }
+      },
+      async cancel(reason) {
+        try {
+          await upstreamReader.cancel(reason);
+        } catch {}
+      },
+    });
+
+    return new Response(stream, {
       status: 200,
       headers: {
         ...CORS_HEADERS,
