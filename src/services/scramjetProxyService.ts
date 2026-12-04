@@ -22,6 +22,11 @@ interface ScramjetController {
 
 const SCRAMJET_CONFIG = {
   prefix: '/scramjet/',
+  files: {
+    wasm: '/scram/scramjet.wasm.wasm',
+    all: '/scram/scramjet.all.js',
+    sync: '/scram/scramjet.sync.js',
+  },
   scramjetPath: '/scram/scramjet.js',
   wasmPath: '/scram/scramjet.wasm',
   injectPath: '/controller/controller.inject.js',
@@ -31,12 +36,14 @@ const SCRAMJET_RUNTIME_FLAGS = {
   flags: {
     sourcemaps: false,
     allowInvalidJs: true,
+    rewriterLogs: false,
     allowFailedIntercepts: true,
   },
   siteFlags: {
     '^https?://([^/]+\\.)?(youtube\\.com|youtu\\.be|youtube-nocookie\\.com|googlevideo\\.com|ytimg\\.com)/.*': {
       sourcemaps: false,
       allowInvalidJs: true,
+      rewriterLogs: false,
       allowFailedIntercepts: true,
     },
   },
