@@ -59,6 +59,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
     isShorts: boolean;
     rect: { left: number; top: number; width: number; height: number } | null;
   } | null>(null);
+  const [ytStreamFailedId, setYtStreamFailedId] = useState<string | null>(null);
   const gameControls = getGameControls(game.name);
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -112,21 +113,27 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
         const vid = msg.videoId.trim();
         if (/^[a-zA-Z0-9_-]{6,20}$/.test(vid)) {
           const r = msg.rect;
-          setYtBypassOverlay({
-            videoId: vid,
-            isShorts: Boolean(msg.isShorts),
-            rect:
-              r &&
-              typeof r.width === 'number' &&
-              typeof r.height === 'number' &&
-              r.width >= 160 &&
-              r.height >= 160
-                ? { left: r.left, top: r.top, width: r.width, height: r.height }
-                : null,
+          setYtBypassOverlay((prev) => {
+            if (prev?.videoId !== vid) {
+              setYtStreamFailedId(null);
+            }
+            return {
+              videoId: vid,
+              isShorts: Boolean(msg.isShorts),
+              rect:
+                r &&
+                typeof r.width === 'number' &&
+                typeof r.height === 'number' &&
+                r.width >= 160 &&
+                r.height >= 160
+                  ? { left: r.left, top: r.top, width: r.width, height: r.height }
+                  : null,
+            };
           });
         }
       } else if (msg.type === 'FROST_YT_BOT_CLEAR') {
         setYtBypassOverlay(null);
+        setYtStreamFailedId(null);
       }
     };
     window.addEventListener('message', handleMessage);
@@ -311,6 +318,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
     setHasError(false);
     setErrorDetail('');
     setYtBypassOverlay(null);
+    setYtStreamFailedId(null);
     setReloadNonce((n) => n + 1);
   };
 
@@ -611,39 +619,76 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
             />
           )}
 
-          {/* Targeted in-place YouTube Stream Unblocker (only renders inside the video box if native player fails; uses /api/yt-stream with zero bot verification) */}
+          {/* Targeted in-place YouTube Stream Unblocker (renders inside the video box if native player fails; uses direct stream with automatic in-place embed fallback; never leaves watch page) */}
           {ageConfirmed && ytBypassOverlay && !hasError && (
-            <video
-              key={`yt-unblock-${ytBypassOverlay.videoId}`}
-              src={`/api/yt-stream?v=${encodeURIComponent(ytBypassOverlay.videoId)}`}
-              controls
-              autoPlay
-              playsInline
-              className="absolute z-[15] bg-black rounded-lg shadow-2xl object-contain"
-              style={
-                ytBypassOverlay.rect
-                  ? {
-                      left: `${Math.max(0, ytBypassOverlay.rect.left)}px`,
-                      top: `${Math.max(0, ytBypassOverlay.rect.top)}px`,
-                      width: `${ytBypassOverlay.rect.width}px`,
-                      height: `${ytBypassOverlay.rect.height}px`,
-                    }
-                  : ytBypassOverlay.isShorts
+            ytStreamFailedId === ytBypassOverlay.videoId ? (
+              <iframe
+                key={`yt-unblock-embed-${ytBypassOverlay.videoId}`}
+                src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytBypassOverlay.videoId)}?autoplay=1&enablejsapi=1`}
+                title="YouTube Video Player"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+                className="absolute z-[15] bg-black rounded-lg shadow-2xl border-none"
+                style={
+                  ytBypassOverlay.rect
                     ? {
-                        left: '50%',
-                        top: '8px',
-                        transform: 'translateX(-50%)',
-                        width: 'min(400px, 90%)',
-                        height: 'calc(100% - 16px)',
+                        left: `${Math.max(0, ytBypassOverlay.rect.left)}px`,
+                        top: `${Math.max(0, ytBypassOverlay.rect.top)}px`,
+                        width: `${ytBypassOverlay.rect.width}px`,
+                        height: `${ytBypassOverlay.rect.height}px`,
                       }
-                    : {
-                        left: '0px',
-                        top: '56px',
-                        width: '100%',
-                        height: 'min(62%, calc(100% - 56px))',
+                    : ytBypassOverlay.isShorts
+                      ? {
+                          left: '50%',
+                          top: '8px',
+                          transform: 'translateX(-50%)',
+                          width: 'min(400px, 90%)',
+                          height: 'calc(100% - 16px)',
+                        }
+                      : {
+                          left: '0px',
+                          top: '56px',
+                          width: '100%',
+                          height: 'min(62%, calc(100% - 56px))',
+                        }
+                }
+              />
+            ) : (
+              <video
+                key={`yt-unblock-${ytBypassOverlay.videoId}`}
+                src={`/api/yt-stream?v=${encodeURIComponent(ytBypassOverlay.videoId)}`}
+                controls
+                autoPlay
+                playsInline
+                onError={() => {
+                  setYtStreamFailedId(ytBypassOverlay.videoId);
+                }}
+                className="absolute z-[15] bg-black rounded-lg shadow-2xl object-contain"
+                style={
+                  ytBypassOverlay.rect
+                    ? {
+                        left: `${Math.max(0, ytBypassOverlay.rect.left)}px`,
+                        top: `${Math.max(0, ytBypassOverlay.rect.top)}px`,
+                        width: `${ytBypassOverlay.rect.width}px`,
+                        height: `${ytBypassOverlay.rect.height}px`,
                       }
-              }
-            />
+                    : ytBypassOverlay.isShorts
+                      ? {
+                          left: '50%',
+                          top: '8px',
+                          transform: 'translateX(-50%)',
+                          width: 'min(400px, 90%)',
+                          height: 'calc(100% - 16px)',
+                        }
+                      : {
+                          left: '0px',
+                          top: '56px',
+                          width: '100%',
+                          height: 'min(62%, calc(100% - 56px))',
+                        }
+                }
+              />
+            )
           )}
 
           {/* Loading overlay while Scramjet initializes & connects */}

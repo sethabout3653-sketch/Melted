@@ -251,6 +251,23 @@ interface ResolvedYoutubeStream {
 }
 
 const ytStreamCache = new Map<string, ResolvedYoutubeStream>();
+const MAX_YT_STREAM_CACHE_ENTRIES = 80;
+function setYtStreamCache(videoId: string, entry: ResolvedYoutubeStream): void {
+  const now = Date.now();
+  for (const [k, v] of ytStreamCache.entries()) {
+    if (v.expiresAt <= now) ytStreamCache.delete(k);
+  }
+  if (ytStreamCache.has(videoId)) {
+    ytStreamCache.delete(videoId);
+  } else {
+    while (ytStreamCache.size >= MAX_YT_STREAM_CACHE_ENTRIES) {
+      const oldestKey = ytStreamCache.keys().next().value;
+      if (!oldestKey) break;
+      ytStreamCache.delete(oldestKey);
+    }
+  }
+  ytStreamCache.set(videoId, entry);
+}
 const ytStreamPending = new Map<string, Promise<ResolvedYoutubeStream | null>>();
 let cachedBrowserPoContext: {
   visitorData: string;
@@ -680,7 +697,7 @@ async function resolvePlayableYoutubeStream(
                 playerResponse: vrJson,
                 expiresAt: Date.now() + 20 * 60 * 1000,
               };
-              ytStreamCache.set(videoId, entry);
+              setYtStreamCache(videoId, entry);
               return entry;
             }
           }
@@ -727,7 +744,7 @@ async function resolvePlayableYoutubeStream(
               playerResponse: syntheticYtiPlayer,
               expiresAt: Date.now() + 20 * 60 * 1000,
             };
-            ytStreamCache.set(videoId, entry);
+            setYtStreamCache(videoId, entry);
             return entry;
           }
         }
@@ -792,7 +809,7 @@ async function resolvePlayableYoutubeStream(
               playerResponse: syntheticPlayer,
               expiresAt: Date.now() + 20 * 60 * 1000,
             };
-            ytStreamCache.set(videoId, entry);
+            setYtStreamCache(videoId, entry);
             return entry;
           }
         }
@@ -1476,7 +1493,18 @@ app.post('/api/yt-player-fallback', async (req, res) => {
     if (!videoId || !/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
       return res.status(400).json({ ok: false, error: 'Invalid videoId' });
     }
-    const playerResponse = await fetchYoutubeVrPlayer(videoId);
+    const reqPoContext = req.body?.poToken
+      ? {
+          poToken: String(req.body.poToken).trim(),
+          visitorData: req.body?.visitorData ? String(req.body.visitorData).trim() : undefined,
+        }
+      : cachedBrowserPoContext && cachedBrowserPoContext.expiresAt > Date.now()
+        ? {
+            poToken: cachedBrowserPoContext.sessionPoToken,
+            visitorData: cachedBrowserPoContext.visitorData,
+          }
+        : undefined;
+    const playerResponse = await fetchYoutubeVrPlayer(videoId, reqPoContext);
     if (!playerResponse?.streamingData) {
       return res.status(404).json({ ok: false });
     }
@@ -1495,8 +1523,15 @@ async function streamYoutubeVideoById(req: express.Request, res: express.Respons
     return res.status(400).json({ error: 'Invalid videoId' });
   }
 
+  const effectivePo = cachedBrowserPoContext && cachedBrowserPoContext.expiresAt > Date.now()
+    ? {
+        poToken: cachedBrowserPoContext.sessionPoToken,
+        visitorData: cachedBrowserPoContext.visitorData,
+      }
+    : undefined;
+
   const pipeAttempt = async (forceRefresh: boolean): Promise<boolean> => {
-    const resolved = await resolvePlayableYoutubeStream(videoId, forceRefresh);
+    const resolved = await resolvePlayableYoutubeStream(videoId, forceRefresh, effectivePo);
     if (!resolved) return false;
 
     const reqHeaders: Record<string, string> = {
@@ -3130,11 +3165,13 @@ function sendFramedFallbackResponse(
   );
   const lenPrefix = Buffer.alloc(4);
   lenPrefix.writeUInt32BE(metaBytes.length, 0);
-  const framed = Buffer.concat([lenPrefix, metaBytes, rawBody]);
 
+  res.status(200);
   res.setHeader('Content-Type', 'application/octet-stream');
   res.setHeader('Cache-Control', 'no-store');
-  return res.status(200).send(framed);
+  res.write(lenPrefix);
+  res.write(metaBytes);
+  return res.end(rawBody);
 }
 
 app.post('/api/scramjet-http-fallback', async (req, res) => {
@@ -3189,6 +3226,39 @@ app.post('/api/scramjet-http-fallback', async (req, res) => {
     if (!outHeadersObj['user-agent']) {
       outHeadersObj['user-agent'] =
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+    }
+
+    if (
+      targetHost.endsWith('youtube.com') ||
+      targetHost.endsWith('googlevideo.com') ||
+      targetHost === 'youtubei.googleapis.com' ||
+      targetHost.endsWith('google.com')
+    ) {
+      const existingCookie = String(outHeadersObj['cookie'] || '');
+      const cookieParts = existingCookie ? existingCookie.split(';').map((p) => p.trim()) : [];
+      if (!cookieParts.some((p) => p.toUpperCase().startsWith('CONSENT='))) {
+        cookieParts.push('CONSENT=YES+cb.20210328-17-p0.en+FX+299');
+      }
+      if (!cookieParts.some((p) => p.toUpperCase().startsWith('SOCS='))) {
+        cookieParts.push('SOCS=CAISHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiA_LyaBg');
+      }
+      if (!cookieParts.some((p) => p.toUpperCase().startsWith('PREF='))) {
+        cookieParts.push('PREF=f6=40000000&hl=en&gl=US');
+      }
+      outHeadersObj['cookie'] = cookieParts.join('; ');
+
+      if (!outHeadersObj['sec-ch-ua']) {
+        outHeadersObj['sec-ch-ua'] = '"Chromium";v="134", "Not:A-Brand";v="24", "Google Chrome";v="134"';
+      }
+      if (!outHeadersObj['sec-ch-ua-mobile']) {
+        outHeadersObj['sec-ch-ua-mobile'] = targetHost.startsWith('m.') ? '?1' : '?0';
+      }
+      if (!outHeadersObj['sec-ch-ua-platform']) {
+        outHeadersObj['sec-ch-ua-platform'] = targetHost.startsWith('m.') ? '"Android"' : '"Windows"';
+      }
+      if (!outHeadersObj['accept-language']) {
+        outHeadersObj['accept-language'] = 'en-US,en;q=0.9';
+      }
     }
 
     if (
@@ -3383,6 +3453,18 @@ app.post('/api/scramjet-http-fallback', async (req, res) => {
 
     const isMediaHost = targetHost.endsWith('googlevideo.com');
     outHeadersObj['accept-encoding'] = isMediaHost ? 'identity' : 'gzip, deflate, br';
+    if (isMediaHost && method === 'GET' && !/[?&]range=/i.test(parsedTarget.search)) {
+      const rawRange = String(outHeadersObj['range'] || '').trim();
+      if (!rawRange) {
+        outHeadersObj['range'] = 'bytes=0-4194303';
+      } else {
+        const openEndMatch = rawRange.match(/^bytes=(\d+)-$/i);
+        if (openEndMatch) {
+          const start = Number(openEndMatch[1]);
+          outHeadersObj['range'] = `bytes=${start}-${start + 4 * 1024 * 1024 - 1}`;
+        }
+      }
+    }
 
     let bodyBuf =
       bodyBase64 && method !== 'GET' && method !== 'HEAD'
@@ -3600,6 +3682,21 @@ try {
       get: function() { return undefined; },
       configurable: true
     });
+    try { delete (navigator as any).__proto__.webdriver; } catch(e) {}
+  } catch(e) {}
+
+  try {
+    if (!navigator.plugins || navigator.plugins.length === 0) {
+      var fakePlugins = [
+        { name: 'PDF Viewer', filename: 'internal-pdf-viewer', description: 'Portable Document Format' },
+        { name: 'Chrome PDF Viewer', filename: 'internal-pdf-viewer', description: 'Portable Document Format' },
+        { name: 'Chromium PDF Viewer', filename: 'internal-pdf-viewer', description: 'Portable Document Format' }
+      ];
+      Object.defineProperty(navigator, 'plugins', {
+        get: function() { return fakePlugins; },
+        configurable: true
+      });
+    }
   } catch(e) {}
 
   try {
@@ -3654,17 +3751,17 @@ try {
   if (!isYt) {
     function assistChallenges() {
       try {
-        var frames = document.querySelectorAll('iframe[src*="cloudflare"], iframe[src*="turnstile"], iframe[src*="hcaptcha"]');
+        var frames = document.querySelectorAll('iframe[src*="cloudflare"], iframe[src*="turnstile"], iframe[src*="hcaptcha"], iframe[src*="recaptcha"]');
         for (var f = 0; f < frames.length; f++) {
           try {
             var doc = frames[f].contentDocument || (frames[f].contentWindow && frames[f].contentWindow.document);
             if (doc) {
-              var box = doc.querySelector('input[type="checkbox"], .ctp-checkbox-label, #challenge-stage input');
+              var box = doc.querySelector('input[type="checkbox"], .ctp-checkbox-label, #challenge-stage input, [data-sitekey] input, button[role="checkbox"]');
               if (box && !box.checked) { box.click(); }
             }
           } catch(e) {}
         }
-        var direct = document.querySelector('.cf-turnstile input[type="checkbox"], #challenge-stage input[type="checkbox"]');
+        var direct = document.querySelector('.cf-turnstile input[type="checkbox"], #challenge-stage input[type="checkbox"], .ctp-checkbox-label, #cf-stage input[type="checkbox"], [data-sitekey] input[type="checkbox"], button[role="checkbox"]');
         if (direct && !direct.checked) { direct.click(); }
       } catch(e) {}
     }
@@ -3817,35 +3914,38 @@ try {
       return false;
     }
     function checkYt() {
-      var info = extractVid();
-      if (!info) {
-        if (lastSent !== 'clear') { lastSent = 'clear'; window.parent && window.parent.postMessage({ type: 'FROST_YT_BOT_CLEAR' }, '*'); }
-        return;
-      }
-      if (isVideoPlaying()) {
-        if (lastSent !== 'clear') { lastSent = 'clear'; window.parent && window.parent.postMessage({ type: 'FROST_YT_BOT_CLEAR' }, '*'); }
-        return;
-      }
-      if (hasBotGateError(info.vid)) {
-        var pEl = findPlayerEl(info.shorts);
-        var r = pEl ? pEl.getBoundingClientRect() : null;
-        if (!r || r.width < 160 || r.height < 160) {
-          r = { left: 0, top: 56, width: window.innerWidth || 640, height: Math.max(240, (window.innerHeight || 480) - 56) };
+      try {
+        var canMsgParent = window.parent && window.parent !== window;
+        var info = extractVid();
+        if (!info) {
+          if (lastSent !== 'clear') { lastSent = 'clear'; canMsgParent && window.parent.postMessage({ type: 'FROST_YT_BOT_CLEAR' }, '*'); }
+          return;
         }
-        var key = info.vid + ':' + (info.shorts ? 1 : 0) + ':' + (r ? Math.round(r.left) + ',' + Math.round(r.top) + ',' + Math.round(r.width) + ',' + Math.round(r.height) : 'full');
-        if (lastSent !== key) {
-          lastSent = key;
-          window.parent && window.parent.postMessage({
-            type: 'FROST_YT_BOT_BYPASS',
-            videoId: info.vid,
-            isShorts: info.shorts,
-            rect: r ? { left: r.left, top: r.top, width: r.width, height: r.height } : null
-          }, '*');
+        if (isVideoPlaying()) {
+          if (lastSent !== 'clear') { lastSent = 'clear'; canMsgParent && window.parent.postMessage({ type: 'FROST_YT_BOT_CLEAR' }, '*'); }
+          return;
         }
-      } else if (lastSent && lastSent !== 'clear' && lastSent.indexOf(info.vid + ':') !== 0) {
-        lastSent = 'clear';
-        window.parent && window.parent.postMessage({ type: 'FROST_YT_BOT_CLEAR' }, '*');
-      }
+        if (hasBotGateError(info.vid)) {
+          var pEl = findPlayerEl(info.shorts);
+          var r = pEl ? pEl.getBoundingClientRect() : null;
+          if (!r || r.width < 160 || r.height < 160) {
+            r = { left: 0, top: 56, width: window.innerWidth || 640, height: Math.max(240, (window.innerHeight || 480) - 56) };
+          }
+          var key = info.vid + ':' + (info.shorts ? 1 : 0) + ':' + (r ? Math.round(r.left) + ',' + Math.round(r.top) + ',' + Math.round(r.width) + ',' + Math.round(r.height) : 'full');
+          if (lastSent !== key) {
+            lastSent = key;
+            canMsgParent && window.parent.postMessage({
+              type: 'FROST_YT_BOT_BYPASS',
+              videoId: info.vid,
+              isShorts: info.shorts,
+              rect: r ? { left: r.left, top: r.top, width: r.width, height: r.height } : null
+            }, '*');
+          }
+        } else if (lastSent && lastSent !== 'clear' && lastSent.indexOf(info.vid + ':') !== 0) {
+          lastSent = 'clear';
+          canMsgParent && window.parent.postMessage({ type: 'FROST_YT_BOT_CLEAR' }, '*');
+        }
+      } catch(e) {}
     }
     setInterval(checkYt, 1000);
     window.addEventListener('yt-navigate-finish', function() { setTimeout(checkYt, 120); setTimeout(checkYt, 600); });

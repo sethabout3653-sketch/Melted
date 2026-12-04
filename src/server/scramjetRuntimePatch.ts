@@ -11,13 +11,39 @@ export function patchScramjetRuntimeJs(code: string): string {
     'sourcemaps:!1,destructureRewrites:!0,allowInvalidJs:!0,debugTrampolines:!1,allowFailedIntercepts:!0'
   );
 
-  // 1. Guard Proxy prepareStackTrace against empty CallSite arrays
+  // 0b. Replace ES2025 inline pattern modifiers `(?i:url)` with standard `/.../gmi` so all JS engines can parse scramjet.js cleanly
+  out = out.replace(
+    '/(?i:url)\\((?:\\s*"((?:\\\\.|[^"])+)"\\s*|\\s*\'((?:\\\\.|[^\'])+)\'\\s*|((?!\\s*[\'"])(?!\\s*\\))(?:\\\\.|[^)])+?))\\)/gm',
+    '/url\\((?:\\s*"((?:\\\\.|[^"])+)"\\s*|\\s*\'((?:\\\\.|[^\'])+)\'\\s*|((?!\\s*[\'"])(?!\\s*\\))(?:\\\\.|[^)])+?))\\)/gmi'
+  );
+  out = out.replace(
+    '/@import\\s+((?i:url)\\s*?\\(.{0,9999}?\\)|[\'"].{0,9999}?[\'"]|.{0,9999}?)($|\\s|;)/gm',
+    '/@import\\s+(url\\s*?\\(.{0,9999}?\\)|[\'"].{0,9999}?[\'"]|.{0,9999}?)($|\\s|;)/gmi'
+  );
+
+  // 1. Guard Proxy prepareStackTrace against empty CallSite arrays and null filenames
   out = out.replace(
     't[0].getFileName()&&!t[0].getFileName().startsWith',
     't[0]?.getFileName()&&!t[0]?.getFileName().startsWith'
   );
+  out = out.replace(
+    'e.config.maskedfiles.some(e=>o.endsWith(e))',
+    'e.config.maskedfiles.some(e=>o?.endsWith?.(e))'
+  );
+  out = out.replace(
+    'e.config.maskedfiles.some(e=>s.endsWith(e))',
+    'e.config.maskedfiles.some(e=>s?.endsWith?.(e))'
+  );
 
-  // 2. Ensure allowFailedIntercepts catches internal Scramjet hook errors while rethrowing native target errors (scramjet.js & scramjet.mjs)
+  // 2. Ensure allowFailedIntercepts catches internal Scramjet hook errors on both apply AND construct (scramjet.js & scramjet.mjs)
+  out = out.replace(
+    'return(r.construct(a),o)?n:s(a.fn,a.args,a.newTarget)',
+    'if(!this.flagEnabled("debugTrampolines")&&this.flagEnabled("allowFailedIntercepts")){try{r.construct(a)}catch(e){if(o)throw e}return o?n:s(a.fn,a.args,a.newTarget)}return(r.construct(a),o)?n:s(a.fn,a.args,a.newTarget)'
+  );
+  out = out.replace(
+    'return(r.construct(a),s)?n:o(a.fn,a.args,a.newTarget)',
+    'if(!this.flagEnabled("debugTrampolines")&&this.flagEnabled("allowFailedIntercepts")){try{r.construct(a)}catch(e){if(s)throw e}return s?n:o(a.fn,a.args,a.newTarget)}return(r.construct(a),s)?n:o(a.fn,a.args,a.newTarget)'
+  );
   out = out.replace(
     'if(!this.flagEnabled("debugTrampolines")&&this.flagEnabled("allowFailedIntercepts"))return(r.apply(a),s)?o:n(a.fn,a.this,a.args);',
     'if(!this.flagEnabled("debugTrampolines")&&this.flagEnabled("allowFailedIntercepts")){try{r.apply(a)}catch(e){if(s)throw e}return s?o:n(a.fn,a.this,a.args)}'
@@ -51,11 +77,15 @@ export function patchScramjetRuntimeJs(code: string): string {
     `if(e.box.instanceof(a,"TrustedScript")&&(a=(0,n.Qf)(a)),"string"!=typeof a)return a;let u=a;if(${EVAL_PROXY_SENSITIVE_RE}.test(a)){try{u=(0,i.o)(a,"(indirect eval proxy)",e.context,e.meta)}catch{u=a}}return t(u)`
   );
 
-  // 7. Allow resetting poisoned oxc WASM instance after Rust panics/RuntimeError, cache WebAssembly.Module compilation,
-  //    and keep at most 1 retained Rewriter in pool `c` (immediately calling `.free()` on excess/evicted rewriters)
+  // 7. Reset poisoned OR bloated (>24 MB linear memory) oxc WASM instance cleanly while preserving compiled WebAssembly.Module cache.
+  //    Note `scramjet.js` uses `o=null` and `scramjet.mjs` uses `s=null` for the cached Uint8Array view!
   out = out.replace(
-    'function x(e){if(void 0!==i)return i;',
-    'function x(e){if(e?.reset){i=void 0;g=null;o=null;if(!e.module)return}if(void 0!==i)return i;'
+    'function C(e,t){return i=e.exports,S.__wbindgen_wasm_module=t,g=null,o=null,i.__wbindgen_start(),i}function x(e){if(void 0!==i)return i;',
+    'function C(e,t){return i=e.exports,S.__wbindgen_wasm_module=t,g=null,o=null,i.__wbindgen_start(),i}function x(e){if(e?.reset){i=void 0;g=null;o=null;if(!e.module)return}if(void 0!==i)return i;'
+  );
+  out = out.replace(
+    'function C(e,t){return i=e.exports,S.__wbindgen_wasm_module=t,g=null,s=null,i.__wbindgen_start(),i}function x(e){if(void 0!==i)return i;',
+    'function C(e,t){return i=e.exports,S.__wbindgen_wasm_module=t,g=null,s=null,i.__wbindgen_start(),i}function x(e){if(e?.reset){i=void 0;g=null;s=null;if(!e.module)return}if(void 0!==i)return i;'
   );
 
   out = out.replace(
@@ -64,34 +94,32 @@ export function patchScramjetRuntimeJs(code: string): string {
   );
 
   out = out.replace(
-    '(0,n.QR)({module:new WebAssembly.Module(i)});',
-    '(0,n.QR)({module:__sjMod||(__sjMod=new WebAssembly.Module(i))});'
+    '(0,n.QR)({module:new WebAssembly.Module(i)});let A=c.findIndex(e=>!e.inUse),h=c.length;return -1===A?((0,o.U5)("rewriterLogs",e,t.base)&&a.log(`creating new rewriter, ${h} rewriters made already`),r={rewriter:new n.LW,inUse:!1},c.push(r)):r=c[A],r.inUse=!0,[r.rewriter,()=>r.inUse=!1]',
+    'let __wm=(0,n.QR)({module:__sjMod||(__sjMod=new WebAssembly.Module(i))});if(!c.some(x=>x.inUse)&&(__wm?.memory?.buffer?.byteLength||0)>25165824){for(let x of c){try{x.rewriter.free()}catch{}}c.length=0;(0,n.QR)({reset:!0});__wm=(0,n.QR)({module:__sjMod})}let A=c.findIndex(e=>!e.inUse),h=c.length;return -1===A?((0,o.U5)("rewriterLogs",e,t.base)&&a.log(`creating new rewriter, ${h} rewriters made already`),r={rewriter:new n.LW,inUse:!1},c.push(r)):r=c[A],r.inUse=!0,[r.rewriter,(e,f)=>{if(e){let i=c.indexOf(r);-1!==i&&c.splice(i,1);if(f){for(let x of c){try{x.rewriter.free()}catch{}}c.length=0;try{r.rewriter.free()}catch{}(0,n.QR)({reset:!0})}else{try{r.rewriter.free()}catch{}}}else{let i=c.indexOf(r);if(i>0){c.splice(i,1);try{r.rewriter.free()}catch{}}else r.inUse=!1;try{if(!c.some(x=>x.inUse)&&(__wm?.memory?.buffer?.byteLength||0)>25165824){for(let x of c){try{x.rewriter.free()}catch{}}c.length=0;(0,n.QR)({reset:!0})}}catch{}}}]'
   );
-
   out = out.replace(
-    'r={rewriter:new n.LW,inUse:!1},c.push(r)):r=c[A],r.inUse=!0,[r.rewriter,()=>r.inUse=!1]',
-    'r={rewriter:new n.LW,inUse:!1},c.push(r)):r=c[A],r.inUse=!0,[r.rewriter,(e,f)=>{if(e){let i=c.indexOf(r);-1!==i&&c.splice(i,1);if(f){for(let x of c){try{x.rewriter.free()}catch{}}c.length=0;try{r.rewriter.free()}catch{}(0,n.QR)({reset:!0})}else{try{r.rewriter.free()}catch{}}}else{let i=c.indexOf(r);if(i>0){c.splice(i,1);try{r.rewriter.free()}catch{}}else r.inUse=!1}}]'
+    '(0,n.QR)({module:new WebAssembly.Module(i)});let A=c.findIndex(e=>!e.inUse),h=c.length;return -1===A?((0,s.U5)("rewriterLogs",e,t.base)&&a.log(`creating new rewriter, ${h} rewriters made already`),r={rewriter:new n.LW,inUse:!1},c.push(r)):r=c[A],r.inUse=!0,[r.rewriter,()=>r.inUse=!1]',
+    'let __wm=(0,n.QR)({module:__sjMod||(__sjMod=new WebAssembly.Module(i))});if(!c.some(x=>x.inUse)&&(__wm?.memory?.buffer?.byteLength||0)>25165824){for(let x of c){try{x.rewriter.free()}catch{}}c.length=0;(0,n.QR)({reset:!0});__wm=(0,n.QR)({module:__sjMod})}let A=c.findIndex(e=>!e.inUse),h=c.length;return -1===A?((0,s.U5)("rewriterLogs",e,t.base)&&a.log(`creating new rewriter, ${h} rewriters made already`),r={rewriter:new n.LW,inUse:!1},c.push(r)):r=c[A],r.inUse=!0,[r.rewriter,(e,f)=>{if(e){let i=c.indexOf(r);-1!==i&&c.splice(i,1);if(f){for(let x of c){try{x.rewriter.free()}catch{}}c.length=0;try{r.rewriter.free()}catch{}(0,n.QR)({reset:!0})}else{try{r.rewriter.free()}catch{}}}else{let i=c.indexOf(r);if(i>0){c.splice(i,1);try{r.rewriter.free()}catch{}}else r.inUse=!1;try{if(!c.some(x=>x.inUse)&&(__wm?.memory?.buffer?.byteLength||0)>25165824){for(let x of c){try{x.rewriter.free()}catch{}}c.length=0;(0,n.QR)({reset:!0})}}catch{}}}]'
   );
 
   // 8. Evict poisoned Rewriter / reset WASM on RuntimeError in rewrite_js/rewrite_js_bytes and return original JS safely (scramjet.js & scramjet.mjs)
   out = out.replace(
     'try{let n,c=(0,o.wU)();n="string"==typeof e?l.rewrite_js({...r.config.globals,prefix:r.prefix.pathname},h,r.interface.codecEncode,e,a.base.href,t||"(unknown)",A):l.rewrite_js_bytes({...r.config.globals,prefix:r.prefix.pathname},h,r.interface.codecEncode,e,a.base.href,t||"(unknown)",A),(0,i.U5)("rewriterLogs",r,a.base)&&s.time(a,c,`oxc rewrite for "${t||"(unknown)"}"`);let{js:u,map:g,scramtag:d,errors:p}=n;return{js:"string"==typeof e?(0,o.hS)(u):u,tag:d,map:g,errors:p}}finally{c()}',
-    'let d=!1,f=!1;try{let n,c=(0,o.wU)();n="string"==typeof e?l.rewrite_js({...r.config.globals,prefix:r.prefix.pathname},h,r.interface.codecEncode,e,a.base.href,t||"(unknown)",A):l.rewrite_js_bytes({...r.config.globals,prefix:r.prefix.pathname},h,r.interface.codecEncode,e,a.base.href,t||"(unknown)",A),(0,i.U5)("rewriterLogs",r,a.base)&&s.time(a,c,`oxc rewrite for "${t||"(unknown)"}"`);let{js:u,map:g,scramtag:p,errors:m}=n;return{js:"string"==typeof e?(0,o.hS)(u):u,tag:p,map:g,errors:m}}catch(err){d=!0;f=(typeof WebAssembly!=="undefined"&&err instanceof WebAssembly.RuntimeError)||/unreachable|out of bounds|recursive use|null function|table index/i.test(String(err));return{js:e,tag:"",map:null,errors:[]}}finally{c(d,f)}'
+    'let d=!1,f=!1;try{let n,c=(0,o.wU)();n="string"==typeof e?l.rewrite_js({...r.config.globals,prefix:r.prefix.pathname},h,r.interface.codecEncode,e,a.base.href,t||"(unknown)",A):l.rewrite_js_bytes({...r.config.globals,prefix:r.prefix.pathname},h,r.interface.codecEncode,e,a.base.href,t||"(unknown)",A),(0,i.U5)("rewriterLogs",r,a.base)&&s.time(a,c,`oxc rewrite for "${t||"(unknown)"}"`);let{js:u,map:g,scramtag:p,errors:m}=n;return{js:"string"==typeof e?(0,o.hS)(u):u,tag:p,map:g,errors:m}}catch(err){d=!0;f=(typeof WebAssembly!=="undefined"&&err instanceof WebAssembly.RuntimeError)||/unreachable|out of bounds|recursive use|null function|table index|allocation|oom/i.test(String(err));return{js:e,tag:"",map:null,errors:[]}}finally{c(d,f)}'
   );
-
   out = out.replace(
     'try{let n,c=(0,s.wU)();n="string"==typeof e?l.rewrite_js({...r.config.globals,prefix:r.prefix.pathname},h,r.interface.codecEncode,e,a.base.href,t||"(unknown)",A):l.rewrite_js_bytes({...r.config.globals,prefix:r.prefix.pathname},h,r.interface.codecEncode,e,a.base.href,t||"(unknown)",A),(0,i.U5)("rewriterLogs",r,a.base)&&o.time(a,c,`oxc rewrite for "${t||"(unknown)"}"`);let{js:u,map:g,scramtag:d,errors:p}=n;return{js:"string"==typeof e?(0,s.hS)(u):u,tag:d,map:g,errors:p}}finally{c()}',
-    'let d=!1,f=!1;try{let n,c=(0,s.wU)();n="string"==typeof e?l.rewrite_js({...r.config.globals,prefix:r.prefix.pathname},h,r.interface.codecEncode,e,a.base.href,t||"(unknown)",A):l.rewrite_js_bytes({...r.config.globals,prefix:r.prefix.pathname},h,r.interface.codecEncode,e,a.base.href,t||"(unknown)",A),(0,i.U5)("rewriterLogs",r,a.base)&&o.time(a,c,`oxc rewrite for "${t||"(unknown)"}"`);let{js:u,map:g,scramtag:p,errors:m}=n;return{js:"string"==typeof e?(0,s.hS)(u):u,tag:p,map:g,errors:m}}catch(err){d=!0;f=(typeof WebAssembly!=="undefined"&&err instanceof WebAssembly.RuntimeError)||/unreachable|out of bounds|recursive use|null function|table index/i.test(String(err));return{js:e,tag:"",map:null,errors:[]}}finally{c(d,f)}'
+    'let d=!1,f=!1;try{let n,c=(0,s.wU)();n="string"==typeof e?l.rewrite_js({...r.config.globals,prefix:r.prefix.pathname},h,r.interface.codecEncode,e,a.base.href,t||"(unknown)",A):l.rewrite_js_bytes({...r.config.globals,prefix:r.prefix.pathname},h,r.interface.codecEncode,e,a.base.href,t||"(unknown)",A),(0,i.U5)("rewriterLogs",r,a.base)&&o.time(a,c,`oxc rewrite for "${t||"(unknown)"}"`);let{js:u,map:g,scramtag:p,errors:m}=n;return{js:"string"==typeof e?(0,s.hS)(u):u,tag:p,map:g,errors:m}}catch(err){d=!0;f=(typeof WebAssembly!=="undefined"&&err instanceof WebAssembly.RuntimeError)||/unreachable|out of bounds|recursive use|null function|table index|allocation|oom/i.test(String(err));return{js:e,tag:"",map:null,errors:[]}}finally{c(d,f)}'
   );
 
   // 9. Never let logger warnings or missing base/origin inside rewriteJs catch block crash allowInvalidJs fallback (scramjet.js & scramjet.mjs)
   out = out.replace(
     'catch(a){if(s.warn("failed rewriting js for",t||"(unknown)",a.message,"string"!=typeof e?(0,o.hS)(e):e),(0,i.U5)("allowInvalidJs",r,n.base))return e;throw a}',
-    'catch(a){try{t!=="(direct eval proxy)"&&t!=="(indirect eval proxy)"&&t!=="(setTimeout string eval)"&&s.warn("failed rewriting js for",t||"(unknown)",a?.message||a,"string"!=typeof e?(0,o.hS)(e):e)}catch{}if((0,i.U5)("allowInvalidJs",r,n?.base||n?.origin))return e;throw a}'
+    'catch(a){try{t!=="(direct eval proxy)"&&t!=="(indirect eval proxy)"&&t!=="(setTimeout string eval)"&&s.warn("failed rewriting js for",t||"(unknown)",a?.message||a,("string"!=typeof e?(0,o.hS)(e):e).slice(0,256))}catch{}if((0,i.U5)("allowInvalidJs",r,n?.base||n?.origin))return e;throw a}'
   );
   out = out.replace(
     'catch(a){if(o.warn("failed rewriting js for",t||"(unknown)",a.message,"string"!=typeof e?(0,s.hS)(e):e),(0,i.U5)("allowInvalidJs",r,n.base))return e;throw a}',
-    'catch(a){try{t!=="(direct eval proxy)"&&t!=="(indirect eval proxy)"&&t!=="(setTimeout string eval)"&&o.warn("failed rewriting js for",t||"(unknown)",a?.message||a,"string"!=typeof e?(0,s.hS)(e):e)}catch{}if((0,i.U5)("allowInvalidJs",r,n?.base||n?.origin))return e;throw a}'
+    'catch(a){try{t!=="(direct eval proxy)"&&t!=="(indirect eval proxy)"&&t!=="(setTimeout string eval)"&&o.warn("failed rewriting js for",t||"(unknown)",a?.message||a,("string"!=typeof e?(0,s.hS)(e):e).slice(0,256))}catch{}if((0,i.U5)("allowInvalidJs",r,n?.base||n?.origin))return e;throw a}'
   );
 
   // 10. Trim heavy V8 stack capture limit from 50 to 10
@@ -104,14 +132,14 @@ export function patchScramjetRuntimeJs(code: string): string {
   );
   out = out.replace('if(a.isTrusted){let e=a.type;', 'if(a?.isTrusted){let e=a.type;');
 
-  // 12. Guard 6771 window.postMessage against null/primitive payloads, Object.create(null), null options, cross-origin frames, or parent without Scramjet context (scramjet.js & scramjet.mjs)
+  // 12. Optimize & guard 6771 window.postMessage WITHOUT compiling `new Function(...)` on every single call
   out = out.replace(
     'e.Proxy("window.postMessage",{apply(e){let{constructor:{constructor:t}}="object"==typeof e.args[0]&&null!==e.args[0]?e.args[0]:"object"==typeof e.args[2]&&null!==e.args[2]?e.args[2]:e.this&&s.POLLUTANT in e.this&&"object"==typeof e.this[s.POLLUTANT]&&null!==e.this[s.POLLUTANT]?e.this[s.POLLUTANT]:{},r=t("return globalThis")()[n.p],i=t("...args","this(...args)"),o="about:srcdoc"===r.url.href||"about:blank"===r.url.href;e.args[0]={$scramjet$messagetype:"window",$scramjet$origin:o?r.global.parent[n.p].url.origin:r.url.origin,$scramjet$data:e.args[0]},"string"==typeof e.args[1]&&(e.args[1]="*"),"object"==typeof e.args[1]&&(e.args[1].targetOrigin="*"),e.return(i.call(e.fn,...e.args))}})',
-    'e.Proxy("window.postMessage",{apply(e){try{let l=null;try{if(e.this&&("object"==typeof e.this||"function"==typeof e.this)){l=e.this[s.POLLUTANT]||null}}catch{}let c="object"==typeof e.args[0]&&null!==e.args[0]&&e.args[0].constructor?.constructor?e.args[0]:"object"==typeof e.args[2]&&null!==e.args[2]&&e.args[2].constructor?.constructor?e.args[2]:l&&"object"==typeof l&&l.constructor?.constructor?l:{},t=c.constructor&&c.constructor.constructor||Function,r=t("return globalThis")()[n.p]||globalThis[n.p];if(!r||!r.url)return;let i=t("...args","this(...args)"),o=r.url.origin;if("about:srcdoc"===r.url.href||"about:blank"===r.url.href){try{o=r.global.parent[n.p].url.origin||o}catch{}}e.args[0]={$scramjet$messagetype:"window",$scramjet$origin:o,$scramjet$data:e.args[0]},"string"==typeof e.args[1]&&(e.args[1]="*"),"object"==typeof e.args[1]&&null!==e.args[1]&&(e.args[1].targetOrigin="*"),e.return(i.call(e.fn,...e.args))}catch{try{e.return(e.call())}catch{}}}})'
+    'e.Proxy("window.postMessage",{apply(e){try{let r=globalThis[n.p];if(!r||!r.url)return;let o=r.url.origin;if("about:srcdoc"===r.url.href||"about:blank"===r.url.href){try{o=r.global.parent[n.p].url.origin||o}catch{}}e.args[0]={$scramjet$messagetype:"window",$scramjet$origin:o,$scramjet$data:e.args[0]},"string"==typeof e.args[1]&&(e.args[1]="*"),"object"==typeof e.args[1]&&null!==e.args[1]&&(e.args[1].targetOrigin="*"),e.return(e.call())}catch{try{e.return(e.call())}catch{}}}})'
   );
   out = out.replace(
     'e.Proxy("window.postMessage",{apply(e){let{constructor:{constructor:t}}="object"==typeof e.args[0]&&null!==e.args[0]?e.args[0]:"object"==typeof e.args[2]&&null!==e.args[2]?e.args[2]:e.this&&o.POLLUTANT in e.this&&"object"==typeof e.this[o.POLLUTANT]&&null!==e.this[o.POLLUTANT]?e.this[o.POLLUTANT]:{},r=t("return globalThis")()[n.p],i=t("...args","this(...args)"),s="about:srcdoc"===r.url.href||"about:blank"===r.url.href;e.args[0]={$scramjet$messagetype:"window",$scramjet$origin:s?r.global.parent[n.p].url.origin:r.url.origin,$scramjet$data:e.args[0]},"string"==typeof e.args[1]&&(e.args[1]="*"),"object"==typeof e.args[1]&&(e.args[1].targetOrigin="*"),e.return(i.call(e.fn,...e.args))}})',
-    'e.Proxy("window.postMessage",{apply(e){try{let l=null;try{if(e.this&&("object"==typeof e.this||"function"==typeof e.this)){l=e.this[o.POLLUTANT]||null}}catch{}let c="object"==typeof e.args[0]&&null!==e.args[0]&&e.args[0].constructor?.constructor?e.args[0]:"object"==typeof e.args[2]&&null!==e.args[2]&&e.args[2].constructor?.constructor?e.args[2]:l&&"object"==typeof l&&l.constructor?.constructor?l:{},t=c.constructor&&c.constructor.constructor||Function,r=t("return globalThis")()[n.p]||globalThis[n.p];if(!r||!r.url)return;let i=t("...args","this(...args)"),s=r.url.origin;if("about:srcdoc"===r.url.href||"about:blank"===r.url.href){try{s=r.global.parent[n.p].url.origin||s}catch{}}e.args[0]={$scramjet$messagetype:"window",$scramjet$origin:s,$scramjet$data:e.args[0]},"string"==typeof e.args[1]&&(e.args[1]="*"),"object"==typeof e.args[1]&&null!==e.args[1]&&(e.args[1].targetOrigin="*"),e.return(i.call(e.fn,...e.args))}catch{try{e.return(e.call())}catch{}}}})'
+    'e.Proxy("window.postMessage",{apply(e){try{let r=globalThis[n.p];if(!r||!r.url)return;let s=r.url.origin;if("about:srcdoc"===r.url.href||"about:blank"===r.url.href){try{s=r.global.parent[n.p].url.origin||s}catch{}}e.args[0]={$scramjet$messagetype:"window",$scramjet$origin:s,$scramjet$data:e.args[0]},"string"==typeof e.args[1]&&(e.args[1]="*"),"object"==typeof e.args[1]&&null!==e.args[1]&&(e.args[1].targetOrigin="*"),e.return(e.call())}catch{try{e.return(e.call())}catch{}}}})'
   );
 
   // 13. Guard 4355 setTimeout/setInterval string eval with null-check, sensitive regex fast-path, and try/catch
@@ -120,7 +148,7 @@ export function patchScramjetRuntimeJs(code: string): string {
     `e.Proxy(["setTimeout","setInterval"],{apply(t){if("function"!=typeof t.args[0]&&null!=t.args[0]){let r=(0,n.Qf)(t.args[0]);if("string"==typeof r&&${EVAL_PROXY_SENSITIVE_RE}.test(r)){try{t.args[0]=(0,i.o)(r,"(setTimeout string eval)",e.context,e.meta)}catch{}}}}})`
   );
 
-  // 14. Wrap uncaught DOM HTML/script/style rewriter traps in try/catch fallbacks
+  // 14. Wrap uncaught DOM HTML/script/style/URL/History/Attribute traps in try/catch fallbacks
   out = out.replace(
     'if(e.box.instanceof(t.this,"HTMLScriptElement")&&(0,h.Kx)(c))i=(0,A.o)(l,"(anonymous script element)",e.context,e.meta,(0,h.g)(c)),e.natives.call("Element.prototype.setAttribute",t.this,"scramjet-attr-script-source-src",(0,o.i)((0,n.vh)(i)));else if(e.box.instanceof(t.this,"HTMLStyleElement"))i=(0,s.s)(l,e.context,e.meta);',
     'if(e.box.instanceof(t.this,"HTMLScriptElement")&&(0,h.Kx)(c)){try{i=(0,A.o)(l,"(anonymous script element)",e.context,e.meta,(0,h.g)(c)),e.natives.call("Element.prototype.setAttribute",t.this,"scramjet-attr-script-source-src",(0,o.i)((0,n.vh)(i)))}catch{i=l}}else if(e.box.instanceof(t.this,"HTMLStyleElement")){try{i=(0,s.s)(l,e.context,e.meta)}catch{i=l}}'
@@ -158,6 +186,88 @@ export function patchScramjetRuntimeJs(code: string): string {
     'e.Proxy("Range.prototype.createContextualFragment",{apply(t){let r,s,o=(0,n.Qf)(t.args[0]);try{t.args[0]=(0,i.Qs)(o,e.context,e.meta,{loadScripts:!1,inline:!0,source:e.url.href,apisource:"Range.prototype.createContextualFragment",foreignContext:(s=1===(r=t.this.startContainer).nodeType?r:r.parentElement)?e.box.instanceof(s,"SVGElement")?"svg":e.box.instanceof(s,"MathMLElement")?"math":"html":"html"})}catch{}}})'
   );
 
+  // 15. Guard 6495 URL.createObjectURL / URL.revokeObjectURL (MSE blob cleanup throws uncaught TypeError in setTimeout on non-blob/null)
+  out = out.replace(
+    'e.Proxy("URL.createObjectURL",{apply(t){let r=t.call();r.startsWith("blob:")?t.return((0,i.IP)(r,e.context,e.meta)):t.return(r)}}),e.Proxy("URL.revokeObjectURL",{apply(t){setTimeout(()=>{let r=(0,n.Qf)(t.args[0]);t.args[0]=(0,i.$n)(r,e.context,e.meta),t.call()},1e3),t.return(void 0)}})',
+    'e.Proxy("URL.createObjectURL",{apply(t){let r=t.call();"string"==typeof r&&r.startsWith("blob:")?t.return((0,i.IP)(r,e.context,e.meta)):t.return(r)}}),e.Proxy("URL.revokeObjectURL",{apply(t){setTimeout(()=>{try{if("string"!=typeof t.args[0])return;let r=(0,n.Qf)(t.args[0]);if(!r.startsWith("blob:")&&!r.startsWith(e.context.prefix.href+"blob:"))return;t.args[0]=(0,i.$n)(r,e.context,e.meta);t.call()}catch{}},1e3),t.return(void 0)}})'
+  );
+
+  // 16. Guard 1496 video/audio/source src rule when attribute value is null/empty
+  out = out.replace(
+    'fn:(e,t,r)=>e.startsWith("blob:")?(0,o.$n)(e,t,r):(0,o.Oy)(e,t,r),src:["video","audio","source"]',
+    'fn:(e,t,r)=>"string"==typeof e&&e.startsWith("blob:")?(0,o.$n)(e,t,r):(0,o.Oy)(e,t,r),src:["video","audio","source"]'
+  );
+  out = out.replace(
+    'fn:(e,t,r)=>e.startsWith("blob:")?(0,s.$n)(e,t,r):(0,s.Oy)(e,t,r),src:["video","audio","source"]',
+    'fn:(e,t,r)=>"string"==typeof e&&e.startsWith("blob:")?(0,s.$n)(e,t,r):(0,s.Oy)(e,t,r),src:["video","audio","source"]'
+  );
+
+  // 17. Guard 1733 HTMLAnchorElement URL property getters, Node.prototype.baseURI, and Element.prototype.getAttribute(null)
+  out = out.replace(
+    'e.RawTrap(i,t,{get(r){let i=n.get.call(r.this);return i?new URL((0,l.v2)(i,e.context))[t]:i}})',
+    'e.RawTrap(i,t,{get(r){let i=n.get.call(r.this);if(!i)return i;try{return new URL((0,l.v2)(i,e.context))[t]}catch{return""}}})'
+  );
+  out = out.replace(
+    'if(t)return new URL(t,e.url.href).href',
+    'if(t){try{return new URL(t,e.url.href).href}catch{return e.url.href}}'
+  );
+  out = out.replace(
+    'e.Proxy("Element.prototype.getAttribute",{apply(t){let[r]=t.args;if(r.startsWith("scramjet-attr"))return t.return(null);',
+    'e.Proxy("Element.prototype.getAttribute",{apply(t){let r=(0,n.Qf)(t.args[0]);if(r.startsWith("scramjet-attr"))return t.return(null);'
+  );
+
+  // 18. Guard 6820 Document.prototype.write / writeln / parseHTMLUnsafe / referrer
+  out = out.replace(
+    'e.Proxy("Document.prototype.write",{apply(t){let r=s(t.this);t.return(e.natives.call("Document.prototype.write",t.this,r.write(t.args.join(""))))}}),e.Proxy("Document.prototype.writeln",{apply(t){let r=s(t.this);t.return(e.natives.call("Document.prototype.write",t.this,r.write(t.args.join("")+"\\n")))}})',
+    'e.Proxy("Document.prototype.write",{apply(t){let r=s(t.this),i=t.args.join(""),n=i;try{n=r.write(i)}catch{n=i}t.return(e.natives.call("Document.prototype.write",t.this,n))}}),e.Proxy("Document.prototype.writeln",{apply(t){let r=s(t.this),i=t.args.join("")+"\\n",n=i;try{n=r.write(i)}catch{n=i}t.return(e.natives.call("Document.prototype.write",t.this,n))}})'
+  );
+  out = out.replace(
+    'e.Proxy("Document.prototype.write",{apply(t){let r=o(t.this);t.return(e.natives.call("Document.prototype.write",t.this,r.write(t.args.join(""))))}}),e.Proxy("Document.prototype.writeln",{apply(t){let r=o(t.this);t.return(e.natives.call("Document.prototype.write",t.this,r.write(t.args.join("")+"\\n")))}})',
+    'e.Proxy("Document.prototype.write",{apply(t){let r=o(t.this),i=t.args.join(""),n=i;try{n=r.write(i)}catch{n=i}t.return(e.natives.call("Document.prototype.write",t.this,n))}}),e.Proxy("Document.prototype.writeln",{apply(t){let r=o(t.this),i=t.args.join("")+"\\n",n=i;try{n=r.write(i)}catch{n=i}t.return(e.natives.call("Document.prototype.write",t.this,n))}})'
+  );
+  out = out.replace(
+    'e.Proxy("Document.prototype.parseHTMLUnsafe",{apply(t){let r=(0,n.Qf)(t.args[0]);t.args[0]=(0,i.Qs)(r,e.context,e.meta,{loadScripts:!1,inline:!0,source:e.url.href,apisource:"Document.prototype.parseHTMLUnsafe"})}})',
+    'e.Proxy("Document.prototype.parseHTMLUnsafe",{apply(t){let r=(0,n.Qf)(t.args[0]);try{t.args[0]=(0,i.Qs)(r,e.context,e.meta,{loadScripts:!1,inline:!0,source:e.url.href,apisource:"Document.prototype.parseHTMLUnsafe"})}catch{}}})'
+  );
+  out = out.replace(
+    'let t=e.history[e.history.length-2],r=new n.xP(t.url);return(0,o.tV)(r,e.url,t.refererPolicy)',
+    'try{let t=e.history[e.history.length-2],r=new n.xP(t.url);return(0,o.tV)(r,e.url,t.refererPolicy)}catch{return""}'
+  );
+  out = out.replace(
+    'let t=e.history[e.history.length-2],r=new n.xP(t.url);return(0,s.tV)(r,e.url,t.refererPolicy)',
+    'try{let t=e.history[e.history.length-2],r=new n.xP(t.url);return(0,s.tV)(r,e.url,t.refererPolicy)}catch{return""}'
+  );
+
+  // 19. Guard 4397 History.prototype.pushState/replaceState in detached frames where histories.get(t.this) is undefined
+  out = out.replace(
+    'e.Proxy(["History.prototype.pushState","History.prototype.replaceState"],{apply(t){let r=e.box.histories.get(t.this),o=t.args[2]?(0,n.Qf)(t.args[2]):void 0;if(n.xP.canParse(o)&&new n.xP(o).origin!==r.url.origin)return t.return(void 0);(o||""===o)&&(t.args[2]=r.rewriteUrl(o)),t.call(),i.C.dispatch(r.hooks.lifecycle.navigate,{type:"history"},{url:r.url.href})}})',
+    'e.Proxy(["History.prototype.pushState","History.prototype.replaceState"],{apply(t){let r=e.box.histories.get(t.this);if(!r)return;let o=t.args[2]?(0,n.Qf)(t.args[2]):void 0;try{if(n.xP.canParse(o)&&new n.xP(o).origin!==r.url.origin)return t.return(void 0);(o||""===o)&&(t.args[2]=r.rewriteUrl(o))}catch{}t.call();try{i.C.dispatch(r.hooks.lifecycle.navigate,{type:"history"},{url:r.url.href})}catch{}}})'
+  );
+  out = out.replace(
+    'e.Proxy(["History.prototype.pushState","History.prototype.replaceState"],{apply(t){let r=e.box.histories.get(t.this),s=t.args[2]?(0,n.Qf)(t.args[2]):void 0;if(n.xP.canParse(s)&&new n.xP(s).origin!==r.url.origin)return t.return(void 0);(s||""===s)&&(t.args[2]=r.rewriteUrl(s)),t.call(),i.C.dispatch(r.hooks.lifecycle.navigate,{type:"history"},{url:r.url.href})}})',
+    'e.Proxy(["History.prototype.pushState","History.prototype.replaceState"],{apply(t){let r=e.box.histories.get(t.this);if(!r)return;let s=t.args[2]?(0,n.Qf)(t.args[2]):void 0;try{if(n.xP.canParse(s)&&new n.xP(s).origin!==r.url.origin)return t.return(void 0);(s||""===s)&&(t.args[2]=r.rewriteUrl(s))}catch{}t.call();try{i.C.dispatch(r.hooks.lifecycle.navigate,{type:"history"},{url:r.url.href})}catch{}}})'
+  );
+
+  // 20. Guard 5657 `javascript:` URL rewriting when snippet triggers oxc error
+  out = out.replace(
+    'if(e=(0,o.Qf)(e),(0,o.Yl)(e,"javascript:"))return"javascript:"+(0,i.o)(e.slice(11),"(javascript: url)",t,r);',
+    'if(e=(0,o.Qf)(e),(0,o.Yl)(e,"javascript:")){try{return"javascript:"+(0,i.o)(e.slice(11),"(javascript: url)",t,r)}catch{return e}}'
+  );
+  out = out.replace(
+    'if(e=(0,s.Qf)(e),(0,s.Yl)(e,"javascript:"))return"javascript:"+(0,i.o)(e.slice(11),"(javascript: url)",t,r);',
+    'if(e=(0,s.Qf)(e),(0,s.Yl)(e,"javascript:")){try{return"javascript:"+(0,i.o)(e.slice(11),"(javascript: url)",t,r)}catch{return e}}'
+  );
+
+  // 21. Guard Worker contexts where controller.api.js passes `transport: null` (prevents unhandled promise rejection in WebSocket/BareClient)
+  out = out.replace(
+    '(async()=>{r.ready||await r.init();let[i,l]=r.connect(new URL(e),t,n,o,s,a,A);this._data=i,this._close=l})()',
+    '(async()=>{if(!r){A();return}r.ready||await r.init();let[i,l]=r.connect(new URL(e),t,n,o,s,a,A);this._data=i,this._close=l})()'
+  );
+  out = out.replace(
+    'async fetch(e,t){this.transport.ready||await this.transport.init();',
+    'async fetch(e,t){if(!this.transport)throw new TypeError("Failed to fetch");this.transport.ready||await this.transport.init();'
+  );
+
   return out;
 }
 
@@ -171,6 +281,11 @@ export function patchScramjetControllerApiJs(code: string): string {
   );
   // Preserve controller defaults instead of letting base defaultConfig overwrite them
   out = out.replace('this.scramjetConfig=$(l,i.sb)', 'this.scramjetConfig=$(i.sb,l)');
+  // Fast chunked base64 encoding for WASM payload (~583KB) instead of allocating 583,000 1-char strings
+  out = out.replace(
+    'r=btoa(new Uint8Array(t).reduce((e,t)=>(e.push(String.fromCharCode(t)),e),[]).join(""))',
+    'r=(()=>{let u=new Uint8Array(t),b="";for(let i=0;i<u.length;i+=16384)b+=String.fromCharCode(...u.subarray(i,i+16384));return btoa(b)})()'
+  );
   // Fix non-transferable [s.body] crash on HTTP 204/304/HEAD inside initRemoteTransport
   out = out.replace(
     'let s=await this.transport.request(new URL(e),t,r,o,void 0);return[s,[s.body]]',
@@ -191,6 +306,16 @@ export function patchScramjetControllerApiJs(code: string): string {
 export function patchScramjetControllerSwJs(code: string): string {
   if (!code || typeof code !== 'string') return code;
   let out = code;
+  // Reduce Set-Cookie client ACK wait from 1000ms to 120ms and avoid console.error timeout spam that stalls concurrent media/API fetches
+  out = out.replace(
+    'let r,n=!1,a=new Promise(i=>{r=setTimeout(()=>{if(!n){let r=s.filter(e=>void 0!==t[e]);console.error(`timed out waiting for set cookie response (deadlock?): cookies=${e.length} clients=${o.length} pending=${r.length}/${s.length} clientUrls=${o.map(e=>e.url).join(",")}`)}i()},1e3)});',
+    'let r,n=!1,a=new Promise(i=>{r=setTimeout(()=>{i()},120)});'
+  );
+  // Guard missing controller port during SW revive race
+  out = out.replace(
+    'r=i.find(e=>t.pathname.startsWith(e.prefix)),o=await clients.get(e.clientId),s=[...e.request.headers],n=await r.rpc.call',
+    'r=i.find(e=>t.pathname.startsWith(e.prefix));if(!r){await new Promise(k=>setTimeout(k,150));r=i.find(e=>t.pathname.startsWith(e.prefix))}if(!r)return new Response("Proxy controller reconnecting",{status:503});let o=await clients.get(e.clientId),s=[...e.request.headers],n=await r.rpc.call'
+  );
   // Clamp SW Response status and enforce null body for 101/204/205/304 statuses
   out = out.replace(
     'return new Response(n.body,{status:n.status,statusText:n.statusText,headers:n.headers})',

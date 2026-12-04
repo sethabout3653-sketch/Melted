@@ -86,7 +86,7 @@ const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 // Safety limits tuned to accommodate YouTube desktop modules & 2 MB media chunks without copying twice
 const MAX_FALLBACK_REQUEST_BYTES = 4 * 1024 * 1024; // 4 MB
 const MAX_FALLBACK_RESPONSE_BYTES = 24 * 1024 * 1024; // 24 MB
-const MAX_WATCH_FALLBACK_RESPONSE_BYTES = 16 * 1024 * 1024; // 16 MB
+const MAX_WATCH_FALLBACK_RESPONSE_BYTES = 32 * 1024 * 1024; // 32 MB
 const MAX_BOTGUARD_PARSE_BYTES = 256 * 1024; // 256 KB
 
 const loadedScripts = new Map<string, Promise<void>>();
@@ -274,6 +274,7 @@ async function readStreamWithLimit(
   }
 
   if (total === 0) return null;
+  if (chunks.length === 1) return chunks[0];
   const combined = new Uint8Array(total);
   let offset = 0;
   for (let i = 0; i < chunks.length; i++) {
@@ -671,9 +672,10 @@ class ResilientScramjetTransport {
           throw fbErr;
         }
         const fbMsg = String(fbErr?.message || '');
-        if (fbMsg.includes('status 404') || fbMsg.includes('Failed to fetch')) {
+        if (fbMsg.includes('status 404')) {
           this.httpFallbackEndpointAvailable = false;
         } else {
+          // Return clean 502 instead of falling back to unstable third-party Wisp/Epoxy WASM on transient network errors
           return {
             body: null,
             status: 502,
@@ -821,15 +823,6 @@ class ResilientScramjetTransport {
   }
 }
 
-const WISP_CANDIDATES = [
-  'wss://diamondstudsbaseball.com/wisp/',
-  'wss://turningthepagenow.com/wisp/',
-  'wss://themannastore.com/wisp/',
-  'wss://21baseballacademy.com/wisp/',
-  'wss://theavancehotel.com/wisp/',
-  'wss://broughton-hotel.com/wisp/',
-];
-
 let cachedBestWispUrl: string | null = null;
 let wispSelectionPromise: Promise<string> | null = null;
 
@@ -850,57 +843,9 @@ export async function getConfiguredWispUrl(): Promise<string> {
   if (wispSelectionPromise) return wispSelectionPromise;
 
   wispSelectionPromise = (async () => {
-    try {
-      const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const localWisp = `${wsProto}//${window.location.host}/wisp/`;
-      if (await probeWispEndpoint(localWisp, 1200)) {
-        cachedBestWispUrl = localWisp;
-        return localWisp;
-      }
-    } catch {}
-
-    const promises = WISP_CANDIDATES.map((wispUrl) => {
-      return new Promise<string>((resolve) => {
-        let ws: WebSocket | null = null;
-        try {
-          ws = new WebSocket(wispUrl);
-        } catch {
-          resolve('');
-          return;
-        }
-        let settled = false;
-        const done = (success: boolean) => {
-          if (settled) return;
-          settled = true;
-          window.clearTimeout(timer);
-          if (ws) {
-            try {
-              ws.onopen = null;
-              ws.onerror = null;
-              ws.onclose = null;
-              if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-                ws.close(1000, 'probe');
-              }
-            } catch {}
-            ws = null;
-          }
-          resolve(success ? wispUrl : '');
-        };
-        const timer = window.setTimeout(() => done(false), 1200);
-        ws.addEventListener('open', () => done(true), { once: true });
-        ws.addEventListener('error', () => done(false), { once: true });
-        ws.addEventListener('close', () => done(false), { once: true });
-      });
-    });
-
-    const results = await Promise.all(promises);
-    const valid = results.filter(Boolean);
-    if (valid.length > 0) {
-      cachedBestWispUrl = valid[0];
-      return cachedBestWispUrl;
-    }
-    cachedBestWispUrl = WISP_CANDIDATES[0];
-    return cachedBestWispUrl;
+    const turningWisp = 'wss://turningthepagenow.com/wisp/';
+    cachedBestWispUrl = turningWisp;
+    return turningWisp;
   })();
 
   return wispSelectionPromise;
@@ -1363,19 +1308,25 @@ export async function launchInScramjetFrame(
   let crashNotified = false;
 
   const onLoad = () => {
-    if (activeLaunchTokens.get(iframe) !== launchToken || frameAbortController.signal.aborted) return;
+    if (
+      activeLaunchTokens.get(iframe) !== launchToken ||
+      frameAbortController.signal.aborted ||
+      !iframe.isConnected
+    ) {
+      return;
+    }
     enforceSameFrameNavigationInDom(iframe, frame);
 
     try {
       if (!iframe.contentWindow || iframe.contentWindow.closed) {
-        if (!crashNotified) {
+        if (!crashNotified && iframe.isConnected) {
           crashNotified = true;
           callbacks?.onFrameCrash?.(normalizedUrl);
         }
         return;
       }
     } catch {
-      if (!crashNotified) {
+      if (!crashNotified && iframe.isConnected) {
         crashNotified = true;
         callbacks?.onFrameCrash?.(normalizedUrl);
       }

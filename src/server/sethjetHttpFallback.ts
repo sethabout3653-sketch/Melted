@@ -560,6 +560,53 @@ export function mountSethjetHttpFallback(
               '/sethjet/sethjet.client.js',
             ],
           });
+          const botBypassScript = `<script id="__SETHJET_BOT_BYPASS__">(function(){
+try {
+  try { Object.defineProperty(navigator, 'webdriver', { get: function() { return undefined; }, configurable: true }); } catch(e) {}
+  try {
+    if (!navigator.plugins || navigator.plugins.length === 0) {
+      Object.defineProperty(navigator, 'plugins', {
+        get: function() {
+          return [
+            { name: 'PDF Viewer', filename: 'internal-pdf-viewer', description: 'Portable Document Format' },
+            { name: 'Chrome PDF Viewer', filename: 'internal-pdf-viewer', description: 'Portable Document Format' },
+            { name: 'Chromium PDF Viewer', filename: 'internal-pdf-viewer', description: 'Portable Document Format' }
+          ];
+        },
+        configurable: true
+      });
+    }
+  } catch(e) {}
+  try {
+    if (!window.chrome) {
+      window.chrome = { runtime: {}, loadTimes: function() { return {}; }, csi: function() { return {}; }, app: { isInstalled: false } };
+    }
+  } catch(e) {}
+  try { Object.defineProperty(navigator, 'languages', { get: function() { return ['en-US', 'en']; }, configurable: true }); } catch(e) {}
+  function assist() {
+    try {
+      var frames = document.querySelectorAll('iframe[src*="cloudflare"], iframe[src*="turnstile"], iframe[src*="hcaptcha"], iframe[src*="recaptcha"]');
+      for (var f = 0; f < frames.length; f++) {
+        try {
+          var doc = frames[f].contentDocument || (frames[f].contentWindow && frames[f].contentWindow.document);
+          if (doc) {
+            var box = doc.querySelector('input[type="checkbox"], .ctp-checkbox-label, #challenge-stage input, [data-sitekey] input, button[role="checkbox"]');
+            if (box && !box.checked) { box.click(); }
+          }
+        } catch(e) {}
+      }
+      var direct = document.querySelector('.cf-turnstile input[type="checkbox"], #challenge-stage input[type="checkbox"], .ctp-checkbox-label, #cf-stage input[type="checkbox"], [data-sitekey] input[type="checkbox"], button[role="checkbox"]');
+      if (direct && !direct.checked) { direct.click(); }
+    } catch(e) {}
+  }
+  setInterval(assist, 800);
+} catch(e) {}
+})();</script>`;
+          if (text.includes('</head>')) {
+            text = text.replace('</head>', `${botBypassScript}</head>`);
+          } else {
+            text = `${botBypassScript}${text}`;
+          }
           if (targetUrl.hostname.toLowerCase().includes('youtube.com')) {
             const ytBridge = `<style data-sethjet-yt="true">
   ytm-app, ytd-app { display: block !important; visibility: visible !important; opacity: 1 !important; }

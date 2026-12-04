@@ -27,6 +27,7 @@ export const YouTubePlayerApp: React.FC<YouTubePlayerAppProps> = ({ onClose }) =
   const [searchQuery, setSearchQuery] = useState('');
   const [videos, setVideos] = useState<YoutubeVideoItem[]>(DEFAULT_TRENDING_VIDEOS);
   const [selectedVideo, setSelectedVideo] = useState<YoutubeVideoItem | null>(DEFAULT_TRENDING_VIDEOS[0]);
+  const [streamFailedId, setStreamFailedId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -123,15 +124,26 @@ export const YouTubePlayerApp: React.FC<YouTubePlayerAppProps> = ({ onClose }) =
               </button>
 
               <div className="relative w-full aspect-video bg-black rounded-2xl overflow-hidden shadow-2xl border border-white/10">
-                <video
-                  ref={videoRef}
-                  controls
-                  autoPlay
-                  playsInline
-                  src={`/api/yt-stream?v=${encodeURIComponent(selectedVideo.id)}`}
-                  poster={selectedVideo.thumbnail}
-                  className="w-full h-full object-contain"
-                />
+                {streamFailedId === selectedVideo.id ? (
+                  <iframe
+                    src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(selectedVideo.id)}?autoplay=1`}
+                    title={selectedVideo.title}
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowFullScreen
+                    className="w-full h-full border-none"
+                  />
+                ) : (
+                  <video
+                    ref={videoRef}
+                    controls
+                    autoPlay
+                    playsInline
+                    src={`/api/yt-stream?v=${encodeURIComponent(selectedVideo.id)}`}
+                    poster={selectedVideo.thumbnail}
+                    onError={() => setStreamFailedId(selectedVideo.id)}
+                    className="w-full h-full object-contain"
+                  />
+                )}
               </div>
 
               <div className="space-y-2">
