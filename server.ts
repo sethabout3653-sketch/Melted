@@ -16,7 +16,7 @@ import { resolveDynamicIceServers } from './functions/api/webrtc/ice-servers';
 import { server as wispServer } from '@mercuryworkshop/wisp-js/server';
 import { scramjetPath } from '@mercuryworkshop/scramjet/path';
 import { controllerPath } from '@mercuryworkshop/scramjet-controller/path';
-import { patchScramjetRuntimeJs, patchScramjetControllerApiJs } from './src/server/scramjetRuntimePatch';
+import { patchScramjetRuntimeJs, patchScramjetControllerApiJs, patchScramjetControllerSwJs } from './src/server/scramjetRuntimePatch';
 
 import { createSplitRoutingWispTCPSocket, dialSocks5Tunnel } from './src/server/wispSocks5Socket';
 import { resolveUnfilteredIp, unfilteredLookup } from './src/server/dohResolver';
@@ -205,6 +205,7 @@ const servePatchedRuntimeFile = (
 app.get('/scram/scramjet.js', servePatchedRuntimeFile(scramjetPath, 'scramjet.js', patchScramjetRuntimeJs));
 app.get('/scram/scramjet.mjs', servePatchedRuntimeFile(scramjetPath, 'scramjet.mjs', patchScramjetRuntimeJs));
 app.get('/controller/controller.api.js', servePatchedRuntimeFile(controllerPath, 'controller.api.js', patchScramjetControllerApiJs));
+app.get('/controller/controller.sw.js', servePatchedRuntimeFile(controllerPath, 'controller.sw.js', patchScramjetControllerSwJs));
 
 app.use('/scram', setRuntimeAssetHeaders, express.static(scramjetPath));
 app.use('/controller', setRuntimeAssetHeaders, express.static(controllerPath));
@@ -3155,7 +3156,7 @@ app.post('/api/scramjet-http-fallback', async (req, res) => {
         if (openMatch) {
           const start = Number(openMatch[1]);
           const reqEnd = openMatch[2] ? Number(openMatch[2]) : start + 2 * 1024 * 1024 - 1;
-          const cappedEnd = Math.min(reqEnd, start + 4 * 1024 * 1024 - 1);
+          const cappedEnd = Math.min(reqEnd, start + 2 * 1024 * 1024 - 1);
           clampedRange = `bytes=${start}-${Math.max(start, cappedEnd)}`;
         } else if (resolved.contentLength && resolved.contentLength < 2 * 1024 * 1024) {
           clampedRange = `bytes=0-${resolved.contentLength - 1}`;
@@ -3649,23 +3650,24 @@ try {
       for (var i = 0; i < errEls.length; i++) {
         var el = errEls[i];
         if (!el) continue;
+        var txt = (el.textContent || '').toLowerCase();
+        if (!txt) continue;
+        if (
+          txt.indexOf('not a bot') === -1 &&
+          txt.indexOf('sign in to confirm') === -1 &&
+          txt.indexOf('confirm you') === -1 &&
+          txt.indexOf('login_required') === -1 &&
+          txt.indexOf('an error occurred') === -1 &&
+          txt.indexOf('playback id') === -1 &&
+          txt.indexOf('something went wrong') === -1 &&
+          txt.indexOf('video unavailable') === -1
+        ) {
+          continue;
+        }
         var stStyle = getComputedStyle(el);
         if (stStyle && stStyle.display !== 'none' && stStyle.visibility !== 'hidden') {
           var rect = el.getBoundingClientRect();
-          if (!rect || rect.width < 20 || rect.height < 20) continue;
-          var txt = (el.textContent || '').toLowerCase();
-          if (
-            txt.indexOf('not a bot') !== -1 ||
-            txt.indexOf('sign in to confirm') !== -1 ||
-            txt.indexOf('confirm you') !== -1 ||
-            txt.indexOf('login_required') !== -1 ||
-            txt.indexOf('an error occurred') !== -1 ||
-            txt.indexOf('playback id') !== -1 ||
-            txt.indexOf('something went wrong') !== -1 ||
-            txt.indexOf('video unavailable') !== -1
-          ) {
-            return true;
-          }
+          if (rect && rect.width >= 20 && rect.height >= 20) return true;
         }
       }
       return false;
@@ -3701,7 +3703,7 @@ try {
         window.parent && window.parent.postMessage({ type: 'FROST_YT_BOT_CLEAR' }, '*');
       }
     }
-    setInterval(checkYt, 350);
+    setInterval(checkYt, 1000);
     window.addEventListener('yt-navigate-finish', function() { setTimeout(checkYt, 120); setTimeout(checkYt, 600); });
     window.addEventListener('popstate', function() { setTimeout(checkYt, 120); });
   }

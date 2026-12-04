@@ -98,18 +98,23 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
   // Background Auto-Save Sync Listener from Iframe Game Stream + YouTube Bot-Gate Bypass
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
-      if (!event.data) return;
-      if (event.data.type === 'FROSTED_SAVE_BATCH' && event.data.data) {
-        storeGameSave(game.id, game.name, event.data.data);
-      } else if (event.data.type === 'FROSTED_SAVE_UPDATE' && event.data.key) {
-        storeGameSave(game.id, game.name, { [event.data.key]: event.data.value });
-      } else if (event.data.type === 'FROST_YT_BOT_BYPASS' && typeof event.data.videoId === 'string') {
-        const vid = event.data.videoId.trim();
+      if (!event.data || typeof event.data !== 'object') return;
+      const msg =
+        '$scramjet$data' in event.data && event.data.$scramjet$data && typeof event.data.$scramjet$data === 'object'
+          ? event.data.$scramjet$data
+          : event.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'FROSTED_SAVE_BATCH' && msg.data) {
+        storeGameSave(game.id, game.name, msg.data);
+      } else if (msg.type === 'FROSTED_SAVE_UPDATE' && msg.key) {
+        storeGameSave(game.id, game.name, { [msg.key]: msg.value });
+      } else if (msg.type === 'FROST_YT_BOT_BYPASS' && typeof msg.videoId === 'string') {
+        const vid = msg.videoId.trim();
         if (/^[a-zA-Z0-9_-]{6,20}$/.test(vid)) {
-          const r = event.data.rect;
+          const r = msg.rect;
           setYtBypassOverlay({
             videoId: vid,
-            isShorts: Boolean(event.data.isShorts),
+            isShorts: Boolean(msg.isShorts),
             rect:
               r &&
               typeof r.width === 'number' &&
@@ -120,7 +125,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
                 : null,
           });
         }
-      } else if (event.data.type === 'FROST_YT_BOT_CLEAR') {
+      } else if (msg.type === 'FROST_YT_BOT_CLEAR') {
         setYtBypassOverlay(null);
       }
     };

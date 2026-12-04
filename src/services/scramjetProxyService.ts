@@ -62,6 +62,14 @@ const HTTP2_INCOMPATIBLE_HOST_SUFFIXES = [
   'googlevideo.com',
   'ytimg.com',
   'ggpht.com',
+  'gstatic.com',
+  'google.com',
+  'googleapis.com',
+  'googleusercontent.com',
+  'gvt1.com',
+  'gvt2.com',
+  'googletagmanager.com',
+  'google-analytics.com',
   'youtubei.googleapis.com',
   'youtube-ui.l.google.com',
   'jnn-pa.googleapis.com',
@@ -75,10 +83,10 @@ const HTTP2_INCOMPATIBLE_HOST_SUFFIXES = [
 
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
-// Conservative memory caps to reduce tab OOM crashes during normal watch playback
+// Safety limits tuned to accommodate YouTube desktop modules & 2 MB media chunks without copying twice
 const MAX_FALLBACK_REQUEST_BYTES = 4 * 1024 * 1024; // 4 MB
-const MAX_FALLBACK_RESPONSE_BYTES = 10 * 1024 * 1024; // 10 MB
-const MAX_WATCH_FALLBACK_RESPONSE_BYTES = 4 * 1024 * 1024; // 4 MB
+const MAX_FALLBACK_RESPONSE_BYTES = 24 * 1024 * 1024; // 24 MB
+const MAX_WATCH_FALLBACK_RESPONSE_BYTES = 16 * 1024 * 1024; // 16 MB
 const MAX_BOTGUARD_PARSE_BYTES = 256 * 1024; // 256 KB
 
 const loadedScripts = new Map<string, Promise<void>>();
@@ -182,6 +190,7 @@ function isWatchOrPlaybackUrl(remote: URL): boolean {
   return (
     remote.pathname === '/watch' ||
     remote.pathname === '/videoplayback' ||
+    remote.pathname === '/__frost_yt_stream__' ||
     remote.pathname.includes('/youtubei/v1/player') ||
     host.endsWith('.googlevideo.com') ||
     host === 'googlevideo.com'
@@ -509,12 +518,10 @@ export async function fetchViaServerHttpFallback(
       (rawBytes[2] << 8) +
       rawBytes[3];
 
-    const payloadSlice = rawBytes.subarray(4 + metaLen);
-    const payloadCopy = new Uint8Array(payloadSlice.byteLength);
-    payloadCopy.set(payloadSlice);
+    const bodyBuf = rawBytes.slice(4 + metaLen).buffer;
 
     return {
-      body: payloadCopy.buffer,
+      body: bodyBuf,
       headers: Array.isArray(meta.headers) ? meta.headers : [],
       status: meta.status,
       statusText: meta.statusText || '',
@@ -550,7 +557,10 @@ export async function fetchViaServerHttpFallback(
     fallbackHeaders.push([key.toLowerCase(), val]);
   });
 
-  const explicitBuffer = new Uint8Array(rawBytes).buffer;
+  const explicitBuffer =
+    rawBytes.byteOffset === 0 && rawBytes.byteLength === rawBytes.buffer.byteLength
+      ? (rawBytes.buffer as ArrayBuffer)
+      : rawBytes.slice().buffer;
 
   return {
     body: explicitBuffer,
@@ -567,6 +577,8 @@ class ResilientScramjetTransport {
   private blockedHttp2Hosts = new Set<string>();
   private wispCooldownUntil = 0;
   private needsReconnect = false;
+  private epoxyPoisoned = false;
+  private httpFallbackEndpointAvailable = true;
   private initPromise: Promise<boolean> | null = null;
   public ready = false;
   public client_version: any;
@@ -581,7 +593,7 @@ class ResilientScramjetTransport {
 
   private async ensureWispReady(forceProbe = false): Promise<boolean> {
     const now = Date.now();
-    if (!this.needsReconnect && this.inner?.client && now >= this.wispCooldownUntil) {
+    if (!this.epoxyPoisoned && !this.needsReconnect && this.inner?.client && now >= this.wispCooldownUntil) {
       return true;
     }
     if (now < this.wispCooldownUntil) {
@@ -593,25 +605,26 @@ class ResilientScramjetTransport {
 
     this.initPromise = (async () => {
       try {
-        if (forceProbe || this.needsReconnect) {
-          const ok = await probeWispEndpoint(this.wispUrl, 800);
+        if (forceProbe || this.needsReconnect || this.epoxyPoisoned) {
+          const ok = await probeWispEndpoint(this.wispUrl, 900);
           if (!ok) {
-            this.wispCooldownUntil = Date.now() + 10000;
+            this.wispCooldownUntil = Date.now() + 15000;
             this.needsReconnect = true;
             return false;
           }
         }
 
         const nextInner = this.createInner();
-        await waitWithTimeout(nextInner.init(), 1500, 'Epoxy transport init timeout');
+        await waitWithTimeout(nextInner.init(), 2000, 'Epoxy transport init timeout');
         this.inner = nextInner;
         this.client_version = nextInner.client_version;
         this.needsReconnect = false;
+        this.epoxyPoisoned = false;
         this.wispCooldownUntil = 0;
         return true;
       } catch (err) {
         console.warn('[Scramjet] Wisp transport init/reconnect failed, using HTTP fallback:', err);
-        this.wispCooldownUntil = Date.now() + 10000;
+        this.wispCooldownUntil = Date.now() + 20000;
         this.needsReconnect = true;
         return false;
       } finally {
@@ -624,7 +637,6 @@ class ResilientScramjetTransport {
 
   async init(): Promise<void> {
     this.ready = true;
-    void this.ensureWispReady(false).catch(() => {});
   }
 
   async meta(): Promise<void> {
@@ -649,8 +661,27 @@ class ResilientScramjetTransport {
 
     const cleanHeaders = sanitizeHeadersForHttp2(headers, method);
 
-    if (isHttp2ProblemHost(remote.hostname, this.blockedHttp2Hosts)) {
-      return fetchViaServerHttpFallback(remote, method, body, cleanHeaders, signal);
+    // Prefer our backend HTTP fallback for all HTTP requests when available:
+    // eliminates third-party Wisp instability, Rustls/Hyper H2 errors, and wasm-bindgen abort closure panics.
+    if (this.httpFallbackEndpointAvailable || isHttp2ProblemHost(remote.hostname, this.blockedHttp2Hosts)) {
+      try {
+        return await fetchViaServerHttpFallback(remote, method, body, cleanHeaders, signal);
+      } catch (fbErr: any) {
+        if (signal?.aborted || fbErr?.name === 'AbortError') {
+          throw fbErr;
+        }
+        const fbMsg = String(fbErr?.message || '');
+        if (fbMsg.includes('status 404') || fbMsg.includes('Failed to fetch')) {
+          this.httpFallbackEndpointAvailable = false;
+        } else {
+          return {
+            body: null,
+            status: 502,
+            statusText: 'Bad Gateway',
+            headers: [['cache-control', 'no-store']],
+          };
+        }
+      }
     }
 
     const wispReady = await this.ensureWispReady(false);
@@ -659,7 +690,8 @@ class ResilientScramjetTransport {
     }
 
     try {
-      const response = await this.inner.request(remote, method, body, cleanHeaders, signal);
+      // Never pass live AbortSignal directly into wasm-bindgen EpoxyTransport to prevent `closure invoked` WASM panics
+      const response = await this.inner.request(remote, method, body, cleanHeaders, undefined);
       if (response && NULL_BODY_STATUSES.has(response.status)) {
         return { ...response, body: null };
       }
@@ -670,6 +702,12 @@ class ResilientScramjetTransport {
       }
 
       const msg = String(err?.message || err || '').toLowerCase();
+      const isWasmPanic =
+        (typeof WebAssembly !== 'undefined' && err instanceof WebAssembly.RuntimeError) ||
+        msg.includes('closure invoked') ||
+        msg.includes('unreachable') ||
+        msg.includes('recursive use');
+
       const isH2OrTlsError =
         msg.includes('http2') ||
         msg.includes('protocol_error') ||
@@ -680,9 +718,9 @@ class ResilientScramjetTransport {
         msg.includes('tls');
 
       const isWispConnError =
+        isWasmPanic ||
         msg.includes('wisp') ||
         msg.includes('websocket') ||
-        msg.includes('closure invoked') ||
         msg.includes('dropped') ||
         msg.includes('disconnected') ||
         msg.includes('failed to connect') ||
@@ -695,9 +733,12 @@ class ResilientScramjetTransport {
         }
         this.blockedHttp2Hosts.add(remote.hostname.toLowerCase());
       }
+      if (isWasmPanic) {
+        this.epoxyPoisoned = true;
+      }
       if (isWispConnError) {
         this.needsReconnect = true;
-        this.wispCooldownUntil = Date.now() + 8000;
+        this.wispCooldownUntil = Date.now() + (isWasmPanic ? 60000 : 12000);
       }
       return fetchViaServerHttpFallback(remote, method, body, cleanHeaders, signal);
     }
@@ -713,7 +754,7 @@ class ResilientScramjetTransport {
 
     const cleanHeaders = sanitizeHeadersForHttp2(requestHeaders, 'GET');
 
-    if (this.needsReconnect || !this.inner?.client) {
+    if (this.epoxyPoisoned || this.needsReconnect || !this.inner?.client) {
       let closed = false;
       let sendQueue: any[] = [];
       let realSend: ((data: any) => void) | null = null;
@@ -741,7 +782,7 @@ class ResilientScramjetTransport {
           sendQueue = [];
         } catch (err) {
           this.needsReconnect = true;
-          this.wispCooldownUntil = Date.now() + 8000;
+          this.wispCooldownUntil = Date.now() + 12000;
           try {
             onerror?.(err);
           } catch {}
@@ -768,7 +809,7 @@ class ResilientScramjetTransport {
       return this.inner.connect(url, protocols, cleanHeaders, onopen, onmessage, onclose, onerror);
     } catch (err) {
       this.needsReconnect = true;
-      this.wispCooldownUntil = Date.now() + 8000;
+      this.wispCooldownUntil = Date.now() + 12000;
       try {
         onerror?.(err);
       } catch {}
@@ -809,6 +850,15 @@ export async function getConfiguredWispUrl(): Promise<string> {
   if (wispSelectionPromise) return wispSelectionPromise;
 
   wispSelectionPromise = (async () => {
+    try {
+      const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const localWisp = `${wsProto}//${window.location.host}/wisp/`;
+      if (await probeWispEndpoint(localWisp, 1200)) {
+        cachedBestWispUrl = localWisp;
+        return localWisp;
+      }
+    } catch {}
+
     const promises = WISP_CANDIDATES.map((wispUrl) => {
       return new Promise<string>((resolve) => {
         let ws: WebSocket | null = null;
