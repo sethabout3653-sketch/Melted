@@ -5,6 +5,7 @@ import {
   getAllFreeModels,
   type FreeModelInfo,
 } from '../data/freeModelsCatalog';
+import { isValidImageDataUrl, runHuggingFaceImageToText } from './hfImageAssistant';
 
 export const HUGGINGFACE_CHAT_URL = 'https://text.pollinations.ai/openai';
 export const HUGGINGFACE_MODEL = AUTO_MODEL_ID;
@@ -1134,6 +1135,26 @@ export async function runHuggingFaceFileAnalysis(params: {
   if (payload.reasoning) {
     systemInstruction +=
       ' First write your step-by-step file inspection reasoning inside <think>...</think> tags, then write your final answer after </think>.';
+  }
+
+  const candidateImageUrl = [payload.imageDataUrl, ...(payload.previewImageUrls || [])].find((u) =>
+    isValidImageDataUrl(u)
+  );
+
+  if (candidateImageUrl) {
+    const visionResult = await runHuggingFaceImageToText({
+      imageDataUrl: candidateImageUrl,
+      prompt: prompt || (kind === 'video' ? `Analyze this frame from video "${fileName}".` : ''),
+      taskHint: prompt ? 'qa' : 'detailed',
+      model: payload.model,
+      huggingFaceKey,
+    });
+    if (visionResult.success && visionResult.text) {
+      return {
+        reply: visionResult.text,
+        modelUsed: visionResult.modelUsed || 'gemma-3-12b-it',
+      };
+    }
   }
 
   const orderedSpaces = getOrderedFreeSpaces(payload.model, Boolean(payload.reasoning));

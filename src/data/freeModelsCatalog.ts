@@ -1,3 +1,5 @@
+export type AIModelTask = 'chat' | 'text-to-image' | 'image-to-image' | 'image-to-text';
+
 export interface FreeModelInfo {
   id: string;
   name: string;
@@ -7,10 +9,208 @@ export interface FreeModelInfo {
   reasoning?: boolean;
   vision?: boolean;
   verifiedSpace?: boolean;
+  task?: AIModelTask;
+  accuracyRank?: string;
   description: string;
 }
 
 export const AUTO_MODEL_ID = 'auto';
+
+export const IMAGE_GEN_MODELS: FreeModelInfo[] = [
+  {
+    id: 'auto',
+    name: 'Auto (Best Free)',
+    owned_by: 'Smart Router',
+    context_window: 4096,
+    free: true,
+    verifiedSpace: true,
+    task: 'text-to-image',
+    accuracyRank: 'Best Accuracy',
+    description: 'Automatically runs FLUX.1-dev first, then FLUX.2-dev, SD 3.5 Large, and FLUX.1-schnell.',
+  },
+  {
+    id: 'black-forest-labs/FLUX.1-dev',
+    name: 'FLUX.1 Dev',
+    owned_by: 'Black Forest Labs',
+    context_window: 4096,
+    free: true,
+    verifiedSpace: true,
+    task: 'text-to-image',
+    accuracyRank: 'Highest Prompt Fidelity',
+    description: 'Industry-leading open weights model for photorealism, anatomy, lighting, and prompt adherence.',
+  },
+  {
+    id: 'black-forest-labs/FLUX.2-dev',
+    name: 'FLUX.2 Dev',
+    owned_by: 'Black Forest Labs',
+    context_window: 4096,
+    free: true,
+    verifiedSpace: true,
+    task: 'text-to-image',
+    accuracyRank: 'Latest Gen Detail',
+    description: 'Next-gen FLUX.2 architecture with razor-sharp detail, composition, and typography.',
+  },
+  {
+    id: 'stabilityai/stable-diffusion-3.5-large',
+    name: 'Stable Diffusion 3.5 Large',
+    owned_by: 'Stability AI',
+    context_window: 4096,
+    free: true,
+    verifiedSpace: true,
+    task: 'text-to-image',
+    accuracyRank: 'Artistic & Negative Prompt',
+    description: 'Flagship 8B SD 3.5 Large supporting explicit negative prompts and fine stylistic control.',
+  },
+  {
+    id: 'black-forest-labs/FLUX.1-schnell',
+    name: 'FLUX.1 Schnell (Fast)',
+    owned_by: 'Black Forest Labs',
+    context_window: 4096,
+    free: true,
+    verifiedSpace: true,
+    task: 'text-to-image',
+    accuracyRank: 'Ultra-Fast 4-Step',
+    description: 'Lightning-fast 4-step FLUX model for instant high-quality renders.',
+  },
+  {
+    id: 'mrfakename/Z-Image-Turbo',
+    name: 'Z-Image Turbo',
+    owned_by: 'Tongyi-MAI / HF',
+    context_window: 4096,
+    free: true,
+    verifiedSpace: true,
+    task: 'text-to-image',
+    accuracyRank: 'Crisp Speed',
+    description: 'Fast 9-step Turbo generator for clean lighting and crisp textures.',
+  },
+];
+
+export const IMAGE_TO_IMAGE_MODELS: FreeModelInfo[] = [
+  {
+    id: 'auto',
+    name: 'Auto (Best Edit Lock)',
+    owned_by: 'Smart Router',
+    context_window: 4096,
+    free: true,
+    vision: true,
+    verifiedSpace: true,
+    task: 'image-to-image',
+    accuracyRank: 'Zero Distortion',
+    description: 'Automatically picks structure-locked FLUX.1 Kontext Dev, then FLUX.2 Dev and Qwen Image Edit.',
+  },
+  {
+    id: 'black-forest-labs/FLUX.1-Kontext-Dev',
+    name: 'FLUX.1 Kontext Dev',
+    owned_by: 'Black Forest Labs',
+    context_window: 4096,
+    free: true,
+    vision: true,
+    verifiedSpace: true,
+    task: 'image-to-image',
+    accuracyRank: 'Strict Structure Lock',
+    description: 'Instruction-guided image editing that preserves original composition, faces, objects, and proportions.',
+  },
+  {
+    id: 'black-forest-labs/FLUX.2-dev',
+    name: 'FLUX.2 Dev (Ref-Locked)',
+    owned_by: 'Black Forest Labs',
+    context_window: 4096,
+    free: true,
+    vision: true,
+    verifiedSpace: true,
+    task: 'image-to-image',
+    accuracyRank: 'Exact Aspect Match',
+    description: 'Multi-reference image-to-image synthesis locked to exact source dimensions without prompt rewriting.',
+  },
+  {
+    id: 'Qwen/Qwen-Image-Edit',
+    name: 'Qwen Image Edit',
+    owned_by: 'Qwen / Alibaba',
+    context_window: 4096,
+    free: true,
+    vision: true,
+    verifiedSpace: true,
+    task: 'image-to-image',
+    accuracyRank: 'Precision Text & Semantic Edit',
+    description: 'High-accuracy semantic & in-image text editor with faithful instruction following.',
+  },
+];
+
+export const IMAGE_TO_TEXT_MODELS: FreeModelInfo[] = [
+  {
+    id: 'auto',
+    name: 'Auto (Best Vision)',
+    owned_by: 'Smart Router',
+    context_window: 32768,
+    free: true,
+    vision: true,
+    verifiedSpace: true,
+    task: 'image-to-text',
+    accuracyRank: 'Best Accuracy',
+    description: 'Combines Gemma 3 / Gemma 4 Vision Spaces, Qwen 2.5 VL, and Florence-2 Large OCR/Caption.',
+  },
+  {
+    id: 'huggingface-projects/gemma-3-12b-it',
+    name: 'Gemma 3 12B Vision',
+    owned_by: 'Google / HuggingFace',
+    context_window: 32768,
+    free: true,
+    vision: true,
+    verifiedSpace: true,
+    task: 'image-to-text',
+    accuracyRank: 'Visual Q&A & OCR',
+    description: 'High-accuracy multimodal visual Q&A, scene analysis, and OCR reading.',
+  },
+  {
+    id: 'huggingface-projects/gemma-4-12b-it',
+    name: 'Gemma 4 12B Vision',
+    owned_by: 'Google / HuggingFace',
+    context_window: 65536,
+    free: true,
+    vision: true,
+    reasoning: true,
+    verifiedSpace: true,
+    task: 'image-to-text',
+    accuracyRank: 'Reasoning Vision',
+    description: 'Gemma 4 12B multimodal vision model with deep spatial reasoning.',
+  },
+  {
+    id: 'huggingface-projects/gemma-4-31b-it',
+    name: 'Gemma 4 31B Vision',
+    owned_by: 'Google / HuggingFace',
+    context_window: 131072,
+    free: true,
+    vision: true,
+    reasoning: true,
+    verifiedSpace: true,
+    task: 'image-to-text',
+    accuracyRank: 'Flagship Reasoning',
+    description: 'Flagship Gemma 4 31B multimodal vision-language model.',
+  },
+  {
+    id: 'Qwen/Qwen2.5-VL-72B-Instruct',
+    name: 'Qwen 2.5 VL 72B',
+    owned_by: 'Qwen',
+    context_window: 32768,
+    free: true,
+    vision: true,
+    task: 'image-to-text',
+    accuracyRank: 'Top OCR & Chart VLM',
+    description: '72B vision-language powerhouse (uses HF Router when token configured, auto Space fallback).',
+  },
+  {
+    id: 'prithivMLmods/Florence-2-Image-Caption',
+    name: 'Florence-2 Large Caption',
+    owned_by: 'Microsoft / HF CPU',
+    context_window: 4096,
+    free: true,
+    vision: true,
+    verifiedSpace: true,
+    task: 'image-to-text',
+    accuracyRank: 'Always-Online CPU',
+    description: 'Microsoft Florence-2 Large detailed captioner running on dedicated CPU (zero GPU wait).',
+  },
+];
 
 export const CURATED_FREE_MODELS: FreeModelInfo[] = [
   {

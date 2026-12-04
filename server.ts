@@ -42,6 +42,18 @@ import {
   runHuggingFaceFileAnalysis,
   type OpenRouterFilePayload,
 } from './src/utils/openRouterEdgeHelper';
+import {
+  IMAGE_GEN_MODELS,
+  IMAGE_TO_IMAGE_MODELS,
+  IMAGE_TO_TEXT_MODELS,
+} from './src/data/freeModelsCatalog';
+import {
+  clampDimension,
+  isValidImageDataUrl,
+  runHuggingFaceImageToImage,
+  runHuggingFaceImageToText,
+  runHuggingFaceTextToImage,
+} from './src/utils/hfImageAssistant';
 import { initSethsrcEngine } from './src/server/sethsrcEngine';
 import {
   ESRB_ORIGIN,
@@ -2351,7 +2363,139 @@ function readHuggingFaceApiKey(requestKey?: string): string {
 app.get('/api/ai/models', async (req, res) => {
   const hasKey = Boolean(readHuggingFaceApiKey(req.query.apiKey as string));
   const models = await getAllFreeModels().catch(() => FALLBACK_HUGGINGFACE_MODELS);
-  res.json({ success: true, hasKey: true, hasToken: hasKey, freeForever: true, count: models.length, models, source: 'free-forever-huggingface' });
+  res.json({
+    success: true,
+    hasKey: true,
+    hasToken: hasKey,
+    freeForever: true,
+    count: models.length,
+    models,
+    imageGenModels: IMAGE_GEN_MODELS,
+    imageToImageModels: IMAGE_TO_IMAGE_MODELS,
+    imageToTextModels: IMAGE_TO_TEXT_MODELS,
+    source: 'free-forever-huggingface',
+  });
+});
+
+// Hugging Face Image AI: Text-to-Image & Structure-Locked Image-to-Image
+app.post('/api/ai/image/generate', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const mode = body.mode === 'image-to-image' ? 'image-to-image' : 'text-to-image';
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 2000) : '';
+    const negativePrompt = typeof body.negativePrompt === 'string' ? body.negativePrompt.trim().slice(0, 800) : '';
+    const model = typeof body.model === 'string' ? body.model.trim().slice(0, 140) : 'auto';
+    const width = clampDimension(body.width, 1024);
+    const height = clampDimension(body.height, 1024);
+    const stepsNum = Number(body.steps);
+    const steps = Number.isFinite(stepsNum) ? Math.min(50, Math.max(4, Math.round(stepsNum))) : 28;
+    const guidanceNum = Number(body.guidanceScale);
+    const guidanceScale = Number.isFinite(guidanceNum) ? Math.min(15, Math.max(1, guidanceNum)) : mode === 'image-to-image' ? 2.5 : 3.5;
+
+    if (!prompt) {
+      return res.status(400).json({ success: false, error: 'Prompt is required.' });
+    }
+
+    if (mode === 'image-to-image' && !isValidImageDataUrl(body.sourceImageDataUrl)) {
+      return res.status(400).json({
+        success: false,
+        error: 'A valid reference image (PNG, JPEG, or WebP) is required for Image-to-Image mode.',
+      });
+    }
+
+    const hfKey = readHuggingFaceApiKey(body.huggingFaceApiKey || body.openRouterApiKey);
+
+    const result =
+      mode === 'image-to-image'
+        ? await runHuggingFaceImageToImage({
+            mode: 'image-to-image',
+            prompt,
+            model,
+            width,
+            height,
+            steps,
+            guidanceScale,
+            sourceImageDataUrl: body.sourceImageDataUrl,
+            huggingFaceKey: hfKey,
+          })
+        : await runHuggingFaceTextToImage({
+            mode: 'text-to-image',
+            prompt,
+            negativePrompt,
+            model,
+            width,
+            height,
+            steps,
+            guidanceScale,
+            huggingFaceKey: hfKey,
+            allowPollinationsFallback: false,
+          });
+
+    if (!result.success || !result.imageDataUrl) {
+      return res.status(result.quotaExhausted ? 429 : 502).json({
+        success: false,
+        quotaExhaustedOnServer: Boolean(result.quotaExhausted),
+        error: result.error || 'Image generation failed on server.',
+      });
+    }
+
+    return res.json({
+      success: true,
+      imageDataUrl: result.imageDataUrl,
+      width: result.width,
+      height: result.height,
+      modelUsed: result.modelUsed,
+    });
+  } catch (err: any) {
+    console.error('AI Image Generate Error:', err);
+    return res.status(500).json({ success: false, error: err?.message || 'Image generation error' });
+  }
+});
+
+// Hugging Face Image-to-Text: Vision Q&A, OCR, Detailed Captioning & Prompt Reverse-Engineering
+app.post('/api/ai/image/describe', async (req, res) => {
+  try {
+    const body = req.body || {};
+    if (!isValidImageDataUrl(body.imageDataUrl)) {
+      return res.status(400).json({
+        success: false,
+        error: 'A valid image (PNG, JPEG, or WebP) is required for Image-to-Text mode.',
+      });
+    }
+
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 1500) : '';
+    const model = typeof body.model === 'string' ? body.model.trim().slice(0, 140) : 'auto';
+    const allowedHints = ['detailed', 'caption', 'ocr', 'prompt_reverse', 'qa'] as const;
+    const taskHint = allowedHints.includes(body.taskHint) ? body.taskHint : 'detailed';
+    const hfKey = readHuggingFaceApiKey(body.huggingFaceApiKey || body.openRouterApiKey);
+
+    const result = await runHuggingFaceImageToText({
+      imageDataUrl: body.imageDataUrl,
+      prompt,
+      taskHint,
+      model,
+      huggingFaceKey: hfKey,
+    });
+
+    if (!result.success || !result.text) {
+      return res.status(result.quotaExhausted ? 429 : 502).json({
+        success: false,
+        quotaExhaustedOnServer: Boolean(result.quotaExhausted),
+        error: result.error || 'Could not describe image on server.',
+      });
+    }
+
+    return res.json({
+      success: true,
+      text: result.text,
+      caption: result.caption,
+      modelUsed: result.modelUsed,
+      quotaExhaustedOnServer: Boolean(result.quotaExhausted),
+    });
+  } catch (err: any) {
+    console.error('AI Image Describe Error:', err);
+    return res.status(500).json({ success: false, error: err?.message || 'Image analysis error' });
+  }
 });
 
 // AI Assistant SSE Streaming Endpoint - Live step-by-step thinking, real reasoning trace & web search
