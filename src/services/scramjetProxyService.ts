@@ -850,8 +850,15 @@ export async function getConfiguredWispUrl(): Promise<string> {
   if (wispSelectionPromise) return wispSelectionPromise;
 
   wispSelectionPromise = (async () => {
+    const primaryWisp = 'wss://wisp-server-workers.sethabout3653.workers.dev/';
     const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const localWisp = `${wsProto}//${window.location.host}/wisp/`;
+
+    const ok = await probeWispEndpoint(primaryWisp, 1500);
+    if (ok) {
+      cachedBestWispUrl = primaryWisp;
+      return primaryWisp;
+    }
     cachedBestWispUrl = localWisp;
     return localWisp;
   })();
