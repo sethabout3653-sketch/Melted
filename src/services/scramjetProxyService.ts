@@ -843,9 +843,17 @@ export async function getConfiguredWispUrl(): Promise<string> {
   if (wispSelectionPromise) return wispSelectionPromise;
 
   wispSelectionPromise = (async () => {
-    const turningWisp = 'wss://turningthepagenow.com/wisp/';
-    cachedBestWispUrl = turningWisp;
-    return turningWisp;
+    const broughtonWisp = 'wss://broughton-hotel.com/wisp/';
+    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const localWisp = `${wsProto}//${window.location.host}/wisp/`;
+
+    const ok = await probeWispEndpoint(broughtonWisp, 1200);
+    if (ok) {
+      cachedBestWispUrl = broughtonWisp;
+      return broughtonWisp;
+    }
+    cachedBestWispUrl = localWisp;
+    return localWisp;
   })();
 
   return wispSelectionPromise;
