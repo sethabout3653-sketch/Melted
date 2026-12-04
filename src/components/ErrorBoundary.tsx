@@ -22,6 +22,7 @@ export class ErrorBoundary extends Component<Props, State> {
       msg.includes('Hyper client') ||
       msg.includes('GoAway') ||
       msg.includes('Http2') ||
+      msg.includes('libcurl-transport') ||
       msg.includes('epoxy-transport') ||
       msg.includes('wbindgen') ||
       msg.includes('sendrequest')
@@ -37,6 +38,7 @@ export class ErrorBoundary extends Component<Props, State> {
       msg.includes('Hyper client') ||
       msg.includes('GoAway') ||
       msg.includes('Http2') ||
+      msg.includes('libcurl-transport') ||
       msg.includes('epoxy-transport') ||
       msg.includes('wbindgen') ||
       msg.includes('sendrequest')

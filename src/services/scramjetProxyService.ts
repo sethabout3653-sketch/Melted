@@ -585,7 +585,7 @@ class ResilientScramjetTransport {
   private blockedHttp2Hosts = new Set<string>();
   private wispCooldownUntil = 0;
   private needsReconnect = false;
-  private epoxyPoisoned = false;
+  private transportPoisoned = false;
   private httpFallbackEndpointAvailable = true;
   private initPromise: Promise<boolean> | null = null;
   public ready = false;
@@ -597,10 +597,10 @@ class ResilientScramjetTransport {
     try {
       const initial = createInner();
       this.inner = initial;
-      this.client_version = initial?.client_version || 'scramjet-client';
+      this.client_version = initial?.client_version || 'libcurl-client';
     } catch (e) {
-      console.warn('[Scramjet] Epoxy WASM transport instantiation bypassed on this platform, using robust server HTTP fallback:', e);
-      this.epoxyPoisoned = true;
+      console.warn('[Scramjet] Libcurl WASM transport instantiation bypassed on this platform, using robust server HTTP fallback:', e);
+      this.transportPoisoned = true;
       this.inner = null;
       this.client_version = 'http-fallback';
     }
@@ -608,7 +608,7 @@ class ResilientScramjetTransport {
 
   private async ensureWispReady(forceProbe = false): Promise<boolean> {
     const now = Date.now();
-    if (!this.epoxyPoisoned && !this.needsReconnect && this.inner?.client && now >= this.wispCooldownUntil) {
+    if (!this.transportPoisoned && !this.needsReconnect && this.inner?.ready && this.inner?.session && now >= this.wispCooldownUntil) {
       return true;
     }
     if (now < this.wispCooldownUntil) {
@@ -620,8 +620,8 @@ class ResilientScramjetTransport {
 
     this.initPromise = (async () => {
       try {
-        if (forceProbe || this.needsReconnect || this.epoxyPoisoned) {
-          const ok = await probeWispEndpoint(this.wispUrl, 900);
+        if (forceProbe || this.needsReconnect || this.transportPoisoned) {
+          const ok = await probeWispEndpoint(this.wispUrl, 1200);
           if (!ok) {
             this.wispCooldownUntil = Date.now() + 15000;
             this.needsReconnect = true;
@@ -629,16 +629,18 @@ class ResilientScramjetTransport {
           }
         }
 
-        const nextInner = this.createInner();
-        await waitWithTimeout(nextInner.init(), 2000, 'Epoxy transport init timeout');
+        const nextInner = !this.transportPoisoned && this.inner && !this.needsReconnect ? this.inner : this.createInner();
+        if (!nextInner.ready) {
+          await waitWithTimeout(nextInner.init(), 4500, 'Libcurl transport init timeout');
+        }
         this.inner = nextInner;
-        this.client_version = nextInner.client_version;
+        this.client_version = nextInner.client_version || 'libcurl-client';
         this.needsReconnect = false;
-        this.epoxyPoisoned = false;
+        this.transportPoisoned = false;
         this.wispCooldownUntil = 0;
-        return true;
+        return Boolean(nextInner.ready);
       } catch (err) {
-        console.warn('[Scramjet] Wisp transport init/reconnect failed, using HTTP fallback:', err);
+        console.warn('[Scramjet] Libcurl Wisp transport init/reconnect failed, using HTTP fallback:', err);
         this.wispCooldownUntil = Date.now() + 20000;
         this.needsReconnect = true;
         return false;
@@ -677,7 +679,7 @@ class ResilientScramjetTransport {
     const cleanHeaders = sanitizeHeadersForHttp2(headers, method);
 
     // Prefer our backend HTTP fallback for all HTTP requests when available:
-    // eliminates third-party Wisp instability, Rustls/Hyper H2 errors, and wasm-bindgen abort closure panics.
+    // eliminates third-party Wisp instability, TLS/H2 errors, and WASM abort closure panics.
     if (this.httpFallbackEndpointAvailable || isHttp2ProblemHost(remote.hostname, this.blockedHttp2Hosts)) {
       try {
         return await fetchViaServerHttpFallback(remote, method, body, cleanHeaders, signal);
@@ -689,7 +691,7 @@ class ResilientScramjetTransport {
         if (fbMsg.includes('status 404')) {
           this.httpFallbackEndpointAvailable = false;
         } else {
-          // Return clean 502 instead of falling back to unstable third-party Wisp/Epoxy WASM on transient network errors
+          // Return clean 502 instead of falling back to unstable third-party Wisp/Libcurl WASM on transient network errors
           return {
             body: null,
             status: 502,
@@ -706,7 +708,7 @@ class ResilientScramjetTransport {
     }
 
     try {
-      // Never pass live AbortSignal directly into wasm-bindgen EpoxyTransport to prevent `closure invoked` WASM panics
+      // Never pass live AbortSignal directly into WASM LibcurlClient to prevent abort-callback races
       const response = await this.inner.request(remote, method, body, cleanHeaders, undefined);
       if (response && NULL_BODY_STATUSES.has(response.status)) {
         return { ...response, body: null };
@@ -722,7 +724,8 @@ class ResilientScramjetTransport {
         (typeof WebAssembly !== 'undefined' && err instanceof WebAssembly.RuntimeError) ||
         msg.includes('closure invoked') ||
         msg.includes('unreachable') ||
-        msg.includes('recursive use');
+        msg.includes('recursive use') ||
+        msg.includes('aborted(');
 
       const isH2OrTlsError =
         msg.includes('http2') ||
@@ -731,12 +734,14 @@ class ResilientScramjetTransport {
         msg.includes('sendrequest') ||
         msg.includes('reset(') ||
         msg.includes('goaway') ||
-        msg.includes('tls');
+        msg.includes('tls') ||
+        msg.includes('ssl');
 
       const isWispConnError =
         isWasmPanic ||
         msg.includes('wisp') ||
         msg.includes('websocket') ||
+        msg.includes('libcurl') ||
         msg.includes('dropped') ||
         msg.includes('disconnected') ||
         msg.includes('failed to connect') ||
@@ -750,7 +755,7 @@ class ResilientScramjetTransport {
         this.blockedHttp2Hosts.add(remote.hostname.toLowerCase());
       }
       if (isWasmPanic) {
-        this.epoxyPoisoned = true;
+        this.transportPoisoned = true;
       }
       if (isWispConnError) {
         this.needsReconnect = true;
@@ -770,7 +775,7 @@ class ResilientScramjetTransport {
 
     const cleanHeaders = sanitizeHeadersForHttp2(requestHeaders, 'GET');
 
-    if (this.epoxyPoisoned || this.needsReconnect || !this.inner?.client) {
+    if (this.transportPoisoned || this.needsReconnect || !this.inner?.ready) {
       let closed = false;
       let sendQueue: any[] = [];
       let realSend: ((data: any) => void) | null = null;
@@ -848,7 +853,11 @@ export async function getConfiguredWispUrl(): Promise<string> {
       const u = new URL(customConfigured, window.location.origin);
       if (u.protocol === 'https:') u.protocol = 'wss:';
       if (u.protocol === 'http:') u.protocol = 'ws:';
-      if (!u.pathname || u.pathname === '/') u.pathname = '/wisp/';
+      if (!u.pathname || u.pathname === '/') {
+        u.pathname = '/wisp/';
+      } else if (!u.pathname.endsWith('/')) {
+        u.pathname = `${u.pathname}/`;
+      }
       return u.href;
     } catch {}
   }
@@ -1046,9 +1055,9 @@ async function initializeController(): Promise<ScramjetController> {
   }
 
   const wisp = await getConfiguredWispUrl();
-  const epoxyModuleUrl = new URL('/epoxy/index.mjs', window.location.origin).href;
+  const libcurlModuleUrl = new URL('/libcurl/index.mjs', window.location.origin).href;
 
-  const [serviceworker, , , , epoxyModule] = await Promise.all([
+  const [serviceworker, , , , libcurlModule] = await Promise.all([
     (async () => {
       const registration = await registerScramjetServiceWorker();
       await navigator.serviceWorker.ready;
@@ -1057,7 +1066,7 @@ async function initializeController(): Promise<ScramjetController> {
     loadScript('/scram/scramjet.js'),
     loadScript('/controller/controller.api.js'),
     loadScript('/utils/scramjet-utils.js'),
-    import(/* @vite-ignore */ epoxyModuleUrl),
+    import(/* @vite-ignore */ libcurlModuleUrl),
   ]);
 
   const Controller = (window as any).$scramjetController?.Controller;
@@ -1065,10 +1074,10 @@ async function initializeController(): Promise<ScramjetController> {
     throw new Error('Scramjet controller bundle did not initialize.');
   }
 
-  const EpoxyTransport = epoxyModule?.default;
+  const LibcurlTransport = libcurlModule?.default || libcurlModule?.LibcurlClient;
   const resilientTransport = new ResilientScramjetTransport(
     wisp,
-    () => new EpoxyTransport({ wisp, wisp_v2: false })
+    () => new LibcurlTransport({ wisp })
   );
 
   const controller = new Controller({

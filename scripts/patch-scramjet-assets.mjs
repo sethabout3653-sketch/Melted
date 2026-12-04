@@ -11,7 +11,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
-for (const rel of ['public/scram/scramjet.js', 'public/scram/scramjet.mjs']) {
+for (const rel of [
+  'public/scram/scramjet.js',
+  'public/scram/scramjet.mjs',
+  'public/scram/scramjet_bundled.js',
+  'public/scram/scramjet_bundled.mjs',
+]) {
   const fullPath = path.join(rootDir, rel);
   if (fs.existsSync(fullPath)) {
     const original = fs.readFileSync(fullPath, 'utf8');

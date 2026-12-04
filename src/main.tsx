@@ -18,6 +18,7 @@ if (typeof window !== 'undefined') {
       text.includes('Hyper client') ||
       text.includes('GoAway') ||
       text.includes('Http2') ||
+      text.includes('libcurl-transport') ||
       text.includes('epoxy-transport') ||
       text.includes('wbindgen') ||
       text.includes('closure invoked after being dropped') ||

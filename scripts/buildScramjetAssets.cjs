@@ -50,11 +50,11 @@ if (fs.existsSync(ctrlDir)) {
   }
 }
 
-// 5. epoxy.bundle.js
-const epoxySrc = path.join(rootDir, 'node_modules', '@mercuryworkshop', 'epoxy-transport', 'dist', 'index.js');
-if (fs.existsSync(epoxySrc)) {
-  fs.copyFileSync(epoxySrc, path.join(outDir, 'epoxy.bundle.js'));
-  console.log('[buildScramjetAssets] Copied epoxy.bundle.js');
+// 5. libcurl.bundle.js
+const libcurlSrc = path.join(rootDir, 'node_modules', '@mercuryworkshop', 'libcurl-transport', 'dist', 'index.js');
+if (fs.existsSync(libcurlSrc)) {
+  fs.copyFileSync(libcurlSrc, path.join(outDir, 'libcurl.bundle.js'));
+  console.log('[buildScramjetAssets] Copied libcurl.bundle.js');
 }
 
 console.log('[buildScramjetAssets] Done!');

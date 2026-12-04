@@ -216,6 +216,8 @@ const servePatchedRuntimeFile = (
 
 app.get('/scram/scramjet.js', servePatchedRuntimeFile(scramjetPath, 'scramjet.js', patchScramjetRuntimeJs));
 app.get('/scram/scramjet.mjs', servePatchedRuntimeFile(scramjetPath, 'scramjet.mjs', patchScramjetRuntimeJs));
+app.get('/scram/scramjet_bundled.js', servePatchedRuntimeFile(scramjetPath, 'scramjet_bundled.js', patchScramjetRuntimeJs));
+app.get('/scram/scramjet_bundled.mjs', servePatchedRuntimeFile(scramjetPath, 'scramjet_bundled.mjs', patchScramjetRuntimeJs));
 app.get('/controller/controller.api.js', servePatchedRuntimeFile(controllerPath, 'controller.api.js', patchScramjetControllerApiJs));
 app.get('/controller/controller.sw.js', servePatchedRuntimeFile(controllerPath, 'controller.sw.js', patchScramjetControllerSwJs));
 
@@ -223,7 +225,7 @@ app.use('/scram', setRuntimeAssetHeaders, express.static(scramjetPath));
 app.use('/controller', setRuntimeAssetHeaders, express.static(controllerPath));
 app.use('/utils', setRuntimeAssetHeaders, express.static(path.resolve(__dirname, 'node_modules/@mercuryworkshop/scramjet-utils/dist')));
 app.use('/proxy-transports', setRuntimeAssetHeaders, express.static(path.resolve(__dirname, 'node_modules/@mercuryworkshop/proxy-transports/dist')));
-app.use('/epoxy', setRuntimeAssetHeaders, express.static(path.resolve(__dirname, 'node_modules/@mercuryworkshop/epoxy-transport/dist')));
+app.use('/libcurl', setRuntimeAssetHeaders, express.static(path.resolve(__dirname, 'node_modules/@mercuryworkshop/libcurl-transport/dist')));
 
 app.get('/sw.js', (_req, res) => {
   res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
@@ -4072,7 +4074,7 @@ async function startServer() {
     if (
       reqPath.startsWith('/sethjet') ||
       reqPath.startsWith('/proxy-transports') ||
-      reqPath.startsWith('/epoxy') ||
+      reqPath.startsWith('/libcurl') ||
       reqPath === '/__sethjet_cookie' ||
       reqPath === '/sw.js' ||
       reqPath === '/sethjet.sw.js' ||

@@ -18,7 +18,7 @@
     "/scramjet/*.css",
     "/scramjet/*.map",
     "/proxy-transports/*",
-    "/epoxy/*",
+    "/libcurl/*",
     "/scram/*",
     "/controller/*",
     "/utils/*",

@@ -90,7 +90,7 @@
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=604800
 
-/epoxy/*
+/libcurl/*
   Cross-Origin-Resource-Policy: cross-origin
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=604800
