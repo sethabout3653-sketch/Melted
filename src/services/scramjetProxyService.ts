@@ -587,9 +587,16 @@ class ResilientScramjetTransport {
   constructor(wispUrl: string, createInner: () => any) {
     this.wispUrl = wispUrl;
     this.createInner = createInner;
-    const initial = createInner();
-    this.inner = initial;
-    this.client_version = initial.client_version;
+    try {
+      const initial = createInner();
+      this.inner = initial;
+      this.client_version = initial?.client_version || 'scramjet-client';
+    } catch (e) {
+      console.warn('[Scramjet] Epoxy WASM transport instantiation bypassed on this platform, using robust server HTTP fallback:', e);
+      this.epoxyPoisoned = true;
+      this.inner = null;
+      this.client_version = 'http-fallback';
+    }
   }
 
   private async ensureWispReady(forceProbe = false): Promise<boolean> {

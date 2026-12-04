@@ -3769,6 +3769,18 @@ try {
   }
 
   if (isYt) {
+    try {
+      var st = document.createElement('style');
+      st.textContent = 'ytd-watch-flexy #secondary, ytd-watch-flexy #comments, ytd-live-chat-frame { display: none !important; }';
+      if (document.documentElement) {
+        document.documentElement.appendChild(st);
+      } else {
+        document.addEventListener('DOMContentLoaded', function() {
+          document.documentElement.appendChild(st);
+        });
+      }
+    } catch(e) {}
+
     var lastSent = '';
     // Intercept in-page /youtubei/v1/player & reel_item_watch responses so any bot-gate status is replaced inline
     try {
