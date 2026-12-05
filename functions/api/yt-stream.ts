@@ -136,7 +136,7 @@ export async function onRequest(context: { request: Request; env: any; params: a
         'Access-Control-Allow-Origin': '*',
         'Cache-Control': 'no-transform, no-store',
         'Cross-Origin-Resource-Policy': 'cross-origin',
-      });
+      }
     }
   } catch (err: any) {
     console.error('Unhandled yt-stream error:', err);
