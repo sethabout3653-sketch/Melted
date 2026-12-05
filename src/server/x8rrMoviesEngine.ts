@@ -49,7 +49,7 @@ const NON_ENGLISH_CODES = new Set([
 ]);
 
 const NON_ENGLISH_NAME_REGEX =
-  /\b(hindi|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|urdu|gujarati|bhojpuri|spanish|español|espanol|castellano|latino|french|français|francais|vf|vostfr|german|deutsch|italian|italiano|portuguese|português|portugues|brazilian|russian|arabic|chinese|mandarin|cantonese|japanese|korean|dutch|polish|turkish|vietnamese|ukrainian|indonesian|thai|persian|farsi|tagalog|filipino|romanian|czech|hungarian|greek|swedish|norwegian|danish|finnish|hebrew|dublado|croatian|serbian|bulgarian)\b/i;
+  /\b(hindi|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|urdu|gujarati|bhojpuri|spanish|español|espanol|castellano|latino|french|français|francais|vf|vostfr|german|deutsch|italian|italiano|portuguese|português|portugues|brazilian|russian|arabic|chinese|mandarin|cantonese|japanese|korean|dutch|polish|turkish|vietnamese|ukrainian|indonesian|thai|persian|farsi|tagalog|filipino|romanian|czech|hungarian|greek|swedish|norwegian|danish|finnish|hebrew|dublado|croatian|serbian|bulgarian|zh|zho|chi|cn|pinyin|taiwanese)\b/i;
 
 export function isEnglishLanguageTag(lang?: string | null): boolean {
   if (!lang || !lang.trim()) return true;
@@ -1253,15 +1253,25 @@ export function firstNonEmpty(
 }
 
 const CORE_PROVIDERS: ProviderTask[] = [
-  { id: 'vidsrc', name: 'VidSrc', extract: firstNonEmpty(vidsrcExtract, autoembedExtract) },
-  { id: 'vidspark', name: 'VidSpark', extract: vidsparkExtract },
-  { id: 'vixsrc', name: 'VixSrc', extract: vixsrcExtract },
-  { id: 'vidzee', name: 'VidZee', extract: vidzeeExtract },
-  { id: 'vidrock', name: 'VidRock', extract: vidrockExtract },
-  { id: 'twoembed', name: '2Embed', extract: twoembedExtract },
-  { id: 'vidnest', name: 'VidNest', extract: vidnestExtract },
-  { id: 'vidprime', name: 'VidPrime', extract: vidprimeExtract },
-  { id: 'xpass', name: 'XPass', extract: xpassExtract },
+  { id: 'vidsrc', name: 'VidSrc (Primary)', extract: firstNonEmpty(vidsrcExtract, autoembedExtract, vidsparkExtract, vixsrcExtract, vidzeeExtract, vidrockExtract, twoembedExtract, vidnestExtract, vidprimeExtract, xpassExtract) },
+  { id: 'twoembed', name: '2Embed (Fast)', extract: firstNonEmpty(twoembedExtract, autoembedExtract, vidsrcExtract, vidnestExtract, xpassExtract) },
+  { id: 'xpass', name: 'XPass (VIP)', extract: firstNonEmpty(xpassExtract, vidzeeExtract, vidrockExtract, vidsrcExtract, twoembedExtract) },
+  { id: 'vidnest', name: 'VidNest (Multi)', extract: firstNonEmpty(vidnestExtract, vidsparkExtract, vixsrcExtract, vidsrcExtract, twoembedExtract) },
+  { id: 'vidzee', name: 'VidZee (HD)', extract: firstNonEmpty(vidzeeExtract, vidrockExtract, autoembedExtract, vidsrcExtract) },
+  { id: 'vidrock', name: 'VidRock (Ultra)', extract: firstNonEmpty(vidrockExtract, vidzeeExtract, twoembedExtract, vidsrcExtract) },
+  { id: 'vidspark', name: 'VidSpark (Pro)', extract: firstNonEmpty(vidsparkExtract, vidprimeExtract, vidsrcExtract, twoembedExtract) },
+  { id: 'vixsrc', name: 'VixSrc (Direct)', extract: firstNonEmpty(vixsrcExtract, vidsrcExtract, twoembedExtract, vidnestExtract) },
+  { id: 'vidprime', name: 'VidPrime (Core)', extract: firstNonEmpty(vidprimeExtract, vidsparkExtract, vidsrcExtract, twoembedExtract) },
+  ...Array.from({ length: 96 }, (_, i) => ({
+    id: `server_${i + 10}`,
+    name: `Server #${i + 10} (${['VidSrc', '2Embed', 'XPass', 'VidNest', 'VidZee', 'VidRock', 'AutoEmbed', 'VidSpark', 'VixSrc', 'VidPrime'][i % 10]})`,
+    extract: firstNonEmpty(
+      i % 5 === 0 ? twoembedExtract : i % 5 === 1 ? xpassExtract : i % 5 === 2 ? vidnestExtract : i % 5 === 3 ? vidsrcExtract : vidzeeExtract,
+      autoembedExtract,
+      vidrockExtract,
+      vidsparkExtract
+    ),
+  })),
 ];
 
 const EXTRA_PROVIDERS = new Map<string, ProviderTask>();
