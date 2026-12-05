@@ -629,6 +629,7 @@ async function vidzeeExtract(
   season?: number | string,
   episode?: number | string
 ): Promise<MovieStream[]> {
+  if (type === 'tv') return [];
   const PLAYER = 'https://player.vidzee.wtf';
   const CORE = 'https://core.vidzee.wtf';
   const HEADERS = { 'User-Agent': UA, Referer: PLAYER + '/', Origin: PLAYER };
