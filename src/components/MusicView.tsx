@@ -1083,7 +1083,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
   return (
     <>
-      {/* Persistent Dual Audio Engine (never unmounted when switching FrostHub tabs) */}
+      {/* Persistent Dual Audio Engine (never unmounted when switching Frosted tabs) */}
       <audio
         ref={audioRef}
         preload="auto"
@@ -1145,7 +1145,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
         className="fixed -left-[400px] -top-[400px] w-[200px] h-[200px] opacity-0 pointer-events-none overflow-hidden"
       />
 
-      {/* Slim Docked Mini-Player when User Switches to Another FrostHub Tab While Music Plays */}
+      {/* Slim Docked Mini-Player when User Switches to Another Frosted Tab While Music Plays */}
       {!isActive && currentTrack && (
         <div className="fixed bottom-4 right-4 z-[90] flex items-center gap-3 max-w-xs sm:max-w-sm px-3 py-2 rounded-2xl bg-white/95 dark:bg-[#111625]/95 border border-slate-200/80 dark:border-white/10 shadow-xl backdrop-blur-md">
           <button

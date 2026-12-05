@@ -46,16 +46,25 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
         <svg 
           className={`shrink-0 text-[var(--brand-blue)]`} 
           style={{ filter: 'drop-shadow(0 0 10px var(--brand-blue-glow))' }}
-          viewBox="0 0 24 24" 
+          viewBox="0 0 64 64" 
           width="1em" 
           height="1em" 
           fill="none" 
           stroke="currentColor" 
-          strokeWidth="2.5" 
+          strokeWidth="5.5" 
           strokeLinecap="round" 
           strokeLinejoin="round"
+          aria-hidden="true"
         >
-          <path d="M12 2v20M17 5l-10 14M7 5l10 14M2 12h20M5 7l14 10M5 17l14-10" />
+          {[0, 60, 120, 180, 240, 300].map((angle) => (
+            <g key={angle} transform={`rotate(${angle} 32 32)`}>
+              <line x1="32" y1="32" x2="32" y2="5" />
+              <line x1="32" y1="13" x2="25" y2="6" />
+              <line x1="32" y1="13" x2="39" y2="6" />
+              <line x1="32" y1="21" x2="26.5" y2="15.5" />
+              <line x1="32" y1="21" x2="37.5" y2="15.5" />
+            </g>
+          ))}
         </svg>
         <span 
           className="frosthub-logo-text text-slate-900 dark:text-white tracking-tight transition-colors font-black"

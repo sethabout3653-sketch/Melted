@@ -1,32 +1,47 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0f172a" />
-      <stop offset="100%" stop-color="#1e293b" />
-    </linearGradient>
-  </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)" />
-  <g fill="none" stroke="#ffffff" stroke-width="32" stroke-linecap="round" stroke-linejoin="round">
-    <line x1="256" y1="64" x2="256" y2="448" />
-    <line x1="64" y1="256" x2="448" y2="256" />
-    <line x1="120" y1="120" x2="392" y2="392" />
-    <line x1="120" y1="392" x2="392" y2="120" />
-    <path d="M256 128 L216 168 M256 128 L296 168" />
-    <path d="M256 184 L224 216 M256 184 L288 216" />
-    <path d="M256 384 L216 344 M256 384 L296 344" />
-    <path d="M256 328 L224 296 M256 328 L288 296" />
-    <path d="M128 256 L168 216 M128 256 L168 296" />
-    <path d="M184 256 L216 224 M184 256 L216 288" />
-    <path d="M384 256 L344 216 M384 256 L344 296" />
-    <path d="M328 256 L296 224 M328 256 L296 288" />
-    <path d="M148 148 L188 160 M148 148 L160 188" />
-    <path d="M188 188 L212 196 M188 188 L196 212" />
-    <path d="M364 364 L324 352 M364 364 L352 324" />
-    <path d="M324 324 L300 316 M324 324 L316 300" />
-    <path d="M364 148 L324 160 M364 148 L352 188" />
-    <path d="M324 188 L300 196 M324 188 L316 212" />
-    <path d="M148 364 L188 352 M148 364 L160 324" />
-    <path d="M188 324 L212 316 M188 324 L196 300" />
+  <rect width="512" height="512" rx="112" fill="#0b1220" />
+  <g fill="none" stroke="#ffffff" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" transform="scale(8)">
+    <g transform="rotate(0 32 32)">
+      <line x1="32" y1="32" x2="32" y2="5" />
+      <line x1="32" y1="13" x2="25" y2="6" />
+      <line x1="32" y1="13" x2="39" y2="6" />
+      <line x1="32" y1="21" x2="26.5" y2="15.5" />
+      <line x1="32" y1="21" x2="37.5" y2="15.5" />
+    </g>
+    <g transform="rotate(60 32 32)">
+      <line x1="32" y1="32" x2="32" y2="5" />
+      <line x1="32" y1="13" x2="25" y2="6" />
+      <line x1="32" y1="13" x2="39" y2="6" />
+      <line x1="32" y1="21" x2="26.5" y2="15.5" />
+      <line x1="32" y1="21" x2="37.5" y2="15.5" />
+    </g>
+    <g transform="rotate(120 32 32)">
+      <line x1="32" y1="32" x2="32" y2="5" />
+      <line x1="32" y1="13" x2="25" y2="6" />
+      <line x1="32" y1="13" x2="39" y2="6" />
+      <line x1="32" y1="21" x2="26.5" y2="15.5" />
+      <line x1="32" y1="21" x2="37.5" y2="15.5" />
+    </g>
+    <g transform="rotate(180 32 32)">
+      <line x1="32" y1="32" x2="32" y2="5" />
+      <line x1="32" y1="13" x2="25" y2="6" />
+      <line x1="32" y1="13" x2="39" y2="6" />
+      <line x1="32" y1="21" x2="26.5" y2="15.5" />
+      <line x1="32" y1="21" x2="37.5" y2="15.5" />
+    </g>
+    <g transform="rotate(240 32 32)">
+      <line x1="32" y1="32" x2="32" y2="5" />
+      <line x1="32" y1="13" x2="25" y2="6" />
+      <line x1="32" y1="13" x2="39" y2="6" />
+      <line x1="32" y1="21" x2="26.5" y2="15.5" />
+      <line x1="32" y1="21" x2="37.5" y2="15.5" />
+    </g>
+    <g transform="rotate(300 32 32)">
+      <line x1="32" y1="32" x2="32" y2="5" />
+      <line x1="32" y1="13" x2="25" y2="6" />
+      <line x1="32" y1="13" x2="39" y2="6" />
+      <line x1="32" y1="21" x2="26.5" y2="15.5" />
+      <line x1="32" y1="21" x2="37.5" y2="15.5" />
+    </g>
   </g>
-  <circle cx="256" cy="256" r="28" fill="#ffffff" />
 </svg>

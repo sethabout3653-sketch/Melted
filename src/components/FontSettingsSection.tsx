@@ -306,7 +306,7 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
             fontWeight: 'var(--app-font-heading-weight)',
           }}
         >
-          FrostHub Gaming & Community Hub
+          Frosted Gaming & Community Hub
         </div>
 
         {/* Body Text Preview */}

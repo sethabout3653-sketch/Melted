@@ -259,7 +259,7 @@ export default function App() {
         const inVoice = Boolean(globalChat.isInVideo || globalChat.activeChannel === 'video-general');
         const activeChName = globalChat.activeChannel || 'text-general';
 
-        let activityLabel = 'Browsing FrostHub';
+        let activityLabel = 'Browsing Frosted';
 
         if (activeGame) {
           activityLabel = `Playing ${activeGame.name} (${activeGame.category || 'Game'})`;
@@ -761,7 +761,7 @@ export default function App() {
                 <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
                   {showFavoritesOnly
                     ? 'Tap the heart on any game in this library to keep it here for quick access.'
-                    : searchQuery ? `Nothing turned up for "${searchQuery}" in FrostHub games. You can search the live web via Scramjet below or browse all games.` : 'Try another category or switch libraries.'}
+                    : searchQuery ? `Nothing turned up for "${searchQuery}" in Frosted games. You can search the live web via Scramjet below or browse all games.` : 'Try another category or switch libraries.'}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-3">
                   {searchQuery && (
@@ -887,7 +887,7 @@ export default function App() {
                   </button>
 
                   <div className="text-slate-500 font-medium text-[11px]">
-                    &copy; {new Date().getFullYear()} FrostHub. All rights reserved.
+                    &copy; {new Date().getFullYear()} Frosted. All rights reserved.
                   </div>
                 </div>
               </div>

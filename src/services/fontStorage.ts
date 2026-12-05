@@ -1,4 +1,4 @@
-// Font Configuration and Storage Engine for FrostHub
+// Font Configuration and Storage Engine for Frosted
 
 export type FontPresetId = 'default' | 'modern-clean' | 'custom';
 export type ModernCleanBodyFont = 'google-sans' | 'plus-jakarta' | 'inter' | 'dm-sans';

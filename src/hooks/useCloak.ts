@@ -16,7 +16,7 @@ export const CLOAK_PRESETS: CloakPreset[] = [
     id: 'default',
     name: 'Frosted',
     title: 'Frosted',
-    favicon: '/assets/cloaks/snowflake.svg',
+    favicon: '/favicon.svg',
   },
   {
     id: 'google',

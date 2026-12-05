@@ -121,7 +121,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
           <button
             type="button"
             onClick={onGoHome}
-            aria-label="Go to FrostHub home"
+            aria-label="Go to Frosted home"
             className="lg:hidden shrink-0 cursor-pointer rounded-xl transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-[1.03] active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-blue)]"
           >
             <FrostHubLogo size="sm" />

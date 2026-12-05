@@ -17,7 +17,7 @@ export const PWAInstallButton: React.FC = () => {
       <button
         onClick={install}
         className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-[var(--brand-blue)] hover:bg-[var(--brand-blue-hover)] rounded-xl shadow-md shadow-[var(--brand-blue-glow)] transition-all cursor-pointer font-heading"
-        title="Install FrostHub as a desktop or mobile application"
+        title="Install Frosted as a desktop or mobile application"
       >
         <Download className="w-3.5 h-3.5 stroke-[2.5]" />
         <span className="hidden md:inline">Install App</span>

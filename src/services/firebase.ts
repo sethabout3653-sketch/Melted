@@ -80,7 +80,7 @@ export function extractGoogleProfile(user: FirebaseUser | null): FrostHubGoogleP
   const displayName =
     user.displayName ||
     user.providerData?.find((p) => p?.displayName)?.displayName ||
-    (email ? email.split('@')[0] : 'FrostHub User');
+    (email ? email.split('@')[0] : 'Frosted User');
   const photoURL = user.photoURL || user.providerData?.find((p) => p?.photoURL)?.photoURL || '';
   return {
     uid: user.uid,
@@ -91,7 +91,7 @@ export function extractGoogleProfile(user: FirebaseUser | null): FrostHubGoogleP
 }
 
 /**
- * Configures Google OAuth provider for FrostHub without any hosted-domain (hd) restriction,
+ * Configures Google OAuth provider for Frosted without any hosted-domain (hd) restriction,
  * allowing any Google account (personal @gmail.com, @bcpss.org, or any Google Workspace account).
  */
 export function createFrostHubGoogleProvider(): GoogleAuthProvider {
@@ -276,7 +276,7 @@ export async function signInViaAuthorizedBridge(bridgeOrigin?: string): Promise<
 
   if (!popup) {
     throw new FrostHubAuthError(
-      `Domain "${currentHost}" needs Firebase Authorized Domains or popup permission for the FrostHub sign-in bridge.`,
+      `Domain "${currentHost}" needs Firebase Authorized Domains or popup permission for the Frosted sign-in bridge.`,
       { unauthorizedDomain: currentHost, canRetryBridge: true }
     );
   }

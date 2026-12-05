@@ -2090,7 +2090,7 @@ app.get('/api/health', (req, res) => {
     status: 'ok',
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
-    service: 'FrostHub - Entertainment & Chat',
+    service: 'Frosted - Entertainment & Chat',
   });
 });
 
@@ -4086,7 +4086,7 @@ async function startServer() {
 
   app.use(express.static(path.resolve(__dirname, 'public')));
 
-  // Prevent escaped relative navigations or search queries inside a SethJet frame from falling back to FrostHub's SPA
+  // Prevent escaped relative navigations or search queries inside a SethJet frame from falling back to Frosted's SPA
   app.use((req, res, next) => {
     const reqPath = req.path || '';
     if (

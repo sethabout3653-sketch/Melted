@@ -2141,7 +2141,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
               disabled={isSigningInWithGoogle}
               onClick={() => void signInWithGoogle?.()}
               className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700/80 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
-              title="Sign in to FrostHub with any Google account (including @bcpss.org)"
+              title="Sign in to Frosted with any Google account (including @bcpss.org)"
             >
               <GoogleLogoIcon className="w-4 h-4 shrink-0" />
               <span className="truncate">{isSigningInWithGoogle ? 'Signing in...' : 'Sign in with Google'}</span>
@@ -2232,13 +2232,13 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                 </div>
 
                 <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-                  {/* FrostHub Google Sign-In / Signed-in Pill */}
+                  {/* Frosted Google Sign-In / Signed-in Pill */}
                   {isGoogleSignedIn ? (
                     <button
                       type="button"
                       onClick={() => setIsProfileModalOpen(true)}
                       className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-600 dark:text-emerald-300 text-xs font-bold transition-colors cursor-pointer max-w-[160px]"
-                      title={`Signed in to FrostHub as ${googleUser?.email || currentUser.username}`}
+                      title={`Signed in to Frosted as ${googleUser?.email || currentUser.username}`}
                     >
                       <GoogleLogoIcon className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate hidden sm:inline">{googleUser?.email || currentUser.username}</span>
@@ -2249,7 +2249,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                       disabled={isSigningInWithGoogle}
                       onClick={() => void signInWithGoogle?.()}
                       className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white text-xs font-bold shadow-sm transition-colors cursor-pointer disabled:opacity-50"
-                      title="Sign in to FrostHub with any Google account (including @bcpss.org)"
+                      title="Sign in to Frosted with any Google account (including @bcpss.org)"
                     >
                       <GoogleLogoIcon className="w-3.5 h-3.5 shrink-0" />
                       <span className="hidden xs:inline sm:inline">
@@ -3598,12 +3598,12 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
               </button>
             </div>
 
-            {/* FrostHub Google Account Sign-In Section (supports any domain including @bcpss.org) */}
+            {/* Frosted Google Account Sign-In Section (supports any domain including @bcpss.org) */}
             <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h4 className="text-xs font-black uppercase tracking-widest text-slate-700 dark:text-slate-200">
-                    FrostHub Google Account
+                    Frosted Google Account
                   </h4>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                     Works with any Google account, including Gmail &amp; @bcpss.org.

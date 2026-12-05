@@ -1049,7 +1049,7 @@ export function useGlobalChat({
       activeChannel,
       setActiveChannel,
 
-      // FrostHub Google Account Auth
+      // Frosted Google Account Auth
       googleUser,
       isGoogleSignedIn: Boolean(googleUser),
       isSigningInWithGoogle,

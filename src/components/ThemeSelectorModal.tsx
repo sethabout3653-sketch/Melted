@@ -757,7 +757,7 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
               className="px-4 py-2.5 rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white text-xs font-bold transition-colors flex items-center gap-2 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <RotateCcw className="w-4 h-4" />
-              <span>{activeTab === 'tabSpoofing' ? 'Reset to FrostHub' : 'Reset Defaults'}</span>
+              <span>{activeTab === 'tabSpoofing' ? 'Reset to Frosted' : 'Reset Defaults'}</span>
             </button>
 
             <button

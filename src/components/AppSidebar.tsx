@@ -318,7 +318,7 @@ export const AppSidebar: React.FC<NavigationProps> = (props) => (
       <button
         type="button"
         onClick={props.onGoHome}
-        aria-label="Go to FrostHub home"
+        aria-label="Go to Frosted home"
         className="cursor-pointer rounded-xl transition duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-[1.03] active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-blue)]"
       >
         <FrostHubLogo size="md" />

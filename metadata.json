@@ -1,6 +1,6 @@
 {
-  "name": "FrostHub",
-  "description": "FrostHub - Premium unblocked entertainment portal, games, community chat, and live streaming.",
+  "name": "Frosted",
+  "description": "Frosted - Premium unblocked entertainment portal, games, community chat, and live streaming.",
   "requestFramePermissions": ["microphone", "camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

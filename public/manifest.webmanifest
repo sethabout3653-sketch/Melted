@@ -1,12 +1,17 @@
 {
-  "name": "FrostHub",
-  "short_name": "FrostHub",
+  "name": "Frosted",
+  "short_name": "Frosted",
   "description": "Premium editorial unblocked entertainment portal with community chat and live TV.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#050505",
   "theme_color": "#000000",
   "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
     {
       "src": "/pwa-192x192.png",
       "sizes": "192x192",
