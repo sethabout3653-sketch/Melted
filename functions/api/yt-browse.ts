@@ -40,7 +40,7 @@ export async function onRequest(context: { request: Request }) {
     let yt: Innertube.Innertube;
     try {
       yt = await Innertube.create({
-        fetch: request,
+        fetch: (input, init) => fetch(input, init),
         cache: new (Innertube as any).UniversalCache(false),
         generate_session_locally: true,
         retrieve_player: false,
