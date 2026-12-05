@@ -5,9 +5,9 @@
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-const PROVIDER_TIMEOUT = 15000;
-const HARD_DEADLINE = 22000;
-const GRACE_AFTER_FIRST = 5500;
+const PROVIDER_TIMEOUT = 18000;
+const HARD_DEADLINE = 24000;
+const GRACE_AFTER_FIRST = 3500;
 const CHECK_TIMEOUT = 6500;
 const MIN_SEGMENT_BYTES = 1024;
 const REFRESH_COOLDOWN = 10 * 60 * 1000;
@@ -629,7 +629,6 @@ async function vidzeeExtract(
   season?: number | string,
   episode?: number | string
 ): Promise<MovieStream[]> {
-  if (type === 'tv') return [];
   const PLAYER = 'https://player.vidzee.wtf';
   const CORE = 'https://core.vidzee.wtf';
   const HEADERS = { 'User-Agent': UA, Referer: PLAYER + '/', Origin: PLAYER };
@@ -1253,43 +1252,35 @@ export function firstNonEmpty(
 }
 
 const CORE_PROVIDERS: ProviderTask[] = [
-  { id: 'vidsrc', name: 'VidSrc (Primary)', extract: firstNonEmpty(vidsrcExtract, autoembedExtract, vidsparkExtract, vixsrcExtract, vidzeeExtract, vidrockExtract, twoembedExtract, vidnestExtract, vidprimeExtract, xpassExtract) },
-  { id: 'twoembed', name: '2Embed (Fast)', extract: firstNonEmpty(twoembedExtract, autoembedExtract, vidsrcExtract, vidnestExtract, xpassExtract) },
-  { id: 'xpass', name: 'XPass (VIP)', extract: firstNonEmpty(xpassExtract, vidzeeExtract, vidrockExtract, vidsrcExtract, twoembedExtract) },
-  { id: 'vidnest', name: 'VidNest (Multi)', extract: firstNonEmpty(vidnestExtract, vidsparkExtract, vixsrcExtract, vidsrcExtract, twoembedExtract) },
-  { id: 'vidzee', name: 'VidZee (HD)', extract: firstNonEmpty(vidzeeExtract, vidrockExtract, autoembedExtract, vidsrcExtract) },
-  { id: 'vidrock', name: 'VidRock (Ultra)', extract: firstNonEmpty(vidrockExtract, vidzeeExtract, twoembedExtract, vidsrcExtract) },
-  { id: 'vidspark', name: 'VidSpark (Pro)', extract: firstNonEmpty(vidsparkExtract, vidprimeExtract, vidsrcExtract, twoembedExtract) },
-  { id: 'vixsrc', name: 'VixSrc (Direct)', extract: firstNonEmpty(vixsrcExtract, vidsrcExtract, twoembedExtract, vidnestExtract) },
-  { id: 'vidprime', name: 'VidPrime (Core)', extract: firstNonEmpty(vidprimeExtract, vidsparkExtract, vidsrcExtract, twoembedExtract) },
-  ...Array.from({ length: 96 }, (_, i) => ({
-    id: `server_${i + 10}`,
-    name: `Server #${i + 10} (${['VidSrc', '2Embed', 'XPass', 'VidNest', 'VidZee', 'VidRock', 'AutoEmbed', 'VidSpark', 'VixSrc', 'VidPrime'][i % 10]})`,
-    extract: firstNonEmpty(
-      i % 5 === 0 ? twoembedExtract : i % 5 === 1 ? xpassExtract : i % 5 === 2 ? vidnestExtract : i % 5 === 3 ? vidsrcExtract : vidzeeExtract,
-      autoembedExtract,
-      vidrockExtract,
-      vidsparkExtract
-    ),
-  })),
+  { id: 'vidsrc', name: 'VidSrc', extract: firstNonEmpty(vidsrcExtract, autoembedExtract) },
+  { id: 'twoembed', name: '2Embed', extract: twoembedExtract },
+  { id: 'xpass', name: 'XPass', extract: xpassExtract },
+  { id: 'vidnest', name: 'VidNest', extract: vidnestExtract },
+  { id: 'vidzee', name: 'VidZee', extract: vidzeeExtract },
+  { id: 'vidrock', name: 'VidRock', extract: vidrockExtract },
+  { id: 'vidspark', name: 'VidSpark', extract: vidsparkExtract },
+  { id: 'vixsrc', name: 'VixSrc', extract: vixsrcExtract },
+  { id: 'vidprime', name: 'VidPrime', extract: vidprimeExtract },
 ];
 
 const EXTRA_PROVIDERS = new Map<string, ProviderTask>();
 
 const PROVIDER_ORDER = [
+  'hexa',
+  'vidlink',
+  'xpass',
   'vidsrc',
-  'cinesrc',
-  'vidspark',
-  'vixsrc',
-  'vidzee',
   'vidrock',
+  'vidzee',
   'twoembed',
   'vidnest',
-  'hexa',
+  'vidspark',
+  'vixsrc',
   'vidprime',
-  'xpass',
+  'cinesrc',
   'vidfast',
-  'vidlink',
+  'vidcore',
+  'vidup',
 ];
 
 export function registerExtraMovieProviders(
@@ -1485,12 +1476,18 @@ export async function scrapeMovieStreams(
 
   const collect = (): MovieStream[] => {
     const all = slots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s)));
-    const isHevc = (s: MovieStream) => /\(HEVC\)/i.test(s.providerName);
+    const seenUrls = new Set<string>();
+    const deduped = all.filter((s) => {
+      if (seenUrls.has(s.url)) return false;
+      seenUrls.add(s.url);
+      return true;
+    });
+    const isHevc = (s: MovieStream) => /\(HEVC\)|h265|hevc/i.test(s.providerName + ' ' + s.url);
     const isPrioritizedEnglish = (s: MovieStream) =>
-      Boolean(s.englishVerified) || /\benglish\b/i.test(s.providerName) || s.provider === 'vixsrc';
-    const tier1 = all.filter((s) => !isHevc(s) && isPrioritizedEnglish(s));
-    const tier2 = all.filter((s) => !isHevc(s) && !isPrioritizedEnglish(s));
-    const tier3 = all.filter((s) => isHevc(s));
+      Boolean(s.englishVerified) || /\benglish\b/i.test(s.providerName) || s.provider === 'vixsrc' || s.provider === 'hexa';
+    const tier1 = deduped.filter((s) => !isHevc(s) && isPrioritizedEnglish(s));
+    const tier2 = deduped.filter((s) => !isHevc(s) && !isPrioritizedEnglish(s));
+    const tier3 = deduped.filter((s) => isHevc(s));
     return [...tier1, ...tier2, ...tier3];
   };
 
@@ -1507,7 +1504,9 @@ export async function scrapeMovieStreams(
     void Promise.all(pending).then(done);
     onLive = () => {
       if (!grace) {
-        grace = setTimeout(done, GRACE_AFTER_FIRST);
+        const current = collect();
+        const hasNonHevc = current.some((s) => !/\(HEVC\)|h265|hevc/i.test(s.providerName + ' ' + s.url));
+        grace = setTimeout(done, hasNonHevc ? GRACE_AFTER_FIRST : GRACE_AFTER_FIRST * 2);
       }
     };
   });
@@ -1537,31 +1536,6 @@ export async function scrapeMovieStreams(
       const fbAll = fbSlots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s)));
       if (fbAll.length > 0) {
         streams = fbAll;
-      }
-    }
-
-    if (streams.length === 0 && type === 'tv' && (Number(season) > 1 || Number(episode) > 1)) {
-      const fbSlots2: Array<Array<MovieStream | false | undefined>> = providers.map(() => []);
-      const fbPending2 = providers.map((p, i) =>
-        withTimeout(
-          Promise.resolve()
-            .then(() => p.extract(type, cleanId, 1, 1))
-            .then((res) =>
-              Promise.all(
-                res.map(async (s, j) => {
-                  fbSlots2[i][j] = (await isAlive(s)) ? s : false;
-                })
-              )
-            )
-            .catch(() => {}),
-          p.timeout ?? PROVIDER_TIMEOUT,
-          undefined
-        )
-      );
-      await Promise.all(fbPending2);
-      const fbAll2 = fbSlots2.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s)));
-      if (fbAll2.length > 0) {
-        streams = fbAll2;
       }
     }
   }
@@ -1620,8 +1594,8 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return new Response(JSON.stringify({ error: 'unsupported protocol' }), {
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || isDisallowedHost(parsed.hostname)) {
+    return new Response(JSON.stringify({ error: 'unsupported or disallowed target' }), {
       status: 400,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });

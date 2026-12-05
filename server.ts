@@ -623,7 +623,8 @@ async function verifyYoutubeStreamUrl(
 async function resolvePlayableYoutubeStream(
   videoId: string,
   forceRefresh = false,
-  poContext?: YoutubePoContext
+  poContext?: YoutubePoContext,
+  audioOnly = false
 ): Promise<ResolvedYoutubeStream | null> {
   if (!videoId || !/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
     return null;
@@ -638,13 +639,14 @@ async function resolvePlayableYoutubeStream(
         }
       : undefined;
 
+  const cacheKey = audioOnly ? `${videoId}:audio` : videoId;
   if (!forceRefresh) {
-    const cached = ytStreamCache.get(videoId);
+    const cached = ytStreamCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       return cached;
     }
   } else {
-    ytStreamCache.delete(videoId);
+    ytStreamCache.delete(cacheKey);
   }
 
   const inflight = ytStreamPending.get(videoId);
@@ -686,8 +688,14 @@ async function resolvePlayableYoutubeStream(
         });
         if (vrRes.ok) {
           const vrJson = (await vrRes.json()) as Record<string, any>;
+          const adaptive = Array.isArray(vrJson?.streamingData?.adaptiveFormats) ? vrJson.streamingData.adaptiveFormats : [];
           const formats = Array.isArray(vrJson?.streamingData?.formats) ? vrJson.streamingData.formats : [];
-          const bestMuxed = formats.find((f: any) => f?.url && String(f.mimeType || '').includes('video/mp4')) || formats.find((f: any) => f?.url);
+          const bestMuxed = audioOnly
+            ? adaptive.find((f: any) => f?.url && String(f.mimeType || '').includes('audio/mp4')) ||
+              adaptive.find((f: any) => f?.url && String(f.mimeType || '').startsWith('audio/')) ||
+              formats.find((f: any) => f?.url && String(f.mimeType || '').includes('video/mp4')) ||
+              formats.find((f: any) => f?.url)
+            : formats.find((f: any) => f?.url && String(f.mimeType || '').includes('video/mp4')) || formats.find((f: any) => f?.url);
           if (vrJson?.playabilityStatus?.status === 'OK' && bestMuxed?.url) {
             const check = await verifyYoutubeStreamUrl(bestMuxed.url, proxyUrlStr);
             if (check.ok) {
@@ -700,7 +708,7 @@ async function resolvePlayableYoutubeStream(
                 playerResponse: vrJson,
                 expiresAt: Date.now() + 20 * 60 * 1000,
               };
-              setYtStreamCache(videoId, entry);
+              setYtStreamCache(cacheKey, entry);
               return entry;
             }
           }
@@ -709,7 +717,7 @@ async function resolvePlayableYoutubeStream(
 
       // Strategy 2: youtubei.js Innertube resolver (deciphers signatures & uses browser WebPO token if present)
       try {
-        const ytiRes = await resolveWithYoutubeiJs(videoId, proxyUrlStr || 'direct', tunnelFetch, effectivePo);
+        const ytiRes = await resolveWithYoutubeiJs(videoId, proxyUrlStr || 'direct', tunnelFetch, effectivePo, audioOnly);
         if (ytiRes?.streamUrl) {
           const check = await verifyYoutubeStreamUrl(ytiRes.streamUrl, proxyUrlStr);
           if (check.ok) {
@@ -747,7 +755,7 @@ async function resolvePlayableYoutubeStream(
               playerResponse: syntheticYtiPlayer,
               expiresAt: Date.now() + 20 * 60 * 1000,
             };
-            setYtStreamCache(videoId, entry);
+            setYtStreamCache(cacheKey, entry);
             return entry;
           }
         }
@@ -1526,15 +1534,24 @@ async function streamYoutubeVideoById(req: express.Request, res: express.Respons
     return res.status(400).json({ error: 'Invalid videoId' });
   }
 
-  const effectivePo = cachedBrowserPoContext && cachedBrowserPoContext.expiresAt > Date.now()
+  const queryPoToken = typeof req.query.pot === 'string' ? req.query.pot.trim() : '';
+  const queryVisitorData = typeof req.query.vd === 'string' ? req.query.vd.trim() : '';
+  const audioOnly = req.query.audio === '1' || req.query.audio === 'true';
+
+  const effectivePo = queryPoToken
     ? {
-        poToken: cachedBrowserPoContext.sessionPoToken,
-        visitorData: cachedBrowserPoContext.visitorData,
+        poToken: queryPoToken,
+        visitorData: queryVisitorData || cachedBrowserPoContext?.visitorData,
       }
-    : undefined;
+    : cachedBrowserPoContext && cachedBrowserPoContext.expiresAt > Date.now()
+      ? {
+          poToken: cachedBrowserPoContext.sessionPoToken,
+          visitorData: cachedBrowserPoContext.visitorData,
+        }
+      : undefined;
 
   const pipeAttempt = async (forceRefresh: boolean): Promise<boolean> => {
-    const resolved = await resolvePlayableYoutubeStream(videoId, forceRefresh, effectivePo);
+    const resolved = await resolvePlayableYoutubeStream(videoId, forceRefresh, effectivePo, audioOnly);
     if (!resolved) return false;
 
     const reqHeaders: Record<string, string> = {
@@ -4081,6 +4098,8 @@ async function startServer() {
       reqPath === '/sethjet.sw.js' ||
       /^\/[a-f0-9]{32}(?:\/|$)/i.test(reqPath) ||
       reqPath.startsWith('/api/yt-') ||
+      reqPath.startsWith('/api/music/') ||
+      reqPath.startsWith('/api/movie-server/') ||
       reqPath.startsWith('/api/ws-db') ||
       reqPath.startsWith('/api/health') ||
       reqPath.startsWith('/api/ugs') ||

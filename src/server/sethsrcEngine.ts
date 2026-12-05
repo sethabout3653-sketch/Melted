@@ -14,10 +14,12 @@ import {
   renderX8rrEmbedHtml,
 } from './x8rrMoviesEngine';
 import { NODE_EXTRA_MOVIE_PROVIDERS, discoverXpassBuilds } from './x8rrNodeProviders';
+import { initX8rrMusicEngine } from './x8rrMusicEngine';
 
 export function initSethsrcEngine(app: express.Express, baseDir: string) {
   registerExtraMovieProviders(NODE_EXTRA_MOVIE_PROVIDERS, { discoverXpassBuilds });
   initEpgRoutes(app);
+  initX8rrMusicEngine(app);
   const hlsOutputDir = path.resolve(baseDir, 'hls_output');
   if (!fs.existsSync(hlsOutputDir)) {
     fs.mkdirSync(hlsOutputDir, { recursive: true });

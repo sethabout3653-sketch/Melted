@@ -1,4 +1,9 @@
-import { Innertube, ClientType, UniversalCache } from 'youtubei.js';
+import { Innertube, ClientType, UniversalCache, Log, Parser } from 'youtubei.js';
+
+try {
+  Log.setLevel(Log.Level.NONE);
+  Parser.setParserErrorHandler(() => {});
+} catch {}
 
 export interface YoutubeBoostResult {
   streamUrl: string;
@@ -87,7 +92,8 @@ export async function resolveWithYoutubeiJs(
   videoId: string,
   proxyKey: string,
   customFetch: typeof fetch,
-  poContext?: YoutubePoContext
+  poContext?: YoutubePoContext,
+  audioOnly = false
 ): Promise<YoutubeBoostResult | null> {
   try {
     const yt = await getInnertubeInstance(proxyKey, customFetch, poContext);
@@ -102,17 +108,19 @@ export async function resolveWithYoutubeiJs(
         const playability = info.playability_status?.status;
         if (playability && playability !== 'OK') continue;
 
-        const formats = [
-          ...(info.streaming_data?.formats || []),
-          ...(info.streaming_data?.adaptive_formats || []).filter(
-            (f) => f.has_video && f.has_audio
-          ),
-        ];
+        const adaptiveAll = info.streaming_data?.adaptive_formats || [];
+        const muxedAll = info.streaming_data?.formats || [];
+        const audioFormats = adaptiveAll.filter((f) => f.has_audio && !f.has_video);
 
-        const preferred =
-          formats.find((f) => f.has_video && f.has_audio && String(f.mime_type || '').includes('video/mp4')) ||
-          formats.find((f) => f.has_video && f.has_audio) ||
-          formats[0];
+        const preferred = audioOnly
+          ? audioFormats.find((f) => String(f.mime_type || '').includes('audio/mp4')) ||
+            audioFormats.find((f) => String(f.mime_type || '').startsWith('audio/')) ||
+            muxedAll.find((f) => f.has_audio && String(f.mime_type || '').includes('video/mp4')) ||
+            muxedAll.find((f) => f.has_audio)
+          : muxedAll.find((f) => f.has_video && f.has_audio && String(f.mime_type || '').includes('video/mp4')) ||
+            muxedAll.find((f) => f.has_video && f.has_audio) ||
+            adaptiveAll.find((f) => f.has_video && f.has_audio) ||
+            muxedAll[0];
 
         if (!preferred) continue;
 

@@ -18,6 +18,7 @@ import { onRequest as movieServerStream } from '../functions/api/movie-server/st
 import { onRequest as movieServerSubtitles } from '../functions/api/movie-server/subtitles/[[path]]';
 import { onRequest as movieServerCaption } from '../functions/api/movie-server/caption';
 import { onRequest as movieServerProxy } from '../functions/api/movie-server/proxy';
+import { onRequest as musicHandler } from '../functions/api/music/[[path]]';
 import { proxyFirebaseAuthRequest } from '../functions/utils/firebaseAuthProxy';
 import { SignalingHub } from './signalingHub';
 import { handleWispRequest } from './wispServer';
@@ -73,6 +74,7 @@ const routes: Array<{ pattern: RegExp; handler: Handler }> = [
   { pattern: /^\/api\/movie-server\/subtitles\/(.+)\/?$/, handler: ({ request, params }) => movieServerSubtitles({ request, params: { path: params.filename } }) },
   { pattern: /^\/api\/movie-server\/caption\/?$/, handler: ({ request }) => movieServerCaption({ request }) },
   { pattern: /^\/api\/movie-server\/proxy\/?$/, handler: ({ request }) => movieServerProxy({ request }) },
+  { pattern: /^\/api\/music\/(.+)\/?$/, handler: ({ request, params }) => musicHandler({ request, params: { path: params.filename } }) },
   { pattern: /^\/api\/esrb\/image\/?$/, handler: ({ request }) => esrbImage({ request }) },
   { pattern: /^\/api\/esrb\/ratings\/?$/, handler: ({ request, env }) => esrbRatings({ request, env: env as unknown as Record<string, string | undefined> }) },
   { pattern: /^\/api\/webrtc\/ice-servers\/?$/, handler: ({ request, env }) => webrtcIceServers({ request, env: env as unknown as Record<string, string | undefined> }) },

@@ -32,6 +32,7 @@ const GamePlayer = lazy(() => import('./components/GamePlayer').then((m) => ({ d
 const ChatView = lazy(() => import('./components/ChatView').then((m) => ({ default: m.ChatView })));
 const AIAssistantView = lazy(() => import('./components/AIAssistantView').then((m) => ({ default: m.AIAssistantView })));
 const MovieView = lazy(() => import('./components/MovieView').then((m) => ({ default: m.MovieView })));
+const MusicView = lazy(() => import('./components/MusicView').then((m) => ({ default: m.MusicView })));
 const LiveTVView = lazy(() => import('./components/LiveTVView').then((m) => ({ default: m.LiveTVView })));
 const ThemeSelectorModal = lazy(() => import('./components/ThemeSelectorModal').then((m) => ({ default: m.ThemeSelectorModal })));
 const PersistentVoiceDock = lazy(() => import('./components/PersistentVoiceDock').then((m) => ({ default: m.PersistentVoiceDock })));
@@ -45,7 +46,9 @@ const TabLoadingFallback: React.FC = () => (
 const PAGE_SIZE = 72;
 
 export default function App() {
-  const [currentTab, setCurrentTab] = useState<'games' | 'chat' | 'ai' | 'movies' | 'tv'>('games');
+  const [currentTab, setCurrentTab] = useState<'games' | 'chat' | 'ai' | 'movies' | 'tv' | 'music'>('games');
+  const [hasOpenedMusic, setHasOpenedMusic] = useState(false);
+  const [activeMusicTrack, setActiveMusicTrack] = useState<{ title: string; artist: string } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const deferredQuery = useDeferredValue(searchQuery);
 
@@ -206,6 +209,10 @@ export default function App() {
   const [activeGame, setActiveGame] = useState<GameItem | null>(null);
   const [activeMedia, setActiveMedia] = useState<{ title: string; mediaType: 'movie' | 'tv'; season?: number; episode?: number } | null>(null);
 
+  useEffect(() => {
+    if (currentTab === 'music') setHasOpenedMusic(true);
+  }, [currentTab]);
+
   // Global Chat and Notifications
   const globalChat = useGlobalChat({ 
     isChatTabActive: currentTab === 'chat'
@@ -267,6 +274,10 @@ export default function App() {
           activityLabel = 'Chatting with Frosted AI Assistant';
         } else if (currentTab === 'movies') {
           activityLabel = 'Browsing Movies & Shows Library';
+        } else if (currentTab === 'music') {
+          activityLabel = activeMusicTrack
+            ? `Listening to ${activeMusicTrack.title} by ${activeMusicTrack.artist}`
+            : 'Browsing Music Library';
         } else if (currentTab === 'tv') {
           activityLabel = 'Watching Live TV Channels';
         } else if (currentTab === 'games') {
@@ -289,7 +300,7 @@ export default function App() {
     }, 800);
 
     return () => window.clearTimeout(timer);
-  }, [currentTab, activeGame, activeMedia, searchQuery, selectedCategory, showFavoritesOnly, allGames.length, globalChat.isInVideo, globalChat.activeChannel]);
+  }, [currentTab, activeGame, activeMedia, activeMusicTrack, searchQuery, selectedCategory, showFavoritesOnly, allGames.length, globalChat.isInVideo, globalChat.activeChannel]);
 
   const libraryBuckets = useMemo(() => {
     const gnMath = allGames.filter((g) => g.library === 'gn-math');
@@ -649,7 +660,7 @@ export default function App() {
               <LiveTVView />
             </Suspense>
           </motion.div>
-        ) : currentTab === 'games' ? (
+        ) : currentTab === 'music' ? null : currentTab === 'games' ? (
           <motion.main
             key="games-tab-view"
             ref={gamesScrollRef as any}
@@ -884,6 +895,15 @@ export default function App() {
           </motion.main>
         ) : null}
       </AnimatePresence>
+      {(hasOpenedMusic || currentTab === 'music') && (
+        <Suspense fallback={currentTab === 'music' ? <TabLoadingFallback /> : null}>
+          <MusicView
+            isActive={currentTab === 'music'}
+            onReturnToMusic={() => setCurrentTab('music')}
+            onActiveTrackChange={setActiveMusicTrack}
+          />
+        </Suspense>
+      )}
         </div>
 
       {/* Game Player Modal */}
