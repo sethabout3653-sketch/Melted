@@ -866,7 +866,7 @@ export async function getConfiguredWispUrl(): Promise<string> {
   if (wispSelectionPromise) return wispSelectionPromise;
 
   wispSelectionPromise = (async () => {
-    const primaryWisp = 'wss://wispserverforscramjet.onrender.com/';
+    const primaryWisp = 'wss://broughton-hotel.com/';
     const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const localWisp = `${wsProto}//${window.location.host}/wisp/`;
 
