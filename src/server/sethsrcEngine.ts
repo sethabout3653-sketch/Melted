@@ -1,12 +1,22 @@
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
-import { exec } from 'child_process';
+import { exec, spawn } from 'child_process';
 import { Readable } from 'stream';
 import { TV_CHANNELS } from '../data/channels';
 import { initEpgRoutes, getMappedTvgId } from './epgService';
+import {
+  scrapeMovieStreams,
+  scrapeMovieCaptions,
+  handleMovieStreamProxy,
+  handleMovieCaptionProxy,
+  registerExtraMovieProviders,
+  renderX8rrEmbedHtml,
+} from './x8rrMoviesEngine';
+import { NODE_EXTRA_MOVIE_PROVIDERS, discoverXpassBuilds } from './x8rrNodeProviders';
 
 export function initSethsrcEngine(app: express.Express, baseDir: string) {
+  registerExtraMovieProviders(NODE_EXTRA_MOVIE_PROVIDERS, { discoverXpassBuilds });
   initEpgRoutes(app);
   const hlsOutputDir = path.resolve(baseDir, 'hls_output');
   if (!fs.existsSync(hlsOutputDir)) {
@@ -419,180 +429,303 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
     }
   });
 
-  // 4. Source Resolver Helper
-  function getSethsrcSources(tmdbId: string, isTV: boolean, season: number = 1, episode: number = 1) {
-    if (isTV) {
-      return [
-        { name: 'Sethsrc Fast Cloud', url: `https://vidlink.pro/tv/${tmdbId}/${season}/${episode}` },
-        { name: 'Sethsrc AutoEmbed', url: `https://player.autoembed.cc/embed/tv/${tmdbId}/${season}/${episode}` },
-        { name: 'Sethsrc Edge CDN', url: `https://vidcore.io/tv/${tmdbId}/${season}/${episode}` },
-        { name: 'Sethsrc Stream Pro', url: `https://play.xpass.top/e/tv/${tmdbId}/${season}/${episode}?autostart=false` },
-        { name: 'Sethsrc Direct HLS', url: `/stream/index.m3u8`, isHls: true }
-      ];
+  // 4. x8rr/movies Stream API, Subtitles API, Caption Proxy & CORS/HLS/Range Proxy Routes
+  app.get('/api/movie-server/stream/movie/:tmdbId', async (req, res) => {
+    try {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      const bypassCache = req.query.refresh === '1';
+      const streams = await scrapeMovieStreams('movie', req.params.tmdbId, undefined, undefined, bypassCache);
+      res.json({ streams });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Stream scrape failed' });
     }
-    return [
-      { name: 'Sethsrc Fast Cloud', url: `https://vidlink.pro/movie/${tmdbId}` },
-      { name: 'Sethsrc AutoEmbed', url: `https://player.autoembed.cc/embed/movie/${tmdbId}` },
-      { name: 'Sethsrc Edge CDN', url: `https://vidcore.io/movie/${tmdbId}` },
-      { name: 'Sethsrc Stream Pro', url: `https://play.xpass.top/e/movie/${tmdbId}?autostart=false` },
-      { name: 'Sethsrc Direct HLS', url: `/stream/index.m3u8`, isHls: true }
-    ];
-  }
+  });
 
-  // 5. Render Sethsrc Player Page
-  function renderPlayerHtml(title: string, sources: Array<{ name: string; url: string; isHls?: boolean }>, isTV: boolean, season: number = 1, episode: number = 1) {
-    const primarySource = sources[0] || { name: 'Sethsrc Cloud', url: '/stream/index.m3u8', isHls: true };
-    const sourcesJson = JSON.stringify(sources);
+  app.get('/api/movie-server/stream/tv/:tmdbId/:season/:episode', async (req, res) => {
+    try {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      const { tmdbId, season, episode } = req.params;
+      const bypassCache = req.query.refresh === '1';
+      const streams = await scrapeMovieStreams('tv', tmdbId, season, episode, bypassCache);
+      res.json({ streams });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Stream scrape failed' });
+    }
+  });
 
-    return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${title} | Sethsrc Stream Engine</title>
-  <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body, html { width: 100%; height: 100%; background: #07090e; color: #fff; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
-    #container { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; background: #000; }
-    #player-frame, #hls-video { width: 100%; height: 100%; border: none; background: #000; object-fit: contain; }
-    #top-bar { position: absolute; top: 0; left: 0; right: 0; z-index: 50; display: flex; align-items: center; justify-content: space-between; padding: 12px 18px; background: linear-gradient(180deg, rgba(7,9,14,0.95) 0%, rgba(7,9,14,0) 100%); pointer-events: auto; }
-    .badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; background: rgba(0, 240, 255, 0.15); border: 1px solid rgba(0, 240, 255, 0.4); border-radius: 8px; color: var(--brand-blue, #00f0ff); font-weight: 800; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
-    .badge-dot { width: 6px; height: 6px; background: var(--brand-blue, #00f0ff); border-radius: 2px; }
-    .source-selector { display: flex; align-items: center; gap: 6px; background: rgba(24, 24, 36, 0.9); padding: 4px 8px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.15); }
-    .source-btn { background: transparent; border: none; color: #94a3b8; font-size: 11px; font-weight: 700; padding: 4px 8px; border-radius: 6px; cursor: pointer; transition: all 0.2s ease; }
-    .source-btn:hover { color: #fff; background: rgba(255, 255, 255, 0.1); }
-    .source-btn.active { color: #07090e; background: var(--brand-blue, #00f0ff); font-weight: 800; }
-    #loading-indicator { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #07090e; z-index: 10; pointer-events: none; transition: opacity 0.3s ease; }
-    .spinner { width: 36px; height: 36px; border: 3px solid rgba(0, 240, 255, 0.2); border-top-color: var(--brand-blue, #00f0ff); border-radius: 4px; animation: spin 0.8s linear infinite; margin-bottom: 12px; }
-    @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
-  </style>
-</head>
-<body>
-  <div id="container">
-    <div id="top-bar">
-      <div style="display: flex; align-items: center; gap: 10px;">
-        <div class="badge">
-          <div class="badge-dot"></div>
-          <span>Sethsrc</span>
-        </div>
-        <span style="font-size: 12px; font-weight: 600; color: #cbd5e1; max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-          ${title} ${isTV ? `<span style="color:var(--brand-blue, #00f0ff); font-weight:800;">S${season}:E${episode}</span>` : ''}
-        </span>
-      </div>
-      <div class="source-selector" id="source-list"></div>
-    </div>
+  app.get('/api/movie-server/subtitles/movie/:tmdbId', async (req, res) => {
+    try {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      const captions = await scrapeMovieCaptions('movie', req.params.tmdbId);
+      res.json({ captions });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Subtitles fetch failed' });
+    }
+  });
 
-    <div id="loading-indicator">
-      <div class="spinner"></div>
-      <div style="font-size: 12px; color: var(--brand-blue, #00f0ff); font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;">Connecting to Sethsrc Engine...</div>
-    </div>
+  app.get('/api/movie-server/subtitles/tv/:tmdbId/:season/:episode', async (req, res) => {
+    try {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      const { tmdbId, season, episode } = req.params;
+      const captions = await scrapeMovieCaptions('tv', tmdbId, season, episode);
+      res.json({ captions });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Subtitles fetch failed' });
+    }
+  });
 
-    <div id="player-wrapper" style="width: 100%; height: 100%; position: relative;">
-      <iframe id="player-frame" allowfullscreen="true" allow="autoplay; encrypted-media; picture-in-picture"></iframe>
-      <video id="hls-video" controls autoplay playsinline style="display: none;"></video>
-    </div>
-  </div>
+  app.options('/api/movie-server/caption', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', '*');
+    res.sendStatus(204);
+  });
 
-  <script>
-    const sources = ${sourcesJson};
-    let currentSourceIndex = 0;
-    const iframe = document.getElementById('player-frame');
-    const hlsVideo = document.getElementById('hls-video');
-    const loader = document.getElementById('loading-indicator');
-    const sourceList = document.getElementById('source-list');
-    let hlsInstance = null;
-
-    function renderSourceButtons() {
-      sourceList.innerHTML = '';
-      sources.forEach((src, idx) => {
-        const btn = document.createElement('button');
-        btn.className = 'source-btn' + (idx === currentSourceIndex ? ' active' : '');
-        btn.textContent = src.name.replace('Sethsrc ', '');
-        btn.onclick = () => loadSource(idx);
-        sourceList.appendChild(btn);
+  app.get('/api/movie-server/caption', async (req, res) => {
+    try {
+      const fullUrl = `${req.protocol}://${req.get('host') || 'localhost:3000'}${req.originalUrl}`;
+      const webReq = new Request(fullUrl, { method: req.method });
+      const webRes = await handleMovieCaptionProxy(webReq);
+      res.status(webRes.status);
+      webRes.headers.forEach((value, key) => {
+        res.setHeader(key, value);
       });
+      res.send(await webRes.text());
+    } catch (err: any) {
+      if (!res.headersSent) {
+        res.status(502).json({ error: err?.message || 'Caption proxy failed' });
+      }
+    }
+  });
+
+  app.options('/api/movie-server/proxy', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', '*');
+    res.sendStatus(204);
+  });
+
+  app.get('/api/movie-server/proxy', async (req, res) => {
+    try {
+      const fullUrl = `${req.protocol}://${req.get('host') || 'localhost:3000'}${req.originalUrl}`;
+      const webHeaders = new Headers();
+      if (typeof req.headers.range === 'string') {
+        webHeaders.set('range', req.headers.range);
+      }
+      const webReq = new Request(fullUrl, { method: req.method, headers: webHeaders });
+      const webRes = await handleMovieStreamProxy(webReq);
+
+      res.status(webRes.status);
+      webRes.headers.forEach((value, key) => {
+        res.setHeader(key, value);
+      });
+
+      if (!webRes.body) {
+        return res.end();
+      }
+      const stream = Readable.fromWeb(webRes.body as any);
+      stream.on('error', () => {
+        if (!res.headersSent) res.status(502).end();
+        else res.end();
+      });
+      res.on('close', () => {
+        stream.destroy();
+      });
+      stream.pipe(res);
+    } catch (err: any) {
+      if (!res.headersSent) {
+        res.status(502).json({ error: err?.message || 'Movie proxy failed' });
+      }
+    }
+  });
+
+  // 4.1 Movie/Series Stream Download Endpoint (/api/movie-server/download)
+  app.get('/api/movie-server/download', async (req, res) => {
+    const rawTarget = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawTarget) {
+      return res.status(400).send('Stream URL required');
     }
 
-    function loadSource(index) {
-      currentSourceIndex = index;
-      renderSourceButtons();
-      loader.style.opacity = '1';
-      loader.style.display = 'flex';
+    const title = typeof req.query.title === 'string' && req.query.title.trim()
+      ? req.query.title.trim()
+      : 'video';
+    const quality = typeof req.query.quality === 'string' ? req.query.quality.trim().toLowerCase() : '';
+    const safeTitle = title.replace(/[^\w\s.-]/g, '').trim().replace(/\s+/g, '_') || 'video';
+    const filename = `${safeTitle}.mp4`;
 
-      const src = sources[index];
-      if (hlsInstance) {
-        hlsInstance.destroy();
-        hlsInstance = null;
-      }
-
-      if (src.isHls) {
-        iframe.style.display = 'none';
-        hlsVideo.style.display = 'block';
-
-        if (Hls.isSupported()) {
-          hlsInstance = new Hls({
-            enableWorker: true,
-            lowLatencyMode: true,
-            backBufferLength: 90
-          });
-          hlsInstance.loadSource(src.url);
-          hlsInstance.attachMedia(hlsVideo);
-          hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
-            loader.style.opacity = '0';
-            setTimeout(() => { loader.style.display = 'none'; }, 300);
-            hlsVideo.play().catch(() => {});
-          });
-          hlsInstance.on(Hls.Events.ERROR, (event, data) => {
-            if (data.fatal) {
-              console.warn('HLS error encountered, switching to backup stream');
-              loadSource((currentSourceIndex + 1) % sources.length);
-            }
-          });
-        } else if (hlsVideo.canPlayType('application/vnd.apple.mpegurl')) {
-          hlsVideo.src = src.url;
-          hlsVideo.addEventListener('loadedmetadata', () => {
-            loader.style.opacity = '0';
-            setTimeout(() => { loader.style.display = 'none'; }, 300);
-            hlsVideo.play().catch(() => {});
-          });
+    const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+    let customHeaders: Record<string, string> = { 'User-Agent': UA };
+    if (typeof req.query.headers === 'string') {
+      try {
+        const parsed = JSON.parse(req.query.headers);
+        if (parsed && typeof parsed === 'object') {
+          for (const [k, v] of Object.entries(parsed)) {
+            if (typeof v === 'string') customHeaders[k] = v;
+          }
         }
-      } else {
-        hlsVideo.style.display = 'none';
-        iframe.style.display = 'block';
-        iframe.src = src.url;
-        iframe.onload = () => {
-          loader.style.opacity = '0';
-          setTimeout(() => { loader.style.display = 'none'; }, 300);
-        };
+      } catch {}
+    }
+
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Type', 'video/mp4');
+
+    // If already direct MP4
+    if (/\.mp4(\?|$)/i.test(rawTarget) || req.query.type === 'file') {
+      try {
+        const upstream = await fetch(rawTarget, {
+          headers: customHeaders,
+          signal: AbortSignal.timeout(60000),
+        });
+        if (!upstream.ok || !upstream.body) {
+          return res.status(upstream.status || 502).send('Upstream download failed');
+        }
+        const s = Readable.fromWeb(upstream.body as any);
+        res.on('close', () => s.destroy());
+        return s.pipe(res);
+      } catch {
+        if (!res.headersSent) res.status(502).send('Direct download failed');
+        return;
       }
     }
 
-    renderSourceButtons();
-    loadSource(0);
-  </script>
-</body>
-</html>`;
-  }
+    let altList: Array<{ url: string; headers?: Record<string, string> }> = [];
+    if (typeof req.query.altUrls === 'string') {
+      try {
+        const parsed = JSON.parse(req.query.altUrls);
+        if (Array.isArray(parsed)) altList = parsed;
+      } catch {}
+    }
 
-  // 6. The Embed Route for Movies (/embed/movie/:id)
+    const startDownloadPipe = async (
+      streamUrl: string,
+      headersMap: Record<string, string>,
+      remaining: Array<{ url: string; headers?: Record<string, string> }>
+    ) => {
+      let resolvedM3u8 = streamUrl;
+      if (quality && quality !== 'auto') {
+        try {
+          const masterRes = await fetch(streamUrl, {
+            headers: headersMap,
+            signal: AbortSignal.timeout(6000),
+          });
+          if (masterRes.ok) {
+            const masterText = await masterRes.text();
+            if (masterText.includes('#EXT-X-STREAM-INF')) {
+              const lines = masterText.split(/\r?\n/).map((l) => l.trim());
+              const targetHeight = parseInt(quality.replace(/\D/g, ''), 10) || 1080;
+              let bestDiff = Infinity;
+              let chosenUrl = '';
+              for (let i = 0; i < lines.length; i++) {
+                if (lines[i].startsWith('#EXT-X-STREAM-INF')) {
+                  const resMatch = lines[i].match(/RESOLUTION=\d+x(\d+)/i);
+                  const height = resMatch ? parseInt(resMatch[1], 10) : 0;
+                  const nextUrlLine = lines[i + 1];
+                  if (nextUrlLine && !nextUrlLine.startsWith('#')) {
+                    const diff = Math.abs(height - targetHeight);
+                    if (diff < bestDiff) {
+                      bestDiff = diff;
+                      chosenUrl = new URL(nextUrlLine, streamUrl).href;
+                    }
+                  }
+                }
+              }
+              if (chosenUrl) resolvedM3u8 = chosenUrl;
+            }
+          }
+        } catch {}
+      }
+
+      const headerLines: string[] = [`User-Agent: ${UA}`];
+      if (headersMap.Referer) {
+        headerLines.push(`Referer: ${headersMap.Referer}`);
+        if (!headersMap.Origin) {
+          try {
+            headerLines.push(`Origin: ${new URL(headersMap.Referer).origin}`);
+          } catch {}
+        }
+      }
+      if (headersMap.Origin && !headerLines.some((l) => l.startsWith('Origin:'))) {
+        headerLines.push(`Origin: ${headersMap.Origin}`);
+      }
+      const headerStr = headerLines.join('\r\n') + '\r\n';
+
+      const args = [
+        '-y',
+        '-protocol_whitelist',
+        'file,http,https,tcp,tls,crypto,data',
+        '-headers',
+        headerStr,
+        '-i',
+        resolvedM3u8,
+        '-c',
+        'copy',
+        '-bsf:a',
+        'aac_adtstoasc',
+        '-movflags',
+        'frag_keyframe+empty_moov+default_base_moof',
+        '-f',
+        'mp4',
+        'pipe:1',
+      ];
+
+      const ff = spawn('ffmpeg', args);
+      let bytesSent = false;
+
+      ff.stdout.on('data', (chunk) => {
+        bytesSent = true;
+        res.write(chunk);
+      });
+
+      ff.stdout.on('end', () => {
+        res.end();
+      });
+
+      const onFail = () => {
+        if (!bytesSent && remaining.length > 0) {
+          const next = remaining[0];
+          void startDownloadPipe(next.url, next.headers || { 'User-Agent': UA }, remaining.slice(1));
+        } else {
+          if (!bytesSent && !res.headersSent) {
+            res.status(502).send('Transcode stream error');
+          } else {
+            res.end();
+          }
+        }
+      };
+
+      ff.on('error', onFail);
+
+      ff.on('close', (code) => {
+        if (!bytesSent && code !== 0) {
+          onFail();
+        }
+      });
+
+      res.on('close', () => {
+        try {
+          ff.kill('SIGKILL');
+        } catch {}
+      });
+    };
+
+    void startDownloadPipe(rawTarget, customHeaders, altList);
+  });
+
+  // 5. Single-Server Embed Routes powered by x8rr/movies (/embed/movie/:id, /embed/tv/:id/:season?/:episode?)
   app.get('/embed/movie/:id', (req, res) => {
     const tmdbId = req.params.id;
-    const sources = getSethsrcSources(tmdbId, false);
-    const html = renderPlayerHtml(`Movie #${tmdbId}`, sources, false);
+    const html = renderX8rrEmbedHtml(`Movie #${tmdbId}`, false, tmdbId);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.send(html);
   });
 
-  // 7. The Embed Route for TV Series (/embed/tv/:id/:season?/:episode?)
   app.get('/embed/tv/:id/:season?/:episode?', (req, res) => {
     const tmdbId = req.params.id;
     const season = parseInt(req.params.season || '1', 10);
     const episode = parseInt(req.params.episode || '1', 10);
-
-    const sources = getSethsrcSources(tmdbId, true, season, episode);
-    const html = renderPlayerHtml(`Series #${tmdbId}`, sources, true, season, episode);
+    const html = renderX8rrEmbedHtml(`Series #${tmdbId}`, true, tmdbId, season, episode);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.send(html);

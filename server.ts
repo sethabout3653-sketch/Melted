@@ -7,6 +7,7 @@ import http from 'http';
 import https from 'https';
 import net from 'net';
 import dns from 'dns';
+try { dns.setDefaultResultOrder('ipv4first'); } catch {}
 import tls from 'tls';
 import zlib from 'zlib';
 import { promisify } from 'util';
