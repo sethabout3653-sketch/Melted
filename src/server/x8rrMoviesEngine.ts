@@ -1501,7 +1501,60 @@ export async function scrapeMovieStreams(
     };
   });
 
-  const streams = collect();
+  let streams = collect();
+  if (streams.length === 0) {
+    const imdbId = await resolveImdbIdFromTmdb(type, cleanId);
+    if (imdbId && imdbId !== cleanId) {
+      const fbSlots: Array<Array<MovieStream | false | undefined>> = providers.map(() => []);
+      const fbPending = providers.map((p, i) =>
+        withTimeout(
+          Promise.resolve()
+            .then(() => p.extract(type, imdbId, season, episode))
+            .then((res) =>
+              Promise.all(
+                res.map(async (s, j) => {
+                  fbSlots[i][j] = (await isAlive(s)) ? s : false;
+                })
+              )
+            )
+            .catch(() => {}),
+          p.timeout ?? PROVIDER_TIMEOUT,
+          undefined
+        )
+      );
+      await Promise.all(fbPending);
+      const fbAll = fbSlots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s)));
+      if (fbAll.length > 0) {
+        streams = fbAll;
+      }
+    }
+
+    if (streams.length === 0 && type === 'tv' && (Number(season) > 1 || Number(episode) > 1)) {
+      const fbSlots2: Array<Array<MovieStream | false | undefined>> = providers.map(() => []);
+      const fbPending2 = providers.map((p, i) =>
+        withTimeout(
+          Promise.resolve()
+            .then(() => p.extract(type, cleanId, 1, 1))
+            .then((res) =>
+              Promise.all(
+                res.map(async (s, j) => {
+                  fbSlots2[i][j] = (await isAlive(s)) ? s : false;
+                })
+              )
+            )
+            .catch(() => {}),
+          p.timeout ?? PROVIDER_TIMEOUT,
+          undefined
+        )
+      );
+      await Promise.all(fbPending2);
+      const fbAll2 = fbSlots2.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s)));
+      if (fbAll2.length > 0) {
+        streams = fbAll2;
+      }
+    }
+  }
+
   storeCache(key, streams);
   return streams;
 }
