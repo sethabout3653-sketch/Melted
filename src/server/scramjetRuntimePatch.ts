@@ -5,6 +5,11 @@ export function patchScramjetRuntimeJs(code: string): string {
   if (!code || typeof code !== 'string') return code;
   let out = code;
 
+  // 0a. Inject anti-bot bypass & webdriver spoofing into runtime environment
+  out =
+    `(function(){try{Object.defineProperty(navigator,'webdriver',{get:()=>undefined,configurable:true});if(!navigator.plugins||navigator.plugins.length===0){Object.defineProperty(navigator,'plugins',{get:()=>[{name:'PDF Viewer',filename:'internal-pdf-viewer',description:'Portable Document Format'},{name:'Chrome PDF Viewer',filename:'internal-pdf-viewer',description:'Portable Document Format'}],configurable:true});}if(!window.chrome){window.chrome={runtime:{},loadTimes:()=>({}),csi:()=>({}),app:{isInstalled:false}};}try{Object.defineProperty(navigator,'languages',{get:()=>['en-US','en'],configurable:true});}catch(e){}}catch(e){}})();\n` +
+    out;
+
   // 0. Ensure safe runtime defaults: disable heavy WASM sourcemaps and enable allowFailedIntercepts + allowInvalidJs
   out = out.replace(
     'sourcemaps:!0,destructureRewrites:!0,allowInvalidJs:!0,debugTrampolines:!1,allowFailedIntercepts:!1',
