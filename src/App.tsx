@@ -32,6 +32,7 @@ const GamePlayer = lazy(() => import('./components/GamePlayer').then((m) => ({ d
 const ChatView = lazy(() => import('./components/ChatView').then((m) => ({ default: m.ChatView })));
 const AIAssistantView = lazy(() => import('./components/AIAssistantView').then((m) => ({ default: m.AIAssistantView })));
 const MovieView = lazy(() => import('./components/MovieView').then((m) => ({ default: m.MovieView })));
+const VideosView = lazy(() => import('./components/VideosView').then((m) => ({ default: m.VideosView })));
 const MusicView = lazy(() => import('./components/MusicView').then((m) => ({ default: m.MusicView })));
 const LiveTVView = lazy(() => import('./components/LiveTVView').then((m) => ({ default: m.LiveTVView })));
 const ThemeSelectorModal = lazy(() => import('./components/ThemeSelectorModal').then((m) => ({ default: m.ThemeSelectorModal })));
@@ -46,7 +47,7 @@ const TabLoadingFallback: React.FC = () => (
 const PAGE_SIZE = 72;
 
 export default function App() {
-  const [currentTab, setCurrentTab] = useState<'games' | 'chat' | 'ai' | 'movies' | 'tv' | 'music'>('games');
+  const [currentTab, setCurrentTab] = useState<'games' | 'chat' | 'ai' | 'movies' | 'videos' | 'tv' | 'music'>('games');
   const [hasOpenedMusic, setHasOpenedMusic] = useState(false);
   const [activeMusicTrack, setActiveMusicTrack] = useState<{ title: string; artist: string } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -274,6 +275,8 @@ export default function App() {
           activityLabel = 'Chatting with Frosted AI Assistant';
         } else if (currentTab === 'movies') {
           activityLabel = 'Browsing Movies & Shows Library';
+        } else if (currentTab === 'videos') {
+          activityLabel = 'Watching YouTube Videos';
         } else if (currentTab === 'music') {
           activityLabel = activeMusicTrack
             ? `Listening to ${activeMusicTrack.title} by ${activeMusicTrack.artist}`
@@ -632,6 +635,19 @@ export default function App() {
           >
             <Suspense fallback={<TabLoadingFallback />}>
               <AIAssistantView />
+            </Suspense>
+          </motion.div>
+        ) : currentTab === 'videos' ? (
+          <motion.div
+            key="videos-tab-view"
+            variants={tabTransition}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            className="flex-1 flex flex-col min-h-0 h-full w-full overflow-hidden"
+          >
+            <Suspense fallback={<TabLoadingFallback />}>
+              <VideosView />
             </Suspense>
           </motion.div>
         ) : currentTab === 'movies' ? (

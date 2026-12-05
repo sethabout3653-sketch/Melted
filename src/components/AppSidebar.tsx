@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
-import { Check, Copy, ExternalLink, Film, Gamepad2, Heart, LogOut, LucideIcon, MessageSquare, Moon, Music, Palette, Shuffle, Sparkles, Sun, Tv, X } from 'lucide-react';
+import { Check, Copy, ExternalLink, Film, Gamepad2, Heart, LogOut, LucideIcon, MessageSquare, Moon, Music, Palette, Shuffle, Sparkles, Sun, Tv, X, Youtube } from 'lucide-react';
 import { FrostHubLogo } from './FrostHubLogo';
 import { FIREBASE_AUTHORIZED_DOMAINS_URL, type FrostHubGoogleProfile } from '../services/firebase';
 
-export type AppTab = 'games' | 'chat' | 'ai' | 'movies' | 'tv' | 'music';
+export type AppTab = 'games' | 'chat' | 'ai' | 'movies' | 'videos' | 'tv' | 'music';
 
 export interface NavigationProps {
   currentTab: AppTab;
@@ -51,6 +51,7 @@ const GoogleGIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }
 const NAV_ITEMS: { id: AppTab; label: string; icon: LucideIcon }[] = [
   { id: 'games', label: 'Games', icon: Gamepad2 },
   { id: 'movies', label: 'Movies', icon: Film },
+  { id: 'videos', label: 'Videos', icon: Youtube },
   { id: 'music', label: 'Music', icon: Music },
   { id: 'tv', label: 'Live TV', icon: Tv },
   { id: 'ai', label: 'AI Assistant', icon: Sparkles },

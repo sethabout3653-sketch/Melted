@@ -30,6 +30,7 @@ import {
 } from './src/utils/safeSearchOff';
 import { Ytdl, Client as YtdlClient } from '@distube/ytdl-core';
 import {
+  browseYoutubeInnertube,
   createYoutubeBotguardChallenge,
   resolveWithYoutubeiJs,
   type YoutubePoContext,
@@ -1526,7 +1527,12 @@ app.post('/api/yt-player-fallback', async (req, res) => {
 });
 
 // Direct Range-supporting YouTube MP4 video+audio proxy stream (matches IP used to sign URL)
-async function streamYoutubeVideoById(req: express.Request, res: express.Response, videoId: string) {
+async function streamYoutubeVideoById(
+  req: express.Request,
+  res: express.Response,
+  videoId: string,
+  forceRefresh = false
+) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     return res.status(405).end();
   }
@@ -1616,7 +1622,7 @@ async function streamYoutubeVideoById(req: express.Request, res: express.Respons
   };
 
   try {
-    let ok = await pipeAttempt(false);
+    let ok = await pipeAttempt(forceRefresh);
     if (!ok) {
       ok = await pipeAttempt(true);
     }
@@ -1633,7 +1639,43 @@ async function streamYoutubeVideoById(req: express.Request, res: express.Respons
 
 app.all('/api/yt-stream', async (req, res) => {
   const videoId = String(req.query.v || '').trim();
-  await streamYoutubeVideoById(req, res, videoId);
+  const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+  await streamYoutubeVideoById(req, res, videoId, forceRefresh);
+});
+
+// Innertube-backed search / home feed / Shorts for the custom Videos tab.
+app.get('/api/yt-browse', async (req, res) => {
+  try {
+    const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const continuation = typeof req.query.cursor === 'string' ? req.query.cursor.trim() : '';
+    const kind = req.query.type === 'shorts' ? 'shorts' : 'video';
+    const parsedLimit = Number.parseInt(String(req.query.limit || ''), 10);
+    const limit = Number.isFinite(parsedLimit) ? Math.max(1, Math.min(60, parsedLimit)) : 30;
+
+    let lastError: unknown = null;
+    for (const proxyUrlStr of getYtStickyProxySlots()) {
+      try {
+        const tunnelFetch = createTunnelFetch(proxyUrlStr);
+        const page = await browseYoutubeInnertube(
+          { query, kind, continuation, limit },
+          proxyUrlStr || 'direct',
+          tunnelFetch
+        );
+        return res.json({ ok: true, ...page });
+      } catch (err) {
+        lastError = err;
+      }
+    }
+
+    return res.json({
+      ok: true,
+      items: [],
+      continuation: null,
+      error: lastError ? String((lastError as any)?.message || lastError) : undefined,
+    });
+  } catch (err: any) {
+    return res.status(502).json({ ok: false, error: String(err?.message || err || 'YouTube browse failed') });
+  }
 });
 
 

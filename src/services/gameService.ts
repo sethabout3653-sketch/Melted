@@ -730,29 +730,9 @@ export function getPlayableGameUrl(game: GameItem): string {
   return resolveGameUrl(game.url, game.id);
 }
 
-export function isYouTubeTargetUrl(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(
-      rawUrl,
-      typeof window !== 'undefined' ? window.location.href : 'https://localhost'
-    );
-    const host = parsed.hostname.toLowerCase();
-    return (
-      host === 'youtube.com' ||
-      host.endsWith('.youtube.com') ||
-      host === 'youtu.be' ||
-      host.endsWith('.youtu.be') ||
-      host === 'youtube-nocookie.com' ||
-      host.endsWith('.youtube-nocookie.com')
-    );
-  } catch {
-    return false;
-  }
-}
-
 /**
  * GN-Math native games run directly by default.
- * Featured apps (Soundboard, YouTube, DuckDuckGo, Gemini) and proxy apps run via Scramjet by default.
+ * Featured apps (Soundboard, DuckDuckGo, Gemini) and proxy apps run via Scramjet by default.
  * Undertale runs directly via the official webport without Scramjet.
  */
 export function shouldUseScramjetByDefault(game: GameItem): boolean {
@@ -762,7 +742,6 @@ export function shouldUseScramjetByDefault(game: GameItem): boolean {
   if (game.source === 'scramjet') return true;
   return (
     name === 'soundboard' ||
-    name === 'youtube' ||
     name === 'duckduckgo'
   );
 }
@@ -844,11 +823,6 @@ export const FEATURED_APP_CONFIG = {
     url: 'https://www.myinstants.com/en/index/us/',
     coverUrl: 'https://cdn.aptoide.com/imgs/d/e/c/dec9bc1d63944581077bfa41b5188aa3_icon.png',
   },
-  youtube: {
-    name: 'YouTube',
-    url: 'https://m.youtube.com',
-    coverUrl: '/assets/youtube.png',
-  },
   duckduckgo: {
     name: 'DuckDuckGo',
     url: 'https://duckduckgo.com',
@@ -889,22 +863,6 @@ const BUILTIN_SCRAMJET_GAMES: GameItem[] = [
     fallbackCover: generateSoundboardSvgCover(),
     localCover: FEATURED_APP_CONFIG.soundboard.coverUrl,
     resolvedUrl: FEATURED_APP_CONFIG.soundboard.url,
-  },
-  {
-    id: 900002,
-    name: FEATURED_APP_CONFIG.youtube.name,
-    cover: FEATURED_APP_CONFIG.youtube.coverUrl,
-    url: FEATURED_APP_CONFIG.youtube.url,
-    author: 'Google LLC',
-    special: ['youtube', 'video', 'streaming', 'music', 'scramjet'],
-    featured: true,
-    source: 'scramjet',
-    library: 'gn-math',
-    category: 'Featured',
-    resolvedCover: '/assets/youtube.png',
-    fallbackCover: '/assets/youtube.png',
-    localCover: '/assets/youtube.png',
-    resolvedUrl: FEATURED_APP_CONFIG.youtube.url,
   },
   {
     id: 900007,
