@@ -19,6 +19,8 @@ import { onRequest as movieServerSubtitles } from '../functions/api/movie-server
 import { onRequest as movieServerCaption } from '../functions/api/movie-server/caption';
 import { onRequest as movieServerProxy } from '../functions/api/movie-server/proxy';
 import { onRequest as musicHandler } from '../functions/api/music/[[path]]';
+import { onRequest as ytBrowse } from '../functions/api/yt-browse';
+import { onRequest as ytStream } from '../functions/api/yt-stream';
 import { proxyFirebaseAuthRequest } from '../functions/utils/firebaseAuthProxy';
 import { SignalingHub } from './signalingHub';
 import { handleWispRequest } from './wispServer';
@@ -85,6 +87,8 @@ const routes: Array<{ pattern: RegExp; handler: Handler }> = [
   { pattern: /^\/api\/ai\/assistant\/file\/?$/, handler: ({ request, env }) => aiAssistantVision({ request, env }) },
   { pattern: /^\/api\/ai\/assistant\/stream\/?$/, handler: ({ request, env }) => aiAssistantStream({ request, env }) },
   { pattern: /^\/api\/ai\/assistant\/?$/, handler: ({ request, env }) => aiAssistant({ request, env }) },
+  { pattern: /^\/api\/yt-browse\/?$/, handler: ytBrowse },
+  { pattern: /^\/api\/yt-stream\/?$/, handler: ytStream },
 ];
 
 export default {
