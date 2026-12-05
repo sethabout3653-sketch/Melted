@@ -55,7 +55,6 @@ export async function onRequest(context: { request: Request; env: any; params: a
       const info = await yt.getBasicInfo(videoId, { client: 'ANDROID_VR' as any });
       const playability = info.playability_status?.status;
       if (playability && playability === 'OK') {
-        const adaptive = info.streaming_data?.adaptive_formats || [];
         const formats = info.streaming_data?.formats || [];
         const bestMuxed = formats.find(
           (f: any) => f.hasVideo && f.hasAudio && f.url && String(f.mimeType || '').includes('video/mp4')
@@ -110,21 +109,12 @@ export async function onRequest(context: { request: Request; env: any; params: a
     }
 
     // Fetch the actual video stream
-    let fetchRes: Response;
-    try {
-      fetchRes = await fetch(resolved.url, {
-        headers: {
-          'User-Agent': USER_AGENT,
-          Accept: '*/*',
-        },
-      });
-    } catch (fetchErr) {
-      console.error('Stream fetch error:', fetchErr);
-      return new Response(JSON.stringify({ error: 'Stream fetch failed' }), {
-        status: 502,
-        headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
-      });
-    }
+    const fetchRes = await fetch(resolved.url, {
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: '*/*',
+      },
+    });
 
     if (!fetchRes.ok) {
       return new Response(JSON.stringify({ error: 'Stream fetch failed', status: fetchRes.status }), {
@@ -146,12 +136,6 @@ export async function onRequest(context: { request: Request; env: any; params: a
         'Access-Control-Allow-Origin': '*',
         'Cache-Control': 'no-transform, no-store',
         'Cross-Origin-Resource-Policy': 'cross-origin',
-      });
-    } catch (outerErr) {
-      console.error('YouTube stream outer error:', outerErr);
-      return new Response(JSON.stringify({ error: outerErr?.message || 'YouTube stream failed' }), {
-        status: 502,
-        headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
       });
     }
   } catch (err: any) {
