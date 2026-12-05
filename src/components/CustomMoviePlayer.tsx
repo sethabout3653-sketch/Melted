@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Hls from 'hls.js';
 import {
   Play,
@@ -20,8 +21,9 @@ import {
   AlertCircle,
   Loader2,
   Sliders,
+  Tv,
 } from 'lucide-react';
-import { TMDBMedia } from '../services/tmdbService';
+import { TMDBMedia, TMDBEpisode, tmdbService, IMAGE_BASE_URL } from '../services/tmdbService';
 import { watchHistoryService } from '../services/watchHistoryService';
 
 export interface MovieCaption {
@@ -174,6 +176,26 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const initialResumeHandled = useRef(false);
   const lastSavedTime = useRef(0);
 
+  const [seasonEpisodes, setSeasonEpisodes] = useState<TMDBEpisode[]>([]);
+  const [showEpisodesModal, setShowEpisodesModal] = useState(false);
+
+  useEffect(() => {
+    if (!isTV) return;
+    let cancelled = false;
+    tmdbService.getTVSeason(media.id, season)
+      .then((res) => {
+        if (!cancelled && res?.episodes) {
+          setSeasonEpisodes(res.episodes);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSeasonEpisodes([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [media.id, isTV, season]);
+
   const title = media.title || media.name || 'Untitled';
   const currentStream = streams[currentStreamIndex];
 
@@ -291,7 +313,15 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     const abortCtrl = new AbortController();
     initialResumeHandled.current = false;
     setStatus('loading');
-    setStatusMessage('Finding stream in movie engine...');
+
+    const providers = ['VidSrc', 'AutoEmbed', 'VidSpark', 'VixSrc', 'VidZee', 'VidRock', '2Embed', 'VidNest', 'VidPrime', 'XPass'];
+    let pIdx = 0;
+    setStatusMessage(`Trying stream provider: ${providers[0]}...`);
+    const interval = window.setInterval(() => {
+      if (cancelled) return;
+      pIdx = (pIdx + 1) % providers.length;
+      setStatusMessage(`Trying stream provider: ${providers[pIdx]}...`);
+    }, 1000);
 
     const streamUrl = isTV
       ? `/api/movie-server/stream/tv/${media.id}/${season}/${episode}${retryCount > 0 ? '?refresh=1' : ''}`
@@ -299,10 +329,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     fetch(streamUrl, { signal: abortCtrl.signal })
       .then((r) => {
+        window.clearInterval(interval);
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json() as Promise<{ streams?: ResolvedMovieStream[] }>;
       })
       .then((data) => {
+        window.clearInterval(interval);
         if (cancelled) return;
         const list = Array.isArray(data.streams) ? data.streams : [];
         if (!list.length) {
@@ -329,6 +361,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         }
       })
       .catch((err) => {
+        window.clearInterval(interval);
         if (cancelled || err?.name === 'AbortError') return;
         setStatus('error');
         setStatusMessage('Stream unavailable right now. Please try again.');
@@ -336,6 +369,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     return () => {
       cancelled = true;
+      window.clearInterval(interval);
       abortCtrl.abort();
     };
   }, [media.id, isTV, season, episode, retryCount]);
@@ -717,9 +751,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     >
       {/* 1. Top Header Bar */}
       <div
-        className={`absolute top-0 inset-x-0 z-40 transition-opacity duration-300 bg-gradient-to-b from-black/90 via-black/45 to-transparent px-4 sm:px-6 py-3.5 pt-[max(0.75rem,env(safe-area-inset-top))] flex items-center justify-between gap-4 ${
-          status === 'loading' ? 'opacity-0 pointer-events-none' : showControls || !isPlaying ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-        }`}
+        className="absolute top-0 inset-x-0 z-40 bg-gradient-to-b from-black/95 via-black/60 to-transparent px-4 sm:px-6 py-3.5 pt-[max(0.75rem,env(safe-area-inset-top))] flex items-center justify-between gap-4 pointer-events-auto opacity-100 shadow-xl"
       >
         <div className="flex items-center gap-3 min-w-0">
           <button
@@ -743,6 +775,15 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         {/* TV Episode Selector */}
         {isTV && (
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowEpisodesModal(true)}
+              className="px-3 py-1.5 rounded-lg bg-[var(--brand-blue)] hover:bg-[var(--brand-blue-hover)] text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer shadow"
+            >
+              <Tv className="w-3.5 h-3.5" />
+              <span>Episodes</span>
+            </button>
+
             <button
               type="button"
               onClick={onPrevEpisode}
@@ -1263,6 +1304,86 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Episodes Picker Modal */}
+      {showEpisodesModal && createPortal(
+        <div className="fixed inset-0 z-[9999999] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-8">
+          <div className="bg-[#111318] border border-white/10 rounded-2xl w-full max-w-4xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden text-white">
+            <div className="p-4 sm:p-6 border-b border-white/10 flex items-center justify-between">
+              <div>
+                <h2 className="text-lg sm:text-xl font-black">{title} - Season {season}</h2>
+                <p className="text-xs text-white/50 mt-0.5">Select an episode to stream instantly</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowEpisodesModal(false)}
+                className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3 scrollbar-thin">
+              {seasonEpisodes.map((ep) => {
+                const isCurrent = ep.episode_number === episode;
+                return (
+                  <button
+                    key={ep.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectSeasonEpisode?.(season, ep.episode_number);
+                      setShowEpisodesModal(false);
+                    }}
+                    className={`press w-full text-left rounded-xl p-3 flex flex-col sm:flex-row items-start sm:items-center gap-4 border transition-all cursor-pointer ${
+                      isCurrent
+                        ? 'bg-[var(--brand-blue)]/20 border-[var(--brand-blue)] shadow-md'
+                        : 'bg-white/5 border-white/10 hover:bg-white/10 hover:border-white/25'
+                    }`}
+                  >
+                    <div className="relative w-full sm:w-40 aspect-video rounded-lg bg-slate-800 overflow-hidden shrink-0">
+                      {ep.still_path ? (
+                        <img
+                          src={`${IMAGE_BASE_URL}/w300${ep.still_path}`}
+                          alt={ep.name}
+                          className="w-full h-full object-cover"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-white/40 text-xs font-semibold">
+                          No Thumbnail
+                        </div>
+                      )}
+                      <div className="absolute bottom-2 left-2 bg-black/80 text-white text-[10px] font-bold px-2 py-0.5 rounded">
+                        E{ep.episode_number}
+                      </div>
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-sm sm:text-base font-bold truncate">
+                          {ep.episode_number}. {ep.name}
+                        </h3>
+                        {isCurrent && (
+                          <span className="bg-[var(--brand-blue)] text-white text-[10px] font-bold px-2 py-0.5 rounded shrink-0">
+                            Playing
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-white/60 mt-1 line-clamp-2 leading-relaxed">
+                        {ep.overview || 'No synopsis available for this episode.'}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+              {seasonEpisodes.length === 0 && (
+                <div className="text-center py-12 text-white/50 text-sm">Loading episodes...</div>
+              )}
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   );
 };
