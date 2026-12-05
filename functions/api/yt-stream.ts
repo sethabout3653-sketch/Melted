@@ -88,7 +88,7 @@ export async function onRequest(context: { request: Request; env: any; params: a
       } catch {}
     }
 
-    // --- Strategy 3: Fallback trivia / basic info ---
+    // --- Strategy 3: Fallback — return error ---
     if (!resolved) {
       return new Response(JSON.stringify({ error: 'Unable to resolve stream URL' }), {
         status: 502,
