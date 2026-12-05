@@ -12,7 +12,8 @@ export async function onRequest(context: { request: Request; env: any; params: a
 
   const url = new URL(request.url);
   const videoId = (url.searchParams.get('v') || '').trim();
-  const forceRefresh = url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh') === 'true';
+  const forceRefresh =
+    url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh') === 'true';
 
   // Validate videoId
   if (!videoId || !/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
@@ -32,7 +33,7 @@ export async function onRequest(context: { request: Request; env: any; params: a
     let yt: Innertube.Innertube;
     try {
       yt = await Innertube.create({
-        fetch: request,
+        fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init),
         cache: new (Innertube as any).UniversalCache(false),
         generate_session_locally: true,
         retrieve_player: false,
@@ -57,7 +58,11 @@ export async function onRequest(context: { request: Request; env: any; params: a
       if (playability && playability === 'OK') {
         const formats = info.streaming_data?.formats || [];
         const bestMuxed = formats.find(
-          (f: any) => f.hasVideo && f.hasAudio && f.url && String(f.mimeType || '').includes('video/mp4')
+          (f: any) =>
+            f.hasVideo &&
+            f.hasAudio &&
+            f.url &&
+            String(f.mimeType || '').includes('video/mp4')
         );
         if (bestMuxed?.url) {
           resolved = {
@@ -75,7 +80,11 @@ export async function onRequest(context: { request: Request; env: any; params: a
         const streaming = await yt.getVideoByID(videoId);
         const formats = streaming?.streaming_data?.formats || [];
         const best = formats.find(
-          (f: any) => f.hasVideo && f.hasAudio && f.url && String(f.mimeType || '').includes('video/mp4')
+          (f: any) =>
+            f.hasVideo &&
+            f.hasAudio &&
+            f.url &&
+            String(f.mimeType || '').includes('video/mp4')
         );
         if (best?.url) {
           resolved = {
@@ -124,7 +133,8 @@ export async function onRequest(context: { request: Request; env: any; params: a
     }
 
     const contentType = fetchRes.headers.get('content-type') || resolved.contentType;
-    const contentLength = fetchRes.headers.get('content-length') || resolved.contentLength;
+    const contentLength =
+      fetchRes.headers.get('content-length') || String(resolved.contentLength || 0);
 
     return new Response(fetchRes.body, {
       status: fetchRes.status,
@@ -132,12 +142,12 @@ export async function onRequest(context: { request: Request; env: any; params: a
       headers: {
         'Content-Type': contentType || resolved.contentType,
         'Accept-Ranges': 'bytes',
-        'Content-Length': contentLength || String(resolved.contentLength || 0),
+        'Content-Length': contentLength,
         'Access-Control-Allow-Origin': '*',
         'Cache-Control': 'no-transform, no-store',
         'Cross-Origin-Resource-Policy': 'cross-origin',
-      }
-    }
+      },
+    });
   } catch (err: any) {
     console.error('Unhandled yt-stream error:', err);
     return new Response(JSON.stringify({ error: err?.message || 'Internal server error' }), {
