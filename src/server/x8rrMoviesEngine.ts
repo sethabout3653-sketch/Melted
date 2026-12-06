@@ -1129,100 +1129,14 @@ async function vidprimeExtract(
 
 let discoverXpassBuildsHook: (() => Promise<string[]>) | null = null;
 
-const XPASS_BUILD = new RotatingKey({
-  name: 'xpass',
-  env: 'XPASS_BUILD',
-  fallback: 'spv3-build-1787821613-50e5fc97c9dce367',
-  discover: async () => (discoverXpassBuildsHook ? discoverXpassBuildsHook() : []),
-});
-
-const XPASS_GOOD_GROUPS = new Set(['TOK', 'TIK', 'VIP', 'FIL', 'WIS', 'LUL']);
-
-async function decryptXpassData(enc: string, path: string, token: string, build: string): Promise<any> {
-  const keyDigest = await crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(`spv3-data-response|${build}|${path}|${token}`)
-  );
-  const buf = base64UrlToBytes(enc);
-  if (buf.length < 28) throw new Error('ciphertext too short');
-  const key = await crypto.subtle.importKey('raw', keyDigest, { name: 'AES-GCM' }, false, ['decrypt']);
-  const plain = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: toArrayBuffer(buf.subarray(0, 12)) },
-    key,
-    toArrayBuffer(buf.subarray(12))
-  );
-  return JSON.parse(new TextDecoder().decode(plain));
-}
-
 export async function xpassExtract(
-  type: 'movie' | 'tv',
-  tmdbId: string,
-  season?: number | string,
-  episode?: number | string
+  _type: 'movie' | 'tv',
+  _tmdbId: string,
+  _season?: number | string,
+  _episode?: number | string
 ): Promise<MovieStream[]> {
-  const BASE = 'https://play.xpass.top';
-  const PLAY_HEADERS = { Referer: BASE + '/', Origin: BASE };
-  try {
-    const isTV = type !== 'movie';
-    const embed = isTV ? `${BASE}/e/tv/${tmdbId}/${season}/${episode}` : `${BASE}/e/movie/${tmdbId}`;
-    const headers = { 'User-Agent': UA, Referer: embed };
-    const page = await fetch(embed, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(6500) });
-    if (!page.ok) return [];
-    const dataUrl = (await page.text()).match(/var dataUrl="([^"]+)"/)?.[1];
-    if (!dataUrl) return [];
-    const u = new URL(dataUrl, BASE);
-    const r = await fetch(u, { headers, signal: AbortSignal.timeout(6500) });
-    if (!r.ok) return [];
-    const enc = (await r.text()).trim();
-    const list = await XPASS_BUILD.use((b) => decryptXpassData(enc, u.pathname, u.searchParams.get('token') || '', b));
-    if (!Array.isArray(list)) return [];
-
-    const perGroup = new Map<string, number>();
-    const wanted = list.filter((s: any) => {
-      const group = String(s?.name || '').split(' ')[0];
-      if (!s?.url || !XPASS_GOOD_GROUPS.has(group)) return false;
-      const count = (perGroup.get(group) || 0) + 1;
-      perGroup.set(group, count);
-      return count <= 2;
-    });
-
-    const streams = await Promise.all(
-      wanted.map(async (s: any): Promise<MovieStream | null> => {
-        try {
-          const pl = await fetch(new URL(s.url, BASE), { headers, signal: AbortSignal.timeout(3500) }).then((x) =>
-            x.json()
-          );
-          const item = (pl.playlist || pl)?.[0];
-          const src = item?.sources?.[0];
-          if (!src?.file || !/^https?:\/\//.test(src.file) || src.type === 'mp4') return null;
-          const captions: MovieCaption[] = Array.isArray(item?.tracks)
-            ? item.tracks
-                .filter((t: any) => t?.file && /^https?:\/\//.test(String(t.file)) && (t.kind === 'captions' || t.kind === 'subtitles' || !t.kind))
-                .map((t: any, idx: number) => ({
-                  id: `xpass-${s.name}-${idx}`,
-                  url: String(t.file),
-                  label: String(t.label || 'Caption'),
-                  lang: String(t.label || 'und').toLowerCase().slice(0, 3),
-                  source: 'xpass',
-                }))
-            : [];
-          return {
-            url: src.file,
-            type: 'hls',
-            provider: 'xpass',
-            providerName: `XPass ${s.name}`,
-            headers: PLAY_HEADERS,
-            ...(captions.length ? { captions } : {}),
-          };
-        } catch {
-          return null;
-        }
-      })
-    );
-    return streams.filter((x): x is MovieStream => Boolean(x));
-  } catch {
-    return [];
-  }
+  void discoverXpassBuildsHook;
+  return [];
 }
 
 // ---------- Provider Coordinator & Liveness Checker ----------
@@ -1254,7 +1168,6 @@ export function firstNonEmpty(
 const CORE_PROVIDERS: ProviderTask[] = [
   { id: 'vidsrc', name: 'VidSrc', extract: firstNonEmpty(vidsrcExtract, autoembedExtract) },
   { id: 'twoembed', name: '2Embed', extract: twoembedExtract },
-  { id: 'xpass', name: 'XPass', extract: xpassExtract },
   { id: 'vidnest', name: 'VidNest', extract: vidnestExtract },
   { id: 'vidzee', name: 'VidZee', extract: vidzeeExtract },
   { id: 'vidrock', name: 'VidRock', extract: vidrockExtract },
@@ -1268,7 +1181,6 @@ const EXTRA_PROVIDERS = new Map<string, ProviderTask>();
 const PROVIDER_ORDER = [
   'hexa',
   'vidlink',
-  'xpass',
   'vidsrc',
   'vidrock',
   'vidzee',
@@ -1297,8 +1209,12 @@ export function registerExtraMovieProviders(
 
 function getActiveProviders(requestedProvider?: string): ProviderTask[] {
   const byId = new Map<string, ProviderTask>();
-  for (const p of CORE_PROVIDERS) byId.set(p.id, p);
-  for (const [id, p] of EXTRA_PROVIDERS.entries()) byId.set(id, p);
+  for (const p of CORE_PROVIDERS) {
+    if (p.id !== 'xpass') byId.set(p.id, p);
+  }
+  for (const [id, p] of EXTRA_PROVIDERS.entries()) {
+    if (id !== 'xpass' && p.id !== 'xpass') byId.set(id, p);
+  }
 
   const ordered: ProviderTask[] = [];
   for (const id of PROVIDER_ORDER) {
