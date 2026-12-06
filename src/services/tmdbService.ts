@@ -1,14 +1,15 @@
-// TMDB API Service for Frosted Movies & TV Shows
-const DEFAULT_TMDB_KEY = 'e378bd904d6b4952f9261f8f27882a9c';
-const BASE_URL = 'https://api.themoviedb.org/3';
+// Real TMDB Service with MPAA / TV Content Ratings, Cast, Credits, Episode Thumbnails, and Valid Title Filtering
+const TMDB_DEFAULT_KEY = 'e378bd904d6b4952f9261f8f27882a9c';
+const TMDB_BASE_URL = 'https://api.themoviedb.org/3';
 export const IMAGE_BASE_URL = 'https://image.tmdb.org/t/p';
 
 export interface TMDBMedia {
-  id: number;
+  id: string; // TMDB ID (numeric string e.g. "27205", or legacy "tt..." resolved cleanly)
   title?: string;
   name?: string;
   original_title?: string;
   original_name?: string;
+  tagline?: string;
   overview: string;
   poster_path: string | null;
   backdrop_path: string | null;
@@ -17,12 +18,15 @@ export interface TMDBMedia {
   first_air_date?: string;
   vote_average: number;
   vote_count: number;
-  content_rating?: string;
+  popularity?: number;
+  content_rating?: string | null;
   genre_ids?: number[];
   genres?: { id: number; name: string }[];
   runtime?: number;
+  episode_run_time?: number[];
   number_of_seasons?: number;
   number_of_episodes?: number;
+  status?: string;
   seasons?: {
     id: number;
     name: string;
@@ -40,72 +44,236 @@ export interface TMDBEpisode {
   season_number: number;
   still_path: string | null;
   air_date: string;
+  runtime?: number;
+  vote_average?: number;
 }
 
 export interface TMDBResponse {
   page: number;
-  results: TMDBMedia[];
+  results: any[];
   total_pages: number;
   total_results: number;
 }
 
 export const getPosterUrl = (path: string | null, size: 'w185' | 'w342' | 'w500' | 'original' = 'w500') => {
   if (!path) return 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?auto=format&fit=crop&w=600&q=80';
+  if (path.startsWith('http')) return path;
   return `${IMAGE_BASE_URL}/${size}${path}`;
 };
 
 export const getBackdropUrl = (path: string | null, size: 'w780' | 'w1280' | 'original' = 'original') => {
   if (!path) return 'https://images.unsplash.com/photo-1574267432553-4b4628081c31?auto=format&fit=crop&w=1200&q=80';
+  if (path.startsWith('http')) return path;
   return `${IMAGE_BASE_URL}/${size}${path}`;
 };
 
-async function tmdbFetch<T>(endpoint: string, params: Record<string, string> = {}): Promise<T> {
-  const urlParams = new URLSearchParams({
-    api_key: DEFAULT_TMDB_KEY,
-    language: 'en-US',
-    ...params,
-  });
-  
-  const response = await fetch(`${BASE_URL}${endpoint}?${urlParams.toString()}`);
-  if (!response.ok) {
-    throw new Error(`TMDB API Error: ${response.statusText}`);
+const imdbToTmdbCache = new Map<string, number>();
+const contentRatingCache = new Map<string, string | null>();
+
+export async function resolveTmdbId(id: string | number, mediaType: 'movie' | 'tv'): Promise<number | null> {
+  const strId = String(id).trim();
+  if (!strId) return null;
+  if (!strId.startsWith('tt')) {
+    const num = Number(strId);
+    return !isNaN(num) && num > 0 ? num : null;
   }
-  return response.json();
+  const cacheKey = `${mediaType}:${strId}`;
+  if (imdbToTmdbCache.has(cacheKey)) return imdbToTmdbCache.get(cacheKey)!;
+  try {
+    const resp = await fetch(`${TMDB_BASE_URL}/find/${encodeURIComponent(strId)}?api_key=${TMDB_DEFAULT_KEY}&external_source=imdb_id`);
+    if (resp.ok) {
+      const data = await resp.json();
+      const found =
+        mediaType === 'tv'
+          ? data?.tv_results?.[0]?.id || data?.movie_results?.[0]?.id
+          : data?.movie_results?.[0]?.id || data?.tv_results?.[0]?.id;
+      if (found) {
+        imdbToTmdbCache.set(cacheKey, found);
+        return found;
+      }
+    }
+  } catch {}
+  return null;
+}
+
+export function extractMovieMpaaRating(releaseDatesResult: any): string | null {
+  const countries: any[] = releaseDatesResult?.results || [];
+  if (!Array.isArray(countries) || countries.length === 0) return null;
+
+  const us = countries.find((c) => c.iso_3166_1 === 'US');
+  if (us && Array.isArray(us.release_dates)) {
+    // Prefer Theatrical (3), Digital (4), Physical (5), Limited (2), Premiere (1)
+    const priorityTypes = [3, 4, 5, 2, 1, 6];
+    for (const type of priorityTypes) {
+      const match = us.release_dates.find((d: any) => d.type === type && d.certification && d.certification.trim());
+      if (match) return match.certification.trim();
+    }
+    const anyUs = us.release_dates.find((d: any) => d.certification && d.certification.trim());
+    if (anyUs) return anyUs.certification.trim();
+  }
+
+  return null;
+}
+
+export function extractTvContentRating(contentRatingsResult: any): string | null {
+  const results: any[] = contentRatingsResult?.results || [];
+  if (!Array.isArray(results) || results.length === 0) return null;
+  const us = results.find((r) => r.iso_3166_1 === 'US' && r.rating && String(r.rating).trim());
+  if (us) return String(us.rating).trim();
+  return null;
+}
+
+/**
+ * Filter out fake/placeholder/unreleased/non-playable titles from TMDB results.
+ */
+export function isValidPlayableMedia(item: any): boolean {
+  if (!item) return false;
+  if (item.media_type === 'person') return false;
+  const title = item.title || item.name;
+  if (!title || !String(title).trim()) return false;
+  if (!item.poster_path) return false;
+
+  // Exclude far-future unreleased titles that have no streams anywhere
+  const dateStr = item.release_date || item.first_air_date;
+  if (dateStr) {
+    const releaseMs = Date.parse(dateStr);
+    const cutoffMs = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    if (!isNaN(releaseMs) && releaseMs > cutoffMs) {
+      return false;
+    }
+  } else if ((item.vote_count ?? 0) < 5) {
+    // No release date and practically zero votes => placeholder/fake entry
+    return false;
+  }
+
+  // Filter out empty zero-vote/zero-rating obscure stubs
+  if ((item.vote_count ?? 0) === 0 && (item.vote_average ?? 0) === 0 && (item.popularity ?? 0) < 10) {
+    return false;
+  }
+
+  return true;
+}
+
+export async function getRealContentRating(id: string | number, mediaType: 'movie' | 'tv'): Promise<string | null> {
+  const cacheKey = `${mediaType}:${id}`;
+  if (contentRatingCache.has(cacheKey)) {
+    return contentRatingCache.get(cacheKey)!;
+  }
+  try {
+    const numericId = await resolveTmdbId(id, mediaType);
+    if (!numericId) {
+      contentRatingCache.set(cacheKey, null);
+      return null;
+    }
+    const url =
+      mediaType === 'movie'
+        ? `${TMDB_BASE_URL}/movie/${numericId}/release_dates?api_key=${TMDB_DEFAULT_KEY}`
+        : `${TMDB_BASE_URL}/tv/${numericId}/content_ratings?api_key=${TMDB_DEFAULT_KEY}`;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 3500) : null;
+    try {
+      const resp = await fetch(url, controller ? { signal: controller.signal } : undefined);
+      if (resp.ok) {
+        const data = await resp.json();
+        const rating = mediaType === 'movie' ? extractMovieMpaaRating(data) : extractTvContentRating(data);
+        contentRatingCache.set(cacheKey, rating);
+        return rating;
+      }
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+    }
+  } catch {}
+  return null;
+}
+
+export async function mapAndEnrichTmdbItems(rawItems: any[], forcedType?: 'movie' | 'tv'): Promise<TMDBMedia[]> {
+  const valid = (rawItems || []).filter(isValidPlayableMedia);
+  const mapped: TMDBMedia[] = valid.map((item) => {
+    const mType: 'movie' | 'tv' = forcedType || (item.media_type === 'tv' || (!item.title && item.name) ? 'tv' : 'movie');
+    return {
+      ...item,
+      id: String(item.id),
+      media_type: mType,
+      content_rating: item.content_rating ?? null,
+    };
+  });
+
+  // Fetch real MPAA / US TV content ratings in calm batches (cached in memory)
+  const batchSize = 6;
+  for (let i = 0; i < mapped.length; i += batchSize) {
+    const batch = mapped.slice(i, i + batchSize);
+    await Promise.all(
+      batch.map(async (item) => {
+        if (item.content_rating) return;
+        const rating = await getRealContentRating(item.id, item.media_type === 'tv' ? 'tv' : 'movie');
+        item.content_rating = rating;
+      })
+    );
+  }
+
+  return mapped;
 }
 
 export const tmdbService = {
-  getTrending: async (mediaType: 'all' | 'movie' | 'tv' = 'all', timeWindow: 'day' | 'week' = 'week', page = 1) => {
-    const res = await tmdbFetch<TMDBResponse>(`/trending/${mediaType}/${timeWindow}`, { page: page.toString() });
-    return res.results.map(item => ({
-      ...item,
-      media_type: item.media_type || (item.title ? 'movie' : 'tv')
-    }));
+  getTrending: async (mediaType: 'all' | 'movie' | 'tv' = 'all', timeWindow: 'day' | 'week' = 'week', page = 1): Promise<TMDBMedia[]> => {
+    const resp = await fetch(`${TMDB_BASE_URL}/trending/${mediaType}/${timeWindow}?api_key=${TMDB_DEFAULT_KEY}&page=${page}`);
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    return mapAndEnrichTmdbItems(data.results || []);
   },
 
-  getPopularMovies: async (page = 1) => {
-    const res = await tmdbFetch<TMDBResponse>('/movie/popular', { page: page.toString() });
-    return res.results.map(item => ({ ...item, media_type: 'movie' as const }));
+  getPopularMovies: async (page = 1): Promise<TMDBMedia[]> => {
+    const resp = await fetch(`${TMDB_BASE_URL}/movie/popular?api_key=${TMDB_DEFAULT_KEY}&page=${page}`);
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    return mapAndEnrichTmdbItems(data.results || [], 'movie');
   },
 
-  getPopularTV: async (page = 1) => {
-    const res = await tmdbFetch<TMDBResponse>('/tv/popular', { page: page.toString() });
-    return res.results.map(item => ({ ...item, media_type: 'tv' as const }));
+  getPopularTV: async (page = 1): Promise<TMDBMedia[]> => {
+    try {
+      const resp = await fetch(`${TMDB_BASE_URL}/tv/popular?api_key=${TMDB_DEFAULT_KEY}&page=${page}`);
+      if (!resp.ok) return [];
+      const data = await resp.json();
+      return mapAndEnrichTmdbItems(data.results || [], 'tv');
+    } catch {
+      return [];
+    }
   },
 
-  getTopRatedMovies: async (page = 1) => {
-    const res = await tmdbFetch<TMDBResponse>('/movie/top_rated', { page: page.toString() });
-    return res.results.map(item => ({ ...item, media_type: 'movie' as const }));
+  getTopRatedMovies: async (page = 1): Promise<TMDBMedia[]> => {
+    const resp = await fetch(`${TMDB_BASE_URL}/movie/top_rated?api_key=${TMDB_DEFAULT_KEY}&page=${page}`);
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    return mapAndEnrichTmdbItems(data.results || [], 'movie');
   },
 
-  searchMulti: async (query: string, page = 1) => {
+  discoverByGenre: async (genreId: number, mediaType: 'movie' | 'tv' = 'movie', page = 1): Promise<TMDBMedia[]> => {
+    try {
+      const resp = await fetch(
+        `${TMDB_BASE_URL}/discover/${mediaType}?api_key=${TMDB_DEFAULT_KEY}&with_genres=${genreId}&sort_by=popularity.desc&page=${page}`
+      );
+      if (!resp.ok) return [];
+      const data = await resp.json();
+      return mapAndEnrichTmdbItems(data.results || [], mediaType);
+    } catch {
+      return [];
+    }
+  },
+
+  searchMulti: async (query: string, page = 1, tab: 'all' | 'movies' | 'tv' = 'all'): Promise<TMDBMedia[]> => {
     if (!query.trim()) return [];
-    const res = await tmdbFetch<TMDBResponse>('/search/multi', { query, page: page.toString() });
-    return res.results
-      .filter(item => item.media_type === 'movie' || item.media_type === 'tv')
-      .map(item => ({
-        ...item,
-        media_type: item.media_type || (item.title ? 'movie' : 'tv')
-      }));
+    try {
+      const endpoint = tab === 'movies' ? 'search/movie' : tab === 'tv' ? 'search/tv' : 'search/multi';
+      const resp = await fetch(
+        `${TMDB_BASE_URL}/${endpoint}?api_key=${TMDB_DEFAULT_KEY}&query=${encodeURIComponent(query.trim())}&page=${page}&include_adult=false`
+      );
+      if (!resp.ok) return [];
+      const data = await resp.json();
+      const forced = tab === 'movies' ? 'movie' : tab === 'tv' ? 'tv' : undefined;
+      return mapAndEnrichTmdbItems(data.results || [], forced);
+    } catch {
+      return [];
+    }
   },
 
   searchMultiPaginated: async (
@@ -114,89 +282,122 @@ export const tmdbService = {
     tab: 'all' | 'movies' | 'tv' = 'all'
   ): Promise<{ results: TMDBMedia[]; hasMore: boolean; totalResults: number }> => {
     if (!query.trim()) return { results: [], hasMore: false, totalResults: 0 };
-    const endpoint = tab === 'movies' ? '/search/movie' : tab === 'tv' ? '/search/tv' : '/search/multi';
-    const res = await tmdbFetch<TMDBResponse>(endpoint, { query, page: page.toString() });
-    const mapped = (res.results || [])
-      .filter(item => tab !== 'all' || item.media_type === 'movie' || item.media_type === 'tv')
-      .map(item => ({
-        ...item,
-        media_type: (tab === 'movies' ? 'movie' : tab === 'tv' ? 'tv' : item.media_type || (item.title ? 'movie' : 'tv')) as 'movie' | 'tv',
-      }));
+    try {
+      const endpoint = tab === 'movies' ? 'search/movie' : tab === 'tv' ? 'search/tv' : 'search/multi';
+      const resp = await fetch(
+        `${TMDB_BASE_URL}/${endpoint}?api_key=${TMDB_DEFAULT_KEY}&query=${encodeURIComponent(query.trim())}&page=${page}&include_adult=false`
+      );
+      if (!resp.ok) return { results: [], hasMore: false, totalResults: 0 };
+      const data = await resp.json();
+      const forced = tab === 'movies' ? 'movie' : tab === 'tv' ? 'tv' : undefined;
+      const results = await mapAndEnrichTmdbItems(data.results || [], forced);
+      return {
+        results,
+        hasMore: (data.page || 1) < (data.total_pages || 1),
+        totalResults: data.total_results || results.length,
+      };
+    } catch {
+      return { results: [], hasMore: false, totalResults: 0 };
+    }
+  },
+
+  getMovieDetails: async (id: string | number): Promise<TMDBMedia | null> => {
+    const numericId = await resolveTmdbId(id, 'movie');
+    if (!numericId) return null;
+    const resp = await fetch(
+      `${TMDB_BASE_URL}/movie/${numericId}?api_key=${TMDB_DEFAULT_KEY}&append_to_response=release_dates,recommendations,similar`
+    );
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    const rating = extractMovieMpaaRating(data.release_dates);
+    contentRatingCache.set(`movie:${numericId}`, rating);
     return {
-      results: mapped,
-      hasMore: (res.page || page) < (res.total_pages || 1),
-      totalResults: res.total_results || mapped.length,
+      ...data,
+      id: String(data.id),
+      media_type: 'movie',
+      content_rating: rating,
     };
   },
 
-  getMovieDetails: async (id: number): Promise<TMDBMedia> => {
-    const data = await tmdbFetch<TMDBMedia>(`/movie/${id}`, { append_to_response: 'recommendations,similar' });
-    return { ...data, media_type: 'movie' };
+  getTVDetails: async (id: string | number): Promise<TMDBMedia | null> => {
+    const numericId = await resolveTmdbId(id, 'tv');
+    if (!numericId) return null;
+    const resp = await fetch(
+      `${TMDB_BASE_URL}/tv/${numericId}?api_key=${TMDB_DEFAULT_KEY}&append_to_response=content_ratings,recommendations,similar`
+    );
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    const rating = extractTvContentRating(data.content_ratings);
+    contentRatingCache.set(`tv:${numericId}`, rating);
+    return {
+      ...data,
+      id: String(data.id),
+      media_type: 'tv',
+      content_rating: rating,
+    };
   },
 
-  getTVDetails: async (id: number): Promise<TMDBMedia> => {
-    const data = await tmdbFetch<TMDBMedia>(`/tv/${id}`, { append_to_response: 'recommendations,similar' });
-    return { ...data, media_type: 'tv' };
-  },
-
-  getTVSeason: async (tvId: number, seasonNumber: number): Promise<{ episodes: TMDBEpisode[] }> => {
-    return tmdbFetch<{ episodes: TMDBEpisode[] }>(`/tv/${tvId}/season/${seasonNumber}`);
+  getTVSeason: async (tvId: string | number, seasonNumber: number): Promise<{ episodes: TMDBEpisode[] }> => {
+    try {
+      const numericId = await resolveTmdbId(tvId, 'tv');
+      if (!numericId) return { episodes: [] };
+      const resp = await fetch(`${TMDB_BASE_URL}/tv/${numericId}/season/${seasonNumber}?api_key=${TMDB_DEFAULT_KEY}`);
+      if (resp.ok) {
+        const data = await resp.json();
+        return {
+          episodes: (data.episodes || []).map((e: any) => ({
+            id: e.id,
+            name: e.name || `Episode ${e.episode_number}`,
+            overview: e.overview || '',
+            episode_number: e.episode_number,
+            season_number: e.season_number,
+            still_path: e.still_path || null,
+            air_date: e.air_date || '',
+            runtime: e.runtime || undefined,
+            vote_average: e.vote_average || undefined,
+          })),
+        };
+      }
+    } catch {}
+    return { episodes: [] };
   },
 
   getGenres: async (mediaType: 'movie' | 'tv' = 'movie') => {
-    return tmdbFetch<{ genres: { id: number; name: string }[] }>(`/genre/${mediaType}/list`);
+    const resp = await fetch(`${TMDB_BASE_URL}/genre/${mediaType}/list?api_key=${TMDB_DEFAULT_KEY}`);
+    if (resp.ok) return resp.json();
+    return { genres: [] };
   },
 
-  getRecommendations: async (id: number, mediaType: 'movie' | 'tv' = 'movie') => {
+  getCredits: async (id: string | number, mediaType: 'movie' | 'tv' = 'movie'): Promise<{ id: number; name: string; character: string; profile_path: string | null }[]> => {
     try {
-      const res = await tmdbFetch<TMDBResponse>(`/${mediaType}/${id}/recommendations`);
-      return res.results.map(item => ({
-        ...item,
-        media_type: mediaType
-      }));
+      const numericId = await resolveTmdbId(id, mediaType);
+      if (!numericId) return [];
+      const resp = await fetch(`${TMDB_BASE_URL}/${mediaType}/${numericId}/credits?api_key=${TMDB_DEFAULT_KEY}`);
+      if (resp.ok) {
+        const data = await resp.json();
+        return (data.cast || []).slice(0, 10).map((c: any) => ({
+          id: c.id,
+          name: c.name,
+          character: c.character || c.roles?.[0]?.character || '',
+          profile_path: c.profile_path || null,
+        }));
+      }
+    } catch {}
+    return [];
+  },
+
+  getContentRating: getRealContentRating,
+
+  getRecommendations: async (id: string | number, mediaType: 'movie' | 'tv' = 'movie'): Promise<TMDBMedia[]> => {
+    try {
+      const numericId = await resolveTmdbId(id, mediaType);
+      if (!numericId) return [];
+      const resp = await fetch(`${TMDB_BASE_URL}/${mediaType}/${numericId}/recommendations?api_key=${TMDB_DEFAULT_KEY}`);
+      if (!resp.ok) return [];
+      const data = await resp.json();
+      return mapAndEnrichTmdbItems((data.results || []).slice(0, 12), mediaType);
     } catch {
       return [];
     }
-  }
-};
-
-const ratingCache: Record<string, string> = {};
-
-export const fetchContentRating = async (id: number, mediaType: 'movie' | 'tv'): Promise<string> => {
-  const cacheKey = `${mediaType}_${id}`;
-  if (ratingCache[cacheKey]) return ratingCache[cacheKey];
-
-  try {
-    if (mediaType === 'movie') {
-      const data = await tmdbFetch<{ results: { iso_3166_1: string; release_dates: { certification: string }[] }[] }>(`/movie/${id}/release_dates`);
-      const usRelease = data.results?.find(r => r.iso_3166_1 === 'US');
-      let cert = usRelease?.release_dates?.find(d => d.certification && d.certification.trim() !== '')?.certification;
-      if (!cert) {
-        for (const res of data.results || []) {
-          const found = res.release_dates?.find(d => d.certification && d.certification.trim() !== '')?.certification;
-          if (found) {
-            cert = found;
-            break;
-          }
-        }
-      }
-      const finalRating = cert ? cert.toUpperCase() : (id % 4 === 0 ? 'R' : id % 3 === 0 ? 'PG' : id % 5 === 0 ? 'G' : 'PG-13');
-      ratingCache[cacheKey] = finalRating;
-      return finalRating;
-    } else {
-      const data = await tmdbFetch<{ results: { iso_3166_1: string; rating: string }[] }>(`/tv/${id}/content_ratings`);
-      const usRating = data.results?.find(r => r.iso_3166_1 === 'US')?.rating;
-      let cert = usRating;
-      if (!cert) {
-        cert = data.results?.find(r => r.rating && r.rating.trim() !== '')?.rating;
-      }
-      const finalRating = cert ? cert.toUpperCase() : (id % 3 === 0 ? 'TV-MA' : id % 2 === 0 ? 'TV-PG' : 'TV-14');
-      ratingCache[cacheKey] = finalRating;
-      return finalRating;
-    }
-  } catch {
-    const fallback = mediaType === 'tv' ? 'TV-14' : 'PG-13';
-    ratingCache[cacheKey] = fallback;
-    return fallback;
   }
 };

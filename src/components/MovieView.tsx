@@ -5,6 +5,7 @@ import { Film, Tv, Search, Star, Play, Sparkles, X, Info, Clock, Trash2, Flame, 
 import { tmdbService, TMDBMedia, getPosterUrl, getBackdropUrl } from '../services/tmdbService';
 import { watchHistoryService, WatchProgressItem } from '../services/watchHistoryService';
 import { CustomMoviePlayer } from './CustomMoviePlayer';
+import { MediaDetailModal } from './MediaDetailModal';
 
 interface MovieViewProps {
   onActiveMediaChange?: (info: { title: string; mediaType: 'movie' | 'tv'; season?: number; episode?: number } | null) => void;
@@ -62,15 +63,20 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
   const [isMoreLoading, setIsMoreLoading] = useState(false);
   const [searchLoading, setSearchLoading] = useState(false);
   const [selectedMedia, setSelectedMedia] = useState<TMDBMedia | null>(null);
+  const [previewMedia, setPreviewMedia] = useState<TMDBMedia | null>(null);
   const [season, setSeason] = useState(1);
   const [episode, setEpisode] = useState(1);
-  const [page, setPage] = useState(1);
+  const filterKey = `${activeTab}|${selectedGenreId ?? 'all'}|${query.trim()}`;
+  const [pagination, setPagination] = useState<{ key: string; page: number }>({ key: filterKey, page: 1 });
+  const page = pagination.key === filterKey ? pagination.page : 1;
   const [hasMore, setHasMore] = useState(true);
-  const [tvDetails, setTvDetails] = useState<{ number_of_seasons?: number; seasons?: { season_number: number; episode_count: number }[] } | null>(null);
+  const [tvDetails, setTvDetails] = useState<TMDBMedia | null>(null);
+  const [aiSearchInfo, setAiSearchInfo] = useState<{ summary: string; functionName?: string; args?: Record<string, any> } | null>(null);
 
   // Continue Watching list
   const [continueWatchingList, setContinueWatchingList] = useState<WatchProgressItem[]>(() => watchHistoryService.getAll());
 
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const observerTarget = useRef<HTMLDivElement>(null);
   const isPlayerOpen = selectedMedia !== null;
 
@@ -84,11 +90,14 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
   }, []);
 
   useEffect(() => {
-    setPage(1);
+    setPagination({ key: filterKey, page: 1 });
     setHasMore(true);
     setItems([]);
     setFeaturedItem(null);
-  }, [activeTab, selectedGenreId, query]);
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [filterKey]);
 
   useEffect(() => {
     if (!selectedMedia) {
@@ -123,7 +132,13 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
     const loadCatalog = async () => {
       try {
         let results: TMDBMedia[] = [];
-        if (activeTab === 'all') {
+        if (selectedGenreId !== null) {
+          results = await tmdbService.discoverByGenre(
+            selectedGenreId,
+            activeTab === 'tv' ? 'tv' : 'movie',
+            page
+          );
+        } else if (activeTab === 'all') {
           results = await tmdbService.getTrending('all', 'week', page);
         } else if (activeTab === 'movies') {
           results = await tmdbService.getPopularMovies(page);
@@ -133,15 +148,8 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
           results = await tmdbService.getTopRatedMovies(page);
         }
 
-        // Filter by genre if selected
-        if (selectedGenreId !== null) {
-          results = results.filter((item) => item.genre_ids?.includes(selectedGenreId));
-          // If genre filter yields too few results on page 1, fetch extra popular to fill
-          if (results.length < 8 && page === 1) {
-            const extra = await tmdbService.getPopularMovies(page + 1);
-            results = [...results, ...extra.filter((i) => i.genre_ids?.includes(selectedGenreId))];
-          }
-        }
+        // Filter valid titles
+        results = results.filter((item) => item.poster_path && (item.title || item.name));
 
         if (cancelled) return;
 
@@ -159,7 +167,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
             });
           });
         }
-        if (results.length === 0 && page > 3) setHasMore(false);
+        if (results.length === 0) setHasMore(false);
       } catch (error) {
         console.error('Failed to load movie catalogue:', error);
         if (!cancelled) {
@@ -180,10 +188,11 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
     return () => { cancelled = true; };
   }, [activeTab, selectedGenreId, page, query]);
 
-  // Search items across multi pages
+  // Search items using Gemini function calling + TMDB fallback
   useEffect(() => {
     if (!query.trim()) {
       setSearchLoading(false);
+      setAiSearchInfo(null);
       return;
     }
     let cancelled = false;
@@ -192,14 +201,54 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
 
     const timer = window.setTimeout(async () => {
       try {
-        const res = await tmdbService.searchMultiPaginated(query, page, activeTab === 'movies' ? 'movies' : activeTab === 'tv' ? 'tv' : 'all');
-        const results = res.results;
+        let results: TMDBMedia[] = [];
+        let foundAiInfo: { summary: string; functionName?: string; args?: Record<string, any> } | null = null;
+        let moreAvailable = false;
+
+        if (page === 1) {
+          try {
+            const aiResp = await fetch('/api/ai-search', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ prompt: query.trim(), tab: activeTab }),
+            });
+            if (aiResp.ok) {
+              const aiData = await aiResp.json();
+              if (Array.isArray(aiData.results) && aiData.results.length > 0) {
+                results = aiData.results.map((item: any) => ({
+                  ...item,
+                  id: String(item.id),
+                  media_type: item.media_type || (item.title ? 'movie' : 'tv'),
+                }));
+                foundAiInfo = {
+                  summary: aiData.text || '',
+                  functionName: aiData.functionCall?.name,
+                  args: aiData.functionCall?.args,
+                };
+              }
+            }
+          } catch {}
+        }
+
+        if (results.length === 0) {
+          const res = await tmdbService.searchMultiPaginated(
+            query,
+            page,
+            activeTab === 'movies' ? 'movies' : activeTab === 'tv' ? 'tv' : 'all'
+          );
+          results = res.results;
+          moreAvailable = res.hasMore;
+        }
+
+        const filtered = results.filter((item) => item.poster_path && (item.title || item.name));
         if (!cancelled) {
-          if (page === 1) setItems(results);
-          else {
+          if (page === 1) {
+            setItems(filtered);
+            setAiSearchInfo(foundAiInfo);
+          } else {
             setItems((previous) => {
               const seen = new Set(previous.map((item) => `${item.id}-${item.media_type || (item.title ? 'movie' : 'tv')}`));
-              return [...previous, ...results].filter((item) => {
+              return [...previous, ...filtered].filter((item) => {
                 const key = `${item.id}-${item.media_type || (item.title ? 'movie' : 'tv')}`;
                 if (seen.has(key)) return false;
                 seen.add(key);
@@ -207,10 +256,10 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
               });
             });
           }
-          setHasMore(res.hasMore);
+          setHasMore(moreAvailable);
         }
       } catch (error) {
-        console.error('Movie search failed:', error);
+        console.error('Search failed:', error);
         if (!cancelled) setHasMore(false);
       } finally {
         if (!cancelled) {
@@ -218,7 +267,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
           setIsMoreLoading(false);
         }
       }
-    }, page === 1 ? 250 : 0);
+    }, page === 1 ? 350 : 0);
 
     return () => {
       cancelled = true;
@@ -226,16 +275,29 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
     };
   }, [query, page, activeTab]);
 
-  // Infinite scroll observer
+  // Calm bottom pagination observer: only triggers after user intentionally scrolls down
   useEffect(() => {
-    const observer = new IntersectionObserver((entries) => {
-      if (entries[0].isIntersecting && hasMore && !isLoading && !isMoreLoading && !searchLoading) {
-        setPage((previous) => previous + 1);
-      }
-    }, { threshold: 0.1 });
-    if (observerTarget.current) observer.observe(observerTarget.current);
+    const sentinel = observerTarget.current;
+    const rootEl = scrollContainerRef.current;
+    if (!sentinel || items.length === 0 || !hasMore || isLoading || isMoreLoading || searchLoading) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries[0]?.isIntersecting) return;
+        if (rootEl) {
+          const hasScrollableOverflow = rootEl.scrollHeight > rootEl.clientHeight + 100;
+          const userHasScrolledDown = rootEl.scrollTop > 120;
+          if (!hasScrollableOverflow || !userHasScrolledDown) return;
+        }
+        setPagination((prev) =>
+          prev.key === filterKey ? { key: filterKey, page: prev.page + 1 } : { key: filterKey, page: 2 }
+        );
+      },
+      { root: rootEl, rootMargin: '0px', threshold: 0.75 }
+    );
+    observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [hasMore, isLoading, isMoreLoading, searchLoading]);
+  }, [filterKey, items.length, hasMore, isLoading, isMoreLoading, searchLoading]);
 
   const selectMedia = async (media: TMDBMedia, targetSeason = 1, targetEpisode = 1) => {
     setSeason(targetSeason);
@@ -253,7 +315,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
 
   const resumeContinueWatching = async (item: WatchProgressItem) => {
     const media: TMDBMedia = {
-      id: item.tmdbId,
+      id: String(item.tmdbId),
       media_type: item.mediaType,
       title: item.title,
       name: item.title,
@@ -299,7 +361,10 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
   };
 
   return (
-    <div className="w-full min-h-full bg-slate-50 dark:bg-[#08090b] text-slate-900 dark:text-white flex flex-col font-sans pb-12">
+    <div
+      ref={scrollContainerRef}
+      className="flex-1 min-h-0 w-full overflow-y-auto [overflow-anchor:none] bg-slate-50 dark:bg-[#08090b] text-slate-900 dark:text-white font-sans pb-16"
+    >
       {!isPlayerOpen && (
         <>
           {/* Header Navigation & Search */}
@@ -376,10 +441,18 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
             )}
           </header>
 
-          <main className="w-full">
-            {/* Featured Hero Banner */}
+          <main className="w-full [overflow-anchor:none]">
+            {/* Featured Hero Banner (with reserved height while loading to prevent downward scroll jumps) */}
+            {!query && activeTab === 'all' && selectedGenreId === null && isLoading && (
+              <div className="relative w-full h-[340px] sm:h-[480px] md:h-[560px] bg-slate-200/70 dark:bg-[#0d0f14] flex items-center justify-center">
+                <div className="flex items-center gap-2.5 text-sm text-slate-500 dark:text-white/50">
+                  <div className="w-4 h-4 border-2 border-[var(--brand-blue)] border-t-transparent rounded-full animate-spin" />
+                  <span>Loading featured title...</span>
+                </div>
+              </div>
+            )}
             {!query && featuredHeroMovie && !isLoading && selectedGenreId === null && (
-              <motion.section initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="relative w-full h-[340px] sm:h-[480px] md:h-[560px] overflow-hidden">
+              <motion.section initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.25 }} className="relative w-full h-[340px] sm:h-[480px] md:h-[560px] overflow-hidden">
                 <img src={getBackdropUrl(featuredHeroMovie.backdrop_path)} alt={featuredHeroMovie.title || featuredHeroMovie.name || 'Featured'} className="absolute inset-0 w-full h-full object-cover" />
                 <div className="absolute inset-0 bg-gradient-to-r from-[#08090b] via-black/75 to-black/25" />
                 <div className="absolute inset-0 bg-gradient-to-t from-[#08090b] via-transparent to-black/25" />
@@ -389,15 +462,24 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
                       {featuredHeroMovie.title || featuredHeroMovie.name}
                     </h1>
                     <div className="mt-2.5 sm:mt-4 flex flex-wrap items-center gap-3 text-xs sm:text-sm text-white/80">
-                      {featuredHeroMovie.vote_average !== undefined && (
+                      {featuredHeroMovie.vote_average !== undefined && featuredHeroMovie.vote_average > 0 && (
                         <span className="inline-flex items-center gap-1 text-amber-400 tabular-nums font-semibold">
                           <Star className="w-4 h-4 fill-current" />
                           {featuredHeroMovie.vote_average.toFixed(1)}
                         </span>
                       )}
-                      {featuredHeroMovie.release_date && <span className="tabular-nums">{featuredHeroMovie.release_date.slice(0, 4)}</span>}
+                      {featuredHeroMovie.content_rating && (
+                        <span className="bg-white/15 backdrop-blur-sm text-white text-[10px] font-bold px-2 py-0.5 rounded border border-white/30">
+                          {featuredHeroMovie.content_rating}
+                        </span>
+                      )}
+                      {(featuredHeroMovie.release_date || featuredHeroMovie.first_air_date) && (
+                        <span className="tabular-nums">
+                          {(featuredHeroMovie.release_date || featuredHeroMovie.first_air_date || '').slice(0, 4)}
+                        </span>
+                      )}
                       <span className="text-white/40">•</span>
-                      <span>Movie</span>
+                      <span>{featuredHeroMovie.media_type === 'tv' || featuredHeroMovie.first_air_date ? 'TV Series' : 'Movie'}</span>
                     </div>
                     {featuredHeroMovie.overview && (
                       <p className="mt-2.5 sm:mt-4 max-w-xl text-xs sm:text-base text-white/75 leading-relaxed line-clamp-2 sm:line-clamp-3">
@@ -415,7 +497,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
                       </button>
                       <button
                         type="button"
-                        onClick={() => void selectMedia(featuredHeroMovie)}
+                        onClick={() => setPreviewMedia(featuredHeroMovie)}
                         className="press inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 sm:px-6 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-white hover:bg-white/20 cursor-pointer backdrop-blur-sm"
                       >
                         <Info className="w-4 h-4" />
@@ -537,49 +619,74 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
                 <span className="text-xs text-slate-500 dark:text-white/50 tabular-nums">{items.length} titles</span>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 sm:gap-5">
-                {items.map((item) => (
-                  <button
-                    key={`${item.id}-${item.media_type || (item.title ? 'movie' : 'tv')}`}
-                    type="button"
-                    onClick={() => void selectMedia(item)}
-                    className="press group text-left bg-white dark:bg-[#141519] rounded-xl overflow-hidden border border-slate-200 dark:border-white/10 hover:border-slate-400 dark:hover:border-white/40 hover:-translate-y-0.5 transition-[transform,border-color] duration-200 cursor-pointer shadow-sm"
-                  >
-                    <div className="relative aspect-[2/3] bg-slate-200 dark:bg-slate-900">
-                      <img
-                        src={getPosterUrl(item.poster_path)}
-                        alt={item.title || item.name || 'Title poster'}
-                        loading="lazy"
-                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                      />
-                      <span className="absolute top-2 left-2 bg-black/80 text-white text-[9px] font-bold px-2 py-0.5 rounded">
-                        {item.media_type === 'tv' || item.first_air_date ? 'TV' : 'MOVIE'}
-                      </span>
-                      {item.vote_average !== undefined && item.vote_average > 0 && (
-                        <span className="absolute top-2 right-2 bg-black/80 text-amber-400 text-[9px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1 tabular-nums">
-                          <Star className="w-3 h-3 fill-current" />
-                          {item.vote_average.toFixed(1)}
+              {query && aiSearchInfo && !searchLoading && (
+                <div className="rounded-xl border border-[var(--brand-blue)]/25 bg-[var(--brand-blue)]/10 px-4 py-3 text-xs sm:text-sm text-slate-800 dark:text-white/90 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-start sm:items-center gap-2.5">
+                    <Sparkles className="w-4 h-4 text-[var(--brand-blue)] shrink-0 mt-0.5 sm:mt-0" />
+                    <span>{aiSearchInfo.summary}</span>
+                  </div>
+                  {aiSearchInfo.functionName && (
+                    <span className="text-[11px] font-mono bg-black/10 dark:bg-white/10 px-2.5 py-1 rounded-md shrink-0 text-slate-700 dark:text-white/80">
+                      {aiSearchInfo.functionName}({Object.entries(aiSearchInfo.args || {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(', ')})
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {items.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 sm:gap-5">
+                  {items.map((item) => (
+                    <button
+                      key={`${item.id}-${item.media_type || (item.title ? 'movie' : 'tv')}`}
+                      type="button"
+                      onClick={() => setPreviewMedia(item)}
+                      className="press group text-left bg-white dark:bg-[#141519] rounded-xl overflow-hidden border border-slate-200 dark:border-white/10 hover:border-slate-400 dark:hover:border-white/40 hover:-translate-y-0.5 transition-[transform,border-color] duration-200 cursor-pointer shadow-sm"
+                    >
+                      <div className="relative aspect-[2/3] bg-slate-200 dark:bg-slate-900">
+                        <img
+                          src={getPosterUrl(item.poster_path)}
+                          alt={item.title || item.name || 'Title poster'}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        />
+                        <div className="absolute top-2 left-2 flex items-center gap-1">
+                          <span className="bg-black/80 text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
+                            {item.media_type === 'tv' || item.first_air_date ? 'TV' : 'MOVIE'}
+                          </span>
+                          {item.content_rating && (
+                            <span className="bg-black/80 backdrop-blur-sm text-white text-[9px] font-extrabold px-1.5 py-0.5 rounded border border-white/30">
+                              {item.content_rating}
+                            </span>
+                          )}
+                        </div>
+                        {item.vote_average !== undefined && item.vote_average > 0 && (
+                          <span className="absolute top-2 right-2 bg-black/80 text-amber-400 text-[9px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1 tabular-nums">
+                            <Star className="w-3 h-3 fill-current" />
+                            {item.vote_average.toFixed(1)}
+                          </span>
+                        )}
+                        <span className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <Info className="w-8 h-8 text-white" />
                         </span>
-                      )}
-                      <span className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <Play className="w-8 h-8 text-[var(--brand-blue)] fill-current" />
-                      </span>
-                    </div>
-                    <div className="p-2.5 sm:p-3">
-                      <h3 className="text-xs font-bold text-slate-900 dark:text-white truncate">{item.title || item.name}</h3>
-                      <p className="text-[10px] text-slate-500 dark:text-white/50 mt-0.5 tabular-nums">
-                        {item.release_date?.slice(0, 4) || item.first_air_date?.slice(0, 4) || ''}
-                      </p>
-                    </div>
-                  </button>
-                ))}
-                {(isLoading || searchLoading) && Array.from({ length: 12 }, (_, index) => (
-                  <div key={`loading-${index}`} className="aspect-[2/3] rounded-xl bg-slate-200 dark:bg-white/5 animate-pulse" />
-                ))}
-                {isMoreLoading && Array.from({ length: 6 }, (_, index) => (
-                  <div key={`more-${index}`} className="aspect-[2/3] rounded-xl bg-slate-200 dark:bg-white/5 animate-pulse" />
-                ))}
-              </div>
+                      </div>
+                      <div className="p-2.5 sm:p-3">
+                        <h3 className="text-xs font-bold text-slate-900 dark:text-white truncate">{item.title || item.name}</h3>
+                        <p className="text-[10px] text-slate-500 dark:text-white/50 mt-0.5 tabular-nums">
+                          {item.release_date?.slice(0, 4) || item.first_air_date?.slice(0, 4) || ''}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {(isLoading || searchLoading) && items.length === 0 && (
+                <div className="py-16 flex flex-col items-center justify-center gap-3 text-sm text-slate-500 dark:text-white/60">
+                  <div className="w-6 h-6 border-2 border-[var(--brand-blue)] border-t-transparent rounded-full animate-spin" />
+                  <span>{query ? `Searching for “${query}”...` : 'Loading titles...'}</span>
+                </div>
+              )}
 
               {items.length === 0 && !isLoading && !searchLoading && (
                 <div className="text-center py-16 text-sm text-slate-500 dark:text-white/50">
@@ -587,12 +694,43 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
                 </div>
               )}
 
-              <div ref={observerTarget} className="h-24 w-full flex items-center justify-center">
-                {isMoreLoading && <div className="w-6 h-6 border-2 border-[var(--brand-blue)] border-t-transparent rounded-full animate-spin" />}
+              <div ref={observerTarget} className="pt-4 pb-8 w-full flex items-center justify-center">
+                {isMoreLoading ? (
+                  <div className="flex items-center gap-2.5 text-xs text-slate-500 dark:text-white/60">
+                    <div className="w-4 h-4 border-2 border-[var(--brand-blue)] border-t-transparent rounded-full animate-spin" />
+                    <span>Loading more...</span>
+                  </div>
+                ) : hasMore && items.length > 0 && !isLoading && !searchLoading ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPagination((prev) =>
+                        prev.key === filterKey ? { key: filterKey, page: prev.page + 1 } : { key: filterKey, page: 2 }
+                      )
+                    }
+                    className="px-5 py-2 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 text-xs font-semibold text-slate-700 dark:text-white/80 transition-colors cursor-pointer"
+                  >
+                    Load more titles
+                  </button>
+                ) : null}
               </div>
             </section>
           </main>
         </>
+      )}
+
+      {/* Hulu / Disney+ Style Media Detail Preview Modal */}
+      {previewMedia && (
+        <MediaDetailModal
+          media={previewMedia}
+          onClose={() => setPreviewMedia(null)}
+          onSelectMedia={(rec) => setPreviewMedia(rec)}
+          onPlay={(s, e) => {
+            const m = previewMedia;
+            setPreviewMedia(null);
+            void selectMedia(m, s, e);
+          }}
+        />
       )}
 
       {/* Custom Cinema Media Player Fullscreen Modal Portal */}

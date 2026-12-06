@@ -20,6 +20,8 @@ import { scramjetPath } from '@mercuryworkshop/scramjet/path';
 import { controllerPath } from '@mercuryworkshop/scramjet-controller/path';
 import { patchScramjetRuntimeJs, patchScramjetControllerApiJs, patchScramjetControllerSwJs } from './src/server/scramjetRuntimePatch';
 
+import { FunctionCallingConfigMode, FunctionDeclaration, GoogleGenAI, Type } from "@google/genai";
+
 import { createSplitRoutingWispTCPSocket, dialSocks5Tunnel } from './src/server/wispSocks5Socket';
 import { resolveUnfilteredIp, unfilteredLookup } from './src/server/dohResolver';
 import {
@@ -116,6 +118,340 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 app.use((req, res, next) => {
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   next();
+});
+
+// Initialize GoogleGenAI client with function calling for TMDB search
+const aiSearchClient = process.env.GEMINI_API_KEY
+  ? new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+      },
+    })
+  : null;
+
+const TMDB_SEARCH_KEY = 'e378bd904d6b4952f9261f8f27882a9c';
+const serverRatingCache = new Map<string, string | null>();
+
+const TMDB_GENRE_NAME_TO_ID: Record<string, number> = {
+  action: 28,
+  adventure: 12,
+  animation: 16,
+  comedy: 35,
+  crime: 80,
+  documentary: 99,
+  drama: 18,
+  family: 10751,
+  fantasy: 14,
+  history: 36,
+  horror: 27,
+  music: 10402,
+  mystery: 9648,
+  romance: 10749,
+  'sci-fi': 878,
+  'science fiction': 878,
+  thriller: 53,
+  war: 10752,
+  western: 37,
+};
+
+const searchTmdbMoviesDecl: FunctionDeclaration = {
+  name: 'search_tmdb_movies',
+  description: 'Search for movies on The Movie Database (TMDB) by title and optional release year.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      query: {
+        type: Type.STRING,
+        description: 'The title or keywords of the movie to search for.',
+      },
+      year: {
+        type: Type.INTEGER,
+        description: 'Optional four-digit release year to filter results.',
+      },
+    },
+    required: ['query'],
+  },
+};
+
+const searchTmdbTvDecl: FunctionDeclaration = {
+  name: 'search_tmdb_tv',
+  description: 'Search for TV shows / series on TMDB by title and optional first air year.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      query: {
+        type: Type.STRING,
+        description: 'The TV show title or keywords to search for.',
+      },
+      year: {
+        type: Type.INTEGER,
+        description: 'Optional four-digit first air year to filter results.',
+      },
+    },
+    required: ['query'],
+  },
+};
+
+const searchTmdbMultiDecl: FunctionDeclaration = {
+  name: 'search_tmdb_multi',
+  description: 'Search across both movies and TV shows on TMDB when the user query could match either.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      query: {
+        type: Type.STRING,
+        description: 'The movie or TV show title or keywords to search for.',
+      },
+    },
+    required: ['query'],
+  },
+};
+
+const discoverTmdbMediaDecl: FunctionDeclaration = {
+  name: 'discover_tmdb_media',
+  description: 'Discover movies or TV shows by genre, year, or popularity/rating when the user asks a descriptive query like "best horror movies 2023" or "top action shows".',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      media_type: {
+        type: Type.STRING,
+        description: 'Either "movie" or "tv".',
+      },
+      genre: {
+        type: Type.STRING,
+        description: 'Optional genre name such as action, comedy, horror, drama, sci-fi, animation, thriller.',
+      },
+      year: {
+        type: Type.INTEGER,
+        description: 'Optional four-digit release year.',
+      },
+      sort_by: {
+        type: Type.STRING,
+        description: 'Sort order: "popularity.desc" or "vote_average.desc".',
+      },
+    },
+    required: ['media_type'],
+  },
+};
+
+const AI_SEARCH_TOOLS = [
+  {
+    functionDeclarations: [
+      searchTmdbMoviesDecl,
+      searchTmdbTvDecl,
+      searchTmdbMultiDecl,
+      discoverTmdbMediaDecl,
+    ],
+  },
+];
+
+async function fetchServerMpaaRating(id: number | string, mediaType: 'movie' | 'tv'): Promise<string | null> {
+  const key = `${mediaType}:${id}`;
+  if (serverRatingCache.has(key)) return serverRatingCache.get(key)!;
+  try {
+    const url =
+      mediaType === 'movie'
+        ? `https://api.themoviedb.org/3/movie/${id}/release_dates?api_key=${TMDB_SEARCH_KEY}`
+        : `https://api.themoviedb.org/3/tv/${id}/content_ratings?api_key=${TMDB_SEARCH_KEY}`;
+    const resp = await fetch(url, { signal: AbortSignal.timeout(4000) });
+    if (resp.ok) {
+      const data = (await resp.json()) as { results?: any[] };
+      let rating: string | null = null;
+      if (mediaType === 'movie') {
+        const us = (data.results || []).find((r: any) => r.iso_3166_1 === 'US');
+        if (us && Array.isArray(us.release_dates)) {
+          for (const t of [3, 4, 5, 2, 1, 6]) {
+            const match = us.release_dates.find((d: any) => d.type === t && d.certification && d.certification.trim());
+            if (match) {
+              rating = match.certification.trim();
+              break;
+            }
+          }
+          if (!rating) {
+            const anyUs = us.release_dates.find((d: any) => d.certification && d.certification.trim());
+            if (anyUs) rating = anyUs.certification.trim();
+          }
+        }
+      } else {
+        const us = (data.results || []).find((r: any) => r.iso_3166_1 === 'US' && r.rating && String(r.rating).trim());
+        if (us) rating = String(us.rating).trim();
+      }
+      serverRatingCache.set(key, rating);
+      return rating;
+    }
+  } catch {}
+  return null;
+}
+
+function filterAndFormatServerTmdbItems(raw: any[], forcedType?: 'movie' | 'tv'): any[] {
+  const cutoffMs = Date.now() + 7 * 24 * 60 * 60 * 1000;
+  return (raw || [])
+    .filter((item) => {
+      if (!item || item.media_type === 'person') return false;
+      if (!(item.title || item.name)) return false;
+      if (!item.poster_path) return false;
+      const dateStr = item.release_date || item.first_air_date;
+      if (dateStr) {
+        const ms = Date.parse(dateStr);
+        if (!isNaN(ms) && ms > cutoffMs) return false;
+      } else if ((item.vote_count ?? 0) < 5) {
+        return false;
+      }
+      if ((item.vote_count ?? 0) === 0 && (item.vote_average ?? 0) === 0 && (item.popularity ?? 0) < 10) {
+        return false;
+      }
+      return true;
+    })
+    .map((item) => ({
+      ...item,
+      id: String(item.id),
+      media_type: forcedType || (item.media_type === 'tv' || (!item.title && item.name) ? 'tv' : 'movie'),
+    }));
+}
+
+async function executeTmdbToolCall(
+  name: string,
+  args: Record<string, any>,
+  tab?: string
+): Promise<any[]> {
+  let url = '';
+  let forcedType: 'movie' | 'tv' | undefined;
+
+  if (name === 'search_tmdb_movies') {
+    forcedType = 'movie';
+    url = `https://api.themoviedb.org/3/search/movie?api_key=${TMDB_SEARCH_KEY}&query=${encodeURIComponent(String(args.query || ''))}&include_adult=false`;
+    if (args.year) url += `&year=${Number(args.year)}`;
+  } else if (name === 'search_tmdb_tv') {
+    forcedType = 'tv';
+    url = `https://api.themoviedb.org/3/search/tv?api_key=${TMDB_SEARCH_KEY}&query=${encodeURIComponent(String(args.query || ''))}&include_adult=false`;
+    if (args.year) url += `&first_air_date_year=${Number(args.year)}`;
+  } else if (name === 'discover_tmdb_media') {
+    const mType: 'movie' | 'tv' = args.media_type === 'tv' || tab === 'tv' ? 'tv' : 'movie';
+    forcedType = mType;
+    const sortBy = args.sort_by === 'vote_average.desc' ? 'vote_average.desc&vote_count.gte=150' : 'popularity.desc';
+    url = `https://api.themoviedb.org/3/discover/${mType}?api_key=${TMDB_SEARCH_KEY}&sort_by=${sortBy}&include_adult=false`;
+    if (args.year) {
+      url += mType === 'movie' ? `&primary_release_year=${Number(args.year)}` : `&first_air_date_year=${Number(args.year)}`;
+    }
+    if (args.genre) {
+      const gid = TMDB_GENRE_NAME_TO_ID[String(args.genre).trim().toLowerCase()];
+      if (gid) url += `&with_genres=${gid}`;
+    }
+  } else {
+    // search_tmdb_multi
+    if (tab === 'movies') {
+      forcedType = 'movie';
+      url = `https://api.themoviedb.org/3/search/movie?api_key=${TMDB_SEARCH_KEY}&query=${encodeURIComponent(String(args.query || ''))}&include_adult=false`;
+    } else if (tab === 'tv') {
+      forcedType = 'tv';
+      url = `https://api.themoviedb.org/3/search/tv?api_key=${TMDB_SEARCH_KEY}&query=${encodeURIComponent(String(args.query || ''))}&include_adult=false`;
+    } else {
+      url = `https://api.themoviedb.org/3/search/multi?api_key=${TMDB_SEARCH_KEY}&query=${encodeURIComponent(String(args.query || ''))}&include_adult=false`;
+    }
+  }
+
+  const tmdbResp = await fetch(url, { signal: AbortSignal.timeout(6000) });
+  if (!tmdbResp.ok) return [];
+  const tmdbData = (await tmdbResp.json()) as { results?: any[] };
+  const items = filterAndFormatServerTmdbItems(tmdbData.results || [], forcedType);
+
+  // Enrich real MPAA / US TV content ratings in parallel
+  await Promise.all(
+    items.slice(0, 20).map(async (item) => {
+      item.content_rating = await fetchServerMpaaRating(item.id, item.media_type === 'tv' ? 'tv' : 'movie');
+    })
+  );
+
+  return items;
+}
+
+app.post('/api/ai-search', express.json(), async (req, res) => {
+  try {
+    const { prompt, tab } = req.body || {};
+    if (!prompt || !String(prompt).trim()) {
+      return res.status(400).json({ error: 'Missing prompt' });
+    }
+    if (!aiSearchClient) {
+      return res.status(503).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+    }
+
+    const cleanPrompt = String(prompt).trim();
+    const tabHint = tab === 'movies' ? ' (User is currently on Movies tab)' : tab === 'tv' ? ' (User is currently on TV Shows tab)' : '';
+
+    const response = await aiSearchClient.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: [{ role: 'user', parts: [{ text: `${cleanPrompt}${tabHint}` }] }],
+      config: {
+        systemInstruction:
+          'You are a TMDB media search assistant. Always call the best TMDB search or discover function for the user request. Never invent fake titles. Use search_tmdb_multi for general title queries, search_tmdb_movies when a movie or release year is specified, search_tmdb_tv when a series is specified, and discover_tmdb_media for genre/mood/top-rated recommendations.',
+        tools: AI_SEARCH_TOOLS,
+        toolConfig: {
+          functionCallingConfig: {
+            mode: FunctionCallingConfigMode.ANY,
+          },
+        },
+      },
+    });
+
+    const functionCalls = response.functionCalls;
+    if (functionCalls && functionCalls.length > 0) {
+      const call = functionCalls[0];
+      const args = (call.args || {}) as Record<string, any>;
+      const results = await executeTmdbToolCall(call.name || 'search_tmdb_multi', args, tab);
+
+      const previousContent = response.candidates?.[0]?.content;
+      let finalSummary = '';
+      if (previousContent && call.id) {
+        try {
+          const trimmedForModel = results.slice(0, 5).map((r) => ({
+            title: r.title || r.name,
+            media_type: r.media_type,
+            release_date: r.release_date || r.first_air_date,
+            vote_average: r.vote_average,
+            content_rating: r.content_rating,
+            overview: String(r.overview || '').slice(0, 180),
+          }));
+          const followUp = await aiSearchClient.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: [
+              { role: 'user', parts: [{ text: `${cleanPrompt}${tabHint}` }] },
+              previousContent,
+              {
+                role: 'user',
+                parts: [
+                  {
+                    functionResponse: {
+                      id: call.id,
+                      name: call.name || 'search_tmdb_multi',
+                      response: { results: trimmedForModel },
+                    },
+                  },
+                ],
+              },
+            ],
+            config: {
+              tools: AI_SEARCH_TOOLS,
+            },
+          });
+          if (followUp.text) finalSummary = followUp.text.trim();
+        } catch {}
+      }
+
+      return res.json({
+        text: finalSummary || `Found ${results.length} TMDB results for "${args.query || cleanPrompt}".`,
+        functionCall: { name: call.name, args },
+        results,
+      });
+    }
+
+    return res.json({
+      text: response.text || '',
+      results: [],
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'AI search failed' });
+  }
 });
 
 // Initialize Sethsrc HLS Streaming & Reverse Proxy Engine
