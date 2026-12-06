@@ -7,6 +7,7 @@ try {
 
 export interface YoutubeBoostResult {
   streamUrl: string;
+  audioUrl?: string;
   title: string;
   author: string;
   lengthSeconds: string;
@@ -111,6 +112,7 @@ export async function resolveWithYoutubeiJs(
         const adaptiveAll = info.streaming_data?.adaptive_formats || [];
         const muxedAll = info.streaming_data?.formats || [];
         const audioFormats = adaptiveAll.filter((f) => f.has_audio && !f.has_video);
+        const videoFormats = adaptiveAll.filter((f) => f.has_video && !f.has_audio);
 
         const preferred = audioOnly
           ? audioFormats.find((f) => String(f.mime_type || '').includes('audio/mp4')) ||
@@ -122,27 +124,271 @@ export async function resolveWithYoutubeiJs(
             adaptiveAll.find((f) => f.has_video && f.has_audio) ||
             muxedAll[0];
 
-        if (!preferred) continue;
+        if (preferred) {
+          const deciphered = await preferred.decipher(yt.session.player);
+          if (deciphered && /^https?:\/\//i.test(deciphered)) {
+            return {
+              streamUrl: deciphered,
+              title: info.basic_info?.title || 'YouTube Video',
+              author: info.basic_info?.author || '',
+              lengthSeconds: String(info.basic_info?.duration || 0),
+              isLive: Boolean(info.basic_info?.is_live),
+              mimeType: preferred.mime_type || 'video/mp4; codecs="avc1.42001E, mp4a.40.2"',
+              width: preferred.width || 640,
+              height: preferred.height || 360,
+              qualityLabel: preferred.quality_label || '360p',
+              itag: preferred.itag || 18,
+            };
+          }
+        }
 
-        const deciphered = await preferred.decipher(yt.session.player);
-        if (!deciphered || !/^https?:\/\//i.test(deciphered)) continue;
+        // Fallback for adaptive-only responses (common on Shorts / IOS / WEB):
+        // pick compatible H.264/MP4 video <= 1080p + AAC audio/mp4 for fast remuxing.
+        if (!audioOnly && videoFormats.length > 0 && audioFormats.length > 0) {
+          const mp4Videos = videoFormats
+            .filter((f) => String(f.mime_type || '').includes('video/mp4'))
+            .sort((a, b) => Math.abs((a.height || 720) - 720) - Math.abs((b.height || 720) - 720));
+          const bestVideo = mp4Videos[0] || videoFormats[0];
+          const bestAudio =
+            audioFormats.find((f) => String(f.mime_type || '').includes('audio/mp4')) ||
+            audioFormats[0];
 
-        return {
-          streamUrl: deciphered,
-          title: info.basic_info?.title || 'YouTube Video',
-          author: info.basic_info?.author || '',
-          lengthSeconds: String(info.basic_info?.duration || 0),
-          isLive: Boolean(info.basic_info?.is_live),
-          mimeType: preferred.mime_type || 'video/mp4; codecs="avc1.42001E, mp4a.40.2"',
-          width: preferred.width || 640,
-          height: preferred.height || 360,
-          qualityLabel: preferred.quality_label || '360p',
-          itag: preferred.itag || 18,
-        };
+          if (bestVideo && bestAudio) {
+            const [videoUrl, audioUrl] = await Promise.all([
+              bestVideo.decipher(yt.session.player),
+              bestAudio.decipher(yt.session.player),
+            ]);
+            if (
+              videoUrl &&
+              /^https?:\/\//i.test(videoUrl) &&
+              audioUrl &&
+              /^https?:\/\//i.test(audioUrl)
+            ) {
+              return {
+                streamUrl: videoUrl,
+                audioUrl,
+                title: info.basic_info?.title || 'YouTube Video',
+                author: info.basic_info?.author || '',
+                lengthSeconds: String(info.basic_info?.duration || 0),
+                isLive: Boolean(info.basic_info?.is_live),
+                mimeType: 'video/mp4; codecs="avc1.42001E, mp4a.40.2"',
+                width: bestVideo.width || 640,
+                height: bestVideo.height || 360,
+                qualityLabel: bestVideo.quality_label || '720p',
+                itag: bestVideo.itag || 136,
+              };
+            }
+          }
+        }
       } catch {}
     }
   } catch {}
   return null;
+}
+
+const PUBLIC_INVIDIOUS_INSTANCES = [
+  'https://inv.nadeko.net',
+  'https://invidious.nerdvpn.de',
+  'https://yt.chocolatemoo53.com',
+  'https://invidious.tiekoetter.com',
+  'https://yewtu.be',
+  'https://invidious.ducks.party',
+  'https://invidious.private.coffee',
+];
+
+let cachedDynamicInvidiousInstances: { urls: string[]; expiresAt: number } | null = null;
+
+async function getInvidiousInstances(customFetch: typeof fetch): Promise<string[]> {
+  const envRaw = (process.env.INVIDIOUS_API_URL || '').trim();
+  const custom = envRaw
+    ? envRaw
+        .split(',')
+        .map((s) => s.trim().replace(/\/+$/, ''))
+        .filter((s) => /^https?:\/\//i.test(s))
+    : [];
+
+  let dynamic: string[] = [];
+  if (cachedDynamicInvidiousInstances && cachedDynamicInvidiousInstances.expiresAt > Date.now()) {
+    dynamic = cachedDynamicInvidiousInstances.urls;
+  } else {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2500);
+      try {
+        const res = await customFetch('https://api.invidious.io/instances.json?sort_by=health', {
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          const data = (await res.json()) as Array<[string, any]>;
+          dynamic = data
+            .filter(([, meta]) => meta?.type === 'https' && meta?.uri)
+            .map(([, meta]) => String(meta.uri).trim().replace(/\/+$/, ''))
+            .filter((u) => /^https?:\/\//i.test(u));
+          cachedDynamicInvidiousInstances = {
+            urls: dynamic,
+            expiresAt: Date.now() + 10 * 60_000,
+          };
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {}
+  }
+
+  return Array.from(new Set([...custom, ...dynamic, ...PUBLIC_INVIDIOUS_INSTANCES])).slice(0, 10);
+}
+
+function isBotVerifyHtml(text: string): boolean {
+  const sample = text.slice(0, 600).toLowerCase();
+  return (
+    sample.includes('just a moment') ||
+    sample.includes('not a bot') ||
+    sample.includes('cf-browser-verification') ||
+    sample.includes('within.website') ||
+    sample.startsWith('<!doctype') ||
+    sample.startsWith('<html')
+  );
+}
+
+function normalizeInvidiousMediaUrl(rawUrl: unknown, instanceBase: string): string {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('/')) return `${instanceBase}${trimmed}`;
+  return '';
+}
+
+export async function resolveWithInvidious(
+  videoId: string,
+  customFetch: typeof fetch,
+  audioOnly = false
+): Promise<YoutubeBoostResult | null> {
+  const instances = await getInvidiousInstances(customFetch);
+
+  const tryInstance = async (base: string): Promise<YoutubeBoostResult> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3200);
+    try {
+      const res = await customFetch(`${base}/api/v1/videos/${encodeURIComponent(videoId)}`, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        },
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`Invidious HTTP ${res.status}`);
+      const rawText = await res.text();
+      if (!rawText || isBotVerifyHtml(rawText)) {
+        throw new Error('Invidious returned bot-check HTML');
+      }
+      const data = JSON.parse(rawText) as Record<string, any>;
+      if (data?.error) throw new Error(String(data.error));
+
+      const formatStreams = Array.isArray(data?.formatStreams) ? data.formatStreams : [];
+      const adaptiveFormats = Array.isArray(data?.adaptiveFormats) ? data.adaptiveFormats : [];
+      const title = String(data?.title || 'YouTube Video');
+      const author = String(data?.author || '');
+      const lengthSeconds = String(data?.lengthSeconds || 0);
+      const isLive = Boolean(data?.liveNow);
+
+      const audioStreams = adaptiveFormats.filter((f: any) =>
+        String(f?.type || '').startsWith('audio/')
+      );
+      const videoStreams = adaptiveFormats.filter((f: any) =>
+        String(f?.type || '').startsWith('video/')
+      );
+
+      if (audioOnly) {
+        const preferredAudio =
+          audioStreams.find(
+            (a: any) =>
+              normalizeInvidiousMediaUrl(a?.url, base) && /mp4|m4a/i.test(String(a?.type || ''))
+          ) || audioStreams.find((a: any) => normalizeInvidiousMediaUrl(a?.url, base));
+        const audioUrl = normalizeInvidiousMediaUrl(preferredAudio?.url, base);
+        if (!audioUrl) throw new Error('No Invidious audio stream');
+        return {
+          streamUrl: audioUrl,
+          title,
+          author,
+          lengthSeconds,
+          isLive,
+          mimeType: String(preferredAudio?.type || 'audio/mp4'),
+          width: 0,
+          height: 0,
+          qualityLabel: String(preferredAudio?.qualityLabel || 'audio'),
+          itag: Number(preferredAudio?.itag || 140),
+        };
+      }
+
+      // 1. Progressive muxed formatStreams (video+audio MP4)
+      const muxedMp4 =
+        formatStreams.find(
+          (f: any) =>
+            normalizeInvidiousMediaUrl(f?.url, base) &&
+            /video\/mp4/i.test(String(f?.type || f?.container || ''))
+        ) || formatStreams.find((f: any) => normalizeInvidiousMediaUrl(f?.url, base));
+      const muxedUrl = normalizeInvidiousMediaUrl(muxedMp4?.url, base);
+      if (muxedUrl) {
+        return {
+          streamUrl: muxedUrl,
+          title,
+          author,
+          lengthSeconds,
+          isLive,
+          mimeType: String(muxedMp4?.type || 'video/mp4'),
+          width: 640,
+          height: 360,
+          qualityLabel: String(muxedMp4?.qualityLabel || muxedMp4?.resolution || '360p'),
+          itag: Number(muxedMp4?.itag || 18),
+        };
+      }
+
+      // 2. Adaptive H.264/MP4 video + AAC/M4A audio pair
+      const mp4Videos = videoStreams.filter(
+        (v: any) =>
+          normalizeInvidiousMediaUrl(v?.url, base) &&
+          /video\/mp4/i.test(String(v?.type || v?.container || ''))
+      );
+      const bestVideo = mp4Videos[0] || videoStreams[0];
+      const bestAudio =
+        audioStreams.find(
+          (a: any) =>
+            normalizeInvidiousMediaUrl(a?.url, base) && /mp4|m4a/i.test(String(a?.type || ''))
+        ) || audioStreams[0];
+
+      const vUrl = normalizeInvidiousMediaUrl(bestVideo?.url, base);
+      const aUrl = normalizeInvidiousMediaUrl(bestAudio?.url, base);
+      if (vUrl && aUrl) {
+        return {
+          streamUrl: vUrl,
+          audioUrl: aUrl,
+          title,
+          author,
+          lengthSeconds,
+          isLive,
+          mimeType: 'video/mp4; codecs="avc1.42001E, mp4a.40.2"',
+          width: 640,
+          height: 360,
+          qualityLabel: String(bestVideo?.qualityLabel || bestVideo?.resolution || '720p'),
+          itag: Number(bestVideo?.itag || 136),
+        };
+      }
+
+      throw new Error('Invidious returned no playable streams');
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  try {
+    return await Promise.any(instances.map((base) => tryInstance(base)));
+  } catch {
+    return null;
+  }
 }
 
 export type YoutubeBrowseKind = 'video' | 'shorts';

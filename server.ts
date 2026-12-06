@@ -12,6 +12,7 @@ import tls from 'tls';
 import zlib from 'zlib';
 import { promisify } from 'util';
 import { Readable } from 'stream';
+import { spawn } from 'child_process';
 import { initWebSocketDatabase, globalWsDb, broadcastTable, broadcastWss, sendToUserSockets, handleRawWsDbUpgrade } from './src/server/wsDatabase';
 import { resolveDynamicIceServers } from './functions/api/webrtc/ice-servers';
 import { server as wispServer } from '@mercuryworkshop/wisp-js/server';
@@ -30,8 +31,8 @@ import {
 } from './src/utils/safeSearchOff';
 import { Ytdl, Client as YtdlClient } from '@distube/ytdl-core';
 import {
-  browseYoutubeInnertube,
   createYoutubeBotguardChallenge,
+  resolveWithInvidious,
   resolveWithYoutubeiJs,
   type YoutubePoContext,
 } from './src/server/youtubeBoost';
@@ -247,6 +248,7 @@ app.get('/sethjet/sethjet.sw.js', (_req, res) => {
 interface ResolvedYoutubeStream {
   videoId: string;
   url: string;
+  audioUrl?: string;
   proxyUrlStr: string | null;
   contentType: string;
   contentLength?: number;
@@ -650,12 +652,59 @@ async function resolvePlayableYoutubeStream(
     ytStreamCache.delete(cacheKey);
   }
 
-  const inflight = ytStreamPending.get(videoId);
+  const inflight = ytStreamPending.get(cacheKey);
   if (inflight) return inflight;
 
   const task = (async (): Promise<ResolvedYoutubeStream | null> => {
     for (const proxyUrlStr of getYtStickyProxySlots()) {
       const tunnelFetch = createTunnelFetch(proxyUrlStr);
+
+      // Strategy 0: Invidious public API extractor (skips bot-check HTML, falls back to Innertube if blocked)
+      try {
+        const invRes = await resolveWithInvidious(videoId, tunnelFetch, audioOnly);
+        if (invRes?.streamUrl) {
+          const check = await verifyYoutubeStreamUrl(invRes.streamUrl, proxyUrlStr);
+          if (check.ok) {
+            const syntheticInvPlayer: Record<string, any> = {
+              playabilityStatus: { status: 'OK', playableInEmbed: true },
+              videoDetails: {
+                videoId,
+                title: invRes.title,
+                author: invRes.author,
+                lengthSeconds: invRes.lengthSeconds,
+                isLiveContent: invRes.isLive,
+              },
+              streamingData: {
+                expiresInSeconds: '21540',
+                formats: [
+                  {
+                    itag: invRes.itag,
+                    url: `https://www.youtube.com/__frost_yt_stream__?v=${encodeURIComponent(videoId)}`,
+                    mimeType: invRes.mimeType,
+                    width: invRes.width,
+                    height: invRes.height,
+                    qualityLabel: invRes.qualityLabel,
+                    contentLength: check.contentLength ? String(check.contentLength) : undefined,
+                  },
+                ],
+                adaptiveFormats: [],
+              },
+            };
+            const entry: ResolvedYoutubeStream = {
+              videoId,
+              url: invRes.streamUrl,
+              ...(invRes.audioUrl ? { audioUrl: invRes.audioUrl } : {}),
+              proxyUrlStr,
+              contentType: invRes.audioUrl ? 'video/mp4' : check.contentType,
+              contentLength: invRes.audioUrl ? undefined : check.contentLength,
+              playerResponse: syntheticInvPlayer,
+              expiresAt: Date.now() + 20 * 60 * 1000,
+            };
+            setYtStreamCache(cacheKey, entry);
+            return entry;
+          }
+        }
+      } catch {}
 
       // Strategy 1: Fast ANDROID_VR client over this sticky slot (~200ms, returns direct progressive MP4 URL)
       try {
@@ -713,6 +762,30 @@ async function resolvePlayableYoutubeStream(
               return entry;
             }
           }
+          if (!audioOnly && vrJson?.playabilityStatus?.status === 'OK') {
+            const vrVideo =
+              adaptive.find((f: any) => f?.url && String(f.mimeType || '').includes('video/mp4')) ||
+              adaptive.find((f: any) => f?.url && String(f.mimeType || '').startsWith('video/'));
+            const vrAudio =
+              adaptive.find((f: any) => f?.url && String(f.mimeType || '').includes('audio/mp4')) ||
+              adaptive.find((f: any) => f?.url && String(f.mimeType || '').startsWith('audio/'));
+            if (vrVideo?.url && vrAudio?.url) {
+              const check = await verifyYoutubeStreamUrl(vrVideo.url, proxyUrlStr);
+              if (check.ok) {
+                const entry: ResolvedYoutubeStream = {
+                  videoId,
+                  url: vrVideo.url,
+                  audioUrl: vrAudio.url,
+                  proxyUrlStr,
+                  contentType: 'video/mp4',
+                  playerResponse: vrJson,
+                  expiresAt: Date.now() + 20 * 60 * 1000,
+                };
+                setYtStreamCache(cacheKey, entry);
+                return entry;
+              }
+            }
+          }
         }
       } catch {}
 
@@ -750,9 +823,10 @@ async function resolvePlayableYoutubeStream(
             const entry: ResolvedYoutubeStream = {
               videoId,
               url: ytiRes.streamUrl,
+              ...(ytiRes.audioUrl ? { audioUrl: ytiRes.audioUrl } : {}),
               proxyUrlStr,
-              contentType: check.contentType,
-              contentLength: check.contentLength,
+              contentType: ytiRes.audioUrl ? 'video/mp4' : check.contentType,
+              contentLength: ytiRes.audioUrl ? undefined : check.contentLength,
               playerResponse: syntheticYtiPlayer,
               expiresAt: Date.now() + 20 * 60 * 1000,
             };
@@ -782,7 +856,9 @@ async function resolvePlayableYoutubeStream(
           (f) => f.hasVideo && f.hasAudio && f.url && (f.mimeType || '').includes('mp4')
         );
         const muxedAny = info.formats.filter((f) => f.hasVideo && f.hasAudio && f.url);
-        const candidates = [...muxedMp4, ...muxedAny];
+        const candidates = audioOnly
+          ? info.formats.filter((f) => f.hasAudio && f.url)
+          : [...muxedMp4, ...muxedAny];
         for (const fmt of candidates) {
           if (!fmt.url) continue;
           const check = await verifyYoutubeStreamUrl(fmt.url, proxyUrlStr);
@@ -821,8 +897,43 @@ async function resolvePlayableYoutubeStream(
               playerResponse: syntheticPlayer,
               expiresAt: Date.now() + 20 * 60 * 1000,
             };
-            setYtStreamCache(videoId, entry);
+            setYtStreamCache(cacheKey, entry);
             return entry;
+          }
+        }
+
+        if (!audioOnly) {
+          const adaptiveVideo =
+            info.formats.find((f) => f.hasVideo && !f.hasAudio && f.url && (f.mimeType || '').includes('video/mp4')) ||
+            info.formats.find((f) => f.hasVideo && !f.hasAudio && f.url);
+          const adaptiveAudio =
+            info.formats.find((f) => f.hasAudio && !f.hasVideo && f.url && (f.mimeType || '').includes('audio/mp4')) ||
+            info.formats.find((f) => f.hasAudio && !f.hasVideo && f.url);
+          if (adaptiveVideo?.url && adaptiveAudio?.url) {
+            const check = await verifyYoutubeStreamUrl(adaptiveVideo.url, proxyUrlStr);
+            if (check.ok) {
+              const entry: ResolvedYoutubeStream = {
+                videoId,
+                url: adaptiveVideo.url,
+                audioUrl: adaptiveAudio.url,
+                proxyUrlStr,
+                contentType: 'video/mp4',
+                playerResponse: {
+                  playabilityStatus: { status: 'OK', playableInEmbed: true },
+                  videoDetails: {
+                    videoId,
+                    title: info.videoDetails?.title || 'YouTube Video',
+                    author: info.videoDetails?.author?.name || '',
+                    lengthSeconds: String(info.videoDetails?.lengthSeconds || 0),
+                    isLiveContent: Boolean(info.videoDetails?.isLive),
+                  },
+                  streamingData: { expiresInSeconds: '21540', formats: [], adaptiveFormats: [] },
+                },
+                expiresAt: Date.now() + 20 * 60 * 1000,
+              };
+              setYtStreamCache(cacheKey, entry);
+              return entry;
+            }
           }
         }
       } catch {}
@@ -831,11 +942,11 @@ async function resolvePlayableYoutubeStream(
     return null;
   })();
 
-  ytStreamPending.set(videoId, task);
+  ytStreamPending.set(cacheKey, task);
   try {
     return await task;
   } finally {
-    ytStreamPending.delete(videoId);
+    ytStreamPending.delete(cacheKey);
   }
 }
 
@@ -1560,6 +1671,92 @@ async function streamYoutubeVideoById(
     const resolved = await resolvePlayableYoutubeStream(videoId, forceRefresh, effectivePo, audioOnly);
     if (!resolved) return false;
 
+    if (resolved.audioUrl) {
+      if (req.method === 'HEAD') {
+        res.status(200);
+        res.setHeader('Content-Type', 'video/mp4');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.setHeader('Cache-Control', 'no-transform, no-store');
+        res.end();
+        return true;
+      }
+
+      const ffHeaders =
+        'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\nReferer: https://www.youtube.com/\r\n';
+      const ffArgs = [
+        '-y',
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-reconnect',
+        '1',
+        '-reconnect_streamed',
+        '1',
+        '-reconnect_delay_max',
+        '5',
+        '-headers',
+        ffHeaders,
+        '-i',
+        resolved.url,
+        '-headers',
+        ffHeaders,
+        '-i',
+        resolved.audioUrl,
+        '-c:v',
+        'copy',
+        '-c:a',
+        'aac',
+        '-f',
+        'mp4',
+        '-movflags',
+        'frag_keyframe+empty_moov+default_base_moof',
+        'pipe:1',
+      ];
+
+      const ff = spawn('ffmpeg', ffArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+      let wroteAny = false;
+      ff.stdout.once('data', (firstChunk: Buffer) => {
+        wroteAny = true;
+        if (!res.headersSent) {
+          res.status(200);
+          res.setHeader('Content-Type', 'video/mp4');
+          res.setHeader('X-Accel-Buffering', 'no');
+          res.setHeader('Cache-Control', 'no-transform, no-store');
+        }
+        res.write(firstChunk);
+      });
+      ff.stdout.on('data', (chunk: Buffer) => {
+        if (wroteAny && !res.writableEnded) {
+          res.write(chunk);
+        }
+      });
+      ff.stdout.on('end', () => {
+        if (wroteAny && !res.writableEnded) res.end();
+      });
+
+      const killFf = () => {
+        try {
+          if (!ff.killed) ff.kill('SIGKILL');
+        } catch {}
+      };
+      res.on('close', killFf);
+
+      return await new Promise<boolean>((resolve) => {
+        ff.once('error', () => {
+          killFf();
+          resolve(wroteAny);
+        });
+        ff.once('close', (code) => {
+          if (wroteAny) {
+            if (!res.writableEnded) res.end();
+            resolve(true);
+          } else {
+            resolve(code === 0);
+          }
+        });
+      });
+    }
+
     const reqHeaders: Record<string, string> = {
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
@@ -1641,41 +1838,6 @@ app.all('/api/yt-stream', async (req, res) => {
   const videoId = String(req.query.v || '').trim();
   const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
   await streamYoutubeVideoById(req, res, videoId, forceRefresh);
-});
-
-// Innertube-backed search / home feed / Shorts for the custom Videos tab.
-app.get('/api/yt-browse', async (req, res) => {
-  try {
-    const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-    const continuation = typeof req.query.cursor === 'string' ? req.query.cursor.trim() : '';
-    const kind = req.query.type === 'shorts' ? 'shorts' : 'video';
-    const parsedLimit = Number.parseInt(String(req.query.limit || ''), 10);
-    const limit = Number.isFinite(parsedLimit) ? Math.max(1, Math.min(60, parsedLimit)) : 30;
-
-    let lastError: unknown = null;
-    for (const proxyUrlStr of getYtStickyProxySlots()) {
-      try {
-        const tunnelFetch = createTunnelFetch(proxyUrlStr);
-        const page = await browseYoutubeInnertube(
-          { query, kind, continuation, limit },
-          proxyUrlStr || 'direct',
-          tunnelFetch
-        );
-        return res.json({ ok: true, ...page });
-      } catch (err) {
-        lastError = err;
-      }
-    }
-
-    return res.json({
-      ok: true,
-      items: [],
-      continuation: null,
-      error: lastError ? String((lastError as any)?.message || lastError) : undefined,
-    });
-  } catch (err: any) {
-    return res.status(502).json({ ok: false, error: String(err?.message || err || 'YouTube browse failed') });
-  }
 });
 
 

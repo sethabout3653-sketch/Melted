@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useState, useEffect, useMemo, useDeferredValue, useCallback, useRef } from 'react';
 import { Navbar } from './components/Navbar';
-import { AppSidebar, MobileMenu } from './components/AppSidebar';
+import { AppSidebar, MobileMenu, type AppTab } from './components/AppSidebar';
 import { motion, AnimatePresence } from 'motion/react';
 import { CategoryFilter } from './components/CategoryFilter';
 import { GameCard } from './components/GameCard';
@@ -46,7 +46,7 @@ const TabLoadingFallback: React.FC = () => (
 const PAGE_SIZE = 72;
 
 export default function App() {
-  const [currentTab, setCurrentTab] = useState<'games' | 'chat' | 'ai' | 'movies' | 'tv' | 'music'>('games');
+  const [currentTab, setCurrentTab] = useState<AppTab>('games');
   const [hasOpenedMusic, setHasOpenedMusic] = useState(false);
   const [activeMusicTrack, setActiveMusicTrack] = useState<{ title: string; artist: string } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');

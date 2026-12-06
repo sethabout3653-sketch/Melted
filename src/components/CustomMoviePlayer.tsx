@@ -720,16 +720,24 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const triggerDownload = (quality?: string) => {
     if (!currentStream) return;
     const epTitle = isTV ? `${title}_S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}` : title;
-    let dlUrl = `/api/movie-server/download?url=${encodeURIComponent(currentStream.url)}&title=${encodeURIComponent(epTitle)}`;
+    let dlUrl = `/api/movie-server/download?url=${encodeURIComponent(currentStream.url)}&type=${encodeURIComponent(currentStream.type || 'hls')}&title=${encodeURIComponent(epTitle)}`;
     if (quality && quality !== 'auto') {
       dlUrl += `&quality=${encodeURIComponent(quality)}`;
     }
     if (currentStream.headers && Object.keys(currentStream.headers).length > 0) {
       dlUrl += `&headers=${encodeURIComponent(JSON.stringify(currentStream.headers))}`;
     }
-    const otherStreams = streams.filter((s) => s.url !== currentStream.url);
+    const otherStreams = streams.filter((s) => s.url !== currentStream.url).slice(0, 4);
     if (otherStreams.length > 0) {
-      dlUrl += `&altUrls=${encodeURIComponent(JSON.stringify(otherStreams.map((s) => ({ url: s.url, headers: s.headers }))))}`;
+      dlUrl += `&altUrls=${encodeURIComponent(
+        JSON.stringify(
+          otherStreams.map((s) => ({
+            url: s.url,
+            type: s.type,
+            headers: s.headers,
+          }))
+        )
+      )}`;
     }
 
     setDownloadToast(`Starting ${quality ? quality.toUpperCase() : 'MP4'} download...`);

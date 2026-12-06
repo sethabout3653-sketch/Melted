@@ -4,6 +4,7 @@ import {
   Disc3,
   Heart,
   Home,
+  Languages,
   Library,
   ListMusic,
   Loader2,
@@ -70,11 +71,19 @@ interface BrowseShelf {
   tracks: MusicTrack[];
 }
 
+interface LyricSyllable {
+  text: string;
+  romanized?: string;
+  startMs: number;
+  endMs: number;
+}
+
 interface LyricWord {
   text: string;
   startMs: number;
   endMs: number;
   spaceAfter?: boolean;
+  syllables?: LyricSyllable[];
 }
 
 interface LyricLine {
@@ -82,16 +91,21 @@ interface LyricLine {
   startMs: number;
   endMs: number;
   words: LyricWord[];
+  romanization?: string;
+  translation?: string;
 }
 
 interface LyricsPayload {
   ok: boolean;
   found: boolean;
-  syncType: 'word' | 'line' | 'plain' | 'none';
+  syncType: 'syllable' | 'word' | 'line' | 'plain' | 'none';
   trackName?: string;
   artistName?: string;
   albumName?: string;
   source?: string;
+  language?: string;
+  hasRomanization?: boolean;
+  hasTranslation?: boolean;
   instrumental?: boolean;
   lines: LyricLine[];
   plainLyrics?: string;
@@ -317,6 +331,8 @@ export const MusicView: React.FC<MusicViewProps> = ({
   const [lyricsData, setLyricsData] = useState<LyricsPayload | null>(null);
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [manualLyricsScroll, setManualLyricsScroll] = useState(false);
+  const [showRomanization, setShowRomanization] = useState(true);
+  const [showTranslation, setShowTranslation] = useState(false);
 
   const lyricsContainerRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
@@ -324,6 +340,10 @@ export const MusicView: React.FC<MusicViewProps> = ({
   const playRequestIdRef = useRef(0);
 
   const currentTrack = queueIndex >= 0 && queueIndex < queue.length ? queue[queueIndex] : null;
+  const isMusicAudioLoading = Boolean(currentTrack && isTrackLoading);
+  const isMusicViewLoading = browseLoading || detailLoading || (Boolean(searchQuery.trim()) && searchLoading);
+  const isMusicScrollLocked = isMusicViewLoading || isMusicAudioLoading;
+  const isLyricsScrollLocked = !currentTrack || isTrackLoading || lyricsLoading;
 
   useEffect(() => {
     onActiveTrackChange?.(currentTrack ? { title: currentTrack.title, artist: currentTrack.artist } : null);
@@ -508,7 +528,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
     } catch {}
   }, [volume, isMuted]);
 
-  // Fetch Lyrics whenever currentTrack changes
+  // Fetch Lyrics whenever currentTrack or translation/romanization preference changes
   useEffect(() => {
     if (!currentTrack) {
       setLyricsData(null);
@@ -524,6 +544,8 @@ export const MusicView: React.FC<MusicViewProps> = ({
     });
     if (currentTrack.album?.title) qs.set('album', currentTrack.album.title);
     if (currentTrack.duration > 0) qs.set('duration', String(Math.round(currentTrack.duration)));
+    if (showTranslation) qs.set('translate', '1');
+    if (showRomanization) qs.set('romanize', '1');
 
     fetchMusicJson<LyricsPayload>(`/api/music/lyrics?${qs}`)
       .then((data: LyricsPayload) => {
@@ -539,7 +561,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [currentTrack?.id]);
+  }, [currentTrack?.id, showTranslation, showRomanization]);
 
   const startYtIframePlayback = useCallback(async (candidates: string[], reqId: number) => {
     const firstId = candidates[0];
@@ -901,6 +923,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
   }, [queueIndex, queue.length, repeatMode]);
 
   const seekToMs = useCallback((ms: number) => {
+    if (!currentTrack || isTrackLoading) return;
     const targetSec = Math.max(0, ms / 1000);
     if (activeEngineRef.current === 'yt-iframe') {
       const ytp = ytPlayerRef.current;
@@ -922,7 +945,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
     if (audio.paused) {
       void audio.play().catch(() => {});
     }
-  }, [isPlaying]);
+  }, [currentTrack, isPlaying, isTrackLoading]);
 
   const toggleLikeTrack = useCallback((track: MusicTrack) => {
     setLikedTracks((prev) => {
@@ -945,18 +968,19 @@ export const MusicView: React.FC<MusicViewProps> = ({
     return -1;
   }, [lyricsData?.lines, preciseMs]);
 
-  // Smooth auto-scroll synced lyric stage unless user scrolled manually
+  // Smooth auto-scroll synced lyric stage unless user scrolled manually or music/lyrics are still loading
   useEffect(() => {
-    if (!isLyricsOpen || manualLyricsScroll || activeLineIndex < 0) return;
+    if (!isLyricsOpen || isLyricsScrollLocked || manualLyricsScroll || activeLineIndex < 0) return;
     const container = lyricsContainerRef.current;
     const lineEl = activeLineRef.current;
     if (!container || !lineEl) return;
     const targetTop =
       lineEl.offsetTop - container.clientHeight * 0.36 + lineEl.clientHeight / 2;
     container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
-  }, [activeLineIndex, isLyricsOpen, manualLyricsScroll]);
+  }, [activeLineIndex, isLyricsOpen, isLyricsScrollLocked, manualLyricsScroll]);
 
   const handleLyricsUserScroll = () => {
+    if (isLyricsScrollLocked) return;
     setManualLyricsScroll(true);
     if (autoScrollTimerRef.current) window.clearTimeout(autoScrollTimerRef.current);
     autoScrollTimerRef.current = window.setTimeout(() => {
@@ -1110,6 +1134,10 @@ export const MusicView: React.FC<MusicViewProps> = ({
           if (activeEngineRef.current !== 'html-audio') return;
           setIsTrackLoading(false);
         }}
+        onLoadedData={() => {
+          if (activeEngineRef.current !== 'html-audio') return;
+          setIsTrackLoading(false);
+        }}
         onTimeUpdate={(e) => {
           if (activeEngineRef.current !== 'html-audio') return;
           const el = e.currentTarget;
@@ -1256,8 +1284,18 @@ export const MusicView: React.FC<MusicViewProps> = ({
           </div>
         </header>
 
-        {/* Scrollable Content Region */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-6">
+        {/* Scrollable Content Region (locked until music/view finishes loading) */}
+        <div
+          onWheel={(e) => {
+            if (isMusicScrollLocked) e.preventDefault();
+          }}
+          onTouchMove={(e) => {
+            if (isMusicScrollLocked) e.preventDefault();
+          }}
+          className={`flex-1 min-h-0 px-4 sm:px-6 lg:px-8 py-6 ${
+            isMusicScrollLocked ? 'overflow-hidden select-none' : 'overflow-y-auto'
+          }`}
+        >
           <div className="max-w-7xl mx-auto space-y-10 pb-8">
             {/* Search Results */}
             {searchQuery.trim() ? (
@@ -1662,7 +1700,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 {newAlbums.length > 0 && (
                   <section className="space-y-3">
                     <h2 className="text-lg font-semibold text-slate-900 dark:text-white">New Releases</h2>
-                    <div className="flex gap-4 overflow-x-auto pb-2 scrollbar-thin">
+                    <div
+                      className={`flex gap-4 pb-2 scrollbar-thin ${
+                        isMusicScrollLocked ? 'overflow-x-hidden' : 'overflow-x-auto'
+                      }`}
+                    >
                       {newAlbums.slice(0, 15).map((album) => (
                         <button
                           key={album.id}
@@ -1693,7 +1735,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     <div className="flex items-center justify-between">
                       <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{shelf.title}</h2>
                     </div>
-                    <div className="flex gap-4 overflow-x-auto pb-2 scrollbar-thin">
+                    <div
+                      className={`flex gap-4 pb-2 scrollbar-thin ${
+                        isMusicScrollLocked ? 'overflow-x-hidden' : 'overflow-x-auto'
+                      }`}
+                    >
                       {shelf.tracks.slice(0, 18).map((track) => {
                         const playingThis = currentTrack?.id === track.id;
                         return (
@@ -1866,10 +1912,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     min={0}
                     max={Math.max(1, duration)}
                     step={0.1}
+                    disabled={!currentTrack || isTrackLoading}
                     value={Math.min(currentTime, Math.max(1, duration))}
                     onChange={(e) => seekToMs(Number(e.target.value) * 1000)}
                     aria-label="Seek track"
-                    className="flex-1 h-1 accent-[var(--brand-blue)] cursor-pointer"
+                    className={`flex-1 h-1 accent-[var(--brand-blue)] ${
+                      !currentTrack || isTrackLoading ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                    }`}
                   />
                   <span className="text-[11px] text-slate-400 tabular-nums w-9">
                     {formatTime(duration)}
@@ -1951,7 +2000,15 @@ export const MusicView: React.FC<MusicViewProps> = ({
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="flex-1 overflow-y-auto p-2 space-y-1">
+          <div
+            onWheel={(e) => {
+              if (isMusicAudioLoading) e.preventDefault();
+            }}
+            onTouchMove={(e) => {
+              if (isMusicAudioLoading) e.preventDefault();
+            }}
+            className={`flex-1 p-2 space-y-1 ${isMusicAudioLoading ? 'overflow-hidden' : 'overflow-y-auto'}`}
+          >
             {queue.length === 0 ? (
               <div className="py-12 text-center text-xs text-slate-400">Queue is empty</div>
             ) : (
@@ -1999,26 +2056,62 @@ export const MusicView: React.FC<MusicViewProps> = ({
           />
 
           {/* Top Bar */}
-          <div className="relative z-10 px-4 sm:px-8 h-16 flex items-center justify-between border-b border-white/10 shrink-0">
-            <div className="flex items-center gap-2.5 text-sm font-medium text-white/80">
-              <Mic2 className="w-4 h-4 text-[var(--brand-blue)]" />
+          <div className="relative z-10 px-4 sm:px-8 h-16 flex items-center justify-between border-b border-white/10 shrink-0 gap-3">
+            <div className="flex items-center gap-2.5 text-sm font-medium text-white/80 min-w-0">
+              <Mic2 className="w-4 h-4 text-[var(--brand-blue)] shrink-0" />
               <span>Lyrics</span>
+              {lyricsData?.syncType === 'syllable' && (
+                <span className="text-[11px] text-white/55">Syllable Sync</span>
+              )}
               {lyricsData?.syncType === 'word' && (
-                <span className="text-[11px] text-white/50">Word Sync</span>
+                <span className="text-[11px] text-white/55">Word Sync</span>
               )}
               {lyricsData?.syncType === 'line' && (
-                <span className="text-[11px] text-white/50">Line Sync</span>
+                <span className="text-[11px] text-white/55">Line Sync</span>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => setIsLyricsOpen(false)}
-              aria-label="Close lyrics"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-medium text-white transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-              <span>Close</span>
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {(lyricsData?.hasRomanization || lyricsData?.lines?.some((l) => l.romanization)) && (
+                <button
+                  type="button"
+                  disabled={isLyricsScrollLocked}
+                  onClick={() => setShowRomanization((v) => !v)}
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors ${
+                    isLyricsScrollLocked
+                      ? 'opacity-45 cursor-not-allowed bg-white/5 text-white/60'
+                      : showRomanization
+                        ? 'bg-[var(--brand-blue)] text-white cursor-pointer'
+                        : 'bg-white/10 hover:bg-white/20 text-white/80 cursor-pointer'
+                  }`}
+                >
+                  Romanized
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={isLyricsScrollLocked}
+                onClick={() => setShowTranslation((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors ${
+                  isLyricsScrollLocked
+                    ? 'opacity-45 cursor-not-allowed bg-white/5 text-white/60'
+                    : showTranslation
+                      ? 'bg-[var(--brand-blue)] text-white cursor-pointer'
+                      : 'bg-white/10 hover:bg-white/20 text-white/80 cursor-pointer'
+                }`}
+              >
+                <Languages className="w-3.5 h-3.5" />
+                <span>Translate</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsLyricsOpen(false)}
+                aria-label="Close lyrics"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-medium text-white transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+                <span>Close</span>
+              </button>
+            </div>
           </div>
 
           {/* Two-Column Architectural Split Layout */}
@@ -2051,10 +2144,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     min={0}
                     max={Math.max(1, duration)}
                     step={0.1}
+                    disabled={isTrackLoading}
                     value={Math.min(currentTime, Math.max(1, duration))}
                     onChange={(e) => seekToMs(Number(e.target.value) * 1000)}
                     aria-label="Seek track"
-                    className="w-full h-1.5 accent-white cursor-pointer"
+                    className={`w-full h-1.5 accent-white ${
+                      isTrackLoading ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'
+                    }`}
                   />
                   <div className="flex justify-between text-[11px] text-white/55 tabular-nums">
                     <span>{formatTime(currentTime)}</span>
@@ -2077,7 +2173,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     aria-label={isPlaying ? 'Pause' : 'Play'}
                     className="w-12 h-12 rounded-full bg-white text-slate-950 flex items-center justify-center hover:scale-105 active:scale-95 transition-transform cursor-pointer shadow-lg"
                   >
-                    {isPlaying ? <Pause className="w-5 h-5 fill-current" /> : <Play className="w-5 h-5 fill-current ml-0.5" />}
+                    {isTrackLoading ? (
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                    ) : isPlaying ? (
+                      <Pause className="w-5 h-5 fill-current" />
+                    ) : (
+                      <Play className="w-5 h-5 fill-current ml-0.5" />
+                    )}
                   </button>
                   <button
                     type="button"
@@ -2091,9 +2193,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
               </div>
             </div>
 
-            {/* Right Column: Live Word-by-Word Synced Lyric Flow */}
+            {/* Right Column: Live Word/Syllable Synced Lyric Flow (locked until music & lyrics load) */}
             <div className="lg:col-span-7 relative min-h-0 flex flex-col">
-              {manualLyricsScroll && (lyricsData?.lines.length || 0) > 0 && (
+              {!isLyricsScrollLocked && manualLyricsScroll && (lyricsData?.lines.length || 0) > 0 && (
                 <button
                   type="button"
                   onClick={() => setManualLyricsScroll(false)}
@@ -2105,21 +2207,37 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
               <div
                 ref={lyricsContainerRef}
-                onWheel={handleLyricsUserScroll}
-                onTouchMove={handleLyricsUserScroll}
-                className="flex-1 min-h-0 overflow-y-auto pr-2 py-12 space-y-5 scrollbar-thin"
+                onWheel={(e) => {
+                  if (isLyricsScrollLocked) {
+                    e.preventDefault();
+                    return;
+                  }
+                  handleLyricsUserScroll();
+                }}
+                onTouchMove={(e) => {
+                  if (isLyricsScrollLocked) {
+                    e.preventDefault();
+                    return;
+                  }
+                  handleLyricsUserScroll();
+                }}
+                className={`flex-1 min-h-0 pr-2 py-12 space-y-5 scrollbar-thin ${
+                  isLyricsScrollLocked ? 'overflow-hidden select-none' : 'overflow-y-auto'
+                }`}
                 style={{
                   maskImage: 'linear-gradient(to bottom, transparent 0%, black 10%, black 88%, transparent 100%)',
                   WebkitMaskImage:
                     'linear-gradient(to bottom, transparent 0%, black 10%, black 88%, transparent 100%)',
                 }}
               >
-                {lyricsLoading ? (
+                {isLyricsScrollLocked ? (
                   <div className="h-full flex items-center justify-center text-white/60 gap-2.5">
                     <Loader2 className="w-5 h-5 animate-spin" />
-                    <span className="text-sm">Loading synced lyrics...</span>
+                    <span className="text-sm">
+                      {isTrackLoading ? 'Loading music track...' : 'Loading synced lyrics...'}
+                    </span>
                   </div>
-                ) : lyricsData?.lines && lyricsData.lines.length > 0 ? (
+                ) : lyricsData?.lines && lyricsData.lines.length > 0 && lyricsData.syncType !== 'plain' ? (
                   lyricsData.lines.map((line, lineIdx) => {
                     const isActiveLine = lineIdx === activeLineIndex;
                     const isPastLine = activeLineIndex >= 0 && lineIdx < activeLineIndex;
@@ -2129,11 +2247,15 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         key={`${line.startMs}-${lineIdx}`}
                         ref={isActiveLine ? activeLineRef : undefined}
                         type="button"
+                        disabled={isLyricsScrollLocked}
                         onClick={() => {
+                          if (isLyricsScrollLocked) return;
                           setManualLyricsScroll(false);
                           seekToMs(line.startMs);
                         }}
-                        className={`block w-full text-left rounded-2xl px-3 py-1.5 transition-all duration-300 cursor-pointer ${
+                        className={`block w-full text-left rounded-2xl px-3 py-1.5 transition-all duration-300 ${
+                          isLyricsScrollLocked ? 'cursor-not-allowed' : 'cursor-pointer'
+                        } ${
                           isActiveLine
                             ? 'text-2xl sm:text-3xl font-bold tracking-tight scale-[1.01] origin-left'
                             : isPastLine
@@ -2150,6 +2272,50 @@ export const MusicView: React.FC<MusicViewProps> = ({
                               return (
                                 <span key={wIdx} className={trailingSpace}>
                                   {word.text}
+                                </span>
+                              );
+                            }
+
+                            const syllables = word.syllables && word.syllables.length > 1 ? word.syllables : null;
+                            if (syllables) {
+                              return (
+                                <span
+                                  key={wIdx}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (isLyricsScrollLocked) return;
+                                    setManualLyricsScroll(false);
+                                    seekToMs(word.startMs);
+                                  }}
+                                  className={`inline-flex ${trailingSpace}`}
+                                >
+                                  {syllables.map((syl, sIdx) => {
+                                    const nextSylStart = syllables[sIdx + 1]?.startMs;
+                                    const sEnd =
+                                      nextSylStart && nextSylStart > syl.startMs
+                                        ? Math.min(syl.endMs, nextSylStart)
+                                        : Math.max(syl.startMs + 40, syl.endMs);
+                                    const sSpan = Math.max(1, sEnd - syl.startMs);
+                                    const sProg =
+                                      preciseMs <= syl.startMs
+                                        ? 0
+                                        : preciseMs >= sEnd
+                                          ? 100
+                                          : ((preciseMs - syl.startMs) / sSpan) * 100;
+                                    return (
+                                      <span
+                                        key={sIdx}
+                                        style={{
+                                          backgroundImage: `linear-gradient(90deg, #ffffff ${sProg.toFixed(1)}%, rgba(255,255,255,0.34) ${sProg.toFixed(1)}%)`,
+                                          WebkitBackgroundClip: 'text',
+                                          backgroundClip: 'text',
+                                          color: 'transparent',
+                                        }}
+                                      >
+                                        {syl.text}
+                                      </span>
+                                    );
+                                  })}
                                 </span>
                               );
                             }
@@ -2172,6 +2338,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                                 key={wIdx}
                                 onClick={(e) => {
                                   e.stopPropagation();
+                                  if (isLyricsScrollLocked) return;
                                   setManualLyricsScroll(false);
                                   seekToMs(word.startMs);
                                 }}
@@ -2188,15 +2355,49 @@ export const MusicView: React.FC<MusicViewProps> = ({
                             );
                           })}
                         </span>
+                        {showRomanization && line.romanization && (
+                          <span
+                            className={`block mt-1 font-normal tracking-normal ${
+                              isActiveLine ? 'text-sm sm:text-base text-white/75' : 'text-xs sm:text-sm text-white/40'
+                            }`}
+                          >
+                            {line.romanization}
+                          </span>
+                        )}
+                        {showTranslation && line.translation && (
+                          <span
+                            className={`block mt-0.5 font-normal tracking-normal ${
+                              isActiveLine ? 'text-sm sm:text-base text-sky-200/85' : 'text-xs sm:text-sm text-sky-200/45'
+                            }`}
+                          >
+                            {line.translation}
+                          </span>
+                        )}
                       </button>
                     );
                   })
                 ) : lyricsData?.plainLyrics ? (
                   <div className="space-y-4 text-left px-2">
                     <div className="text-xs text-white/50 uppercase tracking-wider">Plain Lyrics</div>
-                    <pre className="whitespace-pre-wrap font-sans text-lg sm:text-xl leading-relaxed text-white/85">
-                      {lyricsData.plainLyrics}
-                    </pre>
+                    {lyricsData.lines && lyricsData.lines.length > 0 ? (
+                      <div className="space-y-3">
+                        {lyricsData.lines.map((line, i) => (
+                          <div key={i} className="space-y-0.5">
+                            <div className="text-lg sm:text-xl leading-relaxed text-white/85">{line.text}</div>
+                            {showRomanization && line.romanization && (
+                              <div className="text-xs sm:text-sm text-white/50">{line.romanization}</div>
+                            )}
+                            {showTranslation && line.translation && (
+                              <div className="text-xs sm:text-sm text-sky-200/75">{line.translation}</div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <pre className="whitespace-pre-wrap font-sans text-lg sm:text-xl leading-relaxed text-white/85">
+                        {lyricsData.plainLyrics}
+                      </pre>
+                    )}
                   </div>
                 ) : (
                   <div className="h-full flex flex-col items-center justify-center text-center text-white/50 space-y-2">

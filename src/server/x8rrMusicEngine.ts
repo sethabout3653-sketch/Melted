@@ -105,11 +105,19 @@ export interface ClientArtist {
   popularity?: number;
 }
 
+export interface LyricSyllable {
+  text: string;
+  romanized?: string;
+  startMs: number;
+  endMs: number;
+}
+
 export interface LyricWord {
   text: string;
   startMs: number;
   endMs: number;
   spaceAfter?: boolean;
+  syllables?: LyricSyllable[];
 }
 
 export interface LyricLine {
@@ -117,16 +125,21 @@ export interface LyricLine {
   startMs: number;
   endMs: number;
   words: LyricWord[];
+  romanization?: string;
+  translation?: string;
 }
 
 export interface LyricsResponse {
   ok: boolean;
   found: boolean;
-  syncType: 'word' | 'line' | 'plain' | 'none';
+  syncType: 'syllable' | 'word' | 'line' | 'plain' | 'none';
   trackName?: string;
   artistName?: string;
   albumName?: string;
   source?: string;
+  language?: string;
+  hasRomanization?: boolean;
+  hasTranslation?: boolean;
   instrumental?: boolean;
   lines: LyricLine[];
   plainLyrics?: string;
@@ -698,7 +711,7 @@ async function resolvePlayableAudio(params: {
   return out;
 }
 
-// ---------- Synced Lyrics (LRCLIB Word-Sync + LRC Line-Sync + Fallback) ----------
+// ---------- Synced Lyrics (Lyrica API + LRCLIB Word/Line-Sync + Syllable + Translation/Romanization) ----------
 
 function unquoteYamlString(raw: string): string {
   const s = raw.trim();
@@ -709,6 +722,55 @@ function unquoteYamlString(raw: string): string {
     return s.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
   }
   return s;
+}
+
+function splitWordIntoSyllables(word: LyricWord): LyricSyllable[] {
+  if (Array.isArray(word.syllables) && word.syllables.length > 0) {
+    return word.syllables;
+  }
+  const clean = word.text;
+  if (!clean) return [];
+  const startMs = word.startMs;
+  const endMs = Math.max(startMs + 50, word.endMs);
+
+  // Split CJK / Kana / Hangul character clusters or Latin vowel-syllable chunks
+  let chunks: string[] = [];
+  if (/[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]/.test(clean)) {
+    chunks = Array.from(clean);
+  } else {
+    const latinMatches = clean.match(/[^aeiouyAEIOUY]*[aeiouyAEIOUY]+(?:[^aeiouyAEIOUY](?![aeiouyAEIOUY]))*|[^aeiouyAEIOUY]+/g);
+    chunks = latinMatches && latinMatches.length > 0 ? latinMatches : [clean];
+  }
+
+  if (chunks.length <= 1) {
+    return [{ text: clean, startMs, endMs }];
+  }
+
+  const totalWeight = chunks.reduce((acc, c) => acc + Math.max(1, c.length), 0);
+  const span = Math.max(60, endMs - startMs);
+  let cursor = startMs;
+
+  return chunks.map((chunk, idx) => {
+    const share = (Math.max(1, chunk.length) / totalWeight) * span;
+    const sStart = Math.round(cursor);
+    const sEnd = idx === chunks.length - 1 ? endMs : Math.round(cursor + share);
+    cursor += share;
+    return {
+      text: chunk,
+      startMs: sStart,
+      endMs: Math.max(sStart + 25, sEnd),
+    };
+  });
+}
+
+function attachSyllablesToLines(lines: LyricLine[]): LyricLine[] {
+  return lines.map((line) => ({
+    ...line,
+    words: line.words.map((w) => ({
+      ...w,
+      syllables: splitWordIntoSyllables(w),
+    })),
+  }));
 }
 
 function synthesizeWordsForLine(text: string, startMs: number, endMs: number): LyricWord[] {
@@ -722,7 +784,9 @@ function synthesizeWordsForLine(text: string, startMs: number, endMs: number): L
     const wStart = Math.round(cursor);
     const wEnd = idx === parts.length - 1 ? Math.max(wStart + 80, endMs) : Math.round(cursor + share);
     cursor += share;
-    return { text: word, startMs: wStart, endMs: wEnd, spaceAfter: idx < parts.length - 1 };
+    const lyricWord: LyricWord = { text: word, startMs: wStart, endMs: wEnd, spaceAfter: idx < parts.length - 1 };
+    lyricWord.syllables = splitWordIntoSyllables(lyricWord);
+    return lyricWord;
   });
 }
 
@@ -775,6 +839,7 @@ function parseLrcLibWordYaml(yaml: string): LyricLine[] {
           if (i === currentLine.words.length - 1) {
             w.spaceAfter = false;
           }
+          w.syllables = splitWordIntoSyllables(w);
         }
       }
       lines.push(currentLine);
@@ -829,34 +894,78 @@ function parseLrcLibWordYaml(yaml: string): LyricLine[] {
   return lines;
 }
 
-function parseStandardLrc(lrc: string, durationSec?: number): LyricLine[] {
-  const entries: Array<{ startMs: number; text: string }> = [];
+function parseTimestampMs(mins: string, secs: string, frac?: string): number {
+  const m = Number(mins);
+  const s = Number(secs);
+  const f = frac || '0';
+  const ms = f.length === 3 ? Number(f) : f.length === 2 ? Number(f) * 10 : Number(f) * 100;
+  return m * 60_000 + s * 1000 + ms;
+}
+
+function parseEnhancedWords(rawBody: string, lineStartMs: number, lineEndMs: number): LyricWord[] | null {
+  const tokenRegex = /<(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?>([^<]*)/g;
+  const matches = [...rawBody.matchAll(tokenRegex)];
+  if (matches.length === 0) return null;
+
+  const rawWords: Array<{ text: string; startMs: number; spaceAfter: boolean }> = [];
+  for (const m of matches) {
+    const startMs = parseTimestampMs(m[1], m[2], m[3]);
+    const text = (m[4] || '').trim();
+    if (!text) continue;
+    rawWords.push({
+      text,
+      startMs,
+      spaceAfter: /\s$/.test(m[4] || '') || true,
+    });
+  }
+  if (rawWords.length === 0) return null;
+
+  const effLineEnd = Math.max(lineEndMs, (rawWords[rawWords.length - 1]?.startMs || lineStartMs) + 400);
+  return rawWords.map((w, idx) => {
+    const next = rawWords[idx + 1];
+    const endMs = next ? Math.max(w.startMs + 50, next.startMs) : effLineEnd;
+    const lw: LyricWord = {
+      text: w.text,
+      startMs: w.startMs,
+      endMs,
+      spaceAfter: idx < rawWords.length - 1 ? w.spaceAfter : false,
+    };
+    lw.syllables = splitWordIntoSyllables(lw);
+    return lw;
+  });
+}
+
+function parseStandardLrc(lrc: string, durationSec?: number): { lines: LyricLine[]; hasEnhancedWords: boolean } {
+  const entries: Array<{ startMs: number; rawBody: string; text: string }> = [];
   for (const rawLine of lrc.split(/\r?\n/)) {
     const tags = [...rawLine.matchAll(/\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g)];
     if (tags.length === 0) continue;
-    const text = rawLine.replace(/\[[^\]]+\]/g, '').trim();
+    const rawBody = rawLine.replace(/\[[^\]]+\]/g, '').trim();
+    const text = rawBody.replace(/<\d{1,3}:\d{2}(?:\.\d{1,3})?>/g, '').trim();
     if (!text) continue;
     for (const tag of tags) {
-      const mins = Number(tag[1]);
-      const secs = Number(tag[2]);
-      const fracRaw = tag[3] || '0';
-      const ms = fracRaw.length === 3 ? Number(fracRaw) : fracRaw.length === 2 ? Number(fracRaw) * 10 : Number(fracRaw) * 100;
-      entries.push({ startMs: mins * 60_000 + secs * 1000 + ms, text });
+      entries.push({ startMs: parseTimestampMs(tag[1], tag[2], tag[3]), rawBody, text });
     }
   }
   entries.sort((a, b) => a.startMs - b.startMs);
 
+  let hasEnhancedWords = false;
   const fallbackEndMs = durationSec && durationSec > 0 ? durationSec * 1000 : (entries[entries.length - 1]?.startMs || 0) + 5000;
-  return entries.map((entry, idx) => {
+  const lines = entries.map((entry, idx) => {
     const nextStart = entries[idx + 1]?.startMs;
     const endMs = nextStart ? Math.max(entry.startMs + 350, nextStart - 60) : Math.max(entry.startMs + 2500, fallbackEndMs);
+    const enhanced = parseEnhancedWords(entry.rawBody, entry.startMs, endMs);
+    if (enhanced && enhanced.length > 0) {
+      hasEnhancedWords = true;
+    }
     return {
       text: entry.text,
       startMs: entry.startMs,
       endMs,
-      words: synthesizeWordsForLine(entry.text, entry.startMs, endMs),
+      words: enhanced && enhanced.length > 0 ? enhanced : synthesizeWordsForLine(entry.text, entry.startMs, endMs),
     };
   });
+  return { lines, hasEnhancedWords };
 }
 
 function mapLrcRecordToResponse(record: any, source: string, fallbackDuration?: number): LyricsResponse | null {
@@ -876,7 +985,7 @@ function mapLrcRecordToResponse(record: any, source: string, fallbackDuration?: 
     };
   }
   if (record.hasWordSync && typeof record.lyricsfile === 'string' && record.lyricsfile.includes('words:')) {
-    const lines = parseLrcLibWordYaml(record.lyricsfile);
+    const lines = attachSyllablesToLines(parseLrcLibWordYaml(record.lyricsfile));
     if (lines.length > 0) {
       return {
         ok: true,
@@ -892,16 +1001,16 @@ function mapLrcRecordToResponse(record: any, source: string, fallbackDuration?: 
     }
   }
   if (typeof record.syncedLyrics === 'string' && record.syncedLyrics.trim()) {
-    const lines = parseStandardLrc(record.syncedLyrics, record.duration || fallbackDuration);
+    const { lines, hasEnhancedWords } = parseStandardLrc(record.syncedLyrics, record.duration || fallbackDuration);
     if (lines.length > 0) {
       return {
         ok: true,
         found: true,
-        syncType: 'line',
+        syncType: hasEnhancedWords ? 'word' : 'line',
         trackName: record.trackName,
         artistName: record.artistName,
         albumName: record.albumName,
-        source: `${source} (Line Sync)`,
+        source: `${source} (${hasEnhancedWords ? 'Enhanced Word Sync' : 'Line Sync'})`,
         lines,
         plainLyrics: record.plainLyrics || lines.map((l) => l.text).join('\n'),
       };
@@ -923,39 +1032,362 @@ function mapLrcRecordToResponse(record: any, source: string, fallbackDuration?: 
   return null;
 }
 
-async function fetchLyrics(params: { title: string; artist: string; album?: string; duration?: number }): Promise<LyricsResponse> {
+function normalizeLyricaTimestampMs(val: any, fallbackMs = 0): number {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return fallbackMs;
+  // Lyrica API returns seconds as float (e.g. 12.34) or milliseconds if > 10000 in some forks; detect cleanly
+  return n > 1000 && !String(val).includes('.') ? Math.round(n) : Math.round(n * 1000);
+}
+
+async function fetchFromLyricaApi(params: {
+  title: string;
+  artist: string;
+  album?: string;
+  duration?: number;
+}): Promise<LyricsResponse | null> {
+  const baseUrl = String(process.env.LYRICA_API_URL || '').trim().replace(/\/+$/, '');
+  if (!baseUrl) return null;
+
+  try {
+    const qs = new URLSearchParams({
+      title: params.title,
+      artist: params.artist,
+    });
+    if (params.album) qs.set('album', params.album);
+    if (params.duration && params.duration > 0) qs.set('duration', String(Math.round(params.duration)));
+
+    const resp = await fetch(`${baseUrl}/lyrics?${qs}`, {
+      headers: { 'User-Agent': 'FrostHubMusic/1.0' },
+      signal: AbortSignal.timeout(5500),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as any;
+    if (!data || !Array.isArray(data.lyrics) || data.lyrics.length === 0) {
+      if (typeof data?.plain === 'string' && data.plain.trim()) {
+        return {
+          ok: true,
+          found: true,
+          syncType: 'plain',
+          trackName: data.title || params.title,
+          artistName: data.artist || params.artist,
+          source: 'Lyrica API',
+          language: data.language,
+          lines: [],
+          plainLyrics: data.plain.trim(),
+        };
+      }
+      return null;
+    }
+
+    const lines: LyricLine[] = [];
+    let hasSyllables = false;
+    let hasRomanization = false;
+    let hasTranslation = false;
+
+    for (let i = 0; i < data.lyrics.length; i++) {
+      const item = data.lyrics[i];
+      const text = String(item?.text || '').trim();
+      if (!text) continue;
+      const startMs = normalizeLyricaTimestampMs(item.startTime ?? item.start_ms, i * 3000);
+      const nextItem = data.lyrics[i + 1];
+      const nextStart = nextItem ? normalizeLyricaTimestampMs(nextItem.startTime ?? nextItem.start_ms, startMs + 3000) : startMs + 3500;
+      const endMs = Math.max(startMs + 250, normalizeLyricaTimestampMs(item.endTime ?? item.end_ms, nextStart));
+
+      let words: LyricWord[] = [];
+      if (Array.isArray(item.syllables) && item.syllables.length > 0) {
+        hasSyllables = true;
+        const sylls: LyricSyllable[] = item.syllables
+          .map((s: any, sIdx: number) => {
+            const sText = String(s?.text || '');
+            const sStart = normalizeLyricaTimestampMs(s?.startTime ?? s?.start_ms, startMs + sIdx * 120);
+            const sEnd = Math.max(sStart + 30, normalizeLyricaTimestampMs(s?.endTime ?? s?.end_ms, sStart + 180));
+            return {
+              text: sText,
+              romanized: s?.romanized ? String(s.romanized) : undefined,
+              startMs: sStart,
+              endMs: sEnd,
+            };
+          })
+          .filter((s: LyricSyllable) => s.text.length > 0);
+
+        if (sylls.length > 0) {
+          // Group syllables into display words preserving whitespace boundaries
+          let buf: LyricSyllable[] = [];
+          const flushBuf = (spaceAfter: boolean) => {
+            if (buf.length === 0) return;
+            words.push({
+              text: buf.map((b) => b.text).join('').trim(),
+              startMs: buf[0].startMs,
+              endMs: buf[buf.length - 1].endMs,
+              spaceAfter,
+              syllables: buf.map((b) => ({ ...b, text: b.text.trim() })).filter((b) => b.text.length > 0),
+            });
+            buf = [];
+          };
+          for (let k = 0; k < sylls.length; k++) {
+            const cur = sylls[k];
+            const hasTrailingSpace = /\s$/.test(cur.text);
+            const hasLeadingSpace = /^\s/.test(cur.text);
+            if (hasLeadingSpace && buf.length > 0) flushBuf(true);
+            buf.push(cur);
+            if (hasTrailingSpace) flushBuf(true);
+          }
+          flushBuf(false);
+        }
+      } else if (Array.isArray(item.words) && item.words.length > 0) {
+        words = item.words
+          .map((w: any, wIdx: number) => {
+            const wText = String(w?.text || '').trim();
+            if (!wText) return null;
+            const wStart = normalizeLyricaTimestampMs(w?.startTime ?? w?.start_ms, startMs + wIdx * 150);
+            const wEnd = Math.max(wStart + 50, normalizeLyricaTimestampMs(w?.endTime ?? w?.end_ms, wStart + 250));
+            const lw: LyricWord = {
+              text: wText,
+              startMs: wStart,
+              endMs: wEnd,
+              spaceAfter: wIdx < item.words.length - 1,
+            };
+            lw.syllables = splitWordIntoSyllables(lw);
+            return lw;
+          })
+          .filter(Boolean) as LyricWord[];
+      }
+
+      if (words.length === 0) {
+        words = synthesizeWordsForLine(text, startMs, endMs);
+      }
+
+      const romanization = item?.romanization ? String(item.romanization).trim() : undefined;
+      const translation = item?.translation ? String(item.translation).trim() : undefined;
+      if (romanization) hasRomanization = true;
+      if (translation) hasTranslation = true;
+
+      lines.push({
+        text,
+        startMs,
+        endMs,
+        words,
+        romanization,
+        translation,
+      });
+    }
+
+    if (lines.length === 0) return null;
+    const rawType = String(data.synced_type || data.syncType || '').toLowerCase();
+    const syncType: LyricsResponse['syncType'] =
+      hasSyllables || rawType === 'syllable'
+        ? 'syllable'
+        : rawType === 'word'
+          ? 'word'
+          : 'line';
+
+    return {
+      ok: true,
+      found: true,
+      syncType,
+      trackName: data.title || params.title,
+      artistName: data.artist || params.artist,
+      albumName: data.album || params.album,
+      source: data.source ? `Lyrica (${data.source})` : 'Lyrica API',
+      language: data.language,
+      hasRomanization,
+      hasTranslation,
+      lines,
+      plainLyrics: lines.map((l) => l.text).join('\n'),
+    };
+  } catch {
+    return null;
+  }
+}
+
+const NON_LATIN_REGEX = /[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af\u0400-\u04ff\u0600-\u06ff\u0900-\u097f\u0e00-\u0e7f\u0370-\u03ff]/;
+
+async function enrichLyricsWithTranslationAndRomanization(
+  resp: LyricsResponse,
+  opts: { wantTranslation: boolean; wantRomanization: boolean }
+): Promise<LyricsResponse> {
+  if (!resp.found || resp.instrumental) return resp;
+
+  const sampleText =
+    resp.lines.length > 0
+      ? resp.lines.slice(0, 10).map((l) => l.text).join('\n')
+      : (resp.plainLyrics || '').split('\n').slice(0, 10).join('\n');
+  const hasNonLatin = NON_LATIN_REGEX.test(sampleText);
+
+  const needTranslation = opts.wantTranslation && !resp.hasTranslation;
+  const needRomanization = (opts.wantRomanization || hasNonLatin) && !resp.hasRomanization && hasNonLatin;
+
+  if (!needTranslation && !needRomanization) return resp;
+
+  const translateLinesBatch = async (texts: string[]) => {
+    const joined = texts.join('\n');
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&dt=rm&q=${encodeURIComponent(joined)}`;
+    const r = await fetch(url, { signal: AbortSignal.timeout(4500) });
+    if (!r.ok) return null;
+    const json = (await r.json()) as any;
+    const segments = Array.isArray(json?.[0]) ? (json[0] as any[]) : [];
+    const detectedLang = typeof json?.[2] === 'string' ? json[2] : undefined;
+
+    let fullTrans = '';
+    let fullRom = '';
+    for (const seg of segments) {
+      if (typeof seg?.[0] === 'string') fullTrans += seg[0];
+      if (typeof seg?.[3] === 'string') fullRom += (fullRom && !fullRom.endsWith('\n') && !seg[3].startsWith('\n') ? ' ' : '') + seg[3];
+    }
+    return {
+      detectedLang,
+      translations: fullTrans ? fullTrans.split('\n') : [],
+      romanizations: fullRom ? fullRom.split('\n') : [],
+    };
+  };
+
+  if (resp.lines.length > 0) {
+    try {
+      const batchSize = 28;
+      let detectedLang = resp.language;
+      const updatedLines = [...resp.lines];
+
+      const tasks: Promise<void>[] = [];
+      for (let start = 0; start < updatedLines.length; start += batchSize) {
+        const end = Math.min(updatedLines.length, start + batchSize);
+        const slice = updatedLines.slice(start, end).map((l) => l.text.replace(/\n/g, ' '));
+        tasks.push(
+          translateLinesBatch(slice).then((res) => {
+            if (!res) return;
+            if (res.detectedLang && !detectedLang) detectedLang = res.detectedLang;
+            for (let offset = 0; offset < slice.length; offset++) {
+              const targetIdx = start + offset;
+              const tr = res.translations[offset]?.trim();
+              const rm = res.romanizations[offset]?.trim();
+              updatedLines[targetIdx] = {
+                ...updatedLines[targetIdx],
+                translation:
+                  opts.wantTranslation && tr && tr.toLowerCase() !== updatedLines[targetIdx].text.toLowerCase()
+                    ? tr
+                    : updatedLines[targetIdx].translation,
+                romanization:
+                  (opts.wantRomanization || hasNonLatin) && rm && rm.toLowerCase() !== updatedLines[targetIdx].text.toLowerCase()
+                    ? rm
+                    : updatedLines[targetIdx].romanization,
+              };
+            }
+          }).catch(() => {})
+        );
+      }
+      await Promise.all(tasks);
+
+      const hasRom = updatedLines.some((l) => Boolean(l.romanization));
+      const hasTr = updatedLines.some((l) => Boolean(l.translation));
+      return {
+        ...resp,
+        language: detectedLang,
+        hasRomanization: resp.hasRomanization || hasRom,
+        hasTranslation: resp.hasTranslation || hasTr,
+        lines: updatedLines,
+      };
+    } catch {
+      return resp;
+    }
+  }
+
+  // Plain lyrics fallback enrichment
+  if (resp.plainLyrics) {
+    try {
+      const plainLines = resp.plainLyrics.split(/\r?\n/).slice(0, 60);
+      const res = await translateLinesBatch(plainLines);
+      if (res) {
+        const mappedLines: LyricLine[] = plainLines.map((txt, idx) => ({
+          text: txt,
+          startMs: 0,
+          endMs: 0,
+          words: [],
+          translation: opts.wantTranslation ? res.translations[idx]?.trim() : undefined,
+          romanization: opts.wantRomanization || hasNonLatin ? res.romanizations[idx]?.trim() : undefined,
+        }));
+        return {
+          ...resp,
+          language: res.detectedLang || resp.language,
+          hasRomanization: mappedLines.some((l) => Boolean(l.romanization)),
+          hasTranslation: mappedLines.some((l) => Boolean(l.translation)),
+          lines: mappedLines,
+        };
+      }
+    } catch {}
+  }
+
+  return resp;
+}
+
+async function fetchLyrics(params: {
+  title: string;
+  artist: string;
+  album?: string;
+  duration?: number;
+  translate?: boolean;
+  romanize?: boolean;
+}): Promise<LyricsResponse> {
   const cleanTitle = cleanTrackTitleForSearch(params.title);
   const firstArtist = params.artist.split(/[,&]|feat\.|ft\./i)[0].trim();
-  const key = `${firstArtist.toLowerCase()}::${cleanTitle.toLowerCase()}::${Math.round(params.duration || 0)}`;
+  const wantTranslation = Boolean(params.translate);
+  const wantRomanization = Boolean(params.romanize);
+  const key = `${firstArtist.toLowerCase()}::${cleanTitle.toLowerCase()}::${Math.round(params.duration || 0)}::t${wantTranslation ? 1 : 0}:r${wantRomanization ? 1 : 0}`;
   const cached = lyricsCache.get(key);
   if (cached) return cached;
 
-  const tryGet = async (artistName: string, trackName: string) => {
+  const finalize = async (base: LyricsResponse): Promise<LyricsResponse> => {
+    const enriched = await enrichLyricsWithTranslationAndRomanization(base, {
+      wantTranslation,
+      wantRomanization,
+    });
+    lyricsCache.set(key, enriched);
+    return enriched;
+  };
+
+  // 1. Query LRCLIB (line perfection & word-level lyricsfile format) & optional Lyrica API in parallel
+  const tryGetLrcLib = async (artistName: string, trackName: string) => {
     const qs = new URLSearchParams({ artist_name: artistName, track_name: trackName });
     if (params.album) qs.set('album_name', params.album);
     if (params.duration && params.duration > 0) qs.set('duration', String(Math.round(params.duration)));
     const resp = await fetch(`https://lrclib.net/api/get?${qs}`, {
       headers: { 'User-Agent': 'FrostHubMusic/1.0' },
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(5500),
     });
     if (!resp.ok) return null;
     return await resp.json();
   };
 
-  let record = await tryGet(params.artist, params.title).catch(() => null);
-  if (!record && (cleanTitle !== params.title || firstArtist !== params.artist)) {
-    record = await tryGet(firstArtist, cleanTitle).catch(() => null);
+  const [lyricaResp, lrcRecordPrimary] = await Promise.all([
+    fetchFromLyricaApi({
+      title: cleanTitle,
+      artist: firstArtist,
+      album: params.album,
+      duration: params.duration,
+    }),
+    tryGetLrcLib(params.artist, params.title).catch(() => null),
+  ]);
+
+  let lrcRecord = lrcRecordPrimary;
+  if (!lrcRecord && (cleanTitle !== params.title || firstArtist !== params.artist)) {
+    lrcRecord = await tryGetLrcLib(firstArtist, cleanTitle).catch(() => null);
   }
-  const mapped = mapLrcRecordToResponse(record, 'LRCLIB', params.duration);
-  if (mapped && (mapped.syncType === 'word' || mapped.syncType === 'line')) {
-    lyricsCache.set(key, mapped);
-    return mapped;
+  const lrcMapped = mapLrcRecordToResponse(lrcRecord, 'LRCLIB', params.duration);
+
+  // Prefer Lyrica when it returns native syllable sync, otherwise use LRCLIB line/word precision
+  if (lyricaResp && lyricaResp.syncType === 'syllable') {
+    return finalize(lyricaResp);
+  }
+  if (lrcMapped && (lrcMapped.syncType === 'word' || lrcMapped.syncType === 'line')) {
+    return finalize(lrcMapped);
+  }
+  if (lyricaResp && (lyricaResp.syncType === 'word' || lyricaResp.syncType === 'line')) {
+    return finalize(lyricaResp);
   }
 
+  // 2. Search LRCLIB open database for best word-level / line-synced match
   try {
     const sResp = await fetch(
       `https://lrclib.net/api/search?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(firstArtist)}`,
-      { headers: { 'User-Agent': 'FrostHubMusic/1.0' }, signal: AbortSignal.timeout(6500) }
+      { headers: { 'User-Agent': 'FrostHubMusic/1.0' }, signal: AbortSignal.timeout(6000) }
     );
     if (sResp.ok) {
       const list = (await sResp.json()) as any[];
@@ -968,18 +1400,16 @@ async function fetchLyrics(params: { title: string; artist: string; album?: stri
         });
         const best = mapLrcRecordToResponse(sorted[0], 'LRCLIB', params.duration);
         if (best) {
-          lyricsCache.set(key, best);
-          return best;
+          return finalize(best);
         }
       }
     }
   } catch {}
 
-  if (mapped) {
-    lyricsCache.set(key, mapped);
-    return mapped;
-  }
+  if (lrcMapped) return finalize(lrcMapped);
+  if (lyricaResp) return finalize(lyricaResp);
 
+  // 3. Fallback: Lyrics.ovh plain lyrics
   try {
     const ovhResp = await fetch(
       `https://api.lyrics.ovh/v1/${encodeURIComponent(firstArtist)}/${encodeURIComponent(cleanTitle)}`,
@@ -998,8 +1428,7 @@ async function fetchLyrics(params: { title: string; artist: string; album?: stri
           lines: [],
           plainLyrics: ovh.lyrics.trim(),
         };
-        lyricsCache.set(key, out);
-        return out;
+        return finalize(out);
       }
     }
   } catch {}
@@ -1404,19 +1833,21 @@ export function initX8rrMusicEngine(app: express.Express): void {
     }
   });
 
-  // Real-time word-synced lyrics endpoint
+  // Real-time word/line/syllable-synced lyrics endpoint (Lyrica API + LRCLIB)
   app.get('/api/music/lyrics', async (req, res) => {
     const title = String(req.query.title || '').trim().slice(0, 200);
     const artist = String(req.query.artist || '').trim().slice(0, 200);
     const album = req.query.album ? String(req.query.album).trim().slice(0, 200) : undefined;
     const duration = req.query.duration ? Number(req.query.duration) : undefined;
+    const translate = req.query.translate === '1' || req.query.translate === 'true';
+    const romanize = req.query.romanize === '1' || req.query.romanize === 'true';
 
     if (!title || !artist) {
       return res.status(400).json({ ok: false, found: false, syncType: 'none', lines: [], error: 'Missing title or artist' });
     }
 
     try {
-      const result = await fetchLyrics({ title, artist, album, duration });
+      const result = await fetchLyrics({ title, artist, album, duration, translate, romanize });
       return res.json(result);
     } catch {
       return res.json({ ok: true, found: false, syncType: 'none', lines: [] });
@@ -1427,5 +1858,5 @@ export function initX8rrMusicEngine(app: express.Express): void {
     res.status(404).json({ ok: false, error: 'Music API endpoint not found' });
   });
 
-  console.log('🎵 x8rr Music Engine (Tidal + YouTube Music + LRCLIB) mounted at /api/music/*');
+  console.log('🎵 x8rr Music Engine (Tidal + YouTube Music + LRCLIB + Lyrica) mounted at /api/music/*');
 }

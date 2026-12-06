@@ -49,11 +49,43 @@ export async function onRequest(context: { request: Request; env: any; params: a
       });
     }
 
-    // --- Strategy 1: ANDROID_VR-style getBasicInfo ---
+    // --- Strategy 0: Invidious public API extractor (skips bot-check HTML) ---
     let resolved: { url: string; contentType: string; contentLength?: number } | null = null;
-
+    const invidiousInstances = [
+      'https://inv.nadeko.net',
+      'https://invidious.nerdvpn.de',
+      'https://yt.chocolatemoo53.com',
+      'https://invidious.tiekoetter.com',
+      'https://yewtu.be',
+    ];
     try {
-      const info = await yt.getBasicInfo(videoId, { client: 'ANDROID_VR' as any });
+      resolved = await Promise.any(
+        invidiousInstances.map(async (base) => {
+          const res = await fetch(`${base}/api/v1/videos/${encodeURIComponent(videoId)}`, {
+            headers: { Accept: 'application/json', 'User-Agent': USER_AGENT },
+          });
+          if (!res.ok) throw new Error(`Invidious ${res.status}`);
+          const raw = await res.text();
+          if (!raw || /^\s*</.test(raw)) throw new Error('Invidious returned HTML');
+          const data = JSON.parse(raw) as any;
+          const fs = Array.isArray(data?.formatStreams) ? data.formatStreams : [];
+          const muxed =
+            fs.find((v: any) => v?.url && /video\/mp4/i.test(String(v?.type || ''))) ||
+            fs.find((v: any) => v?.url);
+          if (!muxed?.url) throw new Error('No muxed Invidious stream');
+          const mediaUrl = String(muxed.url).startsWith('/') ? `${base}${muxed.url}` : String(muxed.url);
+          return {
+            url: mediaUrl,
+            contentType: String(muxed.type || 'video/mp4'),
+          };
+        })
+      );
+    } catch {}
+
+    // --- Strategy 1: ANDROID_VR-style getBasicInfo fallback ---
+    if (!resolved) {
+      try {
+        const info = await yt.getBasicInfo(videoId, { client: 'ANDROID_VR' as any });
       const playability = info.playability_status?.status;
       if (playability && playability === 'OK') {
         const formats = info.streaming_data?.formats || [];
@@ -72,7 +104,8 @@ export async function onRequest(context: { request: Request; env: any; params: a
           };
         }
       }
-    } catch {}
+      } catch {}
+    }
 
     // --- Strategy 2: getVideoByID ---
     if (!resolved) {
