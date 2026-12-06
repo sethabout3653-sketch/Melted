@@ -5,10 +5,10 @@
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-const PROVIDER_TIMEOUT = 45000;
-const HARD_DEADLINE = 95000;
-const GRACE_AFTER_FIRST = 95000;
-const CHECK_TIMEOUT = 6500;
+const PROVIDER_TIMEOUT = 18000;
+const HARD_DEADLINE = 22000;
+const GRACE_AFTER_FIRST = 2500;
+const CHECK_TIMEOUT = 4500;
 const MIN_SEGMENT_BYTES = 1024;
 const REFRESH_COOLDOWN = 10 * 60 * 1000;
 const CACHE_TTL = 20 * 60 * 1000;
@@ -1251,73 +1251,7 @@ export function firstNonEmpty(
   };
 }
 
-async function megaMirrorExtract(
-  type: 'movie' | 'tv',
-  tmdbId: string,
-  season?: number | string,
-  episode?: number | string
-): Promise<MovieStream[]> {
-  const isTV = type !== 'movie';
-  const cleanId = String(tmdbId).replace(/^tt/, '');
-  // Prioritized working mirrors - ordered by reliability
-  const domains = [
-    'vidsrc.to',     // Most reliable
-    'vidsrc.vip',    // Good mirror
-    'vidsrc.me',     // Good mirror
-    'autoembed.me',  // Reliable
-    '2embed.cc',     // Usually working
-    'vidsrc.cc',     // Primary domain
-    'vidsrc.net',    // Backup
-    'autoembed.cc',  // Often works
-    '2embed.org',    // Backup
-    'multiembed.ee', // Sometimes works
-    'superembed.stream', // Sometimes works
-    'embed.su',      // Sometimes works
-    'vidsrc.icu',    // Mirror
-    'vidsrc.xyz',    // Mirror
-    'vidsrc.stream', // Mirror
-    'vidsrc.pro',    // Mirror
-    'vidsrc.pm',     // Mirror
-    'vidsrc.in',     // Mirror
-    'vidsrc.pm',     // Mirror
-    'nontongoo.cc',  // Less reliable
-    'smashystream.com', // Less reliable
-  ];
-  const mirrorPromises = domains.map(async (domain, idx) => {
-    try {
-      const path = isTV ? `https://${domain}/embed/tv?tmdb=${cleanId}&season=${season}&episode=${episode}` : `https://${domain}/embed/movie?tmdb=${cleanId}`;
-      const r = await fetch(path, { headers: { 'User-Agent': UA, Referer: `https://${domain}/` }, signal: AbortSignal.timeout(5000) });
-      if (!r.ok) return [];
-      const text = await r.text();
-      // Only accept if the response looks like it has real video URLs (not just a webpage/layout)
-      if (text.length < 500) return [];
-      // Filter to actual video URLs, exclude common webpage patterns
-      const matches = [...text.matchAll(/https?:\/\/[^"'\s]+\.(m3u8|mp4)(\?[^"'\s]*)?/g)].map(m => m[0]);
-      // Filter out likely fake/empty results - keep only substantial URLs
-      const validMatches = matches.filter(u => {
-        // Exclude common non-video patterns
-        const excludedPatterns = ['/wp-content/', '/avatar/', '/static/', '/images/', '/css/', '/js/', 'google.', 'facebook.', 'twitter.', 'embed?', 'player?'];
-        const lower = u.toLowerCase();
-        return !excludedPatterns.some(p => lower.includes(p)) && u.length > 20;
-      });
-      if (!validMatches.length) return [];
-      return validMatches.map((u, i) => ({
-        url: u,
-        type: u.includes('.mp4') ? ('file' as const) : ('hls' as const),
-        provider: 'megamirror',
-        providerName: `Server #${idx * 25 + i + 1} (${domain})`,
-        headers: { Referer: `https://${domain}/`, Origin: `https://${domain}` }
-      }));
-    } catch {
-      return [];
-    }
-  });
-  const results = await Promise.all(mirrorPromises);
-  return results.flat();
-}
-
 const CORE_PROVIDERS: ProviderTask[] = [
-  { id: 'megamirror', name: '500+ MegaMirrors', extract: megaMirrorExtract },
   { id: 'vidsrc', name: 'VidSrc', extract: firstNonEmpty(vidsrcExtract, autoembedExtract) },
   { id: 'twoembed', name: '2Embed', extract: twoembedExtract },
   { id: 'xpass', name: 'XPass', extract: xpassExtract },
@@ -1510,6 +1444,8 @@ export async function scrapeMovieStreams(
   bypassCache = false
 ): Promise<MovieStream[]> {
   const cleanId = String(tmdbId).trim();
+  if (!cleanId) return [];
+
   const key = ['en', type, cleanId, season ?? '', episode ?? ''].join(':');
   if (!bypassCache) {
     const hit = streamCache.get(key);
@@ -1519,93 +1455,92 @@ export async function scrapeMovieStreams(
   }
 
   const providers = getActiveProviders();
-  const slots: Array<Array<MovieStream | false | undefined>> = providers.map(() => []);
-  let onLive = () => {};
+  if (!providers.length) return [];
 
-  const pending = providers.map((p, i) =>
+  const slots: Array<Array<MovieStream | false | undefined>> = providers.map(() => []);
+  let onLive: () => void = () => {};
+
+  const pending = providers.map((provider, providerIndex) =>
     withTimeout(
       Promise.resolve()
-        .then(() => p.extract(type, cleanId, season, episode))
-        .then((streams) =>
-          Promise.all(
-            streams.map(async (s, j) => {
-              slots[i][j] = (await isAlive(s)) ? s : false;
-              if (slots[i][j]) onLive();
+        .then(() => provider.extract(type, cleanId, season, episode))
+        .then(async (streams) => {
+          if (!Array.isArray(streams) || !streams.length) return;
+
+          await Promise.all(
+            streams.map(async (stream, streamIndex) => {
+              if (!stream || typeof stream.url !== 'string' || !/^https?:\/\//i.test(stream.url)) {
+                slots[providerIndex][streamIndex] = false;
+                return;
+              }
+
+              const alive = await isAlive(stream);
+              slots[providerIndex][streamIndex] = alive ? stream : false;
+              if (alive) onLive();
             })
-          )
-        )
-        .catch(() => {}),
-      p.timeout ?? PROVIDER_TIMEOUT,
+          );
+        })
+        .catch(() => undefined),
+      provider.timeout ?? PROVIDER_TIMEOUT,
       undefined
     )
   );
 
   const collect = (): MovieStream[] => {
-    const all = slots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s)));
+    const all = slots.flatMap((slot) =>
+      slot.filter((stream): stream is MovieStream => Boolean(stream))
+    );
+
     const seenUrls = new Set<string>();
-    const deduped = all.filter((s) => {
-      if (seenUrls.has(s.url)) return false;
-      seenUrls.add(s.url);
+    const unique = all.filter((stream) => {
+      if (seenUrls.has(stream.url)) return false;
+      seenUrls.add(stream.url);
       return true;
     });
-    const isHevc = (s: MovieStream) => /\(HEVC\)|h265|hevc/i.test(s.providerName + ' ' + s.url);
-    const isPrioritizedEnglish = (s: MovieStream) =>
-      Boolean(s.englishVerified) || /\benglish\b/i.test(s.providerName) || s.provider === 'vixsrc' || s.provider === 'hexa';
-    const tier1 = deduped.filter((s) => !isHevc(s) && isPrioritizedEnglish(s));
-    const tier2 = deduped.filter((s) => !isHevc(s) && !isPrioritizedEnglish(s));
-    const tier3 = deduped.filter((s) => isHevc(s));
-    return [...tier1, ...tier2, ...tier3];
+
+    const isHevc = (stream: MovieStream) =>
+      /\(HEVC\)|h265|hevc/i.test(stream.providerName + ' ' + stream.url);
+    const isPrioritizedEnglish = (stream: MovieStream) =>
+      Boolean(stream.englishVerified) ||
+      /\benglish\b/i.test(stream.providerName) ||
+      stream.provider === 'vixsrc' ||
+      stream.provider === 'hexa';
+
+    const preferred = unique.filter((stream) => !isHevc(stream) && isPrioritizedEnglish(stream));
+    const other = unique.filter((stream) => !isHevc(stream) && !isPrioritizedEnglish(stream));
+    const hevc = unique.filter(isHevc);
+    return [...preferred, ...other, ...hevc];
   };
 
+  // Keep the cache fresh when slower providers finish after the response has been returned.
   void Promise.all(pending).then(() => storeCache(key, collect()));
 
+  // Return shortly after the first confirmed playable stream, allowing a brief window
+  // for other providers to contribute real server choices. Never wait for a long grace
+  // period and never repeat the entire provider scan with a speculative alternate ID.
   await new Promise<void>((resolve) => {
-    let grace: ReturnType<typeof setTimeout> | null = null;
-    const done = () => {
-      clearTimeout(hard);
-      if (grace) clearTimeout(grace);
+    let finished = false;
+    let graceTimer: ReturnType<typeof setTimeout> | null = null;
+    let hardTimer: ReturnType<typeof setTimeout>;
+
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(hardTimer);
+      if (graceTimer) clearTimeout(graceTimer);
       resolve();
     };
-    const hard = setTimeout(done, HARD_DEADLINE);
-    void Promise.all(pending).then(done);
+
+    hardTimer = setTimeout(finish, HARD_DEADLINE);
+    void Promise.all(pending).then(finish);
+
     onLive = () => {
-      if (!grace) {
-        const current = collect();
-        const hasNonHevc = current.some((s) => !/\(HEVC\)|h265|hevc/i.test(s.providerName + ' ' + s.url));
-        grace = setTimeout(done, hasNonHevc ? GRACE_AFTER_FIRST : GRACE_AFTER_FIRST * 2);
-      }
+      if (finished || graceTimer) return;
+      graceTimer = setTimeout(finish, GRACE_AFTER_FIRST);
     };
   });
 
-  let streams = collect();
-  if (streams.length === 0) {
-    const imdbId = await resolveImdbIdFromTmdb(type, cleanId);
-    if (imdbId && imdbId !== cleanId) {
-      const fbSlots: Array<Array<MovieStream | false | undefined>> = providers.map(() => []);
-      const fbPending = providers.map((p, i) =>
-        withTimeout(
-          Promise.resolve()
-            .then(() => p.extract(type, imdbId, season, episode))
-            .then((res) =>
-              Promise.all(
-                res.map(async (s, j) => {
-                  fbSlots[i][j] = (await isAlive(s)) ? s : false;
-                })
-              )
-            )
-            .catch(() => {}),
-          p.timeout ?? PROVIDER_TIMEOUT,
-          undefined
-        )
-      );
-      await Promise.all(fbPending);
-      const fbAll = fbSlots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s)));
-      if (fbAll.length > 0) {
-        streams = fbAll;
-      }
-    }
-  }
-
+  const streams = collect();
   storeCache(key, streams);
   return streams;
 }
@@ -2171,78 +2106,130 @@ export function renderX8rrEmbedHtml(
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body, html { width: 100%; height: 100%; background: #000; color: #fff; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
     #video { width: 100%; height: 100%; object-fit: contain; background: #000; }
-    #status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 13px; color: #94a3b8; pointer-events: none; background: rgba(0,0,0,0.65); }
+    #status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; font-size: 13px; color: #cbd5e1; pointer-events: none; background: rgba(0,0,0,0.62); z-index: 2; }
     #status.hidden { display: none; }
+    #server-picker { position: absolute; top: 14px; left: 14px; z-index: 5; display: flex; align-items: center; gap: 9px; max-width: calc(100% - 28px); padding: 9px 11px; border: 1px solid rgba(255,255,255,.16); border-radius: 9px; background: rgba(15,15,18,.88); color: #fff; }
+    #server-picker[hidden] { display: none; }
+    #server-picker label { color: #cbd5e1; font-size: 12px; white-space: nowrap; }
+    #server-select { min-width: 150px; max-width: min(64vw, 340px); padding: 7px 28px 7px 9px; border: 1px solid #475569; border-radius: 6px; background: #18181b; color: #fff; font: inherit; font-size: 12px; }
+    #server-select:focus { outline: 2px solid #94a3b8; outline-offset: 2px; }
   </style>
 </head>
 <body>
   <video id="video" controls autoplay playsinline></video>
-  <div id="status">Loading stream...</div>
+  <div id="server-picker" hidden>
+    <label for="server-select">Server</label>
+    <select id="server-select" aria-label="Choose a streaming server"></select>
+  </div>
+  <div id="status">Loading available servers...</div>
   <script>
     const apiPath = ${JSON.stringify(apiPath)};
     const video = document.getElementById('video');
     const status = document.getElementById('status');
+    const serverPicker = document.getElementById('server-picker');
+    const serverSelect = document.getElementById('server-select');
+
     let hls = null;
     let streams = [];
-    let refetched = false;
+    let activeAttempt = 0;
+    let stallTimer = null;
+    let removeVideoHandlers = null;
 
-    function proxyUrl(s) {
-      let u = '/api/movie-server/proxy?url=' + encodeURIComponent(s.url);
-      if (s.headers) u += '&headers=' + encodeURIComponent(JSON.stringify(s.headers));
-      return u;
+    function proxyUrl(stream) {
+      let url = '/api/movie-server/proxy?url=' + encodeURIComponent(stream.url);
+      if (stream.headers) {
+        url += '&headers=' + encodeURIComponent(JSON.stringify(stream.headers));
+      }
+      return url;
     }
 
-    function playAt(idx) {
-      if (hls) { hls.destroy(); hls = null; }
-      const s = streams[idx];
-      if (!s) {
-        status.textContent = 'No playable stream found.';
-        status.classList.remove('hidden');
+    function showStatus(message) {
+      status.textContent = message;
+      status.classList.remove('hidden');
+    }
+
+    function stopCurrentPlayback() {
+      if (stallTimer !== null) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+
+      if (removeVideoHandlers) {
+        removeVideoHandlers();
+        removeVideoHandlers = null;
+      }
+
+      if (hls) {
+        hls.destroy();
+        hls = null;
+      }
+
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    }
+
+    function failAttempt(attempt, message) {
+      if (attempt !== activeAttempt) return;
+      stopCurrentPlayback();
+      showStatus(message + ' Select another listed server to try it.');
+    }
+
+    function playAt(index) {
+      const stream = streams[index];
+      if (!stream) {
+        showStatus('That server is not available.');
         return;
       }
-      let failed = false;
-      const fail = () => {
-        if (failed) return;
-        failed = true;
-        clearTimeout(stall);
-        if (idx + 1 < streams.length) {
-          playAt(idx + 1);
-        } else if (!refetched) {
-          refetched = true;
-          fetch(apiPath).then(r => r.json()).then(d => {
-            const known = new Set(streams.map(x => x.url));
-            const fresh = (d.streams || []).filter(x => !known.has(x.url));
-            if (fresh.length) {
-              streams = streams.concat(fresh);
-              playAt(idx + 1);
-            } else {
-              status.textContent = 'Stream unavailable.';
-              status.classList.remove('hidden');
-            }
-          }).catch(() => {
-            status.textContent = 'Stream unavailable.';
-            status.classList.remove('hidden');
-          });
-        } else {
-          status.textContent = 'Stream unavailable.';
-          status.classList.remove('hidden');
-        }
-      };
-      const stall = setTimeout(fail, 15000);
-      video.addEventListener('playing', () => { clearTimeout(stall); status.classList.add('hidden'); }, { once: true });
-      video.addEventListener('error', fail, { once: true });
 
-      const src = proxyUrl(s);
-      if (s.type === 'hls') {
-        if (window.Hls && Hls.isSupported()) {
-          hls = new Hls();
+      const attempt = ++activeAttempt;
+      stopCurrentPlayback();
+      serverSelect.value = String(index);
+      showStatus('Connecting to ' + (stream.providerName || ('Server ' + (index + 1))) + '...');
+
+      const onPlaying = () => {
+        if (attempt !== activeAttempt) return;
+        if (stallTimer !== null) {
+          clearTimeout(stallTimer);
+          stallTimer = null;
+        }
+        status.classList.add('hidden');
+      };
+
+      const onVideoError = () => {
+        failAttempt(attempt, 'The selected server could not play this stream.');
+      };
+
+      video.addEventListener('playing', onPlaying);
+      video.addEventListener('error', onVideoError);
+      removeVideoHandlers = () => {
+        video.removeEventListener('playing', onPlaying);
+        video.removeEventListener('error', onVideoError);
+      };
+
+      stallTimer = setTimeout(() => {
+        failAttempt(attempt, 'The selected server did not start in time.');
+      }, 12000);
+
+      const src = proxyUrl(stream);
+      if (stream.type === 'hls') {
+        if (window.Hls && window.Hls.isSupported()) {
+          hls = new window.Hls({ enableWorker: true });
+          hls.on(window.Hls.Events.ERROR, (_event, data) => {
+            if (data && data.fatal) {
+              failAttempt(attempt, 'The selected HLS server failed.');
+            }
+          });
           hls.loadSource(src);
           hls.attachMedia(video);
-          hls.on(Hls.Events.MANIFEST_PARSED, () => { video.play().catch(() => {}); });
-          hls.on(Hls.Events.ERROR, (_e, data) => { if (data.fatal) fail(); });
+          hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+            if (attempt === activeAttempt) video.play().catch(() => {});
+          });
         } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
           video.src = src;
           video.play().catch(() => {});
+        } else {
+          failAttempt(attempt, 'This browser does not support HLS playback.');
         }
       } else {
         video.src = src;
@@ -2250,16 +2237,48 @@ export function renderX8rrEmbedHtml(
       }
     }
 
-    fetch(apiPath)
-      .then(r => r.json())
-      .then(d => {
-        streams = d.streams || [];
+    function populateServerPicker() {
+      serverSelect.replaceChildren();
+      streams.forEach((stream, index) => {
+        const option = document.createElement('option');
+        option.value = String(index);
+        let label = stream.providerName || stream.provider || ('Server ' + (index + 1));
+        if (stream.quality) label += ' · ' + stream.quality;
+        if (stream.englishVerified) label += ' · English';
+        option.textContent = label;
+        serverSelect.appendChild(option);
+      });
+      serverPicker.hidden = streams.length < 2;
+    }
+
+    serverSelect.addEventListener('change', () => {
+      const index = Number(serverSelect.value);
+      if (Number.isInteger(index) && index >= 0 && index < streams.length) {
+        playAt(index);
+      }
+    });
+
+    fetch(apiPath, { cache: 'no-store' })
+      .then((response) => {
+        if (!response.ok) throw new Error('Stream request failed (' + response.status + ')');
+        return response.json();
+      })
+      .then((data) => {
+        streams = Array.isArray(data.streams) ? data.streams : [];
+        if (!streams.length) {
+          showStatus('No verified streaming servers were returned.');
+          return;
+        }
+        populateServerPicker();
+        // Start the first server actually returned by the API. Other choices are
+        // shown by name; the player never probes them or silently switches to them.
         playAt(0);
       })
-      .catch(() => {
-        status.textContent = 'Failed to connect to movie server.';
+      .catch((error) => {
+        showStatus(error && error.message ? error.message : 'Failed to connect to the movie server.');
       });
   </script>
 </body>
 </html>`;
 }
+
