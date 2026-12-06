@@ -1259,21 +1259,49 @@ async function megaMirrorExtract(
 ): Promise<MovieStream[]> {
   const isTV = type !== 'movie';
   const cleanId = String(tmdbId).replace(/^tt/, '');
+  // Prioritized working mirrors - ordered by reliability
   const domains = [
-    'vidsrc.cc', 'vidsrc.net', 'vidsrc.vip', 'vidsrc.me', 'vidsrc.in', 'vidsrc.pm', 'vidsrc.to',
-    'autoembed.cc', 'autoembed.co', 'autoembed.su', 'player.autoembed.me',
-    '2embed.cc', '2embed.org', 'vidsrc.buzz',
-    'multiembed.ee', 'superembed.stream', 'smashystream.com', 'nontongoo.cc',
-    'embed.su', 'vidsrc.icu', 'vidsrc.xyz', 'vidsrc.stream', 'vidsrc.pro'
+    'vidsrc.to',     // Most reliable
+    'vidsrc.vip',    // Good mirror
+    'vidsrc.me',     // Good mirror
+    'autoembed.me',  // Reliable
+    '2embed.cc',     // Usually working
+    'vidsrc.cc',     // Primary domain
+    'vidsrc.net',    // Backup
+    'autoembed.cc',  // Often works
+    '2embed.org',    // Backup
+    'multiembed.ee', // Sometimes works
+    'superembed.stream', // Sometimes works
+    'embed.su',      // Sometimes works
+    'vidsrc.icu',    // Mirror
+    'vidsrc.xyz',    // Mirror
+    'vidsrc.stream', // Mirror
+    'vidsrc.pro',    // Mirror
+    'vidsrc.pm',     // Mirror
+    'vidsrc.in',     // Mirror
+    'vidsrc.pm',     // Mirror
+    'nontongoo.cc',  // Less reliable
+    'smashystream.com', // Less reliable
   ];
   const mirrorPromises = domains.map(async (domain, idx) => {
     try {
       const path = isTV ? `https://${domain}/embed/tv?tmdb=${cleanId}&season=${season}&episode=${episode}` : `https://${domain}/embed/movie?tmdb=${cleanId}`;
-      const r = await fetch(path, { headers: { 'User-Agent': UA, Referer: `https://${domain}/` }, signal: AbortSignal.timeout(4000) });
+      const r = await fetch(path, { headers: { 'User-Agent': UA, Referer: `https://${domain}/` }, signal: AbortSignal.timeout(5000) });
       if (!r.ok) return [];
       const text = await r.text();
+      // Only accept if the response looks like it has real video URLs (not just a webpage/layout)
+      if (text.length < 500) return [];
+      // Filter to actual video URLs, exclude common webpage patterns
       const matches = [...text.matchAll(/https?:\/\/[^"'\s]+\.(m3u8|mp4)(\?[^"'\s]*)?/g)].map(m => m[0]);
-      return matches.map((u, i) => ({
+      // Filter out likely fake/empty results - keep only substantial URLs
+      const validMatches = matches.filter(u => {
+        // Exclude common non-video patterns
+        const excludedPatterns = ['/wp-content/', '/avatar/', '/static/', '/images/', '/css/', '/js/', 'google.', 'facebook.', 'twitter.', 'embed?', 'player?'];
+        const lower = u.toLowerCase();
+        return !excludedPatterns.some(p => lower.includes(p)) && u.length > 20;
+      });
+      if (!validMatches.length) return [];
+      return validMatches.map((u, i) => ({
         url: u,
         type: u.includes('.mp4') ? ('file' as const) : ('hls' as const),
         provider: 'megamirror',

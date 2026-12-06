@@ -144,7 +144,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
   // Stream status & failover
   const [status, setStatus] = useState<'loading' | 'playing' | 'error'>('loading');
-  const [statusMessage, setStatusMessage] = useState('Finding stream in movie engine...');
+  const [statusMessage, setStatusMessage] = useState('Initializing movie stream...');
+  const [selectedProvider, setSelectedProvider] = useState<string>('');
   const [streams, setStreams] = useState<ResolvedMovieStream[]>([]);
   const [currentStreamIndex, setCurrentStreamIndex] = useState(0);
   const [retryCount, setRetryCount] = useState(0);
@@ -353,11 +354,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       'VidUp',
     ];
     let pIdx = 0;
-    setStatusMessage(`Trying stream provider: ${providers[0]}...`);
+    setStatusMessage(`Initializing movie stream servers...`);
     const interval = window.setInterval(() => {
       if (cancelled) return;
       pIdx = (pIdx + 1) % providers.length;
-      setStatusMessage(`Trying stream provider: ${providers[pIdx]}...`);
+      const provider = providers[pIdx];
+      // Show provider name with quality indicator if available
+      setStatusMessage(`Trying: ${provider} ${retryCount > 0 ? '(refresh)' : ''}`);
     }, 900);
 
     const streamUrl = isTV
@@ -436,7 +439,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     video.load();
 
     setStatus('loading');
-    setStatusMessage(`Connecting to ${stream.providerName}...`);
+    const qualityBadge = stream.quality ? ` (${stream.quality})` : '';
+    setStatusMessage(`Connecting to ${stream.providerName}${qualityBadge}...`);
 
     const failoverToNext = () => {
       if (cancelled) return;
