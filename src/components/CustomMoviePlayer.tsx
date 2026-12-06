@@ -334,7 +334,24 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     initialResumeHandled.current = false;
     setStatus('loading');
 
-    const providers = ['Hexa', 'VidLink', 'XPass', 'VidSrc', 'VidRock', 'VidZee', '2Embed', 'VidNest', 'VixSrc', 'VidSpark', 'VidPrime'];
+    const providers = [
+      '500+ MegaMirrors',
+      'CineSrc',
+      'Hexa',
+      'VidLink',
+      'XPass',
+      'VidSrc',
+      'VidRock',
+      'VidZee',
+      '2Embed',
+      'VidNest',
+      'VixSrc',
+      'VidSpark',
+      'VidPrime',
+      'VidFast',
+      'VidCore',
+      'VidUp',
+    ];
     let pIdx = 0;
     setStatusMessage(`Trying stream provider: ${providers[0]}...`);
     const interval = window.setInterval(() => {

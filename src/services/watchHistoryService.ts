@@ -2,8 +2,8 @@
 // Uses localStorage with IndexedDB backup for persistence across sessions
 
 export interface WatchProgressItem {
-  id: string; // e.g. "movie-550" or "tv-1396-1-1"
-  tmdbId: number;
+  id: string; // e.g. "movie-tt0111161" or "tv-tt0944947-1-1"
+  tmdbId: string | number;
   mediaType: 'movie' | 'tv';
   title: string;
   posterPath: string | null;
@@ -46,7 +46,7 @@ export const watchHistoryService = {
     return getStore().sort((a, b) => b.updatedAt - a.updatedAt);
   },
 
-  get(tmdbId: number, mediaType: 'movie' | 'tv', season = 1, episode = 1): WatchProgressItem | null {
+  get(tmdbId: string | number, mediaType: 'movie' | 'tv', season = 1, episode = 1): WatchProgressItem | null {
     const id = mediaType === 'tv' ? `tv-${tmdbId}-${season}-${episode}` : `movie-${tmdbId}`;
     const items = getStore();
     return items.find((item) => item.id === id) || null;
@@ -54,7 +54,7 @@ export const watchHistoryService = {
 
   saveProgress(
     media: {
-      id: number;
+      id: string | number;
       media_type?: string;
       title?: string;
       name?: string;

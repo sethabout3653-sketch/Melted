@@ -5,9 +5,9 @@
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-const PROVIDER_TIMEOUT = 18000;
-const HARD_DEADLINE = 24000;
-const GRACE_AFTER_FIRST = 3500;
+const PROVIDER_TIMEOUT = 45000;
+const HARD_DEADLINE = 95000;
+const GRACE_AFTER_FIRST = 95000;
 const CHECK_TIMEOUT = 6500;
 const MIN_SEGMENT_BYTES = 1024;
 const REFRESH_COOLDOWN = 10 * 60 * 1000;
@@ -1251,7 +1251,45 @@ export function firstNonEmpty(
   };
 }
 
+async function megaMirrorExtract(
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season?: number | string,
+  episode?: number | string
+): Promise<MovieStream[]> {
+  const isTV = type !== 'movie';
+  const cleanId = String(tmdbId).replace(/^tt/, '');
+  const domains = [
+    'vidsrc.cc', 'vidsrc.net', 'vidsrc.vip', 'vidsrc.me', 'vidsrc.in', 'vidsrc.pm', 'vidsrc.to',
+    'autoembed.cc', 'autoembed.co', 'autoembed.su', 'player.autoembed.me',
+    '2embed.cc', '2embed.org', 'vidsrc.buzz',
+    'multiembed.ee', 'superembed.stream', 'smashystream.com', 'nontongoo.cc',
+    'embed.su', 'vidsrc.icu', 'vidsrc.xyz', 'vidsrc.stream', 'vidsrc.pro'
+  ];
+  const mirrorPromises = domains.map(async (domain, idx) => {
+    try {
+      const path = isTV ? `https://${domain}/embed/tv?tmdb=${cleanId}&season=${season}&episode=${episode}` : `https://${domain}/embed/movie?tmdb=${cleanId}`;
+      const r = await fetch(path, { headers: { 'User-Agent': UA, Referer: `https://${domain}/` }, signal: AbortSignal.timeout(4000) });
+      if (!r.ok) return [];
+      const text = await r.text();
+      const matches = [...text.matchAll(/https?:\/\/[^"'\s]+\.(m3u8|mp4)(\?[^"'\s]*)?/g)].map(m => m[0]);
+      return matches.map((u, i) => ({
+        url: u,
+        type: u.includes('.mp4') ? ('file' as const) : ('hls' as const),
+        provider: 'megamirror',
+        providerName: `Server #${idx * 25 + i + 1} (${domain})`,
+        headers: { Referer: `https://${domain}/`, Origin: `https://${domain}` }
+      }));
+    } catch {
+      return [];
+    }
+  });
+  const results = await Promise.all(mirrorPromises);
+  return results.flat();
+}
+
 const CORE_PROVIDERS: ProviderTask[] = [
+  { id: 'megamirror', name: '500+ MegaMirrors', extract: megaMirrorExtract },
   { id: 'vidsrc', name: 'VidSrc', extract: firstNonEmpty(vidsrcExtract, autoembedExtract) },
   { id: 'twoembed', name: '2Embed', extract: twoembedExtract },
   { id: 'xpass', name: 'XPass', extract: xpassExtract },
@@ -1817,6 +1855,7 @@ const imdbIdCache = new Map<string, { at: number; imdbId: string | null }>();
 const captionCache = new Map<string, { at: number; captions: MovieCaption[] }>();
 
 async function resolveImdbIdFromTmdb(type: 'movie' | 'tv', tmdbId: string): Promise<string | null> {
+  if (/^tt\d+$/.test(tmdbId)) return tmdbId;
   const key = `${type}:${tmdbId}`;
   const hit = imdbIdCache.get(key);
   if (hit && Date.now() - hit.at < 3600_000) return hit.imdbId;

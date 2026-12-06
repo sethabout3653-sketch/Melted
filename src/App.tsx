@@ -641,7 +641,7 @@ export default function App() {
             initial="initial"
             animate="animate"
             exit="exit"
-            className="flex-1 flex flex-col min-h-0 h-full w-full overflow-y-auto"
+            className="flex-1 flex flex-col min-h-0 w-full overflow-hidden"
           >
             <Suspense fallback={<TabLoadingFallback />}>
               <MovieView onActiveMediaChange={setActiveMedia} />
