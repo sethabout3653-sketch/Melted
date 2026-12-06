@@ -593,6 +593,8 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
       res.setHeader('Content-Type', 'video/mp4');
       res.setHeader('X-Accel-Buffering', 'no');
       res.setHeader('Cache-Control', 'no-transform, no-store');
+      res.setHeader('CF-Cache-Status', 'BYPASS');
+      res.setHeader('CDN-Cache-Control', 'no-store');
       if (contentLength) {
         res.setHeader('Content-Length', contentLength);
       }
