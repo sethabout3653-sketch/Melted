@@ -7,8 +7,8 @@ const UA =
 
 const PROVIDER_TIMEOUT = 18000;
 const HARD_DEADLINE = 22000;
-const GRACE_AFTER_FIRST = 2500;
-const CHECK_TIMEOUT = 4500;
+const GRACE_AFTER_FIRST = 7500;
+const CHECK_TIMEOUT = 5500;
 const MIN_SEGMENT_BYTES = 1024;
 const REFRESH_COOLDOWN = 10 * 60 * 1000;
 const CACHE_TTL = 20 * 60 * 1000;
@@ -1295,7 +1295,7 @@ export function registerExtraMovieProviders(
   }
 }
 
-function getActiveProviders(): ProviderTask[] {
+function getActiveProviders(requestedProvider?: string): ProviderTask[] {
   const byId = new Map<string, ProviderTask>();
   for (const p of CORE_PROVIDERS) byId.set(p.id, p);
   for (const [id, p] of EXTRA_PROVIDERS.entries()) byId.set(id, p);
@@ -1309,7 +1309,17 @@ function getActiveProviders(): ProviderTask[] {
     }
   }
   for (const p of byId.values()) ordered.push(p);
+
+  const filter = (requestedProvider || '').trim().toLowerCase();
+  if (filter && filter !== 'auto' && filter !== 'all') {
+    const exact = ordered.filter((p) => p.id.toLowerCase() === filter || p.name.toLowerCase() === filter);
+    if (exact.length > 0) return exact;
+  }
   return ordered;
+}
+
+export function listMovieProviders(): Array<{ id: string; name: string }> {
+  return getActiveProviders().map((p) => ({ id: p.id, name: p.name }));
 }
 
 export function childUrl(ref: string, base: string, token: string | null): string {
@@ -1441,12 +1451,15 @@ export async function scrapeMovieStreams(
   tmdbId: string,
   season?: number | string,
   episode?: number | string,
-  bypassCache = false
+  bypassCache = false,
+  requestedProvider?: string
 ): Promise<MovieStream[]> {
   const cleanId = String(tmdbId).trim();
   if (!cleanId) return [];
 
-  const key = ['en', type, cleanId, season ?? '', episode ?? ''].join(':');
+  const cleanProvider = (requestedProvider || '').trim().toLowerCase();
+  const providerScope = cleanProvider && cleanProvider !== 'all' && cleanProvider !== 'auto' ? cleanProvider : 'all';
+  const key = ['en', type, cleanId, season ?? '', episode ?? '', providerScope].join(':');
   if (!bypassCache) {
     const hit = streamCache.get(key);
     if (hit && Date.now() - hit.at < CACHE_TTL) {
@@ -1454,11 +1467,12 @@ export async function scrapeMovieStreams(
     }
   }
 
-  const providers = getActiveProviders();
+  const providers = getActiveProviders(providerScope);
   if (!providers.length) return [];
 
   const slots: Array<Array<MovieStream | false | undefined>> = providers.map(() => []);
-  let onLive: () => void = () => {};
+  const liveProviders = new Set<string>();
+  let onLive: (providerId: string) => void = () => {};
 
   const pending = providers.map((provider, providerIndex) =>
     withTimeout(
@@ -1476,7 +1490,10 @@ export async function scrapeMovieStreams(
 
               const alive = await isAlive(stream);
               slots[providerIndex][streamIndex] = alive ? stream : false;
-              if (alive) onLive();
+              if (alive) {
+                liveProviders.add(provider.id);
+                onLive(provider.id);
+              }
             })
           );
         })
@@ -1515,9 +1532,8 @@ export async function scrapeMovieStreams(
   // Keep the cache fresh when slower providers finish after the response has been returned.
   void Promise.all(pending).then(() => storeCache(key, collect()));
 
-  // Return shortly after the first confirmed playable stream, allowing a brief window
-  // for other providers to contribute real server choices. Never wait for a long grace
-  // period and never repeat the entire provider scan with a speculative alternate ID.
+  // When a specific provider was requested, wait for it directly; otherwise allow a
+  // grace window so multiple real servers populate the server picker.
   await new Promise<void>((resolve) => {
     let finished = false;
     let graceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1535,8 +1551,17 @@ export async function scrapeMovieStreams(
     void Promise.all(pending).then(finish);
 
     onLive = () => {
-      if (finished || graceTimer) return;
-      graceTimer = setTimeout(finish, GRACE_AFTER_FIRST);
+      if (finished) return;
+      if (providerScope !== 'all') {
+        return;
+      }
+      if (liveProviders.size >= 4) {
+        finish();
+        return;
+      }
+      if (!graceTimer) {
+        graceTimer = setTimeout(finish, GRACE_AFTER_FIRST);
+      }
     };
   });
 
@@ -1615,7 +1640,7 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const timer = setTimeout(() => controller.abort(), 25000);
   try {
     const r = await fetch(targetUrl, { headers, redirect: 'follow', signal: controller.signal });
     clearTimeout(timer);
@@ -1722,9 +1747,13 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
           ctrl.close();
           return;
         }
-        const c = await reader.read();
-        if (c.done) ctrl.close();
-        else if (c.value) ctrl.enqueue(c.value);
+        try {
+          const c = await reader.read();
+          if (c.done) ctrl.close();
+          else if (c.value) ctrl.enqueue(c.value);
+        } catch (err) {
+          try { ctrl.error(err); } catch {}
+        }
       },
       cancel() {
         reader?.cancel().catch(() => {});
@@ -2237,7 +2266,7 @@ export function renderX8rrEmbedHtml(
       }
     }
 
-    function populateServerPicker() {
+    function populateServerPicker(selectedIndex = 0) {
       serverSelect.replaceChildren();
       streams.forEach((stream, index) => {
         const option = document.createElement('option');
@@ -2248,35 +2277,48 @@ export function renderX8rrEmbedHtml(
         option.textContent = label;
         serverSelect.appendChild(option);
       });
-      serverPicker.hidden = streams.length < 2;
+      serverSelect.value = String(selectedIndex);
+      serverPicker.hidden = streams.length === 0;
     }
 
     serverSelect.addEventListener('change', () => {
-      const index = Number(serverSelect.value);
+      const val = serverSelect.value;
+      if (val.startsWith('provider:')) {
+        const providerId = val.slice('provider:'.length);
+        loadStreamsForProvider(providerId);
+        return;
+      }
+      const index = Number(val);
       if (Number.isInteger(index) && index >= 0 && index < streams.length) {
         playAt(index);
       }
     });
 
-    fetch(apiPath, { cache: 'no-store' })
-      .then((response) => {
-        if (!response.ok) throw new Error('Stream request failed (' + response.status + ')');
-        return response.json();
-      })
-      .then((data) => {
-        streams = Array.isArray(data.streams) ? data.streams : [];
-        if (!streams.length) {
-          showStatus('No verified streaming servers were returned.');
-          return;
-        }
-        populateServerPicker();
-        // Start the first server actually returned by the API. Other choices are
-        // shown by name; the player never probes them or silently switches to them.
-        playAt(0);
-      })
-      .catch((error) => {
-        showStatus(error && error.message ? error.message : 'Failed to connect to the movie server.');
-      });
+    function loadStreamsForProvider(providerId) {
+      const url = providerId
+        ? apiPath + (apiPath.includes('?') ? '&' : '?') + 'provider=' + encodeURIComponent(providerId)
+        : apiPath;
+      showStatus(providerId ? ('Loading ' + providerId + ' server...') : 'Loading available servers...');
+      fetch(url, { cache: 'no-store' })
+        .then((response) => {
+          if (!response.ok) throw new Error('Stream request failed (' + response.status + ')');
+          return response.json();
+        })
+        .then((data) => {
+          streams = Array.isArray(data.streams) ? data.streams : [];
+          if (!streams.length) {
+            showStatus('No verified streaming servers were returned.');
+            return;
+          }
+          populateServerPicker(0);
+          playAt(0);
+        })
+        .catch((error) => {
+          showStatus(error && error.message ? error.message : 'Failed to connect to the movie server.');
+        });
+    }
+
+    loadStreamsForProvider('');
   </script>
 </body>
 </html>`;

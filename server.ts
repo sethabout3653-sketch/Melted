@@ -2304,6 +2304,63 @@ app.post('/api/favorites', (req, res) => {
   }
 });
 
+// Persistent Continue Watching Store
+const watchHistoryStorePath = path.join(uploadsDir, 'watch_history_store.json');
+const getWatchHistoryData = (): Record<string, { items: any[]; removedIds?: Record<string, number>; updatedAt: number }> => {
+  try {
+    if (fs.existsSync(watchHistoryStorePath)) {
+      return JSON.parse(fs.readFileSync(watchHistoryStorePath, 'utf8'));
+    }
+  } catch {}
+  return {};
+};
+
+const saveWatchHistoryData = (data: Record<string, any>) => {
+  try {
+    fs.writeFileSync(watchHistoryStorePath, JSON.stringify(data, null, 2), 'utf8');
+  } catch (e) {
+    console.warn('Failed to write watch history store:', e);
+  }
+};
+
+app.get('/api/watch-history', (req, res) => {
+  try {
+    const userId = (req.query.userId as string) || 'guest';
+    const store = getWatchHistoryData();
+    const userHistory = store[userId] || { items: [], removedIds: {}, updatedAt: 0 };
+    res.json(userHistory);
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to fetch watch history', message: err?.message });
+  }
+});
+
+app.post('/api/watch-history', (req, res) => {
+  try {
+    const { userId, items, removedIds, updatedAt } = req.body || {};
+    if (!userId || typeof userId !== 'string') {
+      return res.status(400).json({ error: 'Missing userId' });
+    }
+    const store = getWatchHistoryData();
+    const existing = store[userId];
+    const nextTs = typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? updatedAt : Date.now();
+    if (existing && typeof existing.updatedAt === 'number' && existing.updatedAt > nextTs) {
+      return res.json({ success: true, ...existing });
+    }
+    const cleanItems = Array.isArray(items) ? items.slice(0, 40) : [];
+    const cleanRemoved = removedIds && typeof removedIds === 'object' ? removedIds : {};
+    const updated = {
+      items: cleanItems,
+      removedIds: cleanRemoved,
+      updatedAt: nextTs,
+    };
+    store[userId] = updated;
+    saveWatchHistoryData(store);
+    res.json({ success: true, ...updated });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to save watch history', message: err?.message });
+  }
+});
+
 // SethJet manages cookies client-side + in Service Worker IndexedDB
 
 // Persistent Browser Bookmarks Store

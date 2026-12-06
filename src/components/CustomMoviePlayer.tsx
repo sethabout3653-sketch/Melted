@@ -13,7 +13,6 @@ import {
   Minimize,
   Subtitles,
   Settings,
-  Download,
   X,
   SkipForward,
   SkipBack,
@@ -142,16 +141,16 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const [showControls, setShowControls] = useState(true);
   const controlsTimeoutRef = useRef<number | null>(null);
 
-  // Stream status & failover
+  // Stream status & automatic failover
   const [status, setStatus] = useState<'loading' | 'playing' | 'error'>('loading');
   const [statusMessage, setStatusMessage] = useState('Initializing movie stream...');
-  const [selectedProvider, setSelectedProvider] = useState<string>('');
   const [streams, setStreams] = useState<ResolvedMovieStream[]>([]);
   const [currentStreamIndex, setCurrentStreamIndex] = useState(0);
   const [retryCount, setRetryCount] = useState(0);
 
   // Quality levels
   const [hlsLevels, setHlsLevels] = useState<Array<{ id: number; height: number; bitrate: number }>>([]);
+  const [detectedHeight, setDetectedHeight] = useState<number | null>(null);
   const [selectedQuality, setSelectedQuality] = useState<number | 'auto'>('auto');
 
   // Captions & Subtitles
@@ -164,17 +163,25 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   // Menus & Dialogs
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const [showCaptionsMenu, setShowCaptionsMenu] = useState(false);
-  const [showDownloadMenu, setShowDownloadMenu] = useState(false);
-  const [downloadToast, setDownloadToast] = useState<string | null>(null);
+
+  // Volume scrubbing & tooltip
+  const [isDraggingVolume, setIsDraggingVolume] = useState(false);
+  const [isHoveringVolume, setIsHoveringVolume] = useState(false);
+  const prevVolumeRef = useRef(1);
+  const volumeTrackRef = useRef<HTMLDivElement>(null);
 
   // Scrubbing & Hover preview
   const [isScrubbing, setIsScrubbing] = useState(false);
+  const isScrubbingRef = useRef(false);
   const [hoverPosition, setHoverPosition] = useState<number | null>(null);
   const [hoverTime, setHoverTime] = useState<number>(0);
 
-  // Continue Watching toast
+  // Continue Watching & playback resilience
   const [resumeToast, setResumeToast] = useState<{ time: number } | null>(null);
   const initialResumeHandled = useRef(false);
+  const resumeTargetRef = useRef<number | null>(null);
+  const pendingSeekTimeRef = useRef<number | null>(null);
+  const hasStartedPlayingRef = useRef(false);
   const lastSavedTime = useRef(0);
 
   const [seasonEpisodes, setSeasonEpisodes] = useState<TMDBEpisode[]>([]);
@@ -216,15 +223,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     if (controlsTimeoutRef.current) {
       window.clearTimeout(controlsTimeoutRef.current);
     }
-    if (isPlaying) {
+    if (isPlaying && !isDraggingVolume && !isScrubbing) {
       controlsTimeoutRef.current = window.setTimeout(() => {
         setShowControls(false);
         setShowSettingsMenu(false);
         setShowCaptionsMenu(false);
-        setShowDownloadMenu(false);
       }, 2800);
     }
-  }, [isPlaying]);
+  }, [isPlaying, isDraggingVolume, isScrubbing]);
 
   useEffect(() => {
     triggerActivity();
@@ -286,10 +292,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           toggleCaptionsQuick();
           break;
         case 'escape':
-          if (showSettingsMenu || showCaptionsMenu || showDownloadMenu) {
+          if (showSettingsMenu || showCaptionsMenu) {
             setShowSettingsMenu(false);
             setShowCaptionsMenu(false);
-            setShowDownloadMenu(false);
           } else if (document.fullscreenElement) {
             void document.exitFullscreen().catch(() => {});
           } else {
@@ -328,53 +333,76 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     };
   }, [media.id, isTV, season, episode]);
 
-  // ---------- Stream Resolver & Auto-Failover ----------
+  // ---------- Flush Watch Progress on Refresh / Tab Hide / Close ----------
+  useEffect(() => {
+    const flushCurrentProgress = () => {
+      const video = videoRef.current;
+      if (!video || !initialResumeHandled.current) return;
+      if (video.duration && isFinite(video.duration) && video.currentTime > 5) {
+        watchHistoryService.saveProgress(media, video.currentTime, video.duration, isTV, season, episode, {
+          forceImmediate: true,
+        });
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushCurrentProgress();
+      }
+    };
+
+    window.addEventListener('pagehide', flushCurrentProgress);
+    window.addEventListener('beforeunload', flushCurrentProgress);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      flushCurrentProgress();
+      window.removeEventListener('pagehide', flushCurrentProgress);
+      window.removeEventListener('beforeunload', flushCurrentProgress);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [media, isTV, season, episode]);
+
+  // ---------- Stream Resolver & Automatic Server Selection ----------
   useEffect(() => {
     let cancelled = false;
     const abortCtrl = new AbortController();
-    initialResumeHandled.current = false;
-    setStatus('loading');
 
-    const providers = [
-      '500+ MegaMirrors',
-      'CineSrc',
-      'Hexa',
-      'VidLink',
-      'XPass',
-      'VidSrc',
-      'VidRock',
-      'VidZee',
-      '2Embed',
-      'VidNest',
-      'VixSrc',
-      'VidSpark',
-      'VidPrime',
-      'VidFast',
-      'VidCore',
-      'VidUp',
-    ];
-    let pIdx = 0;
-    setStatusMessage(`Initializing movie stream servers...`);
-    const interval = window.setInterval(() => {
-      if (cancelled) return;
-      pIdx = (pIdx + 1) % providers.length;
-      const provider = providers[pIdx];
-      // Show provider name with quality indicator if available
-      setStatusMessage(`Trying: ${provider} ${retryCount > 0 ? '(refresh)' : ''}`);
-    }, 900);
+    const saved = watchHistoryService.get(media.id, isTV ? 'tv' : 'movie', season, episode);
+    const savedTime =
+      saved && saved.currentTime > 5 && isFinite(saved.duration) && saved.currentTime < saved.duration - 15
+        ? saved.currentTime
+        : null;
+
+    if (retryCount === 0) {
+      hasStartedPlayingRef.current = false;
+      pendingSeekTimeRef.current = null;
+      resumeTargetRef.current = savedTime;
+      initialResumeHandled.current = savedTime === null;
+      lastSavedTime.current = savedTime || 0;
+    } else if (!pendingSeekTimeRef.current && savedTime) {
+      resumeTargetRef.current = savedTime;
+      initialResumeHandled.current = false;
+    }
+
+    setStreams([]);
+    setCurrentStreamIndex(0);
+    setHlsLevels([]);
+    setDetectedHeight(null);
+    setSelectedQuality('auto');
+    setStatus('loading');
+    setStatusMessage('Finding best available stream...');
 
     const streamUrl = isTV
       ? `/api/movie-server/stream/tv/${media.id}/${season}/${episode}${retryCount > 0 ? '?refresh=1' : ''}`
       : `/api/movie-server/stream/movie/${media.id}${retryCount > 0 ? '?refresh=1' : ''}`;
 
-    fetch(streamUrl, { signal: abortCtrl.signal })
+    fetch(streamUrl, { signal: abortCtrl.signal, cache: 'no-store' })
       .then((r) => {
-        window.clearInterval(interval);
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json() as Promise<{ streams?: ResolvedMovieStream[] }>;
       })
       .then((data) => {
-        window.clearInterval(interval);
         if (cancelled) return;
         const list = Array.isArray(data.streams) ? data.streams : [];
         if (!list.length) {
@@ -401,7 +429,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         }
       })
       .catch((err) => {
-        window.clearInterval(interval);
         if (cancelled || err?.name === 'AbortError') return;
         setStatus('error');
         setStatusMessage('Stream unavailable right now. Please try again.');
@@ -409,7 +436,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     return () => {
       cancelled = true;
-      window.clearInterval(interval);
       abortCtrl.abort();
     };
   }, [media.id, isTV, season, episode, retryCount]);
@@ -420,13 +446,20 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     if (!video || !streams.length) return;
 
     let cancelled = false;
+    let streamStarted = false;
     let stallTimer: number | null = null;
+    let mediaRecoveries = 0;
+    let networkRecoveries = 0;
+
     const stream = streams[currentStreamIndex];
     if (!stream) {
       setStatus('error');
       setStatusMessage('Stream unavailable right now. Please try again.');
       return;
     }
+
+    const desiredResume = pendingSeekTimeRef.current ?? (!initialResumeHandled.current ? resumeTargetRef.current : null);
+    const isFromSavedHistory = pendingSeekTimeRef.current === null && desiredResume !== null && desiredResume > 5;
 
     if (hlsRef.current) {
       try {
@@ -438,6 +471,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     video.removeAttribute('src');
     video.load();
 
+    setHlsLevels([]);
+    setDetectedHeight(null);
+    setSelectedQuality('auto');
     setStatus('loading');
     const qualityBadge = stream.quality ? ` (${stream.quality})` : '';
     setStatusMessage(`Connecting to ${stream.providerName}${qualityBadge}...`);
@@ -445,6 +481,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     const failoverToNext = () => {
       if (cancelled) return;
       if (stallTimer) clearTimeout(stallTimer);
+      if ((streamStarted || hasStartedPlayingRef.current) && video.currentTime > 5 && isFinite(video.currentTime)) {
+        pendingSeekTimeRef.current = video.currentTime;
+      }
       const nextIdx = currentStreamIndex + 1;
       if (nextIdx < streams.length) {
         setCurrentStreamIndex(nextIdx);
@@ -454,32 +493,69 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       }
     };
 
-    stallTimer = window.setTimeout(failoverToNext, 14000);
+    stallTimer = window.setTimeout(() => {
+      if (!streamStarted) {
+        failoverToNext();
+      }
+    }, 16000);
 
-    const onPlaying = () => {
+    const tryApplyDesiredSeek = () => {
       if (cancelled) return;
-      if (stallTimer) clearTimeout(stallTimer);
-      setStatus('playing');
-      setIsPlaying(true);
-
-      // Check Saved Continue Watching Progress
-      if (!initialResumeHandled.current) {
+      const target = pendingSeekTimeRef.current ?? (!initialResumeHandled.current ? resumeTargetRef.current : null);
+      if (!target || target <= 5) {
         initialResumeHandled.current = true;
-        const saved = watchHistoryService.get(media.id, isTV ? 'tv' : 'movie', season, episode);
-        if (saved && saved.currentTime > 5 && isFinite(saved.duration) && saved.currentTime < saved.duration - 15) {
-          video.currentTime = saved.currentTime;
-          setResumeToast({ time: saved.currentTime });
-          setTimeout(() => setResumeToast(null), 5000);
+        return;
+      }
+      if (!video.duration || !isFinite(video.duration) || target >= video.duration - 5) {
+        initialResumeHandled.current = true;
+        pendingSeekTimeRef.current = null;
+        return;
+      }
+      if (Math.abs(video.currentTime - target) > 3) {
+        try {
+          video.currentTime = target;
+        } catch {}
+      }
+      if (Math.abs(video.currentTime - target) <= 4) {
+        initialResumeHandled.current = true;
+        pendingSeekTimeRef.current = null;
+        if (isFromSavedHistory) {
+          setResumeToast({ time: target });
+          window.setTimeout(() => setResumeToast(null), 5000);
         }
       }
     };
 
-    const onError = () => {
+    const onPlaying = () => {
+      if (cancelled) return;
+      streamStarted = true;
+      hasStartedPlayingRef.current = true;
+      if (stallTimer) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+      setStatus('playing');
+      setIsPlaying(true);
+      if (video.videoHeight > 0) {
+        setDetectedHeight(video.videoHeight);
+      }
+      tryApplyDesiredSeek();
+    };
+
+    const onCanPlay = () => {
+      if (cancelled) return;
+      tryApplyDesiredSeek();
+    };
+
+    const onNativeError = () => {
+      // For HLS, Hls.Events.ERROR handles media/network recovery before failing over
+      if (stream.type === 'hls' && Hls.isSupported()) return;
       failoverToNext();
     };
 
-    video.addEventListener('playing', onPlaying, { once: true });
-    video.addEventListener('error', onError, { once: true });
+    video.addEventListener('playing', onPlaying);
+    video.addEventListener('canplay', onCanPlay);
+    video.addEventListener('error', onNativeError);
 
     let proxied = `/api/movie-server/proxy?url=${encodeURIComponent(stream.url)}`;
     if (stream.headers && Object.keys(stream.headers).length > 0) {
@@ -492,6 +568,16 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           enableWorker: true,
           backBufferLength: 90,
           maxBufferLength: 60,
+          maxMaxBufferLength: 120,
+          fragLoadingTimeOut: 25000,
+          fragLoadingMaxRetry: 6,
+          fragLoadingRetryDelay: 600,
+          fragLoadingMaxRetryTimeout: 12000,
+          manifestLoadingTimeOut: 15000,
+          manifestLoadingMaxRetry: 4,
+          levelLoadingTimeOut: 15000,
+          levelLoadingMaxRetry: 4,
+          startPosition: desiredResume && desiredResume > 5 ? desiredResume : -1,
         });
         hlsRef.current = hls;
         hls.loadSource(proxied);
@@ -499,11 +585,27 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
         hls.on(Hls.Events.MANIFEST_PARSED, (_ev, data) => {
           if (cancelled) return;
-          const levels = data.levels.map((lvl, idx) => ({
-            id: idx,
-            height: lvl.height,
-            bitrate: lvl.bitrate,
-          }));
+          const seenHeights = new Set<number>();
+          const levels = data.levels
+            .map((lvl, idx) => {
+              let h = lvl.height || 0;
+              if (!h && (lvl as any).attrs?.RESOLUTION) {
+                const m = String((lvl as any).attrs.RESOLUTION).match(/\d+x(\d+)/);
+                if (m) h = parseInt(m[1], 10) || 0;
+              }
+              return {
+                id: idx,
+                height: h,
+                bitrate: lvl.bitrate || 0,
+              };
+            })
+            .filter((lvl) => {
+              if (lvl.height <= 0) return false;
+              if (seenHeights.has(lvl.height)) return false;
+              seenHeights.add(lvl.height);
+              return true;
+            })
+            .sort((a, b) => b.height - a.height);
           setHlsLevels(levels);
           void video.play().catch(() => {});
         });
@@ -545,9 +647,30 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         });
 
         hls.on(Hls.Events.ERROR, (_event, data) => {
-          if (data.fatal) {
-            failoverToNext();
+          if (cancelled || !data.fatal) return;
+
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 3) {
+            mediaRecoveries += 1;
+            hls.recoverMediaError();
+            return;
           }
+
+          if (
+            data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+            (streamStarted || hasStartedPlayingRef.current) &&
+            networkRecoveries < 4
+          ) {
+            networkRecoveries += 1;
+            const resumeAt = video.currentTime > 1 ? video.currentTime : (desiredResume || -1);
+            window.setTimeout(() => {
+              if (!cancelled && hlsRef.current === hls) {
+                hls.startLoad(resumeAt);
+              }
+            }, 500 * networkRecoveries);
+            return;
+          }
+
+          failoverToNext();
         });
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
         video.src = proxied;
@@ -564,7 +687,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       cancelled = true;
       if (stallTimer) clearTimeout(stallTimer);
       video.removeEventListener('playing', onPlaying);
-      video.removeEventListener('error', onError);
+      video.removeEventListener('canplay', onCanPlay);
+      video.removeEventListener('error', onNativeError);
     };
   }, [currentStreamIndex, streams, media.id, isTV, season, episode]);
 
@@ -614,7 +738,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     if (!video) return;
 
     const cur = video.currentTime;
-    setCurrentTime(cur);
+    if (!isScrubbingRef.current) {
+      setCurrentTime(cur);
+    }
 
     // Sync active subtitle cue
     if (captionCues.length > 0) {
@@ -624,8 +750,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       setActiveCueText(null);
     }
 
-    // Save Progress every 2.5 seconds
-    if (video.duration && isFinite(video.duration) && Math.abs(cur - lastSavedTime.current) > 2.5) {
+    // Never overwrite saved Continue Watching progress while still seeking to resume point or mid-scrub
+    if (!initialResumeHandled.current || isScrubbingRef.current) return;
+
+    if (video.duration && isFinite(video.duration) && Math.abs(cur - lastSavedTime.current) > 2) {
       lastSavedTime.current = cur;
       watchHistoryService.saveProgress(media, cur, video.duration, isTV, season, episode);
     }
@@ -643,28 +771,28 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const handleLoadedMetadata = () => {
     const video = videoRef.current;
     if (!video) return;
-    if (isFinite(video.duration)) {
+    if (video.videoHeight > 0) {
+      setDetectedHeight(video.videoHeight);
+    }
+    if (isFinite(video.duration) && video.duration > 0) {
       setDuration(video.duration);
-      if (!initialResumeHandled.current) {
-        const saved = watchHistoryService.get(media.id, isTV ? 'tv' : 'movie', season, episode);
-        if (saved && saved.currentTime > 5 && isFinite(saved.duration) && saved.currentTime < (video.duration || saved.duration) - 15) {
-          initialResumeHandled.current = true;
-          try {
-            video.currentTime = saved.currentTime;
-          } catch {}
-          setResumeToast({ time: saved.currentTime });
-          setTimeout(() => setResumeToast(null), 5000);
-        }
+      const target = pendingSeekTimeRef.current ?? (!initialResumeHandled.current ? resumeTargetRef.current : null);
+      if (target && target > 5 && target < video.duration - 5 && Math.abs(video.currentTime - target) > 3) {
+        try {
+          video.currentTime = target;
+        } catch {}
       }
     }
   };
 
-  // Save Progress on pause
+  // Save Progress on pause (immediately sync remote too)
   const handlePause = () => {
     setIsPlaying(false);
     const video = videoRef.current;
-    if (video && video.duration && isFinite(video.duration)) {
-      watchHistoryService.saveProgress(media, video.currentTime, video.duration, isTV, season, episode);
+    if (video && initialResumeHandled.current && !isScrubbingRef.current && video.duration && isFinite(video.duration)) {
+      watchHistoryService.saveProgress(media, video.currentTime, video.duration, isTV, season, episode, {
+        forceImmediate: true,
+      });
     }
   };
 
@@ -686,21 +814,68 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + delta));
   };
 
-  const changeVolume = (delta: number) => {
+  const setVolumeLevel = (nextRaw: number) => {
+    const next = Math.max(0, Math.min(1, nextRaw));
     const video = videoRef.current;
-    if (!video) return;
-    const next = Math.max(0, Math.min(1, (video.muted ? 0 : video.volume) + delta));
-    video.muted = false;
-    video.volume = next;
+    if (video) {
+      video.muted = next === 0;
+      video.volume = next;
+    }
+    if (next > 0) {
+      prevVolumeRef.current = next;
+    }
     setVolume(next);
     setIsMuted(next === 0);
+  };
+
+  const changeVolume = (delta: number) => {
+    const video = videoRef.current;
+    const base = video ? (video.muted ? 0 : video.volume) : (isMuted ? 0 : volume);
+    setVolumeLevel(base + delta);
   };
 
   const toggleMute = () => {
     const video = videoRef.current;
     if (!video) return;
-    video.muted = !video.muted;
-    setIsMuted(video.muted);
+    if (video.muted || video.volume === 0) {
+      const restored = prevVolumeRef.current > 0.02 ? prevVolumeRef.current : 0.75;
+      video.muted = false;
+      video.volume = restored;
+      setVolume(restored);
+      setIsMuted(false);
+    } else {
+      prevVolumeRef.current = video.volume || volume || 1;
+      video.muted = true;
+      setIsMuted(true);
+    }
+  };
+
+  const updateVolumeFromClientX = (clientX: number) => {
+    const track = volumeTrackRef.current;
+    if (!track) return;
+    const rect = track.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    setVolumeLevel(ratio);
+  };
+
+  const handleVolumePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingVolume(true);
+    updateVolumeFromClientX(e.clientX);
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      updateVolumeFromClientX(moveEvent.clientX);
+    };
+    const onPointerUp = () => {
+      setIsDraggingVolume(false);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
   };
 
   const toggleFullscreen = () => {
@@ -737,62 +912,42 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     setShowSettingsMenu(false);
   };
 
-  // ---------- Download Handler ----------
-  const triggerDownload = (quality?: string) => {
-    if (!currentStream) return;
-    const epTitle = isTV ? `${title}_S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}` : title;
-    let dlUrl = `/api/movie-server/download?url=${encodeURIComponent(currentStream.url)}&type=${encodeURIComponent(currentStream.type || 'hls')}&title=${encodeURIComponent(epTitle)}`;
-    if (quality && quality !== 'auto') {
-      dlUrl += `&quality=${encodeURIComponent(quality)}`;
-    }
-    if (currentStream.headers && Object.keys(currentStream.headers).length > 0) {
-      dlUrl += `&headers=${encodeURIComponent(JSON.stringify(currentStream.headers))}`;
-    }
-    const otherStreams = streams.filter((s) => s.url !== currentStream.url).slice(0, 4);
-    if (otherStreams.length > 0) {
-      dlUrl += `&altUrls=${encodeURIComponent(
-        JSON.stringify(
-          otherStreams.map((s) => ({
-            url: s.url,
-            type: s.type,
-            headers: s.headers,
-          }))
-        )
-      )}`;
-    }
-
-    setDownloadToast(`Starting ${quality ? quality.toUpperCase() : 'MP4'} download...`);
-    setShowDownloadMenu(false);
-    setTimeout(() => setDownloadToast(null), 4000);
-
-    const a = document.createElement('a');
-    a.href = dlUrl;
-    a.download = `${epTitle}.mp4`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  };
-
-  // ---------- Timeline Scrubbing ----------
+  // ---------- Timeline Scrubbing (Commit seek cleanly on release to prevent HLS seek disconnects) ----------
   const handleTimelineMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!duration || !isFinite(duration)) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const pos = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const target = pos * duration;
-    if (videoRef.current) videoRef.current.currentTime = target;
-    setCurrentTime(target);
+    let latestTarget = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * duration;
+
+    isScrubbingRef.current = true;
     setIsScrubbing(true);
+    setCurrentTime(latestTarget);
 
     const onMouseMove = (moveEvent: MouseEvent) => {
       const p = Math.max(0, Math.min(1, (moveEvent.clientX - rect.left) / rect.width));
-      const t = p * duration;
-      if (videoRef.current) videoRef.current.currentTime = t;
-      setCurrentTime(t);
+      latestTarget = p * duration;
+      setCurrentTime(latestTarget);
     };
 
     const onMouseUp = () => {
+      isScrubbingRef.current = false;
       setIsScrubbing(false);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
+
+      const video = videoRef.current;
+      if (video) {
+        initialResumeHandled.current = true;
+        pendingSeekTimeRef.current = null;
+        try {
+          video.currentTime = latestTarget;
+        } catch {}
+        if (video.duration && isFinite(video.duration) && latestTarget >= 5) {
+          lastSavedTime.current = latestTarget;
+          watchHistoryService.saveProgress(media, latestTarget, video.duration, isTV, season, episode, {
+            forceImmediate: true,
+          });
+        }
+      }
     };
 
     window.addEventListener('mousemove', onMouseMove);
@@ -845,7 +1000,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           </div>
         </div>
 
-        {/* TV Episode Selector */}
+        {/* TV Episode Selector (Server selection is always automatic) */}
         {isTV && (
           <div className="flex items-center gap-2 shrink-0">
             <button
@@ -913,8 +1068,23 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           onTimeUpdate={handleTimeUpdate}
           onProgress={handleProgress}
           onLoadedMetadata={handleLoadedMetadata}
+          onResize={() => {
+            if (videoRef.current && videoRef.current.videoHeight > 0) {
+              setDetectedHeight(videoRef.current.videoHeight);
+            }
+          }}
           onPlay={() => setIsPlaying(true)}
           onPause={handlePause}
+          onEnded={() => {
+            setIsPlaying(false);
+            const v = videoRef.current;
+            if (v && v.duration && isFinite(v.duration)) {
+              watchHistoryService.saveProgress(media, v.duration, v.duration, isTV, season, episode, {
+                forceImmediate: true,
+                isEnded: true,
+              });
+            }
+          }}
           className="w-full h-full object-contain pointer-events-none"
         />
 
@@ -979,7 +1149,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 e.stopPropagation();
                 if (videoRef.current) videoRef.current.currentTime = 0;
                 setResumeToast(null);
-                watchHistoryService.saveProgress(media, 0, duration, isTV, season, episode);
+                watchHistoryService.saveProgress(media, 0, duration, isTV, season, episode, {
+                  forceImmediate: true,
+                  allowResetToZero: true,
+                });
               }}
               className="text-[var(--brand-blue)] hover:underline font-bold"
             >
@@ -988,13 +1161,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           </div>
         )}
 
-        {/* Download Feedback Toast */}
-        {downloadToast && (
-          <div className="absolute top-16 right-6 z-40 bg-[var(--brand-blue)] text-white font-semibold rounded-xl px-4 py-2 text-xs shadow-xl flex items-center gap-2 animate-bounce">
-            <Download className="w-4 h-4" />
-            {downloadToast}
-          </div>
-        )}
       </div>
 
       {/* 3. Bottom Cinema Control Bar */}
@@ -1075,13 +1241,21 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               <RotateCw className="w-4 h-4" />
             </button>
 
-            {/* Volume */}
-            <div className="flex items-center gap-1.5 group/vol">
+            {/* Volume Control */}
+            <div
+              className="flex items-center gap-1.5 group/vol"
+              onMouseEnter={() => setIsHoveringVolume(true)}
+              onMouseLeave={() => setIsHoveringVolume(false)}
+              onWheel={(e) => {
+                e.stopPropagation();
+                changeVolume(e.deltaY < 0 ? 0.05 : -0.05);
+              }}
+            >
               <button
                 type="button"
                 onClick={toggleMute}
-                aria-label={isMuted ? 'Unmute' : 'Mute'}
-                className="w-9 h-9 rounded-lg hover:bg-white/10 text-white/80 hover:text-white flex items-center justify-center transition-all cursor-pointer"
+                aria-label={isMuted || volume === 0 ? 'Unmute' : 'Mute'}
+                className="w-9 h-9 rounded-lg hover:bg-white/10 active:scale-95 text-white/85 hover:text-white flex items-center justify-center transition-all cursor-pointer shrink-0"
               >
                 {isMuted || volume === 0 ? (
                   <VolumeX className="w-4 h-4 text-rose-400" />
@@ -1091,23 +1265,65 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   <Volume2 className="w-4 h-4" />
                 )}
               </button>
-              <input
-                type="range"
-                min="0"
-                max="1"
-                step="0.05"
-                value={isMuted ? 0 : volume}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  if (videoRef.current) {
-                    videoRef.current.muted = false;
-                    videoRef.current.volume = val;
-                  }
-                  setVolume(val);
-                  setIsMuted(val === 0);
-                }}
-                className="w-0 group-hover/vol:w-16 sm:group-hover/vol:w-20 transition-all duration-200 accent-[var(--brand-blue)] cursor-pointer h-1.5 bg-white/20 rounded-lg"
-              />
+
+              {(() => {
+                const effectiveVol = isMuted ? 0 : volume;
+                const volPct = Math.round(effectiveVol * 100);
+                const activeVol = isHoveringVolume || isDraggingVolume;
+                return (
+                  <div
+                    ref={volumeTrackRef}
+                    role="slider"
+                    tabIndex={0}
+                    aria-label="Volume"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={volPct}
+                    onPointerDown={handleVolumePointerDown}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        changeVolume(0.05);
+                      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        changeVolume(-0.05);
+                      }
+                    }}
+                    className="relative w-16 sm:w-24 h-8 flex items-center cursor-pointer touch-none select-none focus:outline-none"
+                  >
+                    {activeVol && (
+                      <div
+                        className="absolute -top-6 -translate-x-1/2 px-1.5 py-0.5 rounded bg-black/90 border border-white/15 text-[10px] font-mono font-bold text-white tabular-nums pointer-events-none shadow-lg"
+                        style={{ left: `${volPct}%` }}
+                      >
+                        {volPct}%
+                      </div>
+                    )}
+                    <div
+                      className={`w-full rounded-full bg-white/20 overflow-hidden transition-[height] duration-150 ${
+                        activeVol ? 'h-1.5' : 'h-1'
+                      }`}
+                    >
+                      <div
+                        className={`h-full rounded-full ${
+                          isMuted || volume === 0 ? 'bg-white/40' : 'bg-white group-hover/vol:bg-[var(--brand-blue)]'
+                        }`}
+                        style={{ width: `${volPct}%` }}
+                      />
+                    </div>
+                    <div
+                      className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full bg-white shadow-md pointer-events-none transition-transform duration-150 ${
+                        isDraggingVolume
+                          ? 'w-3.5 h-3.5 scale-110 ring-4 ring-white/25'
+                          : isHoveringVolume
+                            ? 'w-3 h-3 scale-100'
+                            : 'w-2.5 h-2.5 scale-90 opacity-85'
+                      }`}
+                      style={{ left: `${volPct}%` }}
+                    />
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Time Indicator */}
@@ -1118,7 +1334,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             </div>
           </div>
 
-          {/* Right: Captions, Settings, Download, Fullscreen */}
+          {/* Right: Captions, Settings, Fullscreen */}
           <div className="flex items-center gap-1.5 sm:gap-2 relative">
             {/* Captions Button & Menu */}
             <div className="relative">
@@ -1127,7 +1343,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 onClick={() => {
                   setShowCaptionsMenu((v) => !v);
                   setShowSettingsMenu(false);
-                  setShowDownloadMenu(false);
                 }}
                 aria-label="Subtitles & Captions"
                 className={`w-9 h-9 rounded-lg flex items-center justify-center transition-all cursor-pointer ${
@@ -1203,66 +1418,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               )}
             </div>
 
-            {/* Offline Download Button & Menu */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowDownloadMenu((v) => !v);
-                  setShowSettingsMenu(false);
-                  setShowCaptionsMenu(false);
-                }}
-                aria-label="Download offline stream"
-                className="w-9 h-9 rounded-lg hover:bg-white/10 text-white/80 hover:text-white flex items-center justify-center transition-all cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-              </button>
-
-              {/* Download Menu Dropdown */}
-              {showDownloadMenu && (
-                <div className="absolute bottom-12 right-0 w-64 bg-slate-900/95 border border-white/20 rounded-xl p-3 shadow-2xl backdrop-blur-md flex flex-col z-50 text-xs text-white">
-                  <div className="pb-2 border-b border-white/10 font-bold flex items-center gap-1.5">
-                    <Download className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
-                    <span>Download MP4 for Offline</span>
-                  </div>
-                  <div className="mt-2 space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => triggerDownload('1080p')}
-                      className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/10 transition-colors flex items-center justify-between cursor-pointer"
-                    >
-                      <span className="font-semibold">1080p FHD (High Quality)</span>
-                      <span className="text-[10px] bg-white/10 px-1.5 py-0.5 rounded text-white/70">MP4</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => triggerDownload('720p')}
-                      className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/10 transition-colors flex items-center justify-between cursor-pointer"
-                    >
-                      <span className="font-semibold">720p HD (Balanced)</span>
-                      <span className="text-[10px] bg-white/10 px-1.5 py-0.5 rounded text-white/70">MP4</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => triggerDownload('480p')}
-                      className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/10 transition-colors flex items-center justify-between cursor-pointer"
-                    >
-                      <span className="font-semibold">480p SD (Data Saver)</span>
-                      <span className="text-[10px] bg-white/10 px-1.5 py-0.5 rounded text-white/70">MP4</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => triggerDownload('auto')}
-                      className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/10 transition-colors flex items-center justify-between cursor-pointer"
-                    >
-                      <span className="font-semibold">Original Stream / Best</span>
-                      <span className="text-[10px] bg-white/10 px-1.5 py-0.5 rounded text-white/70">MP4</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
             {/* Quality / Speed Settings Button & Menu */}
             <div className="relative">
               <button
@@ -1270,7 +1425,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 onClick={() => {
                   setShowSettingsMenu((v) => !v);
                   setShowCaptionsMenu(false);
-                  setShowDownloadMenu(false);
                 }}
                 aria-label="Quality and Speed Settings"
                 className="w-9 h-9 rounded-lg hover:bg-white/10 text-white/80 hover:text-white flex items-center justify-center transition-all cursor-pointer"
@@ -1307,33 +1461,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                     </div>
                   </div>
 
-                  {/* Stream Servers Switcher */}
-                  {streams.length > 0 && (
-                    <div className="mt-3">
-                      <p className="text-[10px] text-white/50 uppercase font-bold tracking-wider mb-1">Server ({streams.length})</p>
-                      <div className="space-y-1 max-h-36 overflow-y-auto">
-                        {streams.map((srv, idx) => (
-                          <button
-                            key={`${srv.provider}-${idx}`}
-                            type="button"
-                            onClick={() => {
-                              setCurrentStreamIndex(idx);
-                              setShowSettingsMenu(false);
-                            }}
-                            className={`w-full text-left px-2.5 py-1.5 rounded flex items-center justify-between cursor-pointer ${
-                              currentStreamIndex === idx ? 'bg-white/15 text-[var(--brand-blue)] font-bold' : 'hover:bg-white/10'
-                            }`}
-                          >
-                            <span className="truncate pr-2">{srv.providerName}{srv.quality ? ` · ${srv.quality}` : ''}</span>
-                            {currentStreamIndex === idx && <Check className="w-3.5 h-3.5 shrink-0" />}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* HLS Stream Quality Level */}
-                  {hlsLevels.length > 0 && (
+                  {/* HLS Stream Quality Level (Always automatic server switching; no 0p entries) */}
+                  {(hlsLevels.length > 0 || (detectedHeight !== null && detectedHeight > 0)) && (
                     <div className="mt-3">
                       <p className="text-[10px] text-white/50 uppercase font-bold tracking-wider mb-1">Resolution</p>
                       <div className="space-y-1 max-h-36 overflow-y-auto">
@@ -1344,7 +1473,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                             selectedQuality === 'auto' ? 'bg-white/15 text-[var(--brand-blue)] font-bold' : 'hover:bg-white/10'
                           }`}
                         >
-                          <span>Auto</span>
+                          <span>{detectedHeight && detectedHeight > 0 ? `Auto (${detectedHeight}p)` : 'Auto'}</span>
                           {selectedQuality === 'auto' && <Check className="w-3.5 h-3.5" />}
                         </button>
                         {hlsLevels.map((lvl) => (

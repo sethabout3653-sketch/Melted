@@ -41,6 +41,18 @@
         "updatedAt": { "type": "number" }
       },
       "required": ["userId"]
+    },
+    "UserWatchHistory": {
+      "title": "UserWatchHistory",
+      "description": "User Continue Watching progress list for movies and TV episodes",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "items": { "type": "array" },
+        "removedIds": { "type": "object" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["userId"]
     }
   },
   "firestore": {
@@ -55,6 +67,10 @@
     "/user_favorites/{userId}": {
       "schema": { "$ref": "#/entities/UserFavorites" },
       "description": "Persistent user favorites for games and TV channels"
+    },
+    "/user_watch_history/{userId}": {
+      "schema": { "$ref": "#/entities/UserWatchHistory" },
+      "description": "Persistent user Continue Watching progress across refreshes"
     }
   }
 }

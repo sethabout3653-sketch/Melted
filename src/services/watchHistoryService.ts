@@ -1,8 +1,13 @@
-// Local watch progress service for movies and TV shows
-// Uses localStorage with IndexedDB backup for persistence across sessions
+import { db, auth } from './firebase';
+import { onAuthStateChanged } from 'firebase/auth';
+import { doc, setDoc, onSnapshot } from 'firebase/firestore';
+import { getEffectiveUserId } from './favoritesService';
+
+// Persistent watch progress service for movies and TV shows
+// Persists locally in localStorage AND syncs across sessions via Firestore + /api/watch-history
 
 export interface WatchProgressItem {
-  id: string; // e.g. "movie-tt0111161" or "tv-tt0944947-1-1"
+  id: string; // e.g. "movie-12345" or "tv-12345-1-1"
   tmdbId: string | number;
   mediaType: 'movie' | 'tv';
   title: string;
@@ -16,34 +21,253 @@ export interface WatchProgressItem {
   updatedAt: number;
 }
 
+interface WatchHistoryEnvelope {
+  items: WatchProgressItem[];
+  removedIds: Record<string, number>;
+  updatedAt: number;
+}
+
 const STORAGE_KEY = 'frosted_continue_watching_v3';
+const REMOVED_KEY = 'frosted_continue_watching_removed_v1';
+const UPDATED_AT_KEY = 'frosted_continue_watching_updated_v1';
 const MAX_ITEMS = 40;
 
-function getStore(): WatchProgressItem[] {
-  if (typeof window === 'undefined') return [];
+let remoteSyncTimer: number | null = null;
+let cachedItems: WatchProgressItem[] | null = null;
+let cachedRemoved: Record<string, number> | null = null;
+let cachedUpdatedAt: number | null = null;
+
+function readRemovedIds(): Record<string, number> {
+  if (cachedRemoved !== null) return cachedRemoved;
+  if (typeof window === 'undefined') return {};
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    const raw = localStorage.getItem(REMOVED_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      cachedRemoved = parsed;
+      return cachedRemoved!;
+    }
+  } catch {}
+  cachedRemoved = {};
+  return cachedRemoved;
+}
+
+function readUpdatedAt(): number {
+  if (cachedUpdatedAt !== null) return cachedUpdatedAt;
+  if (typeof window === 'undefined') return 0;
+  try {
+    const val = Number(localStorage.getItem(UPDATED_AT_KEY) || 0);
+    cachedUpdatedAt = Number.isFinite(val) && val > 0 ? val : 0;
+    return cachedUpdatedAt;
   } catch {
-    return [];
+    cachedUpdatedAt = 0;
+    return 0;
   }
 }
 
-function saveStore(items: WatchProgressItem[]) {
+function normalizeItem(raw: any): WatchProgressItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const mediaType: 'movie' | 'tv' = raw.mediaType === 'tv' ? 'tv' : 'movie';
+  const tmdbId = raw.tmdbId ?? raw.id;
+  if (!tmdbId) return null;
+  const season = mediaType === 'tv' ? Number(raw.season) || 1 : undefined;
+  const episode = mediaType === 'tv' ? Number(raw.episode) || 1 : undefined;
+  const id =
+    typeof raw.id === 'string' && (raw.id.startsWith('movie-') || raw.id.startsWith('tv-'))
+      ? raw.id
+      : mediaType === 'tv'
+        ? `tv-${tmdbId}-${season}-${episode}`
+        : `movie-${tmdbId}`;
+  const duration = Number(raw.duration);
+  const currentTime = Number(raw.currentTime);
+  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(currentTime) || currentTime < 0) {
+    return null;
+  }
+  const progress = Math.min(100, Math.max(0, Math.round((currentTime / duration) * 100)));
+  return {
+    id,
+    tmdbId: String(tmdbId),
+    mediaType,
+    title: String(raw.title || 'Untitled'),
+    posterPath: raw.posterPath ? String(raw.posterPath) : null,
+    backdropPath: raw.backdropPath ? String(raw.backdropPath) : null,
+    ...(mediaType === 'tv' ? { season, episode } : {}),
+    currentTime: Math.floor(currentTime),
+    duration: Math.floor(duration),
+    progress,
+    updatedAt: Number(raw.updatedAt) || Date.now(),
+  };
+}
+
+function getStore(): WatchProgressItem[] {
+  if (cachedItems !== null) return cachedItems;
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      cachedItems = [];
+      return cachedItems;
+    }
+    const parsed = JSON.parse(raw);
+    const cleaned = Array.isArray(parsed)
+      ? parsed.map(normalizeItem).filter((x): x is WatchProgressItem => x !== null)
+      : [];
+    cachedItems = cleaned.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_ITEMS);
+    return cachedItems;
+  } catch {
+    cachedItems = [];
+    return cachedItems;
+  }
+}
+
+function dispatchUpdate(items: WatchProgressItem[]) {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent('frosted:watch-history-update', { detail: items }));
+}
+
+function writeLocalEnvelope(items: WatchProgressItem[], removedIds: Record<string, number>, updatedAt: number) {
+  const trimmed = [...items].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_ITEMS);
+  cachedItems = trimmed;
+  cachedRemoved = removedIds;
+  cachedUpdatedAt = updatedAt;
+
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(items.slice(0, MAX_ITEMS)));
-    window.dispatchEvent(new CustomEvent('frosted:watch-history-update', { detail: items }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
+    localStorage.setItem(REMOVED_KEY, JSON.stringify(removedIds));
+    localStorage.setItem(UPDATED_AT_KEY, String(updatedAt));
   } catch {
-    // ignore
+    // ignore quota errors
   }
+  dispatchUpdate(trimmed);
+}
+
+async function pushRemoteEnvelope(envelope: WatchHistoryEnvelope): Promise<void> {
+  const userId = getEffectiveUserId();
+  const payload = {
+    userId,
+    items: envelope.items.slice(0, MAX_ITEMS),
+    removedIds: envelope.removedIds,
+    updatedAt: envelope.updatedAt,
+  };
+
+  try {
+    const histDoc = doc(db, 'user_watch_history', userId);
+    await setDoc(histDoc, payload, { merge: true });
+  } catch {
+    // Firestore offline or unauthenticated fallback stays silent
+  }
+
+  try {
+    await fetch('/api/watch-history', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      keepalive: true,
+    });
+  } catch {
+    // ignore network errors
+  }
+}
+
+function scheduleRemoteSync(immediate = false) {
+  if (typeof window === 'undefined') return;
+  if (remoteSyncTimer !== null) {
+    window.clearTimeout(remoteSyncTimer);
+    remoteSyncTimer = null;
+  }
+
+  const envelope: WatchHistoryEnvelope = {
+    items: getStore(),
+    removedIds: readRemovedIds(),
+    updatedAt: readUpdatedAt() || Date.now(),
+  };
+
+  if (immediate) {
+    void pushRemoteEnvelope(envelope);
+    return;
+  }
+
+  remoteSyncTimer = window.setTimeout(() => {
+    remoteSyncTimer = null;
+    void pushRemoteEnvelope({
+      items: getStore(),
+      removedIds: readRemovedIds(),
+      updatedAt: readUpdatedAt() || Date.now(),
+    });
+  }, 1500);
+}
+
+function mergeRemoteEnvelope(remoteRaw: any) {
+  if (!remoteRaw || typeof remoteRaw !== 'object') return;
+
+  const remoteItemsRaw = Array.isArray(remoteRaw.items) ? remoteRaw.items : [];
+  const remoteItems = remoteItemsRaw
+    .map(normalizeItem)
+    .filter((x: WatchProgressItem | null): x is WatchProgressItem => x !== null);
+  const remoteRemoved: Record<string, number> =
+    remoteRaw.removedIds && typeof remoteRaw.removedIds === 'object' ? remoteRaw.removedIds : {};
+
+  const localItems = getStore();
+  const localRemoved = readRemovedIds();
+
+  // Combine tombstones keeping the latest removal timestamp per id
+  const mergedRemoved: Record<string, number> = { ...localRemoved };
+  for (const [id, ts] of Object.entries(remoteRemoved)) {
+    const numTs = Number(ts);
+    if (Number.isFinite(numTs) && numTs > (mergedRemoved[id] || 0)) {
+      mergedRemoved[id] = numTs;
+    }
+  }
+
+  // Merge items by id keeping whichever copy has the newer updatedAt (unless explicitly removed later)
+  const byId = new Map<string, WatchProgressItem>();
+  for (const item of [...localItems, ...remoteItems]) {
+    const removedAt = mergedRemoved[item.id] || 0;
+    if (removedAt > item.updatedAt) continue;
+    const prev = byId.get(item.id);
+    if (!prev || item.updatedAt > prev.updatedAt) {
+      byId.set(item.id, item);
+    }
+  }
+
+  const mergedList = Array.from(byId.values())
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, MAX_ITEMS);
+
+  const localSerialized = JSON.stringify(localItems.map((i) => `${i.id}:${i.currentTime}:${i.updatedAt}`));
+  const mergedSerialized = JSON.stringify(mergedList.map((i) => `${i.id}:${i.currentTime}:${i.updatedAt}`));
+  const maxUpdated = Math.max(
+    readUpdatedAt(),
+    Number(remoteRaw.updatedAt) || 0,
+    ...mergedList.map((i) => i.updatedAt),
+    0
+  );
+
+  if (localSerialized !== mergedSerialized) {
+    writeLocalEnvelope(mergedList, mergedRemoved, maxUpdated || Date.now());
+  }
+
+  // If local has newer items not yet in remote, push merged result back once
+  const remoteUpdated = Number(remoteRaw.updatedAt) || 0;
+  if (localItems.length > 0 && readUpdatedAt() > remoteUpdated) {
+    void pushRemoteEnvelope({
+      items: mergedList,
+      removedIds: mergedRemoved,
+      updatedAt: maxUpdated || Date.now(),
+    });
+  }
+}
+
+function saveStore(items: WatchProgressItem[], removedIds = readRemovedIds(), immediateRemote = false) {
+  const now = Date.now();
+  writeLocalEnvelope(items, removedIds, now);
+  scheduleRemoteSync(immediateRemote);
 }
 
 export const watchHistoryService = {
   getAll(): WatchProgressItem[] {
-    return getStore().sort((a, b) => b.updatedAt - a.updatedAt);
+    return [...getStore()].sort((a, b) => b.updatedAt - a.updatedAt);
   },
 
   get(tmdbId: string | number, mediaType: 'movie' | 'tv', season = 1, episode = 1): WatchProgressItem | null {
@@ -66,7 +290,8 @@ export const watchHistoryService = {
     duration: number,
     isTV: boolean,
     season = 1,
-    episode = 1
+    episode = 1,
+    options?: { forceImmediate?: boolean; allowResetToZero?: boolean; isEnded?: boolean }
   ) {
     if (!media || !media.id) return;
     if (!duration || !isFinite(duration) || duration <= 0) return;
@@ -76,25 +301,43 @@ export const watchHistoryService = {
     const id = mediaType === 'tv' ? `tv-${media.id}-${season}-${episode}` : `movie-${media.id}`;
     const progress = Math.min(100, Math.max(0, (currentTime / duration) * 100));
 
-    // If watched more than 95% or remaining is less than 20 seconds, mark completed by removing
-    const items = getStore().filter((i) => i.id !== id);
-    if (progress >= 95 || (duration > 60 && duration - currentTime < 20)) {
-      // For TV series, if they finished an episode, we remove this specific episode item from Continue Watching
-      // (When they move to the next episode or finish the series, it is cleaned up)
-      saveStore(items);
+    const currentItems = getStore();
+    const existingItem = currentItems.find((i) => i.id === id);
+
+    // Only auto-remove as completed when playback actually finishes or passes 98% with < 12s remaining
+    if (options?.isEnded || (progress >= 98 && duration > 60 && duration - currentTime < 12)) {
+      const removed = { ...readRemovedIds(), [id]: Date.now() };
+      saveStore(
+        currentItems.filter((i) => i.id !== id),
+        removed,
+        Boolean(options?.forceImmediate)
+      );
       return;
     }
 
-    // Only keep if watched at least 5 seconds
-    if (currentTime < 5) return;
+    // Do not erase or overwrite an existing saved progress with < 5s unless user explicitly clicked "Start over"
+    if (currentTime < 5) {
+      if (options?.allowResetToZero && existingItem) {
+        const removed = { ...readRemovedIds(), [id]: Date.now() };
+        saveStore(
+          currentItems.filter((i) => i.id !== id),
+          removed,
+          true
+        );
+      }
+      return;
+    }
+
+    const removed = { ...readRemovedIds() };
+    delete removed[id];
 
     const newItem: WatchProgressItem = {
       id,
-      tmdbId: media.id,
+      tmdbId: String(media.id),
       mediaType,
-      title: media.title || media.name || 'Untitled',
-      posterPath: media.poster_path || null,
-      backdropPath: media.backdrop_path || null,
+      title: media.title || media.name || existingItem?.title || 'Untitled',
+      posterPath: media.poster_path || existingItem?.posterPath || null,
+      backdropPath: media.backdrop_path || existingItem?.backdropPath || null,
       season: mediaType === 'tv' ? season : undefined,
       episode: mediaType === 'tv' ? episode : undefined,
       currentTime: Math.floor(currentTime),
@@ -103,16 +346,105 @@ export const watchHistoryService = {
       updatedAt: Date.now(),
     };
 
-    items.unshift(newItem);
-    saveStore(items);
+    const nextItems = [newItem, ...currentItems.filter((i) => i.id !== id)];
+    saveStore(nextItems, removed, Boolean(options?.forceImmediate));
+  },
+
+  flushRemoteSync() {
+    scheduleRemoteSync(true);
   },
 
   remove(id: string) {
+    const removed = { ...readRemovedIds(), [id]: Date.now() };
     const items = getStore().filter((i) => i.id !== id);
-    saveStore(items);
+    saveStore(items, removed, true);
   },
 
   clear() {
-    saveStore([]);
+    const removed: Record<string, number> = { ...readRemovedIds() };
+    const now = Date.now();
+    for (const item of getStore()) {
+      removed[item.id] = now;
+    }
+    saveStore([], removed, true);
+  },
+
+  subscribeWatchHistory(onUpdate: (items: WatchProgressItem[]) => void): () => void {
+    const handleLocal = () => {
+      onUpdate(watchHistoryService.getAll());
+    };
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY) {
+        cachedItems = null;
+        cachedRemoved = null;
+        cachedUpdatedAt = null;
+        onUpdate(watchHistoryService.getAll());
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('frosted:watch-history-update', handleLocal);
+      window.addEventListener('storage', handleStorage);
+    }
+
+    let unsubFirestore: (() => void) | null = null;
+    let activeSyncedUserId = '';
+
+    const attachRemoteForUser = (userId: string) => {
+      if (!userId || userId === activeSyncedUserId) return;
+      activeSyncedUserId = userId;
+      if (unsubFirestore) {
+        unsubFirestore();
+        unsubFirestore = null;
+      }
+
+      fetch(`/api/watch-history?userId=${encodeURIComponent(userId)}`, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data) {
+            mergeRemoteEnvelope(data);
+          }
+        })
+        .catch(() => {});
+
+      try {
+        const histDoc = doc(db, 'user_watch_history', userId);
+        unsubFirestore = onSnapshot(
+          histDoc,
+          (snapshot) => {
+            if (snapshot.exists()) {
+              mergeRemoteEnvelope(snapshot.data());
+            } else {
+              const localItems = getStore();
+              if (localItems.length > 0) {
+                void pushRemoteEnvelope({
+                  items: localItems,
+                  removedIds: readRemovedIds(),
+                  updatedAt: readUpdatedAt() || Date.now(),
+                });
+              }
+            }
+          },
+          () => {}
+        );
+      } catch {
+        // ignore firestore init errors
+      }
+    };
+
+    attachRemoteForUser(getEffectiveUserId());
+    const unsubAuth = onAuthStateChanged(auth, () => {
+      attachRemoteForUser(getEffectiveUserId());
+    });
+
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('frosted:watch-history-update', handleLocal);
+        window.removeEventListener('storage', handleStorage);
+      }
+      unsubAuth();
+      if (unsubFirestore) unsubFirestore();
+    };
   },
 };

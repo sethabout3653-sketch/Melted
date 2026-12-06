@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
-import { exec, spawn } from 'child_process';
+import { exec } from 'child_process';
 import { Readable } from 'stream';
 import { TV_CHANNELS } from '../data/channels';
 import { initEpgRoutes, getMappedTvgId } from './epgService';
@@ -12,7 +12,7 @@ import {
   handleMovieCaptionProxy,
   registerExtraMovieProviders,
   renderX8rrEmbedHtml,
-  upstreamHeaders,
+  listMovieProviders,
 } from './x8rrMoviesEngine';
 import { NODE_EXTRA_MOVIE_PROVIDERS, discoverXpassBuilds } from './x8rrNodeProviders';
 import { initX8rrMusicEngine } from './x8rrMusicEngine';
@@ -433,12 +433,23 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
   });
 
   // 4. x8rr/movies Stream API, Subtitles API, Caption Proxy & CORS/HLS/Range Proxy Routes
+  app.get('/api/movie-server/providers', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.json({ providers: listMovieProviders() });
+  });
+
   app.get('/api/movie-server/stream/movie/:tmdbId', async (req, res) => {
     try {
       res.setHeader('Access-Control-Allow-Origin', '*');
       const bypassCache = req.query.refresh === '1';
-      const streams = await scrapeMovieStreams('movie', req.params.tmdbId, undefined, undefined, bypassCache);
-      res.json({ streams });
+      const requestedProvider =
+        typeof req.query.provider === 'string'
+          ? req.query.provider
+          : typeof req.query.server === 'string'
+            ? req.query.server
+            : undefined;
+      const streams = await scrapeMovieStreams('movie', req.params.tmdbId, undefined, undefined, bypassCache, requestedProvider);
+      res.json({ streams, providers: listMovieProviders() });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Stream scrape failed' });
     }
@@ -449,8 +460,14 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
       res.setHeader('Access-Control-Allow-Origin', '*');
       const { tmdbId, season, episode } = req.params;
       const bypassCache = req.query.refresh === '1';
-      const streams = await scrapeMovieStreams('tv', tmdbId, season, episode, bypassCache);
-      res.json({ streams });
+      const requestedProvider =
+        typeof req.query.provider === 'string'
+          ? req.query.provider
+          : typeof req.query.server === 'string'
+            ? req.query.server
+            : undefined;
+      const streams = await scrapeMovieStreams('tv', tmdbId, season, episode, bypassCache, requestedProvider);
+      res.json({ streams, providers: listMovieProviders() });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Stream scrape failed' });
     }
@@ -539,267 +556,6 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
       if (!res.headersSent) {
         res.status(502).json({ error: err?.message || 'Movie proxy failed' });
       }
-    }
-  });
-
-  // 4.1 Movie/Series Stream Download Endpoint (/api/movie-server/download)
-  app.get('/api/movie-server/download', async (req, res) => {
-    const rawTarget = typeof req.query.url === 'string' ? req.query.url.trim() : '';
-    if (!rawTarget) {
-      return res.status(400).send('Stream URL required');
-    }
-
-    const title = typeof req.query.title === 'string' && req.query.title.trim()
-      ? req.query.title.trim()
-      : 'video';
-    const quality = typeof req.query.quality === 'string' ? req.query.quality.trim().toLowerCase() : '';
-    const initialType = typeof req.query.type === 'string' ? req.query.type.trim().toLowerCase() : '';
-    const safeTitle = title.replace(/[^\w\s.-]/g, '').trim().replace(/\s+/g, '_') || 'video';
-    const filename = `${safeTitle}.mp4`;
-
-    let customHeaders: Record<string, string | null> = {};
-    if (typeof req.query.headers === 'string') {
-      try {
-        const parsed = JSON.parse(req.query.headers);
-        if (parsed && typeof parsed === 'object') {
-          for (const [k, v] of Object.entries(parsed)) {
-            if (typeof v === 'string' || v === null) customHeaders[k] = v;
-          }
-        }
-      } catch {}
-    }
-
-    type DownloadCandidate = {
-      url: string;
-      type?: string;
-      headers?: Record<string, string | null>;
-    };
-
-    let altList: DownloadCandidate[] = [];
-    if (typeof req.query.altUrls === 'string') {
-      try {
-        const parsed = JSON.parse(req.query.altUrls);
-        if (Array.isArray(parsed)) altList = parsed;
-      } catch {}
-    }
-
-    const localPort = (req.socket as any)?.localPort || Number(process.env.PORT || 3000) || 3000;
-    const localBase = `http://127.0.0.1:${localPort}`;
-
-    const setDownloadHeaders = (contentLength?: string | null) => {
-      if (res.headersSent) return;
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-      res.setHeader('Content-Type', 'video/mp4');
-      res.setHeader('X-Accel-Buffering', 'no');
-      res.setHeader('Cache-Control', 'no-transform, no-store');
-      res.setHeader('CF-Cache-Status', 'BYPASS');
-      res.setHeader('CDN-Cache-Control', 'no-store');
-      if (contentLength) {
-        res.setHeader('Content-Length', contentLength);
-      }
-    };
-
-    const runFfmpeg = (
-      localM3u8Url: string,
-      useAdtsBsf: boolean
-    ): Promise<{ ok: boolean; wroteBytes: boolean }> => {
-      return new Promise((resolve) => {
-        const args = [
-          '-y',
-          '-hide_banner',
-          '-loglevel',
-          'error',
-          '-allowed_extensions',
-          'ALL',
-          '-protocol_whitelist',
-          'file,http,https,tcp,tls,crypto,data',
-          '-reconnect',
-          '1',
-          '-reconnect_streamed',
-          '1',
-          '-reconnect_delay_max',
-          '4',
-          '-i',
-          localM3u8Url,
-          '-map',
-          '0:v:0',
-          '-map',
-          '0:a:0?',
-          '-c:v',
-          'copy',
-          ...(useAdtsBsf ? ['-c:a', 'copy', '-bsf:a', 'aac_adtstoasc'] : ['-c:a', 'aac', '-b:a', '192k']),
-          '-movflags',
-          'frag_keyframe+empty_moov+default_base_moof',
-          '-f',
-          'mp4',
-          'pipe:1',
-        ];
-
-        const ff = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
-        let wroteBytes = false;
-        let settled = false;
-
-        const onClientClose = () => {
-          try {
-            if (!ff.killed) ff.kill('SIGKILL');
-          } catch {}
-        };
-        res.once('close', onClientClose);
-
-        ff.stdout.on('data', (chunk: Buffer) => {
-          if (!wroteBytes) {
-            wroteBytes = true;
-            setDownloadHeaders();
-          }
-          if (!res.writableEnded) {
-            res.write(chunk);
-          }
-        });
-
-        ff.stdout.on('end', () => {
-          if (wroteBytes && !res.writableEnded) {
-            res.end();
-          }
-        });
-
-        ff.on('error', () => {
-          res.removeListener('close', onClientClose);
-          if (!settled) {
-            settled = true;
-            resolve({ ok: wroteBytes, wroteBytes });
-          }
-        });
-
-        ff.on('close', (code) => {
-          res.removeListener('close', onClientClose);
-          if (!settled) {
-            settled = true;
-            if (wroteBytes && !res.writableEnded) res.end();
-            resolve({ ok: wroteBytes || code === 0, wroteBytes });
-          }
-        });
-      });
-    };
-
-    const candidates: DownloadCandidate[] = [
-      { url: rawTarget, type: initialType, headers: customHeaders },
-      ...altList,
-    ];
-
-    for (const candidate of candidates) {
-      if (res.writableEnded || res.destroyed) return;
-
-      const streamUrl = (candidate?.url || '').trim();
-      if (!streamUrl) continue;
-      const hdrMap = candidate.headers || {};
-      const looksLikeM3u8 = /\.m3u8?(\?|$)|playlist|master/i.test(streamUrl);
-      const isDirectFile =
-        candidate.type === 'file' ||
-        (!looksLikeM3u8 && /\.(mp4|m4v|mov|webm|mkv)(\?|$)/i.test(streamUrl));
-
-      if (isDirectFile) {
-        const connectCtrl = new AbortController();
-        const connectTimer = setTimeout(() => connectCtrl.abort(), 15000);
-        const onClientAbort = () => connectCtrl.abort();
-        res.once('close', onClientAbort);
-        try {
-          const headers = upstreamHeaders(streamUrl, hdrMap);
-          const upstream = await fetch(streamUrl, {
-            headers,
-            redirect: 'follow',
-            signal: connectCtrl.signal,
-          });
-          clearTimeout(connectTimer);
-          res.removeListener('close', onClientAbort);
-
-          const ct = (upstream.headers.get('content-type') || '').toLowerCase();
-          if (upstream.ok && upstream.body && !ct.includes('mpegurl') && !ct.includes('text/html')) {
-            const len = !upstream.headers.get('content-encoding')
-              ? upstream.headers.get('content-length')
-              : null;
-            setDownloadHeaders(len);
-            const s = Readable.fromWeb(upstream.body as any);
-            await new Promise<void>((resolve) => {
-              s.on('error', () => {
-                if (!res.writableEnded) res.end();
-                resolve();
-              });
-              s.on('end', () => resolve());
-              res.once('close', () => {
-                s.destroy();
-                resolve();
-              });
-              s.pipe(res);
-            });
-            return;
-          }
-          try { await upstream.body?.cancel(); } catch {}
-        } catch {
-          clearTimeout(connectTimer);
-          res.removeListener('close', onClientAbort);
-        }
-        // If direct fetch actually returned HLS playlist or failed, fall through only if HLS-capable
-        if (!looksLikeM3u8 && candidate.type === 'file') {
-          continue;
-        }
-      }
-
-      // HLS download path: route through our exact local /api/movie-server/proxy
-      // so Cloudflare/Referer/Origin/HostToken/disguised extensions match playback 100%.
-      const headersParam =
-        Object.keys(hdrMap).length > 0 ? `&headers=${encodeURIComponent(JSON.stringify(hdrMap))}` : '';
-      let localProxyM3u8 = `${localBase}/api/movie-server/proxy?url=${encodeURIComponent(streamUrl)}${headersParam}`;
-
-      try {
-        const probeRes = await fetch(localProxyM3u8, { signal: AbortSignal.timeout(10000) });
-        if (!probeRes.ok) continue;
-        const manifestText = await probeRes.text();
-        if (!manifestText.includes('#EXTM3U') && !manifestText.includes('#EXTINF')) {
-          continue;
-        }
-
-        if (manifestText.includes('#EXT-X-STREAM-INF')) {
-          const lines = manifestText.split(/\r?\n/).map((l) => l.trim());
-          const targetHeight =
-            quality && quality !== 'auto' ? parseInt(quality.replace(/\D/g, ''), 10) || 1080 : 1080;
-          let bestDiff = Infinity;
-          let chosenPath = '';
-          for (let i = 0; i < lines.length; i++) {
-            if (lines[i].startsWith('#EXT-X-STREAM-INF')) {
-              const resMatch = lines[i].match(/RESOLUTION=\d+x(\d+)/i);
-              const height = resMatch ? parseInt(resMatch[1], 10) : 0;
-              const nextLine = lines[i + 1];
-              if (nextLine && !nextLine.startsWith('#')) {
-                const diff = height > 0 ? Math.abs(height - targetHeight) : 9999;
-                if (diff < bestDiff) {
-                  bestDiff = diff;
-                  chosenPath = nextLine;
-                }
-              }
-            }
-          }
-          if (chosenPath) {
-            localProxyM3u8 = new URL(chosenPath, localBase).href;
-          }
-        }
-      } catch {
-        continue;
-      }
-
-      // Pass 1: fast stream copy with ADTS->ASC filter (works for .ts HLS without re-encoding)
-      const pass1 = await runFfmpeg(localProxyM3u8, true);
-      if (pass1.wroteBytes || res.writableEnded || res.destroyed) return;
-
-      // Pass 2: copy video + transcode audio cleanly (works for CMAF/fMP4/AC3/Opus streams)
-      const pass2 = await runFfmpeg(localProxyM3u8, false);
-      if (pass2.wroteBytes || res.writableEnded || res.destroyed) return;
-    }
-
-    if (!res.headersSent) {
-      res.status(502).send('Unable to download movie stream');
-    } else if (!res.writableEnded) {
-      res.end();
     }
   });
 

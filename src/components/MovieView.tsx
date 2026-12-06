@@ -80,13 +80,12 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
   const observerTarget = useRef<HTMLDivElement>(null);
   const isPlayerOpen = selectedMedia !== null;
 
-  // Sync Continue Watching items on updates
+  // Sync Continue Watching items across localStorage, Firestore, and backend API
   useEffect(() => {
-    const handleUpdate = () => {
-      setContinueWatchingList(watchHistoryService.getAll());
-    };
-    window.addEventListener('frosted:watch-history-update', handleUpdate);
-    return () => window.removeEventListener('frosted:watch-history-update', handleUpdate);
+    setContinueWatchingList(watchHistoryService.getAll());
+    return watchHistoryService.subscribeWatchHistory((items) => {
+      setContinueWatchingList(items);
+    });
   }, []);
 
   useEffect(() => {
