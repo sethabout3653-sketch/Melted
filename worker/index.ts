@@ -97,7 +97,13 @@ export default {
     const reqPath = url.pathname || '';
     const waitUntil = ctx?.waitUntil ? ctx.waitUntil.bind(ctx) : undefined;
 
-    if (reqPath === '/ws-db' || reqPath === '/ws-db/' || reqPath.startsWith('/api/ws-db/')) {
+    if (
+      reqPath === '/ws-db' ||
+      reqPath === '/ws-db/' ||
+      reqPath.startsWith('/api/ws-db/') ||
+      reqPath === '/api/watch-history' ||
+      reqPath === '/api/watch-history/'
+    ) {
       const hub = env.SIGNALING_HUB.get(env.SIGNALING_HUB.idFromName('global'));
       return hub.fetch(request);
     }

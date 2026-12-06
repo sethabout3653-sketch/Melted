@@ -619,6 +619,41 @@ export class CfHubCore {
       new Response(JSON.stringify(body), { status, headers });
 
     try {
+      if (request.method === 'GET' && pathname === '/api/watch-history') {
+        const userId = url.searchParams.get('userId') || 'guest';
+        const stored = this.storage
+          ? await this.storage.get<{ items: unknown[]; removedIds?: Record<string, number>; updatedAt: number }>(`watch_history:${userId}`)
+          : undefined;
+        return json(stored || { items: [], removedIds: {}, updatedAt: 0 });
+      }
+
+      if (request.method === 'POST' && pathname === '/api/watch-history') {
+        const body = (await request.json().catch(() => ({}))) as any;
+        const { userId, items, removedIds, updatedAt } = body || {};
+        if (!userId || typeof userId !== 'string') {
+          return json({ error: 'Missing userId' }, 400);
+        }
+        const storageKey = `watch_history:${userId}`;
+        const existing = this.storage
+          ? await this.storage.get<{ items: unknown[]; removedIds?: Record<string, number>; updatedAt: number }>(storageKey)
+          : undefined;
+        const nextTs = typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? updatedAt : Date.now();
+        if (existing && typeof existing.updatedAt === 'number' && existing.updatedAt > nextTs) {
+          return json({ success: true, ...existing });
+        }
+        const cleanItems = Array.isArray(items) ? items.slice(0, 40) : [];
+        const cleanRemoved = removedIds && typeof removedIds === 'object' ? removedIds : {};
+        const updated = {
+          items: cleanItems,
+          removedIds: cleanRemoved,
+          updatedAt: nextTs,
+        };
+        if (this.storage) {
+          await this.storage.put(storageKey, updated);
+        }
+        return json({ success: true, ...updated });
+      }
+
       if (request.method === 'GET' && pathname === '/api/ws-db/snapshot') {
         return json({
           success: true,

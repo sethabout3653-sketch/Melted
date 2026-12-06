@@ -68,16 +68,6 @@ export function useGlobalChat({
   firebaseUserId?: string | null;
 }) {
   const [currentUser, setCurrentUser] = useState(() => {
-    // Clean up legacy frosted_ keys without touching saved favorites, game saves, or Scramjet cookies
-    try {
-      const allKeys = Object.keys(localStorage);
-      allKeys.forEach((key) => {
-        if (key.startsWith('frosted_')) {
-          localStorage.removeItem(key);
-        }
-      });
-    } catch {}
-
     // Priority: Firebase Auth UID > Stored Guest ID > Random New ID
     const storedId = localStorage.getItem('frosthub_chat_user_id');
     const savedId = firebaseUserId || storedId || ('u_' + Math.random().toString(36).substr(2, 6));

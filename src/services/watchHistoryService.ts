@@ -27,9 +27,10 @@ interface WatchHistoryEnvelope {
   updatedAt: number;
 }
 
-const STORAGE_KEY = 'frosted_continue_watching_v3';
-const REMOVED_KEY = 'frosted_continue_watching_removed_v1';
-const UPDATED_AT_KEY = 'frosted_continue_watching_updated_v1';
+const STORAGE_KEY = 'frosthub_continue_watching_v4';
+const LEGACY_STORAGE_KEY = 'frosted_continue_watching_v3';
+const REMOVED_KEY = 'frosthub_continue_watching_removed_v1';
+const UPDATED_AT_KEY = 'frosthub_continue_watching_updated_v1';
 const MAX_ITEMS = 40;
 
 let remoteSyncTimer: number | null = null;
@@ -41,7 +42,7 @@ function readRemovedIds(): Record<string, number> {
   if (cachedRemoved !== null) return cachedRemoved;
   if (typeof window === 'undefined') return {};
   try {
-    const raw = localStorage.getItem(REMOVED_KEY);
+    const raw = localStorage.getItem(REMOVED_KEY) || localStorage.getItem('frosted_continue_watching_removed_v1');
     const parsed = raw ? JSON.parse(raw) : {};
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       cachedRemoved = parsed;
@@ -56,7 +57,7 @@ function readUpdatedAt(): number {
   if (cachedUpdatedAt !== null) return cachedUpdatedAt;
   if (typeof window === 'undefined') return 0;
   try {
-    const val = Number(localStorage.getItem(UPDATED_AT_KEY) || 0);
+    const val = Number(localStorage.getItem(UPDATED_AT_KEY) || localStorage.getItem('frosted_continue_watching_updated_v1') || 0);
     cachedUpdatedAt = Number.isFinite(val) && val > 0 ? val : 0;
     return cachedUpdatedAt;
   } catch {
@@ -103,7 +104,7 @@ function getStore(): WatchProgressItem[] {
   if (cachedItems !== null) return cachedItems;
   if (typeof window === 'undefined') return [];
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) {
       cachedItems = [];
       return cachedItems;
