@@ -700,7 +700,7 @@ async function resolvePlayableAudio(params: {
   const primaryYtmId = orderedIds[0];
   const altYtmIds = orderedIds.slice(1, 5);
   const out = {
-    streamUrl: `/api/yt-stream?v=${encodeURIComponent(primaryYtmId)}&audio=1`,
+    streamUrl: `/api/music/stream?u=${encodeURIComponent(`/api/yt-stream?v=${encodeURIComponent(primaryYtmId)}&audio=1`)}`,
     kind: 'ytm' as const,
     source: 'ytm',
     ytmId: primaryYtmId,
