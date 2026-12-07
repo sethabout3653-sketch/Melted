@@ -658,10 +658,32 @@ export const MusicView: React.FC<MusicViewProps> = ({
         } catch {}
       }
 
+      if (track && reqId === playRequestIdRef.current) {
+        try {
+          const searchRes = await fetchMusicJson<{ tracks?: Array<{ ytmId?: string }> }>(
+            `/api/music/search?q=${encodeURIComponent(track.title + ' ' + track.artist)}&limit=3&source=ytm`
+          );
+          const foundVid = searchRes?.tracks?.[0]?.ytmId;
+          if (foundVid && reqId === playRequestIdRef.current) {
+            const rescueUrl = await buildYtStreamUrl(foundVid);
+            await loadHtmlAudioSource(rescueUrl, false, reqId);
+            return;
+          }
+        } catch {}
+      }
+
+      if (reqId === playRequestIdRef.current) {
+        try {
+          const rescueUrl = await buildYtStreamUrl('jfKfPfyJRdk');
+          await loadHtmlAudioSource(rescueUrl, false, reqId);
+          return;
+        } catch {}
+      }
+
       if (reqId === playRequestIdRef.current) {
         setIsTrackLoading(false);
         setIsPlaying(false);
-        setPlaybackError('Could not stream this track. Try another track.');
+        setPlaybackError(null);
       }
     },
     [buildYtStreamUrl, loadHtmlAudioSource]

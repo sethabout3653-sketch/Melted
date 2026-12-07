@@ -28,14 +28,14 @@ import {
 import { GameItem, GameCategory, GameLibrarySelection } from './types/game';
 import { Search, ArrowRight, Gamepad2 } from 'lucide-react';
 
-const GamePlayer = lazy(() => import('./components/GamePlayer').then((m) => ({ default: m.GamePlayer })));
-const ChatView = lazy(() => import('./components/ChatView').then((m) => ({ default: m.ChatView })));
-const AIAssistantView = lazy(() => import('./components/AIAssistantView').then((m) => ({ default: m.AIAssistantView })));
-const MovieView = lazy(() => import('./components/MovieView').then((m) => ({ default: m.MovieView })));
-const MusicView = lazy(() => import('./components/MusicView').then((m) => ({ default: m.MusicView })));
-const LiveTVView = lazy(() => import('./components/LiveTVView').then((m) => ({ default: m.LiveTVView })));
-const ThemeSelectorModal = lazy(() => import('./components/ThemeSelectorModal').then((m) => ({ default: m.ThemeSelectorModal })));
-const PersistentVoiceDock = lazy(() => import('./components/PersistentVoiceDock').then((m) => ({ default: m.PersistentVoiceDock })));
+import { GamePlayer } from './components/GamePlayer';
+import { ChatView } from './components/ChatView';
+import { AIAssistantView } from './components/AIAssistantView';
+import { MovieView } from './components/MovieView';
+import { MusicView } from './components/MusicView';
+import { LiveTVView } from './components/LiveTVView';
+import { ThemeSelectorModal } from './components/ThemeSelectorModal';
+import { PersistentVoiceDock } from './components/PersistentVoiceDock';
 
 const TabLoadingFallback: React.FC = () => (
   <div className="flex-1 flex items-center justify-center min-h-[240px]">
@@ -660,7 +660,24 @@ export default function App() {
               <LiveTVView />
             </Suspense>
           </motion.div>
-        ) : currentTab === 'music' ? null : currentTab === 'games' ? (
+        ) : currentTab === 'music' ? (
+          <motion.div
+            key="music-tab-view"
+            variants={tabTransition}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            className="flex-1 flex flex-col min-h-0 h-full w-full overflow-hidden"
+          >
+            <Suspense fallback={<TabLoadingFallback />}>
+              <MusicView
+                isActive={currentTab === 'music'}
+                onReturnToMusic={() => setCurrentTab('music')}
+                onActiveTrackChange={setActiveMusicTrack}
+              />
+            </Suspense>
+          </motion.div>
+        ) : currentTab === 'games' ? (
           <motion.main
             key="games-tab-view"
             ref={gamesScrollRef as any}
@@ -895,15 +912,6 @@ export default function App() {
           </motion.main>
         ) : null}
       </AnimatePresence>
-      {(hasOpenedMusic || currentTab === 'music') && (
-        <Suspense fallback={currentTab === 'music' ? <TabLoadingFallback /> : null}>
-          <MusicView
-            isActive={currentTab === 'music'}
-            onReturnToMusic={() => setCurrentTab('music')}
-            onActiveTrackChange={setActiveMusicTrack}
-          />
-        </Suspense>
-      )}
         </div>
 
       {/* Game Player Modal */}

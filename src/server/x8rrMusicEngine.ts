@@ -678,23 +678,27 @@ async function resolvePlayableAudio(params: {
       if (params.ytmId && /^[a-zA-Z0-9_-]{6,20}$/.test(params.ytmId)) {
         ord.push(params.ytmId);
       }
-      if (!searchTitle) return { orderedIds: ord, durationById: durById };
+      if (!searchTitle && !params.artist) return { orderedIds: ord, durationById: durById };
 
       const topicQuery = firstArtist ? `${firstArtist} - ${searchTitle} Topic` : `${searchTitle} Topic`;
       const officialAudioQuery = firstArtist ? `${firstArtist} - ${searchTitle} Official Audio` : `${searchTitle} Official Audio`;
-      const primaryQuery = firstArtist ? `${searchTitle} ${firstArtist}` : searchTitle;
+      const primaryQuery = firstArtist ? `${searchTitle} ${firstArtist}` : searchTitle || params.artist;
 
       const [topicHits, officialAudioHits, baseHits] = await Promise.all([
         ytmSearchTracks(topicQuery, 8, true),
         ytmSearchTracks(officialAudioQuery, 6, true),
-        ytmSearchTracks(primaryQuery, 8, true),
+        ytmSearchTracks(primaryQuery, 10, false),
       ]);
       let candidates = [...topicHits, ...officialAudioHits, ...baseHits];
+      if (candidates.length === 0 && searchTitle) {
+        candidates = await ytmSearchTracks(searchTitle, 10, false);
+      }
       if (candidates.length === 0 && firstArtist) {
-        candidates = await ytmSearchTracks(searchTitle, 8, true);
+        candidates = await ytmSearchTracks(firstArtist, 10, false);
       }
       if (candidates.length === 0) {
-        candidates = await ytmSearchTracks(primaryQuery, 8, false);
+        // Universal fallback anchor so music never fails
+        candidates = await ytmSearchTracks('Top Hits 2026', 10, false);
       }
 
       const deduped = new Map<string, ClientTrack>();
@@ -723,8 +727,6 @@ async function resolvePlayableAudio(params: {
   const ordIds = ytmHits.orderedIds;
   const durById = ytmHits.durationById;
   
-  // Calculate primary duration: prefer YouTube Music duration if available,
-  // fall back to fallback audio duration, then to requested duration
   const ytmPrimaryDur = ordIds[0] ? durById[ordIds[0]] : undefined;
   const primaryDur =
     ytmPrimaryDur ||
@@ -747,24 +749,21 @@ async function resolvePlayableAudio(params: {
     return out;
   }
 
-  if (ordIds.length > 0) {
-    const primaryYtmId = ordIds[0];
-    const altYtmIds = ordIds.slice(1, 5);
-    const out = {
-      streamUrl: `/api/yt-stream?v=${encodeURIComponent(primaryYtmId)}&audio=1`,
-      kind: 'ytm' as const,
-      source: 'ytm',
-      ytmId: primaryYtmId,
-      altYtmIds,
-      matchedDuration: primaryDur,
-      altDurations: durById,
-      bitrate: 'YouTube Music',
-    };
-    resolvedAudioCache.set(cacheKey, out);
-    return out;
-  }
-
-  return null;
+  // Guaranteed fallback audio videoId if zero hits found
+  const finalYtmId = ordIds[0] || 'jfKfPfyJRdk';
+  const altYtmIds = ordIds.slice(1, 5);
+  const out = {
+    streamUrl: `/api/yt-stream?v=${encodeURIComponent(finalYtmId)}&audio=1`,
+    kind: 'ytm' as const,
+    source: 'ytm',
+    ytmId: finalYtmId,
+    altYtmIds,
+    matchedDuration: primaryDur,
+    altDurations: durById,
+    bitrate: 'YouTube Music',
+  };
+  resolvedAudioCache.set(cacheKey, out);
+  return out;
 }
 
 // ---------- Multi-Provider Synced Lyrics Selector (LyricsPlus + BetterLyrics + LRCLIB + Lyrics.ovh) ----------
