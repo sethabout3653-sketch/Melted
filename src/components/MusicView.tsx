@@ -912,7 +912,16 @@ export const MusicView: React.FC<MusicViewProps> = ({
     const lines = lyricsData?.lines || [];
     if (lines.length === 0) return -1;
     for (let i = lines.length - 1; i >= 0; i--) {
-      if (preciseMs >= lines[i].startMs - 80) return i;
+      const line = lines[i];
+      if (preciseMs >= line.startMs - 80) {
+        if (line.endMs > 0 && preciseMs > line.endMs + 1500) {
+          const nextLine = lines[i + 1];
+          if (nextLine && preciseMs < nextLine.startMs - 120) {
+            return -1;
+          }
+        }
+        return i;
+      }
     }
     return -1;
   }, [lyricsData?.lines, preciseMs]);
@@ -2200,7 +2209,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                               );
                             }
 
-                            const syllables = word.syllables && word.syllables.length > 1 ? word.syllables : null;
+                            const syllables = word.syllables && word.syllables.length >= 1 ? word.syllables : null;
                             if (syllables) {
                               return (
                                 <span key={wIdx} className={`inline-flex ${trailingSpace}`}>

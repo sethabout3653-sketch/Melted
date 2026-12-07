@@ -892,22 +892,22 @@ async function enrichLyricsWithTranslationAndRomanization(
 
 function scoreLyricsCandidate(cand: LyricsResponse, targetDuration?: number): number {
   let score = 0;
-  if (cand.syncType === 'syllable') score += 360;
-  else if (cand.syncType === 'word') score += 290;
-  else if (cand.syncType === 'line') score += 210;
-  else if (cand.syncType === 'plain') score += 30;
+  if (cand.syncType === 'syllable') score += 500;
+  else if (cand.syncType === 'word') score += 400;
+  else if (cand.syncType === 'line') score += 200;
+  else if (cand.syncType === 'plain') score += 20;
 
   const src = (cand.source || '').toLowerCase();
-  if (src.includes('apple') || src.includes('betterlyrics')) score += 45;
-  else if (src.includes('lyricsplus') || src.includes('musixmatch') || src.includes('spotify')) score += 35;
-  else if (src.includes('lrclib')) score += 15;
+  if (src.includes('apple') || src.includes('betterlyrics')) score += 180;
+  else if (src.includes('lyricsplus') || src.includes('musixmatch') || src.includes('spotify')) score += 150;
+  else if (src.includes('lrclib')) score -= 100;
 
-  if (cand.lines.length >= 4) score += 20;
+  if (cand.lines.length >= 4) score += 30;
 
   if (targetDuration && targetDuration > 20 && cand.matchedDuration && cand.matchedDuration > 20) {
     const diff = Math.abs(cand.matchedDuration - targetDuration);
-    if (diff <= 3) score += 35;
-    else if (diff <= 7) score += 15;
+    if (diff <= 3) score += 45;
+    else if (diff <= 7) score += 20;
     else if (diff > 12) score -= Math.min(80, Math.round(diff * 2));
   }
 
@@ -937,7 +937,8 @@ export async function fetchBestSyncedLyrics(params: {
     (params.duration && params.duration > 0 ? params.duration : undefined) ||
     (params.catalogDuration && params.catalogDuration > 0 ? params.catalogDuration : undefined);
 
-  const [lpRes, blRes, lrcRes] = await Promise.allSettled([
+  // 1. Query dedicated studio lyric services (Apple Music, Musixmatch, Spotify via LyricsPlus and BetterLyrics)
+  const [lpRes, blRes] = await Promise.allSettled([
     fetchFromLyricsPlus({
       title: cleanTitle,
       artist: firstArtist,
@@ -949,7 +950,28 @@ export async function fetchBestSyncedLyrics(params: {
       artist: firstArtist,
       album: params.album,
     }),
-    fetchFromLrcLib({
+  ]);
+
+  const studioCandidates: LyricsResponse[] = [];
+  if (lpRes.status === 'fulfilled' && lpRes.value?.found && lpRes.value.lines.length > 0) {
+    studioCandidates.push(lpRes.value);
+  }
+  if (blRes.status === 'fulfilled' && blRes.value?.found && blRes.value.lines.length > 0) {
+    studioCandidates.push(blRes.value);
+  }
+
+  if (studioCandidates.length > 0) {
+    studioCandidates.sort((a, b) => scoreLyricsCandidate(b, targetDuration) - scoreLyricsCandidate(a, targetDuration));
+    const winner = studioCandidates[0];
+    return enrichLyricsWithTranslationAndRomanization(winner, {
+      wantTranslation: Boolean(params.translate),
+      wantRomanization: Boolean(params.romanize),
+    });
+  }
+
+  // 2. Only if studio lyric services returned nothing, query LRCLIB as a backup
+  try {
+    const lrc = await fetchFromLrcLib({
       rawTitle,
       rawArtist,
       cleanTitle,
@@ -957,22 +979,14 @@ export async function fetchBestSyncedLyrics(params: {
       album: params.album,
       audioDuration: params.audioDuration || params.duration,
       catalogDuration: params.catalogDuration,
-    }),
-  ]);
-
-  const candidates: LyricsResponse[] = [];
-  if (lpRes.status === 'fulfilled' && lpRes.value?.found) candidates.push(lpRes.value);
-  if (blRes.status === 'fulfilled' && blRes.value?.found) candidates.push(blRes.value);
-  if (lrcRes.status === 'fulfilled' && lrcRes.value?.found) candidates.push(lrcRes.value);
-
-  if (candidates.length > 0) {
-    candidates.sort((a, b) => scoreLyricsCandidate(b, targetDuration) - scoreLyricsCandidate(a, targetDuration));
-    const winner = candidates[0];
-    return enrichLyricsWithTranslationAndRomanization(winner, {
-      wantTranslation: Boolean(params.translate),
-      wantRomanization: Boolean(params.romanize),
     });
-  }
+    if (lrc && lrc.found && lrc.lines.length > 0) {
+      return enrichLyricsWithTranslationAndRomanization(lrc, {
+        wantTranslation: Boolean(params.translate),
+        wantRomanization: Boolean(params.romanize),
+      });
+    }
+  } catch {}
 
   // Fallback: Lyrics.ovh plain lyrics
   try {
