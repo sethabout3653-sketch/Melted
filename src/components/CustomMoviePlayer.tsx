@@ -634,6 +634,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     const onCanPlay = () => {
       if (cancelled) return;
+      setStatus('playing');
       tryApplyDesiredSeek();
     };
 
@@ -1191,15 +1192,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         )}
 
         {/* Loading Spinner & Status */}
-        {status === 'loading' && (
+        {status === 'loading' && streams.length === 0 && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 gap-3 pointer-events-none px-4 text-center z-20">
             <Loader2 className="w-10 h-10 text-[var(--brand-blue)] animate-spin" />
             <p className="text-sm font-semibold text-white/90 drop-shadow">{statusMessage}</p>
-            {streams.length === 0 && (
-              <p className="text-xs font-mono text-white/55 tabular-nums">
-                Finding stream · {searchElapsedSec}s / 500s
-              </p>
-            )}
+            <p className="text-xs font-mono text-white/55 tabular-nums">
+              Finding stream · {searchElapsedSec}s / 500s
+            </p>
           </div>
         )}
 
