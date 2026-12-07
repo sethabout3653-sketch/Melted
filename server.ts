@@ -289,6 +289,7 @@ function filterAndFormatServerTmdbItems(raw: any[], forcedType?: 'movie' | 'tv')
   return (raw || [])
     .filter((item) => {
       if (!item || item.media_type === 'person') return false;
+      if (forcedType && item.media_type && item.media_type !== forcedType) return false;
       if (!(item.title || item.name)) return false;
       if (!item.poster_path) return false;
       const dateStr = item.release_date || item.first_air_date;
@@ -303,11 +304,22 @@ function filterAndFormatServerTmdbItems(raw: any[], forcedType?: 'movie' | 'tv')
       }
       return true;
     })
-    .map((item) => ({
-      ...item,
-      id: String(item.id),
-      media_type: forcedType || (item.media_type === 'tv' || (!item.title && item.name) ? 'tv' : 'movie'),
-    }));
+    .map((item) => {
+      const mType: 'movie' | 'tv' =
+        forcedType ||
+        (item.media_type === 'tv' || item.media_type === 'movie'
+          ? item.media_type
+          : item.first_air_date && !item.release_date
+            ? 'tv'
+            : !item.title && item.name
+              ? 'tv'
+              : 'movie');
+      return {
+        ...item,
+        id: String(item.id),
+        media_type: mType,
+      };
+    });
 }
 
 async function executeTmdbToolCall(
@@ -4839,6 +4851,10 @@ async function startServer() {
       res.sendFile(path.resolve(distPath, 'index.html'));
     });
   }
+
+  server.requestTimeout = 540_000;
+  server.headersTimeout = 545_000;
+  server.keepAliveTimeout = 65_000;
 
   server.listen(Number(PORT), '0.0.0.0', () => {
     console.log(`🔥 Frosted server running on http://0.0.0.0:${PORT} (Mode: ${IS_PROD ? 'Production' : 'Development'})`);

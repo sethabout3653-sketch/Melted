@@ -440,6 +440,8 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
 
   app.get('/api/movie-server/stream/movie/:tmdbId', async (req, res) => {
     try {
+      req.setTimeout(520_000);
+      res.setTimeout(520_000);
       res.setHeader('Access-Control-Allow-Origin', '*');
       const bypassCache = req.query.refresh === '1';
       const requestedProvider =
@@ -457,6 +459,8 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
 
   app.get('/api/movie-server/stream/tv/:tmdbId/:season/:episode', async (req, res) => {
     try {
+      req.setTimeout(520_000);
+      res.setTimeout(520_000);
       res.setHeader('Access-Control-Allow-Origin', '*');
       const { tmdbId, season, episode } = req.params;
       const bypassCache = req.query.refresh === '1';

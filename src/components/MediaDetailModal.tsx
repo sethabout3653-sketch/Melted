@@ -20,7 +20,9 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
   const [selectedEpisode, setSelectedEpisode] = useState<number>(1);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  const isTV = detailedMedia.media_type === 'tv' || !!detailedMedia.first_air_date;
+  const isTV =
+    detailedMedia.media_type === 'tv' ||
+    (detailedMedia.media_type !== 'movie' && (!!detailedMedia.first_air_date || (!detailedMedia.title && !!detailedMedia.name)));
 
   useEffect(() => {
     setDetailedMedia(media);
@@ -44,7 +46,10 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
     let cancelled = false;
     const loadDetails = async () => {
       setIsLoading(true);
-      const mType: 'movie' | 'tv' = media.media_type === 'tv' || !!media.first_air_date ? 'tv' : 'movie';
+      const mType: 'movie' | 'tv' =
+        media.media_type === 'tv' || (media.media_type !== 'movie' && (!!media.first_air_date || (!media.title && !!media.name)))
+          ? 'tv'
+          : 'movie';
       try {
         const [fullDetails, cList, rating, recs] = await Promise.all([
           mType === 'tv' ? tmdbService.getTVDetails(media.id) : tmdbService.getMovieDetails(media.id),
@@ -62,11 +67,13 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
             setContentRating(rating);
           }
           if (mType === 'tv') {
-            const validSeasons = (fullDetails.seasons || []).filter((s) => s.season_number > 0);
-            const sNum = validSeasons[0]?.season_number || 1;
-            setSelectedSeason(sNum);
-            const seasonData = await tmdbService.getTVSeason(media.id, sNum);
-            if (!cancelled) setSeasonEpisodes(seasonData.episodes || []);
+            const validSeasonsList = (fullDetails.seasons || [])
+              .filter((s) => s.season_number > 0)
+              .sort((a, b) => a.season_number - b.season_number);
+            const firstSeason = validSeasonsList[0]?.season_number || 1;
+            setSelectedSeason((prev) =>
+              validSeasonsList.some((s) => s.season_number === prev) ? prev : firstSeason
+            );
           }
         } else if (rating) {
           setContentRating(rating);
@@ -81,7 +88,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
     };
     void loadDetails();
     return () => { cancelled = true; };
-  }, [media.id, media.media_type, media.first_air_date, media.content_rating]);
+  }, [media.id, media.media_type, media.first_air_date, media.title, media.name, media.content_rating]);
 
   useEffect(() => {
     if (!isTV) return;
@@ -90,8 +97,9 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
       try {
         const seasonData = await tmdbService.getTVSeason(detailedMedia.id, selectedSeason);
         if (!cancelled) {
-          setSeasonEpisodes(seasonData.episodes || []);
-          setSelectedEpisode(1);
+          const eps = seasonData.episodes || [];
+          setSeasonEpisodes(eps);
+          setSelectedEpisode((prev) => (eps.some((ep) => ep.episode_number === prev) ? prev : eps[0]?.episode_number || 1));
         }
       } catch {}
     };
@@ -99,7 +107,9 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
     return () => { cancelled = true; };
   }, [selectedSeason, detailedMedia.id, isTV]);
 
-  const validSeasons = (detailedMedia.seasons || []).filter((s) => s.season_number > 0);
+  const validSeasons = (detailedMedia.seasons || [])
+    .filter((s) => s.season_number > 0)
+    .sort((a, b) => a.season_number - b.season_number);
   const runtimeMinutes = detailedMedia.runtime || detailedMedia.episode_run_time?.[0] || 0;
   const releaseYear = (detailedMedia.release_date || detailedMedia.first_air_date || '').slice(0, 4);
 
@@ -265,11 +275,14 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                   </h3>
                   <select
                     value={selectedSeason}
-                    onChange={(e) => setSelectedSeason(Number(e.target.value))}
+                    onChange={(e) => {
+                      setSelectedSeason(Number(e.target.value));
+                      setSelectedEpisode(1);
+                    }}
                     aria-label="Select season"
                     className="bg-black/50 border border-white/20 rounded-lg px-3.5 py-2 text-xs font-semibold text-white focus:outline-none focus:border-[var(--brand-blue)] min-h-[40px]"
                   >
-                    {(validSeasons.length > 0 ? validSeasons : [{ season_number: 1, episode_count: seasonEpisodes.length || 24 }]).map((s) => (
+                    {(validSeasons.length > 0 ? validSeasons : [{ season_number: selectedSeason, episode_count: seasonEpisodes.length || 1 }]).map((s) => (
                       <option key={s.season_number} value={s.season_number} className="bg-slate-900 text-white">
                         Season {s.season_number} ({s.episode_count} episodes)
                       </option>

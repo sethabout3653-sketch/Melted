@@ -606,8 +606,8 @@ export async function vidlinkExtract(
 
 // ---------- 4. VidFast / VidCore / VidUp White-Label Extractor ----------
 
-const VF_SERVER_TIMEOUT = 7000;
-const VF_TOTAL_TIMEOUT = 10000;
+const VF_SERVER_TIMEOUT = 45000;
+const VF_TOTAL_TIMEOUT = 120000;
 const VF_RATE_LIMIT_COOLDOWN = 60 * 1000;
 
 const vfScriptCache = new Map<string, Promise<vm.Script>>();
@@ -1166,11 +1166,20 @@ async function vidfastFamilyExtract(
 export const vidfastExtract = (t: 'movie' | 'tv', id: string, s?: number | string, e?: number | string) =>
   vidfastFamilyExtract({ base: 'https://vidfast.pro', id: 'vidfast', name: 'VidFast' }, t, id, s, e);
 
+export const vidfastIoExtract = (t: 'movie' | 'tv', id: string, s?: number | string, e?: number | string) =>
+  vidfastFamilyExtract({ base: 'https://vidfast.in', id: 'vidfast-io', name: 'VidFast Mirror' }, t, id, s, e);
+
 export const vidcoreExtract = (t: 'movie' | 'tv', id: string, s?: number | string, e?: number | string) =>
   vidfastFamilyExtract({ base: 'https://vidcore.io', id: 'vidcore', name: 'VidCore' }, t, id, s, e);
 
+export const vidcoreNetExtract = (t: 'movie' | 'tv', id: string, s?: number | string, e?: number | string) =>
+  vidfastFamilyExtract({ base: 'https://vidcore.net', id: 'vidcore-net', name: 'VidCore.net' }, t, id, s, e);
+
 export const vidupExtract = (t: 'movie' | 'tv', id: string, s?: number | string, e?: number | string) =>
   vidfastFamilyExtract({ base: 'https://vidup.to', id: 'vidup', name: 'VidUp' }, t, id, s, e);
+
+export const vidupLiveExtract = (t: 'movie' | 'tv', id: string, s?: number | string, e?: number | string) =>
+  vidfastFamilyExtract({ base: 'https://vidup.la', id: 'vidup-live', name: 'VidUp Mirror' }, t, id, s, e);
 
 // ---------- 5. CineSrc (cinesrc.st) ----------
 
@@ -1857,8 +1866,13 @@ export async function cinesrcExtract(
 // ---------- Registry Export for sethsrcEngine.ts ----------
 
 export const NODE_EXTRA_MOVIE_PROVIDERS: ProviderTask[] = [
-  { id: 'cinesrc', name: 'CineSrc', extract: cinesrcExtract, timeout: 22000 },
-  { id: 'hexa', name: 'Hexa', extract: hexaExtract },
-  { id: 'vidfast', name: 'VidFast', extract: firstNonEmpty(vidfastExtract, vidcoreExtract, vidupExtract), timeout: 22000 },
-  { id: 'vidlink', name: 'VidLink', extract: vidlinkExtract },
+  { id: 'cinesrc', name: 'CineSrc', extract: cinesrcExtract, timeout: 60000 },
+  { id: 'hexa', name: 'Hexa', extract: hexaExtract, timeout: 45000 },
+  { id: 'vidlink', name: 'VidLink', extract: vidlinkExtract, timeout: 45000 },
+  { id: 'vidfast', name: 'VidFast', extract: vidfastExtract, timeout: 120000 },
+  { id: 'vidcore', name: 'VidCore', extract: vidcoreExtract, timeout: 120000 },
+  { id: 'vidup', name: 'VidUp', extract: vidupExtract, timeout: 120000 },
+  { id: 'vidcore-net', name: 'VidCore.net', extract: vidcoreNetExtract, timeout: 120000 },
+  { id: 'vidfast-io', name: 'VidFast Mirror', extract: vidfastIoExtract, timeout: 120000 },
+  { id: 'vidup-live', name: 'VidUp Mirror', extract: vidupLiveExtract, timeout: 120000 },
 ];

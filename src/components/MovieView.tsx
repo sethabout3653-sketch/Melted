@@ -298,17 +298,35 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
     return () => observer.disconnect();
   }, [filterKey, items.length, hasMore, isLoading, isMoreLoading, searchLoading]);
 
+  const isMediaTV = (item: TMDBMedia | null | undefined) =>
+    Boolean(item && (item.media_type === 'tv' || (item.media_type !== 'movie' && (!!item.first_air_date || (!item.title && !!item.name)))));
+
   const selectMedia = async (media: TMDBMedia, targetSeason = 1, targetEpisode = 1) => {
+    const mediaIsTV = isMediaTV(media);
     setSeason(targetSeason);
     setEpisode(targetEpisode);
-    setSelectedMedia(media);
+    setSelectedMedia({ ...media, media_type: mediaIsTV ? 'tv' : 'movie' });
     setTvDetails(null);
-    if (media.media_type === 'tv' || media.first_air_date) {
-      try {
-        setTvDetails(await tmdbService.getTVDetails(media.id));
-      } catch (error) {
-        console.warn('Failed to load TV details:', error);
+    try {
+      if (mediaIsTV) {
+        const details = await tmdbService.getTVDetails(media.id);
+        if (details) {
+          setTvDetails(details);
+          setSelectedMedia(details);
+          const validSeasonsList = (details.seasons || []).filter((s) => s.season_number > 0);
+          if (validSeasonsList.length > 0 && !validSeasonsList.some((s) => s.season_number === targetSeason)) {
+            setSeason(validSeasonsList[0].season_number);
+            setEpisode(1);
+          }
+        }
+      } else {
+        const details = await tmdbService.getMovieDetails(media.id);
+        if (details) {
+          setSelectedMedia(details);
+        }
       }
+    } catch (error) {
+      console.warn('Failed to load full media details:', error);
     }
   };
 
@@ -327,10 +345,17 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
     await selectMedia(media, item.season || 1, item.episode || 1);
   };
 
-  const totalSeasons = tvDetails?.number_of_seasons || selectedMedia?.number_of_seasons || 5;
-  const episodeCount = tvDetails?.seasons?.find((item) => item.season_number === season)?.episode_count || 24;
+  const validSeasons = (tvDetails?.seasons || selectedMedia?.seasons || [])
+    .filter((s) => s.season_number > 0)
+    .sort((a, b) => a.season_number - b.season_number);
+  const totalSeasons =
+    validSeasons.length > 0
+      ? validSeasons[validSeasons.length - 1].season_number
+      : (tvDetails?.number_of_seasons || selectedMedia?.number_of_seasons || 1);
+  const currentSeasonMeta = validSeasons.find((item) => item.season_number === season);
+  const episodeCount = currentSeasonMeta?.episode_count || (isMediaTV(selectedMedia) ? 1 : 0);
   const featuredHeroMovie = !query && activeTab === 'all' ? featuredItem : null;
-  const isTV = selectedMedia?.media_type === 'tv' || !!selectedMedia?.first_air_date;
+  const isTV = isMediaTV(selectedMedia);
 
   const tabs: { id: CatalogTab; label: string; Icon: typeof Film }[] = [
     { id: 'all', label: 'Trending', Icon: Sparkles },
@@ -342,6 +367,12 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
   const handleNextEpisode = () => {
     if (episode < episodeCount) {
       setEpisode((e) => e + 1);
+    } else if (validSeasons.length > 0) {
+      const idx = validSeasons.findIndex((s) => s.season_number === season);
+      if (idx >= 0 && idx + 1 < validSeasons.length) {
+        setSeason(validSeasons[idx + 1].season_number);
+        setEpisode(1);
+      }
     } else if (season < totalSeasons) {
       setSeason((s) => s + 1);
       setEpisode(1);
@@ -351,9 +382,16 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
   const handlePrevEpisode = () => {
     if (episode > 1) {
       setEpisode((e) => e - 1);
+    } else if (validSeasons.length > 0) {
+      const idx = validSeasons.findIndex((s) => s.season_number === season);
+      if (idx > 0) {
+        const prevSeasonMeta = validSeasons[idx - 1];
+        setSeason(prevSeasonMeta.season_number);
+        setEpisode(Math.max(1, prevSeasonMeta.episode_count || 1));
+      }
     } else if (season > 1) {
       const prevSeason = season - 1;
-      const prevCount = tvDetails?.seasons?.find((item) => item.season_number === prevSeason)?.episode_count || 24;
+      const prevCount = tvDetails?.seasons?.find((item) => item.season_number === prevSeason)?.episode_count || 1;
       setSeason(prevSeason);
       setEpisode(Math.max(1, prevCount));
     }
@@ -742,6 +780,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
             episode={episode}
             totalSeasons={totalSeasons}
             episodeCount={episodeCount}
+            seasons={validSeasons}
             onClose={() => setSelectedMedia(null)}
             onNextEpisode={handleNextEpisode}
             onPrevEpisode={handlePrevEpisode}

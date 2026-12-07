@@ -85,8 +85,8 @@ export async function resolveTmdbId(id: string | number, mediaType: 'movie' | 't
       const data = await resp.json();
       const found =
         mediaType === 'tv'
-          ? data?.tv_results?.[0]?.id || data?.movie_results?.[0]?.id
-          : data?.movie_results?.[0]?.id || data?.tv_results?.[0]?.id;
+          ? data?.tv_results?.[0]?.id
+          : data?.movie_results?.[0]?.id;
       if (found) {
         imdbToTmdbCache.set(cacheKey, found);
         return found;
@@ -187,9 +187,21 @@ export async function getRealContentRating(id: string | number, mediaType: 'movi
 }
 
 export async function mapAndEnrichTmdbItems(rawItems: any[], forcedType?: 'movie' | 'tv'): Promise<TMDBMedia[]> {
-  const valid = (rawItems || []).filter(isValidPlayableMedia);
+  const valid = (rawItems || []).filter((item) => {
+    if (!isValidPlayableMedia(item)) return false;
+    if (forcedType && item.media_type && item.media_type !== forcedType) return false;
+    return true;
+  });
   const mapped: TMDBMedia[] = valid.map((item) => {
-    const mType: 'movie' | 'tv' = forcedType || (item.media_type === 'tv' || (!item.title && item.name) ? 'tv' : 'movie');
+    const mType: 'movie' | 'tv' =
+      forcedType ||
+      (item.media_type === 'tv' || item.media_type === 'movie'
+        ? item.media_type
+        : item.first_air_date && !item.release_date
+          ? 'tv'
+          : !item.title && item.name
+            ? 'tv'
+            : 'movie');
     return {
       ...item,
       id: String(item.id),
@@ -315,6 +327,8 @@ export const tmdbService = {
       ...data,
       id: String(data.id),
       media_type: 'movie',
+      first_air_date: undefined,
+      seasons: undefined,
       content_rating: rating,
     };
   },
@@ -329,10 +343,19 @@ export const tmdbService = {
     const data = await resp.json();
     const rating = extractTvContentRating(data.content_ratings);
     contentRatingCache.set(`tv:${numericId}`, rating);
+    const validSeasons = Array.isArray(data.seasons)
+      ? [...data.seasons]
+          .filter((s: any) => s && Number(s.season_number) > 0 && (Number(s.episode_count) > 0 || data.number_of_seasons === 1))
+          .sort((a: any, b: any) => Number(a.season_number) - Number(b.season_number))
+      : [];
+    const totalSeasons = validSeasons.length > 0 ? validSeasons[validSeasons.length - 1].season_number : (data.number_of_seasons || 1);
     return {
       ...data,
       id: String(data.id),
       media_type: 'tv',
+      release_date: undefined,
+      seasons: validSeasons,
+      number_of_seasons: totalSeasons,
       content_rating: rating,
     };
   },
@@ -341,21 +364,23 @@ export const tmdbService = {
     try {
       const numericId = await resolveTmdbId(tvId, 'tv');
       if (!numericId) return { episodes: [] };
-      const resp = await fetch(`${TMDB_BASE_URL}/tv/${numericId}/season/${seasonNumber}?api_key=${TMDB_DEFAULT_KEY}`);
+      const resp = await fetch(`${TMDB_BASE_URL}/tv/${numericId}/season/${Math.max(0, seasonNumber)}?api_key=${TMDB_DEFAULT_KEY}`);
       if (resp.ok) {
         const data = await resp.json();
         return {
-          episodes: (data.episodes || []).map((e: any) => ({
-            id: e.id,
-            name: e.name || `Episode ${e.episode_number}`,
-            overview: e.overview || '',
-            episode_number: e.episode_number,
-            season_number: e.season_number,
-            still_path: e.still_path || null,
-            air_date: e.air_date || '',
-            runtime: e.runtime || undefined,
-            vote_average: e.vote_average || undefined,
-          })),
+          episodes: (data.episodes || [])
+            .map((e: any) => ({
+              id: e.id,
+              name: e.name || `Episode ${e.episode_number}`,
+              overview: e.overview || '',
+              episode_number: Number(e.episode_number),
+              season_number: Number(e.season_number ?? seasonNumber),
+              still_path: e.still_path || null,
+              air_date: e.air_date || '',
+              runtime: e.runtime || undefined,
+              vote_average: e.vote_average || undefined,
+            }))
+            .sort((a: TMDBEpisode, b: TMDBEpisode) => a.episode_number - b.episode_number),
         };
       }
     } catch {}

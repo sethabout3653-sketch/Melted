@@ -21,6 +21,7 @@ import {
   Loader2,
   Sliders,
   Tv,
+  Server,
 } from 'lucide-react';
 import { TMDBMedia, TMDBEpisode, tmdbService, IMAGE_BASE_URL } from '../services/tmdbService';
 import { watchHistoryService } from '../services/watchHistoryService';
@@ -51,6 +52,7 @@ interface CustomMoviePlayerProps {
   episode?: number;
   totalSeasons?: number;
   episodeCount?: number;
+  seasons?: TMDBMedia['seasons'];
   onClose: () => void;
   onNextEpisode?: () => void;
   onPrevEpisode?: () => void;
@@ -120,6 +122,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   episode = 1,
   totalSeasons = 1,
   episodeCount = 1,
+  seasons,
   onClose,
   onNextEpisode,
   onPrevEpisode,
@@ -143,7 +146,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
   // Stream status & automatic failover
   const [status, setStatus] = useState<'loading' | 'playing' | 'error'>('loading');
-  const [statusMessage, setStatusMessage] = useState('Initializing movie stream...');
+  const [statusMessage, setStatusMessage] = useState('Searching 60+ servers for stream...');
+  const [searchElapsedSec, setSearchElapsedSec] = useState(0);
   const [streams, setStreams] = useState<ResolvedMovieStream[]>([]);
   const [currentStreamIndex, setCurrentStreamIndex] = useState(0);
   const [retryCount, setRetryCount] = useState(0);
@@ -163,6 +167,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   // Menus & Dialogs
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const [showCaptionsMenu, setShowCaptionsMenu] = useState(false);
+  const [showServersMenu, setShowServersMenu] = useState(false);
 
   // Volume scrubbing & tooltip
   const [isDraggingVolume, setIsDraggingVolume] = useState(false);
@@ -184,6 +189,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const hasStartedPlayingRef = useRef(false);
   const lastSavedTime = useRef(0);
 
+  const [fetchedSeasons, setFetchedSeasons] = useState<NonNullable<TMDBMedia['seasons']>>([]);
+  const [activeSeasonEpisodes, setActiveSeasonEpisodes] = useState<TMDBEpisode[]>([]);
   const [seasonEpisodes, setSeasonEpisodes] = useState<TMDBEpisode[]>([]);
   const [modalSeason, setModalSeason] = useState<number>(season);
   const [loadingSeasonEpisodes, setLoadingSeasonEpisodes] = useState(false);
@@ -192,6 +199,42 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   useEffect(() => {
     setModalSeason(season);
   }, [season]);
+
+  useEffect(() => {
+    if (!isTV) return;
+    if (seasons && seasons.length > 0) {
+      setFetchedSeasons(seasons.filter((s) => s.season_number > 0).sort((a, b) => a.season_number - b.season_number));
+      return;
+    }
+    let cancelled = false;
+    tmdbService.getTVDetails(media.id)
+      .then((details) => {
+        if (!cancelled && details?.seasons) {
+          setFetchedSeasons(
+            details.seasons.filter((s) => s.season_number > 0).sort((a, b) => a.season_number - b.season_number)
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [media.id, isTV, seasons]);
+
+  useEffect(() => {
+    if (!isTV) return;
+    let cancelled = false;
+    tmdbService.getTVSeason(media.id, season)
+      .then((res) => {
+        if (!cancelled) setActiveSeasonEpisodes(res?.episodes || []);
+      })
+      .catch(() => {
+        if (!cancelled) setActiveSeasonEpisodes([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [media.id, isTV, season]);
 
   useEffect(() => {
     if (!isTV) return;
@@ -214,6 +257,26 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     };
   }, [media.id, isTV, modalSeason]);
 
+  const resolvedSeasons = (fetchedSeasons.length > 0
+    ? fetchedSeasons
+    : Array.from({ length: Math.max(1, totalSeasons) }, (_, i) => ({
+        id: i + 1,
+        name: `Season ${i + 1}`,
+        season_number: i + 1,
+        episode_count: i + 1 === season ? episodeCount : 1,
+        poster_path: null,
+      }))
+  );
+  const resolvedTotalSeasons =
+    resolvedSeasons.length > 0 ? resolvedSeasons[resolvedSeasons.length - 1].season_number : Math.max(1, totalSeasons);
+  const currentSeasonMeta = resolvedSeasons.find((s) => s.season_number === season);
+  const resolvedEpisodeCount = Math.max(
+    activeSeasonEpisodes.length,
+    currentSeasonMeta?.episode_count || 0,
+    episodeCount || 1,
+    episode
+  );
+
   const title = media.title || media.name || 'Untitled';
   const currentStream = streams[currentStreamIndex];
 
@@ -228,6 +291,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         setShowControls(false);
         setShowSettingsMenu(false);
         setShowCaptionsMenu(false);
+        setShowServersMenu(false);
       }, 2800);
     }
   }, [isPlaying, isDraggingVolume, isScrubbing]);
@@ -292,9 +356,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           toggleCaptionsQuick();
           break;
         case 'escape':
-          if (showSettingsMenu || showCaptionsMenu) {
+          if (showSettingsMenu || showCaptionsMenu || showServersMenu) {
             setShowSettingsMenu(false);
             setShowCaptionsMenu(false);
+            setShowServersMenu(false);
           } else if (document.fullscreenElement) {
             void document.exitFullscreen().catch(() => {});
           } else {
@@ -363,10 +428,15 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     };
   }, [media, isTV, season, episode]);
 
-  // ---------- Stream Resolver & Automatic Server Selection ----------
+  // ---------- Stream Resolver & Automatic Server Selection (500s Search Budget) ----------
   useEffect(() => {
     let cancelled = false;
     const abortCtrl = new AbortController();
+    const fetchTimeout = window.setTimeout(() => abortCtrl.abort(), 505_000);
+    setSearchElapsedSec(0);
+    const elapsedInterval = window.setInterval(() => {
+      setSearchElapsedSec((s) => s + 1);
+    }, 1000);
 
     const saved = watchHistoryService.get(media.id, isTV ? 'tv' : 'movie', season, episode);
     const savedTime =
@@ -391,7 +461,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     setDetectedHeight(null);
     setSelectedQuality('auto');
     setStatus('loading');
-    setStatusMessage('Finding best available stream...');
+    setStatusMessage('Searching 60+ servers for best stream...');
 
     const streamUrl = isTV
       ? `/api/movie-server/stream/tv/${media.id}/${season}/${episode}${retryCount > 0 ? '?refresh=1' : ''}`
@@ -406,8 +476,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         if (cancelled) return;
         const list = Array.isArray(data.streams) ? data.streams : [];
         if (!list.length) {
+          if (retryCount === 0) {
+            setStatusMessage('Expanding deep mirror search across backup servers...');
+            setRetryCount(1);
+            return;
+          }
           setStatus('error');
-          setStatusMessage('Stream unavailable right now. Please try again.');
+          setStatusMessage('No working stream responded yet. Click Retry to scan servers again.');
           return;
         }
         setStreams(list);
@@ -430,12 +505,22 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       })
       .catch((err) => {
         if (cancelled || err?.name === 'AbortError') return;
+        if (retryCount === 0) {
+          setRetryCount(1);
+          return;
+        }
         setStatus('error');
         setStatusMessage('Stream unavailable right now. Please try again.');
+      })
+      .finally(() => {
+        window.clearTimeout(fetchTimeout);
+        window.clearInterval(elapsedInterval);
       });
 
     return () => {
       cancelled = true;
+      window.clearTimeout(fetchTimeout);
+      window.clearInterval(elapsedInterval);
       abortCtrl.abort();
     };
   }, [media.id, isTV, season, episode, retryCount]);
@@ -497,7 +582,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if (!streamStarted) {
         failoverToNext();
       }
-    }, 16000);
+    }, 30000);
 
     const tryApplyDesiredSeek = () => {
       if (cancelled) return;
@@ -1000,7 +1085,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           </div>
         </div>
 
-        {/* TV Episode Selector (Server selection is always automatic) */}
+        {/* TV Episode Selector */}
         {isTV && (
           <div className="flex items-center gap-2 shrink-0">
             <button
@@ -1015,7 +1100,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             <button
               type="button"
               onClick={onPrevEpisode}
-              disabled={season === 1 && episode === 1}
+              disabled={season === (resolvedSeasons[0]?.season_number || 1) && episode === 1}
               className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 text-xs font-semibold text-white flex items-center gap-1 cursor-pointer transition-all"
             >
               <SkipBack className="w-3.5 h-3.5" />
@@ -1027,9 +1112,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               onChange={(e) => onSelectSeasonEpisode?.(Number(e.target.value), 1)}
               className="bg-black/80 text-[var(--brand-blue)] border border-white/20 rounded-lg px-2 py-1.5 text-xs font-bold focus:outline-none"
             >
-              {Array.from({ length: Math.max(1, totalSeasons) }, (_, i) => (
-                <option key={i + 1} value={i + 1}>
-                  S{i + 1}
+              {resolvedSeasons.map((s) => (
+                <option key={s.season_number} value={s.season_number}>
+                  S{s.season_number}
                 </option>
               ))}
             </select>
@@ -1039,7 +1124,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               onChange={(e) => onSelectSeasonEpisode?.(season, Number(e.target.value))}
               className="bg-black/80 text-[var(--brand-blue)] border border-white/20 rounded-lg px-2 py-1.5 text-xs font-bold focus:outline-none"
             >
-              {Array.from({ length: Math.max(1, episodeCount) }, (_, i) => (
+              {Array.from({ length: Math.max(1, resolvedEpisodeCount) }, (_, i) => (
                 <option key={i + 1} value={i + 1}>
                   E{i + 1}
                 </option>
@@ -1049,7 +1134,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             <button
               type="button"
               onClick={onNextEpisode}
-              disabled={season === totalSeasons && episode === episodeCount}
+              disabled={season === resolvedTotalSeasons && episode >= resolvedEpisodeCount}
               className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 text-xs font-semibold text-white flex items-center gap-1 cursor-pointer transition-all"
             >
               <span className="hidden sm:inline">Next</span>
@@ -1102,6 +1187,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 gap-3 pointer-events-none px-4 text-center z-20">
             <Loader2 className="w-10 h-10 text-[var(--brand-blue)] animate-spin" />
             <p className="text-sm font-semibold text-white/90 drop-shadow">{statusMessage}</p>
+            {streams.length === 0 && (
+              <p className="text-xs font-mono text-white/55 tabular-nums">
+                Finding stream · {searchElapsedSec}s / 500s
+              </p>
+            )}
           </div>
         )}
 
@@ -1334,8 +1424,71 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             </div>
           </div>
 
-          {/* Right: Captions, Settings, Fullscreen */}
+          {/* Right: Servers, Captions, Settings, Fullscreen */}
           <div className="flex items-center gap-1.5 sm:gap-2 relative">
+            {/* Server Switcher Button & Menu */}
+            {streams.length > 0 && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowServersMenu((v) => !v);
+                    setShowCaptionsMenu(false);
+                    setShowSettingsMenu(false);
+                  }}
+                  aria-label="Switch Movie Server"
+                  className="px-2.5 h-9 rounded-lg hover:bg-white/10 text-white/85 hover:text-white flex items-center gap-1.5 transition-all cursor-pointer text-xs font-semibold"
+                >
+                  <Server className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
+                  <span className="hidden md:inline max-w-[110px] truncate">{currentStream?.providerName || 'Server'}</span>
+                  <span className="text-[10px] font-mono text-white/50 tabular-nums">({streams.length})</span>
+                </button>
+
+                {showServersMenu && (
+                  <div className="absolute bottom-12 right-0 w-72 max-h-80 bg-slate-900/95 border border-white/20 rounded-xl p-3 shadow-2xl backdrop-blur-md flex flex-col z-50 overflow-hidden text-xs text-white">
+                    <div className="flex items-center justify-between pb-2 border-b border-white/10 font-bold">
+                      <span>Servers ({streams.length})</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowServersMenu(false);
+                          setRetryCount((c) => c + 1);
+                        }}
+                        className="text-[10px] text-[var(--brand-blue)] hover:underline cursor-pointer"
+                      >
+                        Rescan
+                      </button>
+                    </div>
+                    <div className="flex-1 overflow-y-auto mt-2 space-y-1 pr-1 scrollbar-thin">
+                      {streams.map((s, idx) => (
+                        <button
+                          key={`${s.provider}-${idx}`}
+                          type="button"
+                          onClick={() => {
+                            const v = videoRef.current;
+                            if (v && v.currentTime > 5 && isFinite(v.currentTime)) {
+                              pendingSeekTimeRef.current = v.currentTime;
+                            }
+                            setCurrentStreamIndex(idx);
+                            setShowServersMenu(false);
+                          }}
+                          className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer ${
+                            idx === currentStreamIndex ? 'bg-white/15 text-[var(--brand-blue)] font-bold' : 'text-white/80'
+                          }`}
+                        >
+                          <span className="truncate pr-2">
+                            {s.providerName}
+                            {s.quality ? ` · ${s.quality}` : ''}
+                          </span>
+                          {idx === currentStreamIndex && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Captions Button & Menu */}
             <div className="relative">
               <button
@@ -1343,6 +1496,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 onClick={() => {
                   setShowCaptionsMenu((v) => !v);
                   setShowSettingsMenu(false);
+                  setShowServersMenu(false);
                 }}
                 aria-label="Subtitles & Captions"
                 className={`w-9 h-9 rounded-lg flex items-center justify-center transition-all cursor-pointer ${
@@ -1425,6 +1579,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 onClick={() => {
                   setShowSettingsMenu((v) => !v);
                   setShowCaptionsMenu(false);
+                  setShowServersMenu(false);
                 }}
                 aria-label="Quality and Speed Settings"
                 className="w-9 h-9 rounded-lg hover:bg-white/10 text-white/80 hover:text-white flex items-center justify-center transition-all cursor-pointer"
@@ -1547,9 +1702,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   onChange={(e) => setModalSeason(Number(e.target.value))}
                   className="bg-black/80 text-white border border-white/20 rounded-xl px-3 py-2 text-xs font-bold focus:outline-none cursor-pointer"
                 >
-                  {Array.from({ length: Math.max(1, totalSeasons) }, (_, i) => (
-                    <option key={i + 1} value={i + 1}>
-                      Season {i + 1}
+                  {resolvedSeasons.map((s) => (
+                    <option key={s.season_number} value={s.season_number}>
+                      Season {s.season_number} ({s.episode_count} eps)
                     </option>
                   ))}
                 </select>
