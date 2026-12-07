@@ -739,21 +739,12 @@ export const MusicView: React.FC<MusicViewProps> = ({
           return;
         }
 
-        // Fast-path directly to YouTube IFrame audio if server YouTube proxy is bot-gated or worker-hosted
-        if (data.kind === 'ytm' && (preferYtIframeRef.current || !data.streamUrl) && candidates.length > 0) {
-          await startYtIframePlayback(candidates, reqId);
-          return;
-        }
-
         activeEngineRef.current = 'html-audio';
         let finalUrl = data.streamUrl || '';
-        if (data.kind === 'ytm' && data.ytmId && finalUrl) {
-          const poCtx = await getYouTubePoContextForVideo(data.ytmId, { timeoutMs: 2200 }).catch(() => null);
-          if (reqId !== playRequestIdRef.current) return;
-          if (poCtx?.poToken) {
-            const sep = finalUrl.includes('?') ? '&' : '?';
-            finalUrl = `${finalUrl}${sep}pot=${encodeURIComponent(poCtx.poToken)}&vd=${encodeURIComponent(poCtx.visitorData)}`;
-          }
+        if (data.kind === 'ytm' && finalUrl && finalUrl.startsWith('/api/')) {
+          finalUrl = `/api/proxy-stream?url=${encodeURIComponent(window.location.origin + finalUrl)}`;
+        } else if (data.kind === 'ytm' && data.ytmId && finalUrl) {
+          finalUrl = `/api/proxy-stream?url=${encodeURIComponent(finalUrl)}`;
         }
 
         audio.muted = isMutedRef.current;
