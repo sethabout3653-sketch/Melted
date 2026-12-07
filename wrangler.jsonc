@@ -18,8 +18,6 @@
       "/__/firebase/*",
       "/ws-db*",
       "/wisp*",
-      "/ws-tunnel*",
-      "/107d40d6-e26e-4491-8a1d-d9856434f899",
       "/__scramjet_cookie",
       "/scramjet/*",
       "/scramjet-http/*",
