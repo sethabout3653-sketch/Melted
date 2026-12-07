@@ -82,6 +82,13 @@ export function scoreAudioCandidate(
     if (cLow.includes(tag) && !wLow.includes(tag)) score -= 40;
   }
 
+  for (const tag of ['official video', 'music video', 'lyric video', 'lyrics video', 'live at', 'concert']) {
+    if (cLow.includes(tag) && !wLow.includes(tag)) score -= 24;
+  }
+  if ((cLow.includes('official audio') || cArtist.toLowerCase().endsWith('- topic')) && score > 20) {
+    score += 14;
+  }
+
   if (wDurSec && wDurSec > 20 && cDurSec > 20) {
     const diff = Math.abs(cDurSec - wDurSec);
     if (diff <= 4) score += 20;
@@ -163,7 +170,7 @@ export async function resolveSoundCloudAudio(
   title: string,
   artist: string,
   durationSec?: number
-): Promise<{ url: string; contentType: string; isHls: boolean } | null> {
+): Promise<{ url: string; contentType: string; isHls: boolean; matchedDuration?: number } | null> {
   const clientId = await getSoundCloudClientId();
   if (!clientId) return null;
 
@@ -192,7 +199,7 @@ export async function resolveSoundCloudAudio(
       })
       .sort((a, b) => b.sc - a.sc);
 
-    for (const { tr } of ranked.slice(0, 4)) {
+    for (const { tr, tDur } of ranked.slice(0, 4)) {
       const transcodings: any[] = tr.media.transcodings;
       // Prefer progressive MP3 first, then plain non-encrypted HLS
       const ordered = [
@@ -217,8 +224,9 @@ export async function resolveSoundCloudAudio(
           const resolved = (await resolveRes.json()) as { url?: string };
           if (!resolved?.url || !resolved.url.startsWith('http')) continue;
 
+          const matchedDuration = tDur > 0 ? Math.round(tDur) : undefined;
           if (tc.format?.protocol === 'progressive') {
-            return { url: resolved.url, contentType: 'audio/mpeg', isHls: false };
+            return { url: resolved.url, contentType: 'audio/mpeg', isHls: false, matchedDuration };
           }
 
           // Verify HLS playlist is NOT SAMPLE-AES / skd:// DRM encrypted
@@ -229,7 +237,7 @@ export async function resolveSoundCloudAudio(
           if (!m3u8Res.ok) continue;
           const body = await m3u8Res.text();
           if (body.includes('SAMPLE-AES') || body.includes('skd://')) continue;
-          return { url: resolved.url, contentType: 'application/vnd.apple.mpegurl', isHls: true };
+          return { url: resolved.url, contentType: 'application/vnd.apple.mpegurl', isHls: true, matchedDuration };
         } catch {}
       }
     }
@@ -241,7 +249,7 @@ export async function resolveAudiusAudio(
   title: string,
   artist: string,
   durationSec?: number
-): Promise<{ url: string; contentType: string } | null> {
+): Promise<{ url: string; contentType: string; matchedDuration?: number } | null> {
   const firstArtist = artist.split(/[,&]|feat\.|ft\.| x /i)[0].trim();
   const q = firstArtist ? `${title} ${firstArtist}` : title;
   try {
@@ -269,9 +277,11 @@ export async function resolveAudiusAudio(
       .sort((a, b) => b.sc - a.sc);
 
     if (ranked[0]?.tr?.id) {
+      const dur = Number(ranked[0].tr.duration || 0);
       return {
         url: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(String(ranked[0].tr.id))}/stream?app_name=FrostHub`,
         contentType: 'audio/mpeg',
+        matchedDuration: dur > 0 ? Math.round(dur) : undefined,
       };
     }
   } catch {}
@@ -289,6 +299,7 @@ export async function resolveNonYoutubeFallbackAudio(params: {
   source: 'tidal' | 'soundcloud' | 'audius';
   isHls: boolean;
   bitrate: string;
+  matchedDuration?: number;
 } | null> {
   if (params.tidalId) {
     const hifiUrl = await resolveHifiMirrorStream(params.tidalId, params.hifiBases);
@@ -298,6 +309,7 @@ export async function resolveNonYoutubeFallbackAudio(params: {
         source: 'tidal',
         isHls: false,
         bitrate: 'HiFi',
+        matchedDuration: params.duration && params.duration > 0 ? Math.round(params.duration) : undefined,
       };
     }
   }
@@ -313,6 +325,7 @@ export async function resolveNonYoutubeFallbackAudio(params: {
         source: 'soundcloud',
         isHls: scResult.value.isHls,
         bitrate: scResult.value.isHls ? 'HLS Audio' : 'MP3',
+        matchedDuration: scResult.value.matchedDuration,
       };
     }
     if (audiusResult.status === 'fulfilled' && audiusResult.value?.url) {
@@ -321,6 +334,7 @@ export async function resolveNonYoutubeFallbackAudio(params: {
         source: 'audius',
         isHls: false,
         bitrate: 'MP3',
+        matchedDuration: audiusResult.value.matchedDuration,
       };
     }
   }

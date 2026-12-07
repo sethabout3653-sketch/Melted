@@ -144,6 +144,8 @@ export interface LyricsResponse {
   instrumental?: boolean;
   lines: LyricLine[];
   plainLyrics?: string;
+  offsetMs?: number;
+  matchedDuration?: number;
 }
 
 // ---------- SSRF & URL Safety ----------
@@ -258,6 +260,8 @@ const resolvedAudioCache = new LruCache<{
   source: string;
   ytmId?: string;
   altYtmIds?: string[];
+  matchedDuration?: number;
+  altDurations?: Record<string, number>;
   contentType?: string;
   bitrate?: string;
 }>(600, 30 * 60_000);
@@ -330,6 +334,13 @@ function scoreTrackMatch(
   const wLow = wantTitle.toLowerCase();
   for (const tag of ['karaoke', 'tribute', 'cover', '8d audio', 'slowed', 'reverb', 'sped up', 'nightcore', 'instrumental', 'ringtone']) {
     if (cLow.includes(tag) && !wLow.includes(tag)) score -= 40;
+  }
+  for (const tag of ['official video', 'music video', 'lyric video', 'lyrics video', 'live at', 'concert']) {
+    if (cLow.includes(tag) && !wLow.includes(tag)) score -= 25;
+  }
+  const caLow = candidateArtist.toLowerCase();
+  if (caLow.endsWith('- topic') || cLow.includes('official audio')) {
+    score += 18;
   }
 
   if (wantDuration && wantDuration > 20 && candidateDuration > 20) {
@@ -636,6 +647,8 @@ async function resolvePlayableAudio(params: {
   source: string;
   ytmId?: string;
   altYtmIds?: string[];
+  matchedDuration?: number;
+  altDurations?: Record<string, number>;
   contentType?: string;
   bitrate?: string;
 } | null> {
@@ -656,6 +669,7 @@ async function resolvePlayableAudio(params: {
         source: 'tidal',
         contentType: 'audio/flac',
         bitrate: 'HiFi',
+        matchedDuration: params.duration && params.duration > 0 ? Math.round(params.duration) : undefined,
       };
       resolvedAudioCache.set(cacheKey, out);
       return out;
@@ -664,16 +678,24 @@ async function resolvePlayableAudio(params: {
 
   // 2. Direct YouTube Music videoId when track already came from YTM
   const orderedIds: string[] = [];
+  const durationById: Record<string, number> = {};
   if (params.ytmId && /^[a-zA-Z0-9_-]{6,20}$/.test(params.ytmId)) {
     orderedIds.push(params.ytmId);
   }
 
-  // 3. Resolve matching YouTube Music track + alternate YTM video IDs for 100% reliability
+  // 3. Resolve matching YouTube Music "Topic" / "Official Audio" master + alternate YTM video IDs
   if (cleanTitle || params.title) {
     const searchTitle = cleanTitle || params.title;
+    const topicQuery = firstArtist ? `${firstArtist} - ${searchTitle} Topic` : `${searchTitle} Topic`;
+    const officialAudioQuery = firstArtist ? `${firstArtist} - ${searchTitle} Official Audio` : `${searchTitle} Official Audio`;
     const primaryQuery = firstArtist ? `${searchTitle} ${firstArtist}` : searchTitle;
 
-    let candidates = await ytmSearchTracks(primaryQuery, 8, true);
+    const [topicHits, officialAudioHits, baseHits] = await Promise.all([
+      ytmSearchTracks(topicQuery, 8, true),
+      ytmSearchTracks(officialAudioQuery, 6, true),
+      ytmSearchTracks(primaryQuery, 8, true),
+    ]);
+    let candidates = [...topicHits, ...officialAudioHits, ...baseHits];
     if (candidates.length === 0 && firstArtist) {
       candidates = await ytmSearchTracks(searchTitle, 8, true);
     }
@@ -681,15 +703,21 @@ async function resolvePlayableAudio(params: {
       candidates = await ytmSearchTracks(primaryQuery, 8, false);
     }
 
-    const scored = candidates
-      .filter((c) => c.ytmId)
+    const deduped = new Map<string, ClientTrack>();
+    for (const c of candidates) {
+      if (c.ytmId && !deduped.has(c.ytmId)) deduped.set(c.ytmId, c);
+    }
+
+    const scored = Array.from(deduped.values())
       .map((c) => ({
         ytmId: c.ytmId!,
+        duration: Number(c.duration || 0),
         score: scoreTrackMatch(c.title, c.artist, c.duration, searchTitle, firstArtist, params.duration),
       }))
       .sort((a, b) => b.score - a.score);
 
     for (const item of scored) {
+      if (item.duration > 0) durationById[item.ytmId] = Math.round(item.duration);
       if (!orderedIds.includes(item.ytmId)) {
         orderedIds.push(item.ytmId);
       }
@@ -700,12 +728,15 @@ async function resolvePlayableAudio(params: {
 
   const primaryYtmId = orderedIds[0];
   const altYtmIds = orderedIds.slice(1, 5);
+  const matchedDuration = durationById[primaryYtmId] || (params.duration && params.duration > 0 ? Math.round(params.duration) : undefined);
   const out = {
     streamUrl: `/api/yt-stream?v=${encodeURIComponent(primaryYtmId)}&audio=1`,
     kind: 'ytm' as const,
     source: 'ytm',
     ytmId: primaryYtmId,
     altYtmIds,
+    matchedDuration,
+    altDurations: durationById,
     bitrate: 'YouTube Music',
   };
   resolvedAudioCache.set(cacheKey, out);
@@ -969,8 +1000,32 @@ function parseStandardLrc(lrc: string, durationSec?: number): { lines: LyricLine
   return { lines, hasEnhancedWords };
 }
 
+function hasLrcTimestampTags(raw?: unknown): raw is string {
+  return typeof raw === 'string' && /\[\d{1,3}:\d{2}(?:\.\d{1,3})?\]/.test(raw);
+}
+
+function shiftLyricLinesByOffset(lines: LyricLine[], offsetMs: number): LyricLine[] {
+  if (!offsetMs || !Number.isFinite(offsetMs)) return lines;
+  return lines.map((line) => ({
+    ...line,
+    startMs: Math.max(0, line.startMs + offsetMs),
+    endMs: Math.max(0, line.endMs + offsetMs),
+    words: line.words.map((w) => ({
+      ...w,
+      startMs: Math.max(0, w.startMs + offsetMs),
+      endMs: Math.max(0, w.endMs + offsetMs),
+      syllables: w.syllables?.map((s) => ({
+        ...s,
+        startMs: Math.max(0, s.startMs + offsetMs),
+        endMs: Math.max(0, s.endMs + offsetMs),
+      })),
+    })),
+  }));
+}
+
 function mapLrcRecordToResponse(record: any, source: string, fallbackDuration?: number): LyricsResponse | null {
   if (!record) return null;
+  const matchedDur = Number(record.duration || fallbackDuration || 0) || undefined;
   if (record.instrumental) {
     return {
       ok: true,
@@ -981,6 +1036,7 @@ function mapLrcRecordToResponse(record: any, source: string, fallbackDuration?: 
       albumName: record.albumName,
       source,
       instrumental: true,
+      matchedDuration: matchedDur,
       lines: [],
       plainLyrics: 'Instrumental track',
     };
@@ -996,12 +1052,13 @@ function mapLrcRecordToResponse(record: any, source: string, fallbackDuration?: 
         artistName: record.artistName,
         albumName: record.albumName,
         source: `${source} (Word Sync)`,
+        matchedDuration: matchedDur,
         lines,
         plainLyrics: record.plainLyrics || lines.map((l) => l.text).join('\n'),
       };
     }
   }
-  if (typeof record.syncedLyrics === 'string' && record.syncedLyrics.trim()) {
+  if (hasLrcTimestampTags(record.syncedLyrics)) {
     const { lines, hasEnhancedWords } = parseStandardLrc(record.syncedLyrics, record.duration || fallbackDuration);
     if (lines.length > 0) {
       return {
@@ -1012,6 +1069,7 @@ function mapLrcRecordToResponse(record: any, source: string, fallbackDuration?: 
         artistName: record.artistName,
         albumName: record.albumName,
         source: `${source} (${hasEnhancedWords ? 'Enhanced Word Sync' : 'Line Sync'})`,
+        matchedDuration: matchedDur,
         lines,
         plainLyrics: record.plainLyrics || lines.map((l) => l.text).join('\n'),
       };
@@ -1026,6 +1084,7 @@ function mapLrcRecordToResponse(record: any, source: string, fallbackDuration?: 
       artistName: record.artistName,
       albumName: record.albumName,
       source,
+      matchedDuration: matchedDur,
       lines: [],
       plainLyrics: record.plainLyrics,
     };
@@ -1324,6 +1383,8 @@ async function fetchLyrics(params: {
   artist: string;
   album?: string;
   duration?: number;
+  audioDuration?: number;
+  catalogDuration?: number;
   translate?: boolean;
   romanize?: boolean;
 }): Promise<LyricsResponse> {
@@ -1331,12 +1392,41 @@ async function fetchLyrics(params: {
   const firstArtist = params.artist.split(/[,&]|feat\.|ft\./i)[0].trim();
   const wantTranslation = Boolean(params.translate);
   const wantRomanization = Boolean(params.romanize);
-  const key = `${firstArtist.toLowerCase()}::${cleanTitle.toLowerCase()}::${Math.round(params.duration || 0)}::t${wantTranslation ? 1 : 0}:r${wantRomanization ? 1 : 0}`;
+  const actualAudioDuration =
+    params.audioDuration && params.audioDuration > 0
+      ? params.audioDuration
+      : params.duration && params.duration > 0
+        ? params.duration
+        : undefined;
+  const catalogDuration =
+    params.catalogDuration && params.catalogDuration > 0 ? params.catalogDuration : undefined;
+
+  const key = `${firstArtist.toLowerCase()}::${cleanTitle.toLowerCase()}::a${Math.round(actualAudioDuration || 0)}::c${Math.round(catalogDuration || 0)}::t${wantTranslation ? 1 : 0}:r${wantRomanization ? 1 : 0}`;
   const cached = lyricsCache.get(key);
   if (cached) return cached;
 
+  const applyDurationOffset = (base: LyricsResponse): LyricsResponse => {
+    if (base.syncType === 'plain' || base.syncType === 'none' || base.lines.length === 0) {
+      return base;
+    }
+    const lrcDur = Number(base.matchedDuration || catalogDuration || 0);
+    if (actualAudioDuration && actualAudioDuration > 20 && lrcDur > 20) {
+      const diffSec = actualAudioDuration - lrcDur;
+      if (Math.abs(diffSec) >= 1.5 && Math.abs(diffSec) <= 45) {
+        const offsetMs = Math.round(diffSec * 1000);
+        return {
+          ...base,
+          offsetMs,
+          lines: shiftLyricLinesByOffset(base.lines, offsetMs),
+        };
+      }
+    }
+    return { ...base, offsetMs: 0 };
+  };
+
   const finalize = async (base: LyricsResponse): Promise<LyricsResponse> => {
-    const enriched = await enrichLyricsWithTranslationAndRomanization(base, {
+    const offsetAdjusted = applyDurationOffset(base);
+    const enriched = await enrichLyricsWithTranslationAndRomanization(offsetAdjusted, {
       wantTranslation,
       wantRomanization,
     });
@@ -1344,11 +1434,11 @@ async function fetchLyrics(params: {
     return enriched;
   };
 
-  // 1. Query LRCLIB (line perfection & word-level lyricsfile format) & optional Lyrica API in parallel
-  const tryGetLrcLib = async (artistName: string, trackName: string) => {
+  // 1. Query LRCLIB using the actual played audio duration first (falling back to catalog duration)
+  const tryGetLrcLib = async (artistName: string, trackName: string, dur?: number) => {
     const qs = new URLSearchParams({ artist_name: artistName, track_name: trackName });
     if (params.album) qs.set('album_name', params.album);
-    if (params.duration && params.duration > 0) qs.set('duration', String(Math.round(params.duration)));
+    if (dur && dur > 0) qs.set('duration', String(Math.round(dur)));
     const resp = await fetch(`https://lrclib.net/api/get?${qs}`, {
       headers: { 'User-Agent': 'FrostHubMusic/1.0' },
       signal: AbortSignal.timeout(5500),
@@ -1362,29 +1452,43 @@ async function fetchLyrics(params: {
       title: cleanTitle,
       artist: firstArtist,
       album: params.album,
-      duration: params.duration,
+      duration: actualAudioDuration || catalogDuration,
     }),
-    tryGetLrcLib(params.artist, params.title).catch(() => null),
+    tryGetLrcLib(params.artist, params.title, actualAudioDuration).catch(() => null),
   ]);
 
   let lrcRecord = lrcRecordPrimary;
-  if (!lrcRecord && (cleanTitle !== params.title || firstArtist !== params.artist)) {
-    lrcRecord = await tryGetLrcLib(firstArtist, cleanTitle).catch(() => null);
+  if ((!lrcRecord || (!hasLrcTimestampTags(lrcRecord.syncedLyrics) && !lrcRecord.hasWordSync)) && (cleanTitle !== params.title || firstArtist !== params.artist)) {
+    const cleanRec = await tryGetLrcLib(firstArtist, cleanTitle, actualAudioDuration).catch(() => null);
+    if (cleanRec && (hasLrcTimestampTags(cleanRec.syncedLyrics) || cleanRec.hasWordSync || !lrcRecord)) {
+      lrcRecord = cleanRec;
+    }
   }
-  const lrcMapped = mapLrcRecordToResponse(lrcRecord, 'LRCLIB', params.duration);
+  if (
+    (!lrcRecord || (!hasLrcTimestampTags(lrcRecord.syncedLyrics) && !lrcRecord.hasWordSync)) &&
+    catalogDuration &&
+    actualAudioDuration &&
+    Math.abs(catalogDuration - actualAudioDuration) >= 2
+  ) {
+    const catRec = await tryGetLrcLib(firstArtist, cleanTitle, catalogDuration).catch(() => null);
+    if (catRec && (hasLrcTimestampTags(catRec.syncedLyrics) || catRec.hasWordSync || !lrcRecord)) {
+      lrcRecord = catRec;
+    }
+  }
+  const lrcMapped = mapLrcRecordToResponse(lrcRecord, 'LRCLIB', catalogDuration || actualAudioDuration);
 
   // Prefer Lyrica when it returns native syllable sync, otherwise use LRCLIB line/word precision
   if (lyricaResp && lyricaResp.syncType === 'syllable') {
-    return finalize(lyricaResp);
+    return finalize({ ...lyricaResp, matchedDuration: catalogDuration || actualAudioDuration });
   }
   if (lrcMapped && (lrcMapped.syncType === 'word' || lrcMapped.syncType === 'line')) {
     return finalize(lrcMapped);
   }
   if (lyricaResp && (lyricaResp.syncType === 'word' || lyricaResp.syncType === 'line')) {
-    return finalize(lyricaResp);
+    return finalize({ ...lyricaResp, matchedDuration: catalogDuration || actualAudioDuration });
   }
 
-  // 2. Search LRCLIB open database for best word-level / line-synced match
+  // 2. Search LRCLIB open database — strictly prioritize syncedLyrics over plainLyrics
   try {
     const sResp = await fetch(
       `https://lrclib.net/api/search?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(firstArtist)}`,
@@ -1393,14 +1497,21 @@ async function fetchLyrics(params: {
     if (sResp.ok) {
       const list = (await sResp.json()) as any[];
       if (Array.isArray(list) && list.length > 0) {
+        const targetDur = actualAudioDuration || catalogDuration;
         const sorted = [...list].sort((a, b) => {
           const score = (r: any) =>
-            (r.hasWordSync ? 300 : r.syncedLyrics ? 200 : r.plainLyrics ? 50 : 0) -
-            (params.duration && r.duration ? Math.min(40, Math.abs(r.duration - params.duration)) : 0);
+            (r.hasWordSync && typeof r.lyricsfile === 'string'
+              ? 400
+              : hasLrcTimestampTags(r.syncedLyrics)
+                ? 250
+                : r.plainLyrics
+                  ? 40
+                  : 0) -
+            (targetDur && r.duration ? Math.min(45, Math.abs(Number(r.duration) - targetDur)) : 0);
           return score(b) - score(a);
         });
-        const best = mapLrcRecordToResponse(sorted[0], 'LRCLIB', params.duration);
-        if (best) {
+        const best = mapLrcRecordToResponse(sorted[0], 'LRCLIB', targetDur);
+        if (best && (best.syncType === 'word' || best.syncType === 'line' || !lrcMapped)) {
           return finalize(best);
         }
       }
@@ -1892,6 +2003,8 @@ export function initX8rrMusicEngine(app: express.Express): void {
     const artist = String(req.query.artist || '').trim().slice(0, 200);
     const album = req.query.album ? String(req.query.album).trim().slice(0, 200) : undefined;
     const duration = req.query.duration ? Number(req.query.duration) : undefined;
+    const audioDuration = req.query.audioDuration ? Number(req.query.audioDuration) : undefined;
+    const catalogDuration = req.query.catalogDuration ? Number(req.query.catalogDuration) : undefined;
     const translate = req.query.translate === '1' || req.query.translate === 'true';
     const romanize = req.query.romanize === '1' || req.query.romanize === 'true';
 
@@ -1900,7 +2013,16 @@ export function initX8rrMusicEngine(app: express.Express): void {
     }
 
     try {
-      const result = await fetchLyrics({ title, artist, album, duration, translate, romanize });
+      const result = await fetchLyrics({
+        title,
+        artist,
+        album,
+        duration,
+        audioDuration,
+        catalogDuration,
+        translate,
+        romanize,
+      });
       return res.json(result);
     } catch {
       return res.json({ ok: true, found: false, syncType: 'none', lines: [] });

@@ -272,6 +272,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [actualAudioDuration, setActualAudioDuration] = useState(0);
   const [preciseMs, setPreciseMs] = useState(0);
   const [shuffleOn, setShuffleOn] = useState(false);
   const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>('off');
@@ -301,6 +302,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
   const autoScrollTimerRef = useRef<number | null>(null);
   const playRequestIdRef = useRef(0);
+  const lastLyricsQueryKeyRef = useRef('');
 
   const currentTrack = queueIndex >= 0 && queueIndex < queue.length ? queue[queueIndex] : null;
   const isMusicAudioLoading = Boolean(currentTrack && isTrackLoading);
@@ -481,22 +483,52 @@ export const MusicView: React.FC<MusicViewProps> = ({
     } catch {}
   }, [volume, isMuted]);
 
-  // Fetch Lyrics whenever currentTrack or translation/romanization preference changes
+  // Fetch Lyrics using actual resolved audio duration first (+ catalogDuration for auto intro-offset shift)
   useEffect(() => {
     if (!currentTrack) {
       setLyricsData(null);
+      lastLyricsQueryKeyRef.current = '';
       return;
     }
+
+    const effectiveDuration = Math.round(actualAudioDuration > 0 ? actualAudioDuration : currentTrack.duration || 0);
+    const catalogDuration = Math.round(currentTrack.duration || 0);
+    const queryKey = `${currentTrack.id}::${effectiveDuration}::t${showTranslation ? 1 : 0}:r${showRomanization ? 1 : 0}`;
+    if (queryKey === lastLyricsQueryKeyRef.current) return;
+
+    // Skip redundant re-fetch if difference from previous query is < 1.5s and we already have synced lines
+    const prevParts = lastLyricsQueryKeyRef.current.split('::');
+    const prevDur = Number(prevParts[1] || 0);
+    if (
+      prevParts[0] === currentTrack.id &&
+      prevParts[2] === `t${showTranslation ? 1 : 0}:r${showRomanization ? 1 : 0}` &&
+      prevDur > 0 &&
+      effectiveDuration > 0 &&
+      Math.abs(effectiveDuration - prevDur) < 2 &&
+      lyricsData?.found
+    ) {
+      return;
+    }
+
+    lastLyricsQueryKeyRef.current = queryKey;
     let cancelled = false;
-    setLyricsLoading(true);
-    setManualLyricsScroll(false);
+    if (!lyricsData || prevParts[0] !== currentTrack.id) {
+      setLyricsLoading(true);
+      setManualLyricsScroll(false);
+    }
 
     const qs = new URLSearchParams({
       title: currentTrack.title,
       artist: currentTrack.artist,
     });
     if (currentTrack.album?.title) qs.set('album', currentTrack.album.title);
-    if (currentTrack.duration > 0) qs.set('duration', String(Math.round(currentTrack.duration)));
+    if (effectiveDuration > 0) {
+      qs.set('duration', String(effectiveDuration));
+      qs.set('audioDuration', String(effectiveDuration));
+    }
+    if (catalogDuration > 0) {
+      qs.set('catalogDuration', String(catalogDuration));
+    }
     if (showTranslation) qs.set('translate', '1');
     if (showRomanization) qs.set('romanize', '1');
 
@@ -514,7 +546,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [currentTrack?.id, showTranslation, showRomanization]);
+  }, [currentTrack?.id, actualAudioDuration, showTranslation, showRomanization]);
 
   const destroyHls = useCallback(() => {
     if (hlsRef.current) {
@@ -535,6 +567,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
       destroyHls();
       audio.pause();
       audio.removeAttribute('src');
+      audio.playbackRate = 1;
       audio.muted = isMutedRef.current;
       audio.volume = isMutedRef.current ? 0 : volumeRef.current;
 
@@ -567,6 +600,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
       }
 
       audio.src = src;
+      audio.playbackRate = 1;
       try {
         await audio.play();
       } catch (err: any) {
@@ -621,9 +655,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
             ok?: boolean;
             streamUrl?: string;
             isHls?: boolean;
+            matchedDuration?: number;
           }>(`/api/music/fallback?${qs.toString()}`);
           if (reqId !== playRequestIdRef.current) return;
           if (fb?.ok && fb?.streamUrl) {
+            if (fb.matchedDuration && fb.matchedDuration > 10) {
+              setActualAudioDuration(fb.matchedDuration);
+            }
             await loadHtmlAudioSource(fb.streamUrl, Boolean(fb.isHls), reqId);
             return;
           }
@@ -664,6 +702,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
     setCurrentTime(0);
     setPreciseMs(0);
     setDuration(track.duration || 0);
+    setActualAudioDuration(0);
 
     // Record in Recently Played
     setRecentTracks((prev) => {
@@ -689,9 +728,14 @@ export const MusicView: React.FC<MusicViewProps> = ({
           kind?: string;
           ytmId?: string;
           altYtmIds?: string[];
+          matchedDuration?: number;
           error?: string;
         }>(`/api/music/resolve?${qs}`);
         if (reqId !== playRequestIdRef.current) return;
+
+        if (data?.matchedDuration && data.matchedDuration > 10) {
+          setActualAudioDuration(data.matchedDuration);
+        }
 
         const ytmIds = [data.ytmId, ...(Array.isArray(data.altYtmIds) ? data.altYtmIds : [])].filter(
           (x): x is string => Boolean(x)
@@ -1033,8 +1077,12 @@ export const MusicView: React.FC<MusicViewProps> = ({
           if (!isPlaying) setPreciseMs(el.currentTime * 1000);
         }}
         onLoadedMetadata={(e) => {
+          e.currentTarget.playbackRate = 1;
           const d = e.currentTarget.duration;
-          if (Number.isFinite(d) && d > 0) setDuration(d);
+          if (Number.isFinite(d) && d > 0) {
+            setDuration(d);
+            if (d > 10) setActualAudioDuration(Math.round(d));
+          }
         }}
         onEnded={() => {
           handleNext();
