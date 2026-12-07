@@ -26,6 +26,7 @@ import { onRequest as ytBgToken } from '../functions/api/yt-bg-token';
 import { proxyFirebaseAuthRequest } from '../functions/utils/firebaseAuthProxy';
 import { SignalingHub } from './signalingHub';
 import { handleWispRequest } from './wispServer';
+import { handleVlessTunnelRequest } from './vlessTunnel';
 
 import { handleScramjetCookieEndpoint, handleScramjetEdgeProxy } from './scramjetEdgeProxy';
 
@@ -52,6 +53,8 @@ interface Env {
   VITE_TURN_USERNAME?: string;
   TURN_CREDENTIAL?: string;
   VITE_TURN_CREDENTIAL?: string;
+  PROXYIP?: string;
+  UUID?: string;
 }
 
 type Handler = (context: { request: Request; env: Env; params: Record<string, string> }) => Promise<Response>;
@@ -122,6 +125,11 @@ export default {
 
     if (reqPath === '/wisp' || reqPath === '/wisp/' || reqPath.startsWith('/wisp/')) {
       return handleWispRequest(request, env);
+    }
+
+    const vlessResponse = await handleVlessTunnelRequest(request, env);
+    if (vlessResponse) {
+      return vlessResponse;
     }
 
     if (reqPath === '/__scramjet_cookie') {
