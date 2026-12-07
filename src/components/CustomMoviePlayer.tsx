@@ -1174,6 +1174,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 isEnded: true,
               });
             }
+            if (isTV && onNextEpisode) {
+              onNextEpisode();
+            }
           }}
           className="w-full h-full object-contain pointer-events-none"
         />

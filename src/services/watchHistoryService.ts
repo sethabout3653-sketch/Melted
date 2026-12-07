@@ -73,12 +73,9 @@ function normalizeItem(raw: any): WatchProgressItem | null {
   if (!tmdbId) return null;
   const season = mediaType === 'tv' ? Number(raw.season) || 1 : undefined;
   const episode = mediaType === 'tv' ? Number(raw.episode) || 1 : undefined;
-  const id =
-    typeof raw.id === 'string' && (raw.id.startsWith('movie-') || raw.id.startsWith('tv-'))
-      ? raw.id
-      : mediaType === 'tv'
-        ? `tv-${tmdbId}-${season}-${episode}`
-        : `movie-${tmdbId}`;
+  const rawId = String(raw.id || '');
+  const baseTmdbId = rawId.startsWith('movie-') ? rawId.replace('movie-', '') : rawId.startsWith('tv-') ? rawId.replace('tv-', '').split('-')[0] : String(tmdbId);
+  const id = mediaType === 'tv' ? `tv-${baseTmdbId}` : `movie-${baseTmdbId}`;
   const duration = Number(raw.duration);
   const currentTime = Number(raw.currentTime);
   if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(currentTime) || currentTime < 0) {
@@ -87,7 +84,7 @@ function normalizeItem(raw: any): WatchProgressItem | null {
   const progress = Math.min(100, Math.max(0, Math.round((currentTime / duration) * 100)));
   return {
     id,
-    tmdbId: String(tmdbId),
+    tmdbId: String(baseTmdbId),
     mediaType,
     title: String(raw.title || 'Untitled'),
     posterPath: raw.posterPath ? String(raw.posterPath) : null,
@@ -272,7 +269,7 @@ export const watchHistoryService = {
   },
 
   get(tmdbId: string | number, mediaType: 'movie' | 'tv', season = 1, episode = 1): WatchProgressItem | null {
-    const id = mediaType === 'tv' ? `tv-${tmdbId}-${season}-${episode}` : `movie-${tmdbId}`;
+    const id = mediaType === 'tv' ? `tv-${tmdbId}` : `movie-${tmdbId}`;
     const items = getStore();
     return items.find((item) => item.id === id) || null;
   },
@@ -299,14 +296,36 @@ export const watchHistoryService = {
     if (!isFinite(currentTime) || currentTime < 0) return;
 
     const mediaType: 'movie' | 'tv' = isTV ? 'tv' : 'movie';
-    const id = mediaType === 'tv' ? `tv-${media.id}-${season}-${episode}` : `movie-${media.id}`;
+    const id = mediaType === 'tv' ? `tv-${media.id}` : `movie-${media.id}`;
     const progress = Math.min(100, Math.max(0, (currentTime / duration) * 100));
 
     const currentItems = getStore();
     const existingItem = currentItems.find((i) => i.id === id);
 
-    // Only auto-remove as completed when playback actually finishes or passes 98% with < 12s remaining
+    // For movies, remove when ended or finished. For TV shows when ended, advance to next episode (episode + 1) with 0 progress
     if (options?.isEnded || (progress >= 98 && duration > 60 && duration - currentTime < 12)) {
+      if (mediaType === 'tv') {
+        const removed = { ...readRemovedIds() };
+        delete removed[id];
+        const newItem: WatchProgressItem = {
+          id,
+          tmdbId: String(media.id),
+          mediaType: 'tv',
+          title: media.title || media.name || existingItem?.title || 'Untitled',
+          posterPath: media.poster_path || existingItem?.posterPath || null,
+          backdropPath: media.backdrop_path || existingItem?.backdropPath || null,
+          season,
+          episode: episode + 1,
+          currentTime: 0,
+          duration: Math.floor(duration),
+          progress: 0,
+          updatedAt: Date.now(),
+        };
+        const nextItems = [newItem, ...currentItems.filter((i) => i.id !== id)];
+        saveStore(nextItems, removed, Boolean(options?.forceImmediate));
+        return;
+      }
+
       const removed = { ...readRemovedIds(), [id]: Date.now() };
       saveStore(
         currentItems.filter((i) => i.id !== id),
