@@ -1,6 +1,7 @@
 import type express from 'express';
 import dns from 'dns/promises';
 import net from 'net';
+import { resolveNonYoutubeFallbackAudio, rewriteAudioHlsPlaylist } from './musicFallbackResolver';
 
 // Ported from https://github.com/x8rr/music
 // Sources supported by x8rr/music:
@@ -700,7 +701,7 @@ async function resolvePlayableAudio(params: {
   const primaryYtmId = orderedIds[0];
   const altYtmIds = orderedIds.slice(1, 5);
   const out = {
-    streamUrl: `/api/music/stream?u=${encodeURIComponent(`/api/yt-stream?v=${encodeURIComponent(primaryYtmId)}&audio=1`)}`,
+    streamUrl: `/api/yt-stream?v=${encodeURIComponent(primaryYtmId)}&audio=1`,
     kind: 'ytm' as const,
     source: 'ytm',
     ytmId: primaryYtmId,
@@ -1759,9 +1760,40 @@ export function initX8rrMusicEngine(app: express.Express): void {
     }
   });
 
-  // Range-capable audio byte proxy
+  // Non-YouTube audio fallback resolver (Tidal HiFi mirrors, SoundCloud progressive/HLS, Audius)
+  app.get('/api/music/fallback', async (req, res) => {
+    const tidalId = req.query.tidalId ? Number(req.query.tidalId) : undefined;
+    const title = String(req.query.title || '').trim().slice(0, 200);
+    const artist = String(req.query.artist || '').trim().slice(0, 200);
+    const duration = req.query.duration ? Number(req.query.duration) : undefined;
+
+    if (!title && !tidalId) {
+      return res.status(400).json({ ok: false, error: 'Missing track metadata' });
+    }
+
+    try {
+      const fb = await resolveNonYoutubeFallbackAudio({
+        tidalId,
+        title: cleanTrackTitleForSearch(title) || title,
+        artist,
+        duration,
+        hifiBases: getHifiBases(),
+      });
+      if (!fb) {
+        return res.status(404).json({ ok: false, error: 'No fallback stream found' });
+      }
+      return res.json({ ok: true, ...fb });
+    } catch (err: any) {
+      return res.status(502).json({ ok: false, error: err?.message || 'Fallback lookup failed' });
+    }
+  });
+
+  // Range-capable audio & HLS proxy
   app.get('/api/music/stream', async (req, res) => {
     let targetUrl = String(req.query.u || '').trim();
+    if (targetUrl.startsWith('/api/')) {
+      return res.redirect(targetUrl);
+    }
     if (!targetUrl && (req.query.title || req.query.tidalId || req.query.ytmId)) {
       const resolved = await resolvePlayableAudio({
         id: String(req.query.id || ''),
@@ -1802,6 +1834,27 @@ export function initX8rrMusicEngine(app: express.Express): void {
       }
 
       const ct = upstream.headers.get('content-type') || 'audio/mp4';
+      const isPlaylist =
+        /mpegurl/i.test(ct) ||
+        parsed.pathname.toLowerCase().endsWith('.m3u8') ||
+        (upstream.url && new URL(upstream.url).pathname.toLowerCase().endsWith('.m3u8'));
+
+      if (isPlaylist) {
+        const rawText = await upstream.text();
+        if (rawText.includes('#EXTM3U')) {
+          const rewritten = rewriteAudioHlsPlaylist(rawText, upstream.url || parsed.href);
+          res.status(200);
+          res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+          return res.send(rewritten);
+        }
+        res.status(200);
+        res.setHeader('Content-Type', ct);
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        return res.send(rawText);
+      }
+
       res.status(upstream.status);
       res.setHeader('Content-Type', ct);
       res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');

@@ -995,7 +995,56 @@ async function resolvePlayableYoutubeStream(
     for (const proxyUrlStr of getYtStickyProxySlots()) {
       const tunnelFetch = createTunnelFetch(proxyUrlStr);
 
-      // Strategy 0: Invidious public API extractor (skips bot-check HTML, falls back to Innertube if blocked)
+      // Strategy 0 (PO-priority): If client minted a BotGuard WebPO token, try Innertube MWEB/WEB first (~350ms)
+      if (effectivePo?.poToken) {
+        try {
+          const ytiPoRes = await resolveWithYoutubeiJs(videoId, proxyUrlStr || 'direct', tunnelFetch, effectivePo, audioOnly);
+          if (ytiPoRes?.streamUrl) {
+            const check = await verifyYoutubeStreamUrl(ytiPoRes.streamUrl, proxyUrlStr);
+            if (check.ok) {
+              const syntheticYtiPlayer: Record<string, any> = {
+                playabilityStatus: { status: 'OK', playableInEmbed: true },
+                videoDetails: {
+                  videoId,
+                  title: ytiPoRes.title,
+                  author: ytiPoRes.author,
+                  lengthSeconds: ytiPoRes.lengthSeconds,
+                  isLiveContent: ytiPoRes.isLive,
+                },
+                streamingData: {
+                  expiresInSeconds: '21540',
+                  formats: [
+                    {
+                      itag: ytiPoRes.itag,
+                      url: `https://www.youtube.com/__frost_yt_stream__?v=${encodeURIComponent(videoId)}`,
+                      mimeType: ytiPoRes.mimeType,
+                      width: ytiPoRes.width,
+                      height: ytiPoRes.height,
+                      qualityLabel: ytiPoRes.qualityLabel,
+                      contentLength: check.contentLength ? String(check.contentLength) : undefined,
+                    },
+                  ],
+                  adaptiveFormats: [],
+                },
+              };
+              const entry: ResolvedYoutubeStream = {
+                videoId,
+                url: ytiPoRes.streamUrl,
+                ...(ytiPoRes.audioUrl ? { audioUrl: ytiPoRes.audioUrl } : {}),
+                proxyUrlStr,
+                contentType: ytiPoRes.audioUrl ? 'video/mp4' : check.contentType,
+                contentLength: ytiPoRes.audioUrl ? undefined : check.contentLength,
+                playerResponse: syntheticYtiPlayer,
+                expiresAt: Date.now() + 20 * 60 * 1000,
+              };
+              setYtStreamCache(cacheKey, entry);
+              return entry;
+            }
+          }
+        } catch {}
+      }
+
+      // Strategy 0b: Invidious public API extractor (skips bot-check HTML, falls back to Innertube if blocked)
       try {
         const invRes = await resolveWithInvidious(videoId, tunnelFetch, audioOnly);
         if (invRes?.streamUrl) {
@@ -1126,51 +1175,53 @@ async function resolvePlayableYoutubeStream(
       } catch {}
 
       // Strategy 2: youtubei.js Innertube resolver (deciphers signatures & uses browser WebPO token if present)
-      try {
-        const ytiRes = await resolveWithYoutubeiJs(videoId, proxyUrlStr || 'direct', tunnelFetch, effectivePo, audioOnly);
-        if (ytiRes?.streamUrl) {
-          const check = await verifyYoutubeStreamUrl(ytiRes.streamUrl, proxyUrlStr);
-          if (check.ok) {
-            const syntheticYtiPlayer: Record<string, any> = {
-              playabilityStatus: { status: 'OK', playableInEmbed: true },
-              videoDetails: {
+      if (!effectivePo?.poToken) {
+        try {
+          const ytiRes = await resolveWithYoutubeiJs(videoId, proxyUrlStr || 'direct', tunnelFetch, effectivePo, audioOnly);
+          if (ytiRes?.streamUrl) {
+            const check = await verifyYoutubeStreamUrl(ytiRes.streamUrl, proxyUrlStr);
+            if (check.ok) {
+              const syntheticYtiPlayer: Record<string, any> = {
+                playabilityStatus: { status: 'OK', playableInEmbed: true },
+                videoDetails: {
+                  videoId,
+                  title: ytiRes.title,
+                  author: ytiRes.author,
+                  lengthSeconds: ytiRes.lengthSeconds,
+                  isLiveContent: ytiRes.isLive,
+                },
+                streamingData: {
+                  expiresInSeconds: '21540',
+                  formats: [
+                    {
+                      itag: ytiRes.itag,
+                      url: `https://www.youtube.com/__frost_yt_stream__?v=${encodeURIComponent(videoId)}`,
+                      mimeType: ytiRes.mimeType,
+                      width: ytiRes.width,
+                      height: ytiRes.height,
+                      qualityLabel: ytiRes.qualityLabel,
+                      contentLength: check.contentLength ? String(check.contentLength) : undefined,
+                    },
+                  ],
+                  adaptiveFormats: [],
+                },
+              };
+              const entry: ResolvedYoutubeStream = {
                 videoId,
-                title: ytiRes.title,
-                author: ytiRes.author,
-                lengthSeconds: ytiRes.lengthSeconds,
-                isLiveContent: ytiRes.isLive,
-              },
-              streamingData: {
-                expiresInSeconds: '21540',
-                formats: [
-                  {
-                    itag: ytiRes.itag,
-                    url: `https://www.youtube.com/__frost_yt_stream__?v=${encodeURIComponent(videoId)}`,
-                    mimeType: ytiRes.mimeType,
-                    width: ytiRes.width,
-                    height: ytiRes.height,
-                    qualityLabel: ytiRes.qualityLabel,
-                    contentLength: check.contentLength ? String(check.contentLength) : undefined,
-                  },
-                ],
-                adaptiveFormats: [],
-              },
-            };
-            const entry: ResolvedYoutubeStream = {
-              videoId,
-              url: ytiRes.streamUrl,
-              ...(ytiRes.audioUrl ? { audioUrl: ytiRes.audioUrl } : {}),
-              proxyUrlStr,
-              contentType: ytiRes.audioUrl ? 'video/mp4' : check.contentType,
-              contentLength: ytiRes.audioUrl ? undefined : check.contentLength,
-              playerResponse: syntheticYtiPlayer,
-              expiresAt: Date.now() + 20 * 60 * 1000,
-            };
-            setYtStreamCache(cacheKey, entry);
-            return entry;
+                url: ytiRes.streamUrl,
+                ...(ytiRes.audioUrl ? { audioUrl: ytiRes.audioUrl } : {}),
+                proxyUrlStr,
+                contentType: ytiRes.audioUrl ? 'video/mp4' : check.contentType,
+                contentLength: ytiRes.audioUrl ? undefined : check.contentLength,
+                playerResponse: syntheticYtiPlayer,
+                expiresAt: Date.now() + 20 * 60 * 1000,
+              };
+              setYtStreamCache(cacheKey, entry);
+              return entry;
+            }
           }
-        }
-      } catch {}
+        } catch {}
+      }
 
       // Strategy 3: @distube/ytdl-core over the exact same sticky slot (handles cipher + standard/embed videos)
       try {

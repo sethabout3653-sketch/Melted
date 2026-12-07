@@ -199,7 +199,10 @@ const PUBLIC_INVIDIOUS_INSTANCES = [
 let cachedDynamicInvidiousInstances: { urls: string[]; expiresAt: number } | null = null;
 
 async function getInvidiousInstances(customFetch: typeof fetch): Promise<string[]> {
-  const envRaw = (process.env.INVIDIOUS_API_URL || '').trim();
+  const envRaw =
+    typeof process !== 'undefined' && process?.env?.INVIDIOUS_API_URL
+      ? String(process.env.INVIDIOUS_API_URL).trim()
+      : '';
   const custom = envRaw
     ? envRaw
         .split(',')

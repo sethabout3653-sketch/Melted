@@ -21,6 +21,8 @@ import { onRequest as movieServerProxy } from '../functions/api/movie-server/pro
 import { onRequest as musicHandler } from '../functions/api/music/[[path]]';
 import { onRequest as ytBrowse } from '../functions/api/yt-browse';
 import { onRequest as ytStream } from '../functions/api/yt-stream';
+import { onRequest as ytBgInit } from '../functions/api/yt-bg-init';
+import { onRequest as ytBgToken } from '../functions/api/yt-bg-token';
 import { proxyFirebaseAuthRequest } from '../functions/utils/firebaseAuthProxy';
 import { SignalingHub } from './signalingHub';
 import { handleWispRequest } from './wispServer';
@@ -89,6 +91,16 @@ const routes: Array<{ pattern: RegExp; handler: Handler }> = [
   { pattern: /^\/api\/ai\/assistant\/?$/, handler: ({ request, env }) => aiAssistant({ request, env }) },
   { pattern: /^\/api\/yt-browse\/?$/, handler: ytBrowse },
   { pattern: /^\/api\/yt-stream\/?$/, handler: ytStream },
+  { pattern: /^\/api\/yt-bg-init\/?$/, handler: ytBgInit },
+  { pattern: /^\/api\/yt-bg-token\/?$/, handler: ytBgToken },
+  {
+    pattern: /^\/api\/yt-po-cache\/?$/,
+    handler: async () =>
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+      }),
+  },
 ];
 
 export default {

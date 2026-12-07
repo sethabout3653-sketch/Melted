@@ -1,5 +1,11 @@
 // Runtime-agnostic Web API handler for /api/music/* (Cloudflare Workers & Pages Functions)
-// Strictly implements x8rr/music sources (Tidal catalog + YouTube Music universal resolution) + LRCLIB word/line lyrics.
+// Strictly implements x8rr/music sources (Tidal catalog + YouTube Music + SoundCloud/Audius fallback) + LRCLIB word/line lyrics.
+
+import {
+  resolveHifiMirrorStream,
+  resolveNonYoutubeFallbackAudio,
+  rewriteAudioHlsPlaylist,
+} from './musicFallbackResolver';
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -457,10 +463,24 @@ export async function handleMusicWorkerRequest(request: Request, subPath: string
     }
 
     if (clean === 'resolve') {
+      const tidalId = url.searchParams.get('tidalId') ? Number(url.searchParams.get('tidalId')) : undefined;
       const ytmId = url.searchParams.get('ytmId') || '';
       const title = cleanTitle(url.searchParams.get('title') || '');
       const artist = (url.searchParams.get('artist') || '').split(/[,&]|feat\.|ft\.| x /i)[0].trim();
       const duration = url.searchParams.get('duration') ? Number(url.searchParams.get('duration')) : undefined;
+
+      if (tidalId) {
+        const hifiUrl = await resolveHifiMirrorStream(tidalId);
+        if (hifiUrl) {
+          return jsonRes({
+            ok: true,
+            streamUrl: `/api/music/stream?u=${encodeURIComponent(hifiUrl)}`,
+            kind: 'direct',
+            source: 'tidal',
+            bitrate: 'HiFi',
+          });
+        }
+      }
 
       const ordered: string[] = [];
       if (ytmId && /^[a-zA-Z0-9_-]{6,20}$/.test(ytmId)) ordered.push(ytmId);
@@ -482,10 +502,85 @@ export async function handleMusicWorkerRequest(request: Request, subPath: string
         ok: true,
         ytmId: ordered[0],
         altYtmIds: ordered.slice(1, 5),
-        streamUrl: '',
+        streamUrl: `/api/yt-stream?v=${encodeURIComponent(ordered[0])}&audio=1`,
         kind: 'ytm',
         source: 'ytm',
         bitrate: 'YouTube Music',
+      });
+    }
+
+    if (clean === 'fallback') {
+      const tidalId = url.searchParams.get('tidalId') ? Number(url.searchParams.get('tidalId')) : undefined;
+      const title = cleanTitle(url.searchParams.get('title') || '') || (url.searchParams.get('title') || '').trim();
+      const artist = (url.searchParams.get('artist') || '').trim();
+      const duration = url.searchParams.get('duration') ? Number(url.searchParams.get('duration')) : undefined;
+      if (!title && !tidalId) return jsonRes({ ok: false, error: 'Missing track metadata' }, 400);
+      const fb = await resolveNonYoutubeFallbackAudio({ tidalId, title, artist, duration });
+      if (!fb) return jsonRes({ ok: false, error: 'No fallback stream found' }, 404);
+      return jsonRes({ ok: true, ...fb });
+    }
+
+    if (clean === 'stream') {
+      const rawTarget = (url.searchParams.get('u') || '').trim();
+      if (rawTarget.startsWith('/api/')) {
+        return Response.redirect(`${url.origin}${rawTarget}`, 302);
+      }
+      if (!rawTarget) return new Response('Missing target URL', { status: 400 });
+      const parsed = assertSafeUrl(rawTarget);
+      const reqHeaders: Record<string, string> = { 'User-Agent': UA, Accept: '*/*' };
+      const range = request.headers.get('range');
+      if (range) reqHeaders['Range'] = range;
+
+      const upstream = await fetch(parsed.href, { headers: reqHeaders, redirect: 'follow' });
+      if (!upstream.ok && upstream.status !== 206) {
+        return new Response(`Upstream HTTP ${upstream.status}`, { status: upstream.status });
+      }
+
+      const ct = upstream.headers.get('content-type') || 'audio/mp4';
+      const isPlaylist =
+        /mpegurl/i.test(ct) ||
+        parsed.pathname.toLowerCase().endsWith('.m3u8') ||
+        (upstream.url && new URL(upstream.url).pathname.toLowerCase().endsWith('.m3u8'));
+
+      if (isPlaylist) {
+        const rawText = await upstream.text();
+        if (rawText.includes('#EXTM3U')) {
+          const rewritten = rewriteAudioHlsPlaylist(rawText, upstream.url || parsed.href);
+          return new Response(rewritten, {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'Access-Control-Allow-Origin': '*',
+              'Cross-Origin-Resource-Policy': 'cross-origin',
+            },
+          });
+        }
+        return new Response(rawText, {
+          status: 200,
+          headers: {
+            'Content-Type': ct,
+            'Access-Control-Allow-Origin': '*',
+            'Cross-Origin-Resource-Policy': 'cross-origin',
+          },
+        });
+      }
+
+      const outHeaders = new Headers({
+        'Content-Type': ct,
+        'Accept-Ranges': upstream.headers.get('accept-ranges') || 'bytes',
+        'Access-Control-Allow-Origin': '*',
+        'Cross-Origin-Resource-Policy': 'cross-origin',
+      });
+      const cl = upstream.headers.get('content-length');
+      if (cl) outHeaders.set('Content-Length', cl);
+      const cr = upstream.headers.get('content-range');
+      if (cr) outHeaders.set('Content-Range', cr);
+
+      return new Response(upstream.body, {
+        status: upstream.status,
+        statusText: upstream.statusText,
+        headers: outHeaders,
       });
     }
 
