@@ -651,64 +651,105 @@ async function resolvePlayableAudio(params: {
     orderedIds.push(params.ytmId);
   }
 
-  // 3. Resolve matching YouTube Music "Topic" / "Official Audio" master + alternate YTM video IDs
-  if (cleanTitle || params.title) {
-    const searchTitle = cleanTitle || params.title;
-    const topicQuery = firstArtist ? `${firstArtist} - ${searchTitle} Topic` : `${searchTitle} Topic`;
-    const officialAudioQuery = firstArtist ? `${firstArtist} - ${searchTitle} Official Audio` : `${searchTitle} Official Audio`;
-    const primaryQuery = firstArtist ? `${searchTitle} ${firstArtist}` : searchTitle;
-
-    const [topicHits, officialAudioHits, baseHits] = await Promise.all([
-      ytmSearchTracks(topicQuery, 8, true),
-      ytmSearchTracks(officialAudioQuery, 6, true),
-      ytmSearchTracks(primaryQuery, 8, true),
-    ]);
-    let candidates = [...topicHits, ...officialAudioHits, ...baseHits];
-    if (candidates.length === 0 && firstArtist) {
-      candidates = await ytmSearchTracks(searchTitle, 8, true);
-    }
-    if (candidates.length === 0) {
-      candidates = await ytmSearchTracks(primaryQuery, 8, false);
-    }
-
-    const deduped = new Map<string, ClientTrack>();
-    for (const c of candidates) {
-      if (c.ytmId && !deduped.has(c.ytmId)) deduped.set(c.ytmId, c);
-    }
-
-    const scored = Array.from(deduped.values())
-      .map((c) => ({
-        ytmId: c.ytmId!,
-        duration: Number(c.duration || 0),
-        score: scoreTrackMatch(c.title, c.artist, c.duration, searchTitle, firstArtist, params.duration),
-      }))
-      .sort((a, b) => b.score - a.score);
-
-    for (const item of scored) {
-      if (item.duration > 0) durationById[item.ytmId] = Math.round(item.duration);
-      if (!orderedIds.includes(item.ytmId)) {
-        orderedIds.push(item.ytmId);
+  // 3. Resolve direct high-quality audio (SoundCloud / Audius / HiFi) concurrently with YouTube Music
+  const searchTitle = cleanTitle || params.title;
+  const [fallbackAudio, ytmHits] = await Promise.all([
+    resolveNonYoutubeFallbackAudio({
+      tidalId: params.tidalId,
+      title: searchTitle,
+      artist: firstArtist,
+      duration: params.duration,
+      hifiBases: getHifiBases(),
+    }).catch(() => null),
+    (async () => {
+      const durById: Record<string, number> = {};
+      const ord: string[] = [];
+      if (params.ytmId && /^[a-zA-Z0-9_-]{6,20}$/.test(params.ytmId)) {
+        ord.push(params.ytmId);
       }
-    }
+      if (!searchTitle) return { orderedIds: ord, durationById: durById };
+
+      const topicQuery = firstArtist ? `${firstArtist} - ${searchTitle} Topic` : `${searchTitle} Topic`;
+      const officialAudioQuery = firstArtist ? `${firstArtist} - ${searchTitle} Official Audio` : `${searchTitle} Official Audio`;
+      const primaryQuery = firstArtist ? `${searchTitle} ${firstArtist}` : searchTitle;
+
+      const [topicHits, officialAudioHits, baseHits] = await Promise.all([
+        ytmSearchTracks(topicQuery, 8, true),
+        ytmSearchTracks(officialAudioQuery, 6, true),
+        ytmSearchTracks(primaryQuery, 8, true),
+      ]);
+      let candidates = [...topicHits, ...officialAudioHits, ...baseHits];
+      if (candidates.length === 0 && firstArtist) {
+        candidates = await ytmSearchTracks(searchTitle, 8, true);
+      }
+      if (candidates.length === 0) {
+        candidates = await ytmSearchTracks(primaryQuery, 8, false);
+      }
+
+      const deduped = new Map<string, ClientTrack>();
+      for (const c of candidates) {
+        if (c.ytmId && !deduped.has(c.ytmId)) deduped.set(c.ytmId, c);
+      }
+
+      const scored = Array.from(deduped.values())
+        .map((c) => ({
+          ytmId: c.ytmId!,
+          duration: Number(c.duration || 0),
+          score: scoreTrackMatch(c.title, c.artist, c.duration, searchTitle, firstArtist, params.duration),
+        }))
+        .sort((a, b) => b.score - a.score);
+
+      for (const item of scored) {
+        if (item.duration > 0) durById[item.ytmId] = Math.round(item.duration);
+        if (!ord.includes(item.ytmId)) {
+          ord.push(item.ytmId);
+        }
+      }
+      return { orderedIds: ord, durationById: durById };
+    })().catch(() => ({ orderedIds: [] as string[], durationById: {} as Record<string, number> })),
+  ]);
+
+  const ordIds = ytmHits.orderedIds;
+  const durById = ytmHits.durationById;
+  const primaryDur =
+    fallbackAudio?.matchedDuration ||
+    (ordIds[0] ? durById[ordIds[0]] : undefined) ||
+    (params.duration && params.duration > 0 ? Math.round(params.duration) : undefined);
+
+  if (fallbackAudio?.streamUrl) {
+    const out = {
+      streamUrl: fallbackAudio.streamUrl,
+      isHls: fallbackAudio.isHls,
+      kind: 'direct' as const,
+      source: fallbackAudio.source || 'soundcloud',
+      bitrate: fallbackAudio.bitrate || 'High Quality (160kbps)',
+      matchedDuration: primaryDur,
+      ytmId: ordIds[0],
+      altYtmIds: ordIds.slice(1, 5),
+      altDurations: durById,
+    };
+    resolvedAudioCache.set(cacheKey, out);
+    return out;
   }
 
-  if (orderedIds.length === 0) return null;
+  if (ordIds.length > 0) {
+    const primaryYtmId = ordIds[0];
+    const altYtmIds = ordIds.slice(1, 5);
+    const out = {
+      streamUrl: `/api/yt-stream?v=${encodeURIComponent(primaryYtmId)}&audio=1`,
+      kind: 'ytm' as const,
+      source: 'ytm',
+      ytmId: primaryYtmId,
+      altYtmIds,
+      matchedDuration: primaryDur,
+      altDurations: durById,
+      bitrate: 'YouTube Music',
+    };
+    resolvedAudioCache.set(cacheKey, out);
+    return out;
+  }
 
-  const primaryYtmId = orderedIds[0];
-  const altYtmIds = orderedIds.slice(1, 5);
-  const matchedDuration = durationById[primaryYtmId] || (params.duration && params.duration > 0 ? Math.round(params.duration) : undefined);
-  const out = {
-    streamUrl: `/api/yt-stream?v=${encodeURIComponent(primaryYtmId)}&audio=1`,
-    kind: 'ytm' as const,
-    source: 'ytm',
-    ytmId: primaryYtmId,
-    altYtmIds,
-    matchedDuration,
-    altDurations: durationById,
-    bitrate: 'YouTube Music',
-  };
-  resolvedAudioCache.set(cacheKey, out);
-  return out;
+  return null;
 }
 
 // ---------- Multi-Provider Synced Lyrics Selector (LyricsPlus + BetterLyrics + LRCLIB + Lyrics.ovh) ----------

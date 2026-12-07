@@ -123,15 +123,30 @@ export const YouTubePlayerApp: React.FC<YouTubePlayerAppProps> = ({ onClose }) =
                 <span>Back to Feed</span>
               </button>
 
-              <div className="relative w-full aspect-video bg-black rounded-2xl overflow-hidden shadow-2xl border border-white/10">
+              <div className="relative w-full aspect-video bg-black rounded-2xl overflow-hidden shadow-2xl border border-white/10 flex items-center justify-center">
                 {streamFailedId === selectedVideo.id ? (
-                  <iframe
-                    src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(selectedVideo.id)}?autoplay=1`}
-                    title={selectedVideo.title}
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                    className="w-full h-full border-none"
-                  />
+                  <div className="p-6 text-center space-y-3">
+                    <p className="text-sm font-semibold text-white/90">
+                      Stream temporarily unreachable on this channel
+                    </p>
+                    <p className="text-xs text-white/60">
+                      Direct proxy streaming is active (no restricted iframe embeds).
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStreamFailedId(null);
+                        if (videoRef.current) {
+                          videoRef.current.src = `/api/yt-stream?v=${encodeURIComponent(selectedVideo.id)}&refresh=1`;
+                          videoRef.current.load();
+                          void videoRef.current.play().catch(() => {});
+                        }
+                      }}
+                      className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer transition-colors"
+                    >
+                      Retry Direct Stream
+                    </button>
+                  </div>
                 ) : (
                   <video
                     ref={videoRef}

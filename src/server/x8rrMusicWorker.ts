@@ -407,55 +407,85 @@ export async function handleMusicWorkerRequest(request: Request, subPath: string
         }
       }
 
-      const ordered: string[] = [];
-      const durationById: Record<string, number> = {};
-      if (ytmId && /^[a-zA-Z0-9_-]{6,20}$/.test(ytmId)) ordered.push(ytmId);
+      // Resolve high-quality direct stream (SoundCloud / Audius / HiFi) concurrently with YTM search
+      const [fallbackAudio, ytmHits] = await Promise.all([
+        resolveNonYoutubeFallbackAudio({ tidalId, title, artist, duration }).catch(() => null),
+        (async () => {
+          if (!title) return { ordered: [] as string[], durationById: {} as Record<string, number> };
+          const topicQuery = artist ? `${artist} - ${title} Topic` : `${title} Topic`;
+          const officialAudioQuery = artist ? `${artist} - ${title} Official Audio` : `${title} Official Audio`;
+          const baseQuery = artist ? `${title} ${artist}` : title;
 
-      if (title) {
-        const topicQuery = artist ? `${artist} - ${title} Topic` : `${title} Topic`;
-        const officialAudioQuery = artist ? `${artist} - ${title} Official Audio` : `${title} Official Audio`;
-        const baseQuery = artist ? `${title} ${artist}` : title;
+          const [topicHits, audioHits, baseHits] = await Promise.all([
+            searchYtm(topicQuery, 8, true),
+            searchYtm(officialAudioQuery, 6, true),
+            searchYtm(baseQuery, 8, true),
+          ]);
+          let hits = [...topicHits, ...audioHits, ...baseHits];
+          if (!hits.length && artist) hits = await searchYtm(title, 8, true);
+          if (!hits.length) hits = await searchYtm(baseQuery, 8, false);
 
-        const [topicHits, audioHits, baseHits] = await Promise.all([
-          searchYtm(topicQuery, 8, true),
-          searchYtm(officialAudioQuery, 6, true),
-          searchYtm(baseQuery, 8, true),
-        ]);
-        let hits = [...topicHits, ...audioHits, ...baseHits];
-        if (!hits.length && artist) hits = await searchYtm(title, 8, true);
-        if (!hits.length) hits = await searchYtm(baseQuery, 8, false);
+          const deduped = new Map<string, any>();
+          for (const h of hits) {
+            if (h.ytmId && !deduped.has(h.ytmId)) deduped.set(h.ytmId, h);
+          }
 
-        const deduped = new Map<string, any>();
-        for (const h of hits) {
-          if (h.ytmId && !deduped.has(h.ytmId)) deduped.set(h.ytmId, h);
-        }
+          const scored = Array.from(deduped.values())
+            .map((h) => ({
+              ytmId: h.ytmId as string,
+              duration: Number(h.duration || 0),
+              score: scoreMatch(h.title, h.artist, h.duration, title, artist, duration),
+            }))
+            .sort((a, b) => b.score - a.score);
 
-        const scored = Array.from(deduped.values())
-          .map((h) => ({
-            ytmId: h.ytmId as string,
-            duration: Number(h.duration || 0),
-            score: scoreMatch(h.title, h.artist, h.duration, title, artist, duration),
-          }))
-          .sort((a, b) => b.score - a.score);
-        for (const s of scored) {
-          if (s.duration > 0) durationById[s.ytmId] = Math.round(s.duration);
-          if (!ordered.includes(s.ytmId)) ordered.push(s.ytmId);
-        }
+          const durById: Record<string, number> = {};
+          const ord: string[] = [];
+          if (ytmId && /^[a-zA-Z0-9_-]{6,20}$/.test(ytmId)) ord.push(ytmId);
+          for (const s of scored) {
+            if (s.duration > 0) durById[s.ytmId] = Math.round(s.duration);
+            if (!ord.includes(s.ytmId)) ord.push(s.ytmId);
+          }
+          return { ordered: ord, durationById: durById };
+        })().catch(() => ({ ordered: [] as string[], durationById: {} as Record<string, number> })),
+      ]);
+
+      const ordered = ytmHits.ordered;
+      const durationById = ytmHits.durationById;
+      const primaryDur =
+        fallbackAudio?.matchedDuration ||
+        (ordered[0] ? durationById[ordered[0]] : undefined) ||
+        (duration && duration > 0 ? Math.round(duration) : undefined);
+
+      if (fallbackAudio?.streamUrl) {
+        return jsonRes({
+          ok: true,
+          streamUrl: fallbackAudio.streamUrl,
+          isHls: fallbackAudio.isHls,
+          kind: 'direct',
+          source: fallbackAudio.source || 'soundcloud',
+          bitrate: fallbackAudio.bitrate || 'High Quality (160kbps)',
+          matchedDuration: primaryDur,
+          ytmId: ordered[0],
+          altYtmIds: ordered.slice(1, 5),
+          altDurations: durationById,
+        });
       }
 
-      if (!ordered.length) return jsonRes({ ok: false, error: 'Track could not be matched on YouTube Music' }, 404);
-      const primaryDur = durationById[ordered[0]] || (duration && duration > 0 ? Math.round(duration) : undefined);
-      return jsonRes({
-        ok: true,
-        ytmId: ordered[0],
-        altYtmIds: ordered.slice(1, 5),
-        matchedDuration: primaryDur,
-        altDurations: durationById,
-        streamUrl: `/api/yt-stream?v=${encodeURIComponent(ordered[0])}&audio=1`,
-        kind: 'ytm',
-        source: 'ytm',
-        bitrate: 'YouTube Music',
-      });
+      if (ordered.length > 0) {
+        return jsonRes({
+          ok: true,
+          ytmId: ordered[0],
+          altYtmIds: ordered.slice(1, 5),
+          matchedDuration: primaryDur,
+          altDurations: durationById,
+          streamUrl: `/api/yt-stream?v=${encodeURIComponent(ordered[0])}&audio=1`,
+          kind: 'ytm',
+          source: 'ytm',
+          bitrate: 'YouTube Music',
+        });
+      }
+
+      return jsonRes({ ok: false, error: 'Track could not be resolved to a playable audio stream' }, 404);
     }
 
     if (clean === 'fallback') {

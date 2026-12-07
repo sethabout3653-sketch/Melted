@@ -299,7 +299,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
   const [showTranslation, setShowTranslation] = useState(false);
 
   const lyricsContainerRef = useRef<HTMLDivElement | null>(null);
-  const activeLineRef = useRef<HTMLButtonElement | null>(null);
+  const activeLineRef = useRef<HTMLDivElement | null>(null);
   const autoScrollTimerRef = useRef<number | null>(null);
   const playRequestIdRef = useRef(0);
   const lastLyricsQueryKeyRef = useRef('');
@@ -307,8 +307,12 @@ export const MusicView: React.FC<MusicViewProps> = ({
   const currentTrack = queueIndex >= 0 && queueIndex < queue.length ? queue[queueIndex] : null;
   const isMusicAudioLoading = Boolean(currentTrack && isTrackLoading);
   const isMusicViewLoading = browseLoading || detailLoading || (Boolean(searchQuery.trim()) && searchLoading);
-  const isMusicScrollLocked = isMusicViewLoading || isMusicAudioLoading;
-  const isLyricsScrollLocked = !currentTrack || isTrackLoading || lyricsLoading;
+  const isMusicScrollLocked = isMusicViewLoading;
+  // Lyrics waiting indicator only applies when lyrics data is actively loading for the first time
+  const isLyricsWaitingForData = !currentTrack || (lyricsLoading && (!lyricsData || !lyricsData.lines?.length));
+  const isLyricsScrollLocked = !currentTrack || (!lyricsData?.lines?.length && !lyricsData?.plainLyrics);
+
+  const linePointerDownRef = useRef<{ x: number; y: number; time: number } | null>(null);
 
   useEffect(() => {
     onActiveTrackChange?.(currentTrack ? { title: currentTrack.title, artist: currentTrack.artist } : null);
@@ -618,11 +622,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
   );
 
   const buildYtStreamUrl = useCallback(async (videoId: string): Promise<string> => {
-    const po = await getYouTubePoContextForVideo(videoId, { timeoutMs: 2200 }).catch(() => null);
-    const qs = new URLSearchParams({ v: videoId, audio: '1' });
-    if (po?.poToken) qs.set('pot', po.poToken);
-    if (po?.visitorData) qs.set('vd', po.visitorData);
-    return `/api/yt-stream?${qs.toString()}`;
+    return `/api/yt-stream?v=${encodeURIComponent(videoId)}&audio=1`;
   }, []);
 
   const advanceFallbackOrFail = useCallback(
@@ -725,6 +725,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
         const data = await fetchMusicJson<{
           ok?: boolean;
           streamUrl?: string;
+          isHls?: boolean;
           kind?: string;
           ytmId?: string;
           altYtmIds?: string[];
@@ -741,14 +742,14 @@ export const MusicView: React.FC<MusicViewProps> = ({
           (x): x is string => Boolean(x)
         );
         const chain: Array<{ url: string; isHls?: boolean; ytmId?: string }> = [];
-        if (data?.kind === 'direct' && data?.streamUrl) {
-          chain.push({ url: data.streamUrl, isHls: false });
+        if (data?.streamUrl) {
+          chain.push({ url: data.streamUrl, isHls: Boolean(data.isHls) });
         }
         for (const vid of ytmIds) {
           chain.push({ url: '', ytmId: vid, isHls: false });
         }
         if (chain.length === 0 && data?.streamUrl) {
-          chain.push({ url: data.streamUrl, isHls: false });
+          chain.push({ url: data.streamUrl, isHls: Boolean(data.isHls) });
         }
 
         if (chain.length === 0) {
@@ -776,9 +777,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
     };
   }, [currentTrack?.id, advanceFallbackOrFail, buildYtStreamUrl, destroyHls, loadHtmlAudioSource]);
 
-  // High-resolution 60fps timing loop for real-time word-synced lyrics
+  // Continuous high-resolution 60fps timing loop: runs in background and in lyrics stage so syncing is always active
   useEffect(() => {
-    if (!isPlaying && !isLyricsOpen) return;
+    if (!isPlaying) return;
     let rafId = 0;
     const tick = () => {
       const audio = audioRef.current;
@@ -791,7 +792,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
     };
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isPlaying, isLyricsOpen]);
+  }, [isPlaying]);
 
   // Track actions
   const playTrackFromList = useCallback((track: MusicTrack, list?: MusicTrack[]) => {
@@ -820,12 +821,17 @@ export const MusicView: React.FC<MusicViewProps> = ({
     if (!currentTrack) return;
     const audio = audioRef.current;
     if (!audio) return;
+    if (playbackError) {
+      setPlaybackError(null);
+      void advanceFallbackOrFail(playRequestIdRef.current);
+      return;
+    }
     if (audio.paused) {
       void audio.play().catch(() => {});
     } else {
       audio.pause();
     }
-  }, [currentTrack]);
+  }, [currentTrack, playbackError, advanceFallbackOrFail]);
 
   const handleNext = useCallback(() => {
     if (queue.length === 0) return;
@@ -873,17 +879,22 @@ export const MusicView: React.FC<MusicViewProps> = ({
   }, [queueIndex, queue.length, repeatMode]);
 
   const seekToMs = useCallback((ms: number) => {
-    if (!currentTrack || isTrackLoading) return;
-    const targetSec = Math.max(0, ms / 1000);
+    if (!currentTrack) return;
+    const trackDur = duration || currentTrack.duration || 300;
+    // Safety clamp: never seek past (trackDur - 2.5s) to prevent accidentally triggering onEnded and switching songs
+    const maxSafeSec = Math.max(0, trackDur - 2.5);
+    const targetSec = Math.min(Math.max(0, ms / 1000), maxSafeSec);
     const audio = audioRef.current;
     if (!audio) return;
-    audio.currentTime = targetSec;
+    try {
+      audio.currentTime = targetSec;
+    } catch {}
     setCurrentTime(targetSec);
-    setPreciseMs(ms);
+    setPreciseMs(targetSec * 1000);
     if (audio.paused) {
       void audio.play().catch(() => {});
     }
-  }, [currentTrack, isTrackLoading]);
+  }, [currentTrack, duration]);
 
   const toggleLikeTrack = useCallback((track: MusicTrack) => {
     setLikedTracks((prev) => {
@@ -1074,7 +1085,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
         onTimeUpdate={(e) => {
           const el = e.currentTarget;
           setCurrentTime(el.currentTime);
-          if (!isPlaying) setPreciseMs(el.currentTime * 1000);
+          setPreciseMs(el.currentTime * 1000);
         }}
         onLoadedMetadata={(e) => {
           e.currentTarget.playbackRate = 1;
@@ -2127,35 +2138,19 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
               <div
                 ref={lyricsContainerRef}
-                onWheel={(e) => {
-                  if (isLyricsScrollLocked) {
-                    e.preventDefault();
-                    return;
-                  }
-                  handleLyricsUserScroll();
-                }}
-                onTouchMove={(e) => {
-                  if (isLyricsScrollLocked) {
-                    e.preventDefault();
-                    return;
-                  }
-                  handleLyricsUserScroll();
-                }}
-                className={`flex-1 min-h-0 pr-2 py-12 space-y-5 scrollbar-thin ${
-                  isLyricsScrollLocked ? 'overflow-hidden select-none' : 'overflow-y-auto'
-                }`}
+                onWheel={() => handleLyricsUserScroll()}
+                onTouchMove={() => handleLyricsUserScroll()}
+                className="flex-1 min-h-0 pr-2 py-12 space-y-5 scrollbar-thin overflow-y-auto"
                 style={{
                   maskImage: 'linear-gradient(to bottom, transparent 0%, black 10%, black 88%, transparent 100%)',
                   WebkitMaskImage:
                     'linear-gradient(to bottom, transparent 0%, black 10%, black 88%, transparent 100%)',
                 }}
               >
-                {isLyricsScrollLocked ? (
+                {isLyricsWaitingForData ? (
                   <div className="h-full flex items-center justify-center text-white/60 gap-2.5">
                     <Loader2 className="w-5 h-5 animate-spin" />
-                    <span className="text-sm">
-                      {isTrackLoading ? 'Loading music track...' : 'Loading synced lyrics...'}
-                    </span>
+                    <span className="text-sm">Loading synced lyrics...</span>
                   </div>
                 ) : lyricsData?.lines && lyricsData.lines.length > 0 && lyricsData.syncType !== 'plain' ? (
                   lyricsData.lines.map((line, lineIdx) => {
@@ -2163,19 +2158,28 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     const isPastLine = activeLineIndex >= 0 && lineIdx < activeLineIndex;
 
                     return (
-                      <button
+                      <div
                         key={`${line.startMs}-${lineIdx}`}
                         ref={isActiveLine ? activeLineRef : undefined}
-                        type="button"
-                        disabled={isLyricsScrollLocked}
-                        onClick={() => {
-                          if (isLyricsScrollLocked) return;
-                          setManualLyricsScroll(false);
-                          seekToMs(line.startMs);
+                        role="button"
+                        tabIndex={0}
+                        onPointerDown={(e) => {
+                          linePointerDownRef.current = { x: e.clientX, y: e.clientY, time: Date.now() };
                         }}
-                        className={`block w-full text-left rounded-2xl px-3 py-1.5 transition-all duration-300 ${
-                          isLyricsScrollLocked ? 'cursor-not-allowed' : 'cursor-pointer'
-                        } ${
+                        onPointerUp={(e) => {
+                          const down = linePointerDownRef.current;
+                          linePointerDownRef.current = null;
+                          if (!down) return;
+                          const dx = Math.abs(e.clientX - down.x);
+                          const dy = Math.abs(e.clientY - down.y);
+                          const dt = Date.now() - down.time;
+                          // Only seek if user deliberately tapped without dragging or scrolling
+                          if (dx < 7 && dy < 7 && dt < 400) {
+                            setManualLyricsScroll(false);
+                            seekToMs(line.startMs);
+                          }
+                        }}
+                        className={`block w-full text-left rounded-2xl px-3 py-1.5 transition-all duration-300 cursor-pointer select-none ${
                           isActiveLine
                             ? 'text-2xl sm:text-3xl font-bold tracking-tight scale-[1.01] origin-left'
                             : isPastLine
@@ -2199,16 +2203,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                             const syllables = word.syllables && word.syllables.length > 1 ? word.syllables : null;
                             if (syllables) {
                               return (
-                                <span
-                                  key={wIdx}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (isLyricsScrollLocked) return;
-                                    setManualLyricsScroll(false);
-                                    seekToMs(word.startMs);
-                                  }}
-                                  className={`inline-flex ${trailingSpace}`}
-                                >
+                                <span key={wIdx} className={`inline-flex ${trailingSpace}`}>
                                   {syllables.map((syl, sIdx) => {
                                     const nextSylStart = syllables[sIdx + 1]?.startMs;
                                     const sEnd =
@@ -2256,12 +2251,6 @@ export const MusicView: React.FC<MusicViewProps> = ({
                             return (
                               <span
                                 key={wIdx}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (isLyricsScrollLocked) return;
-                                  setManualLyricsScroll(false);
-                                  seekToMs(word.startMs);
-                                }}
                                 style={{
                                   backgroundImage: `linear-gradient(90deg, #ffffff ${progress.toFixed(1)}%, rgba(255,255,255,0.34) ${progress.toFixed(1)}%)`,
                                   WebkitBackgroundClip: 'text',
@@ -2293,7 +2282,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                             {line.translation}
                           </span>
                         )}
-                      </button>
+                      </div>
                     );
                   })
                 ) : lyricsData?.plainLyrics ? (
