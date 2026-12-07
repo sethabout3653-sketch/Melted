@@ -559,9 +559,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     setHlsLevels([]);
     setDetectedHeight(null);
     setSelectedQuality('auto');
-    setStatus('loading');
-    const qualityBadge = stream.quality ? ` (${stream.quality})` : '';
-    setStatusMessage(`Connecting to ${stream.providerName}${qualityBadge}...`);
+    if (!hasStartedPlayingRef.current) {
+      setStatus('loading');
+      const qualityBadge = stream.quality ? ` (${stream.quality})` : '';
+      setStatusMessage(`Connecting to ${stream.providerName}${qualityBadge}...`);
+    } else {
+      setResumeToast({ time: video.currentTime || 0 });
+      window.setTimeout(() => setResumeToast(null), 3000);
+    }
 
     const failoverToNext = () => {
       if (cancelled) return;

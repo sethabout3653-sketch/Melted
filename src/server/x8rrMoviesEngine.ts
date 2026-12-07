@@ -1936,6 +1936,42 @@ export async function scrapeMovieStreams(
     streams = collect();
   }
 
+  // If TV episode returned zero streams, try alternate episode offsets (e.g., episode - 1, episode + 1) in case of off-by-one provider indexing
+  if (streams.length === 0 && type === 'tv' && cleanEpisode != null && cleanEpisode > 0) {
+    for (const altEp of [cleanEpisode - 1, cleanEpisode + 1, cleanEpisode + 2]) {
+      if (altEp <= 0 || altEp > 100) continue;
+      const altLiveSlots: Array<Array<MovieStream | undefined>> = providers.map(() => []);
+      const altFallbackSlots: Array<Array<MovieStream | undefined>> = providers.map(() => []);
+      const altRun = providers.map((provider, providerIndex) =>
+        withTimeout(
+          Promise.resolve()
+            .then(() => provider.extract(type, cleanId, cleanSeason, altEp))
+            .then(async (resStreams) => {
+              if (!Array.isArray(resStreams) || !resStreams.length) return;
+              await Promise.all(
+                resStreams.map(async (stream, streamIndex) => {
+                  if (!stream || typeof stream.url !== 'string' || !/^https?:\/\//i.test(stream.url)) return;
+                  const verdict = await isAlive(stream);
+                  if (verdict === 'live') altLiveSlots[providerIndex][streamIndex] = stream;
+                  else if (verdict === 'unverified') altFallbackSlots[providerIndex][streamIndex] = stream;
+                })
+              );
+            })
+            .catch(() => undefined),
+          12000,
+          undefined
+        )
+      );
+      await Promise.all(altRun);
+      const altLive = sortStreams(altLiveSlots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s))));
+      const altAll = altLive.length > 0 ? altLive : sortStreams(altFallbackSlots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s))));
+      if (altAll.length > 0) {
+        streams = altAll;
+        break;
+      }
+    }
+  }
+
   storeCache(key, streams);
   return streams;
 }
