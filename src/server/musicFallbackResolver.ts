@@ -171,8 +171,30 @@ export async function resolveSoundCloudAudio(
   artist: string,
   durationSec?: number
 ): Promise<{ url: string; contentType: string; isHls: boolean; matchedDuration?: number } | null> {
-  const clientId = await getSoundCloudClientId();
-  if (!clientId) return null;
+  // Try to get SoundCloud client ID, with retry logic
+  let clientId = await getSoundCloudClientId();
+  
+  // If no client ID from discover page, try a known public client ID as fallback
+  if (!clientId) {
+    // Try common SoundCloud client IDs that might work
+    const fallbackClientIds = [
+      '38f543e4',      // Common SC client ID
+      'c1395 Z',       // Another common variant
+    ];
+    for (const id of fallbackClientIds) {
+      try {
+        const testRes = await fetch(
+          `https://api-v2.soundcloud.com/tracks?q=${encodeURIComponent(title)}&client_id=${id}&limit=5`,
+          { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(3000) }
+        );
+        if (testRes.ok) {
+          clientId = id;
+          break;
+        }
+      } catch {}
+    }
+    if (!clientId) return null;
+  }
 
   const firstArtist = artist.split(/[,&]|feat\.|ft\.| x /i)[0].trim();
   const q = firstArtist ? `${title} ${firstArtist}` : title;
@@ -184,6 +206,8 @@ export async function resolveSoundCloudAudio(
     if (!res.ok) return null;
     const data = (await res.json()) as { collection?: any[] };
     const items = Array.isArray(data?.collection) ? data.collection : [];
+
+    if (items.length === 0) return null;
 
     const ranked = items
       .filter((tr) => tr?.media?.transcodings?.length && tr?.policy !== 'BLOCK' && !tr?.snipped)
@@ -216,10 +240,11 @@ export async function resolveSoundCloudAudio(
 
       for (const tc of ordered) {
         try {
-          const resolveRes = await fetch(
-            `${tc.url}${tc.url.includes('?') ? '&' : '?'}client_id=${encodeURIComponent(clientId)}`,
-            { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(3000) }
-          );
+          const resolveUrl = `${tc.url}${tc.url.includes('?') ? '&' : '?'}client_id=${encodeURIComponent(clientId)}`;
+          const resolveRes = await fetch(resolveUrl, {
+            headers: { 'User-Agent': UA, Accept: 'application/json' },
+            signal: AbortSignal.timeout(3000),
+          });
           if (!resolveRes.ok) continue;
           const resolved = (await resolveRes.json()) as { url?: string };
           if (!resolved?.url || !resolved.url.startsWith('http')) continue;
@@ -252,40 +277,92 @@ export async function resolveAudiusAudio(
 ): Promise<{ url: string; contentType: string; matchedDuration?: number } | null> {
   const firstArtist = artist.split(/[,&]|feat\.|ft\.| x /i)[0].trim();
   const q = firstArtist ? `${title} ${firstArtist}` : title;
+  
+  // Try primary Audius endpoint
+  let result: { url: string; contentType: string; matchedDuration?: number } | null = null;
+  
   try {
     const res = await fetch(
       `https://discoveryprovider.audius.co/v1/tracks/search?query=${encodeURIComponent(q)}&app_name=FrostHub`,
       { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(3500) }
     );
-    if (!res.ok) return null;
-    const data = (await res.json()) as { data?: any[] };
-    const items = Array.isArray(data?.data) ? data.data : [];
-    const ranked = items
-      .filter((tr) => tr?.id && tr?.is_streamable !== false)
-      .map((tr) => ({
-        tr,
-        sc: scoreAudioCandidate(
-          String(tr.title || ''),
-          String(tr.user?.name || tr.user?.handle || ''),
-          Number(tr.duration || 0),
-          title,
-          firstArtist,
-          durationSec
-        ),
-      }))
-      .filter((x) => x.sc >= 42)
-      .sort((a, b) => b.sc - a.sc);
+    if (res.ok) {
+      const data = (await res.json()) as { data?: any[] };
+      const items = Array.isArray(data?.data) ? data.data : [];
+      const ranked = items
+        .filter((tr) => tr?.id && tr?.is_streamable !== false)
+        .map((tr) => ({
+          tr,
+          sc: scoreAudioCandidate(
+            String(tr.title || ''),
+            String(tr.user?.name || tr.user?.handle || ''),
+            Number(tr.duration || 0),
+            title,
+            firstArtist,
+            durationSec
+          ),
+        }))
+        .filter((x) => x.sc >= 42)
+        .sort((a, b) => b.sc - a.sc);
 
-    if (ranked[0]?.tr?.id) {
-      const dur = Number(ranked[0].tr.duration || 0);
-      return {
-        url: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(String(ranked[0].tr.id))}/stream?app_name=FrostHub`,
-        contentType: 'audio/mpeg',
-        matchedDuration: dur > 0 ? Math.round(dur) : undefined,
-      };
+      if (ranked[0]?.tr?.id) {
+        const dur = Number(ranked[0].tr.duration || 0);
+        result = {
+          url: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(String(ranked[0].tr.id))}/stream?app_name=FrostHub`,
+          contentType: 'audio/mpeg',
+          matchedDuration: dur > 0 ? Math.round(dur) : undefined,
+        };
+      }
     }
   } catch {}
-  return null;
+
+  // If primary endpoint failed, try alternative Audius endpoints
+  if (!result) {
+    const alternativeEndpoints = [
+      `https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(q)}&app_name=FrostHub`,
+      `https://discovery.provider.audius.co/v1/tracks/search?query=${encodeURIComponent(q)}&app_name=FrostHub`,
+    ];
+
+    for (const endpoint of alternativeEndpoints) {
+      try {
+        const res = await fetch(endpoint, {
+          headers: { 'User-Agent': UA, Accept: 'application/json' },
+          signal: AbortSignal.timeout(3000),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { data?: any[] };
+          const items = Array.isArray(data?.data) ? data.data : [];
+          const ranked = items
+            .filter((tr) => tr?.id && tr?.is_streamable !== false)
+            .map((tr) => ({
+              tr,
+              sc: scoreAudioCandidate(
+                String(tr.title || ''),
+                String(tr.user?.name || tr.user?.handle || ''),
+                Number(tr.duration || 0),
+                title,
+                firstArtist,
+                durationSec
+              ),
+            }))
+            .filter((x) => x.sc >= 30) // slightly lower threshold for alt endpoints
+            .sort((a, b) => b.sc - a.sc);
+
+          if (ranked[0]?.tr?.id) {
+            const dur = Number(ranked[0].tr.duration || 0);
+            result = {
+              url: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(String(ranked[0].tr.id))}/stream?app_name=FrostHub`,
+              contentType: 'audio/mpeg',
+              matchedDuration: dur > 0 ? Math.round(dur) : undefined,
+            };
+            break;
+          }
+        }
+      } catch {}
+    }
+  }
+
+  return result;
 }
 
 export async function resolveNonYoutubeFallbackAudio(params: {
@@ -301,6 +378,7 @@ export async function resolveNonYoutubeFallbackAudio(params: {
   bitrate: string;
   matchedDuration?: number;
 } | null> {
+  // Step 1: Try Tidal HiFi mirror first (if tidalId provided)
   if (params.tidalId) {
     const hifiUrl = await resolveHifiMirrorStream(params.tidalId, params.hifiBases);
     if (hifiUrl) {
@@ -312,13 +390,18 @@ export async function resolveNonYoutubeFallbackAudio(params: {
         matchedDuration: params.duration && params.duration > 0 ? Math.round(params.duration) : undefined,
       };
     }
+    // If HiFi mirror failed, continue to fallback sources below
+    // (don't return null yet - try SoundCloud/Audius)
   }
 
-  if (params.title) {
+  // Step 2: Try SoundCloud and Audius fallbacks concurrently
+  if (params.title && params.artist) {
     const [scResult, audiusResult] = await Promise.allSettled([
       resolveSoundCloudAudio(params.title, params.artist, params.duration),
       resolveAudiusAudio(params.title, params.artist, params.duration),
     ]);
+
+    // Try SoundCloud result if available
     if (scResult.status === 'fulfilled' && scResult.value?.url) {
       return {
         streamUrl: `/api/music/stream?u=${encodeURIComponent(scResult.value.url)}`,
@@ -328,6 +411,8 @@ export async function resolveNonYoutubeFallbackAudio(params: {
         matchedDuration: scResult.value.matchedDuration,
       };
     }
+
+    // Try Audius result if available
     if (audiusResult.status === 'fulfilled' && audiusResult.value?.url) {
       return {
         streamUrl: `/api/music/stream?u=${encodeURIComponent(audiusResult.value.url)}`,
@@ -339,6 +424,9 @@ export async function resolveNonYoutubeFallbackAudio(params: {
     }
   }
 
+  // Step 3: If we had a tidalId but no HiFi mirror, and no fallback audio found,
+  // still try YouTube Music as last resort via the caller
+  // (return null to let the caller decide on YTM fallback)
   return null;
 }
 

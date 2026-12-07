@@ -576,25 +576,36 @@ function getHifiBases(): string[] {
 
 async function resolveFromHifiMirrors(tidalId: number): Promise<string | null> {
   const bases = getHifiBases();
-  const attempts = bases.slice(0, 4).map(async (base) => {
-    const resp = await fetch(`${base}/track/?id=${tidalId}&quality=HIGH`, {
-      headers: { Accept: 'application/json', 'User-Agent': UA },
-      signal: AbortSignal.timeout(2200),
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const body = (await resp.json()) as any;
-    const d = body?.data ?? body;
-    if (typeof d?.OriginalTrackUrl === 'string' && d.OriginalTrackUrl.startsWith('http')) {
-      return d.OriginalTrackUrl;
+  // Check up to 8 mirrors for better coverage
+  const attempts = bases.slice(0, 8).map(async (base, index) => {
+    try {
+      const resp = await fetch(`${base}/track/?id=${tidalId}&quality=HIGH`, {
+        headers: { Accept: 'application/json', 'User-Agent': UA },
+        signal: AbortSignal.timeout(2200 + index * 200), // progressive timeouts
+      });
+      if (!resp.ok) {
+        // Don't throw for non-200, just skip this mirror
+        return null;
+      }
+      const body = (await resp.json()) as any;
+      const d = body?.data ?? body;
+      if (typeof d?.OriginalTrackUrl === 'string' && d.OriginalTrackUrl.startsWith('http')) {
+        return d.OriginalTrackUrl;
+      }
+      if (typeof d?.manifest === 'string' && d.manifestMimeType === 'application/vnd.tidal.bts') {
+        const m = JSON.parse(Buffer.from(d.manifest, 'base64').toString('utf8'));
+        if (Array.isArray(m?.urls) && typeof m.urls[0] === 'string') return m.urls[0];
+      }
+      // Don't throw, just return null for this mirror
+      return null;
+    } catch {
+      return null;
     }
-    if (typeof d?.manifest === 'string' && d.manifestMimeType === 'application/vnd.tidal.bts') {
-      const m = JSON.parse(Buffer.from(d.manifest, 'base64').toString('utf8'));
-      if (Array.isArray(m?.urls) && typeof m.urls[0] === 'string') return m.urls[0];
-    }
-    throw new Error('No direct URL in HiFi payload');
   });
   try {
-    return await Promise.any(attempts);
+    // Use Promise.all to run all attempts, then find first valid result
+    const results = await Promise.all(attempts);
+    return results.find((r): r is string => Boolean(r)) || null;
   } catch {
     return null;
   }
@@ -711,9 +722,13 @@ async function resolvePlayableAudio(params: {
 
   const ordIds = ytmHits.orderedIds;
   const durById = ytmHits.durationById;
+  
+  // Calculate primary duration: prefer YouTube Music duration if available,
+  // fall back to fallback audio duration, then to requested duration
+  const ytmPrimaryDur = ordIds[0] ? durById[ordIds[0]] : undefined;
   const primaryDur =
-    fallbackAudio?.matchedDuration ||
-    (ordIds[0] ? durById[ordIds[0]] : undefined) ||
+    ytmPrimaryDur ||
+    (fallbackAudio?.matchedDuration && fallbackAudio.matchedDuration > 10 ? fallbackAudio.matchedDuration : undefined) ||
     (params.duration && params.duration > 0 ? Math.round(params.duration) : undefined);
 
   if (fallbackAudio?.streamUrl) {
