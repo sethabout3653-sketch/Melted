@@ -1,39 +1,10 @@
-import { onRequest as health } from '../functions/api/health';
-import { onRequest as raw } from '../functions/api/raw/[filename]';
-import { onRequest as ugs } from '../functions/api/ugs/[[path]]';
-import { onRequest as ckv } from '../functions/api/ckv/[[path]]';
-import { onRequest as cover } from '../functions/api/cover/[[path]]';
-import { onRequest as proxyStream } from '../functions/api/proxy-stream';
-import { onRequest as proxyImage } from '../functions/api/proxy-image';
-import { onRequest as epgNowNext } from '../functions/api/epg/now-next';
-import { onRequest as aiModels } from '../functions/api/ai/models';
-import { onRequest as aiAssistantVision } from '../functions/api/ai/assistant/vision';
-import { onRequest as aiAssistant } from '../functions/api/ai/assistant';
-import { onRequest as aiAssistantStream } from '../functions/api/ai/assistant/stream';
-import { onRequest as esrbImage } from '../functions/api/esrb/image';
-import { onRequest as esrbRatings } from '../functions/api/esrb/ratings';
-import { onRequest as webrtcIceServers } from '../functions/api/webrtc/ice-servers';
-import { onRequest as scramjetHttpFallback } from '../functions/api/scramjet-http-fallback';
-import { onRequest as movieServerStream } from '../functions/api/movie-server/stream/[[path]]';
-import { onRequest as movieServerSubtitles } from '../functions/api/movie-server/subtitles/[[path]]';
-import { onRequest as movieServerCaption } from '../functions/api/movie-server/caption';
-import { onRequest as movieServerProxy } from '../functions/api/movie-server/proxy';
-import { onRequest as musicHandler } from '../functions/api/music/[[path]]';
-import { onRequest as ytBrowse } from '../functions/api/yt-browse';
-import { onRequest as ytStream } from '../functions/api/yt-stream';
-import { onRequest as ytBgInit } from '../functions/api/yt-bg-init';
-import { onRequest as ytBgToken } from '../functions/api/yt-bg-token';
-import { proxyFirebaseAuthRequest } from '../functions/utils/firebaseAuthProxy';
 import { SignalingHub } from './signalingHub';
-import { handleWispRequest } from './wispServer';
-
-import { handleScramjetCookieEndpoint, handleScramjetEdgeProxy } from './scramjetEdgeProxy';
 
 export { SignalingHub };
 
 interface Env {
-  ASSETS: { fetch(request: Request): Promise<Response> };
-  SIGNALING_HUB: {
+  ASSETS?: { fetch(request: Request): Promise<Response> };
+  SIGNALING_HUB?: {
     idFromName(name: string): unknown;
     get(id: unknown): { fetch(request: Request): Promise<Response> };
   };
@@ -54,12 +25,24 @@ interface Env {
   VITE_TURN_CREDENTIAL?: string;
 }
 
-type Handler = (context: { request: Request; env: Env; params: Record<string, string> }) => Promise<Response>;
+type HandlerContext = { request: Request; env: Env; params: Record<string, string> };
+type Handler = (context: HandlerContext) => Promise<Response>;
+
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
 const routes: Array<{ pattern: RegExp; handler: Handler }> = [
-  { pattern: /^\/api\/health\/?$/, handler: health },
-  { pattern: /^\/__\/auth(?:\/.*)?$/, handler: ({ request }) => proxyFirebaseAuthRequest(request) },
-  { pattern: /^\/__\/firebase(?:\/.*)?$/, handler: ({ request }) => proxyFirebaseAuthRequest(request) },
+  {
+    pattern: /^\/api\/health\/?$/,
+    handler: async () => (await import('../functions/api/health')).onRequest(),
+  },
+  {
+    pattern: /^\/__\/auth(?:\/.*)?$/,
+    handler: async ({ request }) => (await import('../functions/utils/firebaseAuthProxy')).proxyFirebaseAuthRequest(request),
+  },
+  {
+    pattern: /^\/__\/firebase(?:\/.*)?$/,
+    handler: async ({ request }) => (await import('../functions/utils/firebaseAuthProxy')).proxyFirebaseAuthRequest(request),
+  },
   {
     pattern: /^\/(?:api\/dictionary|api\/cloudflare-bulldozer[^/]*)\/?$/,
     handler: async () =>
@@ -68,31 +51,115 @@ const routes: Array<{ pattern: RegExp; handler: Handler }> = [
         headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
       }),
   },
-  { pattern: /^\/api\/raw\/(.+)\/?$/, handler: ({ request, params }) => raw({ request, params: { filename: params.filename } }) },
-  { pattern: /^\/api\/ugs\/(.+)\/?$/, handler: ({ request, params }) => ugs({ request, params: { path: params.filename } }) },
-  { pattern: /^\/api\/ckv\/(.+)\/?$/, handler: ({ request, params }) => ckv({ request, params: { path: params.filename } }) },
-  { pattern: /^\/api\/cover\/(.+)\/?$/, handler: ({ request, params }) => cover({ request, params: { path: params.filename } }) },
-  { pattern: /^\/api\/proxy-stream\/?$/, handler: proxyStream },
-  { pattern: /^\/api\/proxy-image\/?$/, handler: proxyImage },
-  { pattern: /^\/api\/movie-server\/stream\/(.+)\/?$/, handler: ({ request, params }) => movieServerStream({ request, params: { path: params.filename } }) },
-  { pattern: /^\/api\/movie-server\/subtitles\/(.+)\/?$/, handler: ({ request, params }) => movieServerSubtitles({ request, params: { path: params.filename } }) },
-  { pattern: /^\/api\/movie-server\/caption\/?$/, handler: ({ request }) => movieServerCaption({ request }) },
-  { pattern: /^\/api\/movie-server\/proxy\/?$/, handler: ({ request }) => movieServerProxy({ request }) },
-  { pattern: /^\/api\/music\/(.+)\/?$/, handler: ({ request, params }) => musicHandler({ request, params: { path: params.filename } }) },
-  { pattern: /^\/api\/esrb\/image\/?$/, handler: ({ request }) => esrbImage({ request }) },
-  { pattern: /^\/api\/esrb\/ratings\/?$/, handler: ({ request, env }) => esrbRatings({ request, env: env as unknown as Record<string, string | undefined> }) },
-  { pattern: /^\/api\/webrtc\/ice-servers\/?$/, handler: ({ request, env }) => webrtcIceServers({ request, env: env as unknown as Record<string, string | undefined> }) },
-  { pattern: /^\/api\/epg\/now-next\/?$/, handler: epgNowNext },
-  { pattern: /^\/api\/scramjet-http-fallback\/?$/, handler: scramjetHttpFallback },
-  { pattern: /^\/api\/ai\/models\/?$/, handler: ({ request, env }) => aiModels({ request, env }) },
-  { pattern: /^\/api\/ai\/assistant\/vision\/?$/, handler: ({ request, env }) => aiAssistantVision({ request, env }) },
-  { pattern: /^\/api\/ai\/assistant\/file\/?$/, handler: ({ request, env }) => aiAssistantVision({ request, env }) },
-  { pattern: /^\/api\/ai\/assistant\/stream\/?$/, handler: ({ request, env }) => aiAssistantStream({ request, env }) },
-  { pattern: /^\/api\/ai\/assistant\/?$/, handler: ({ request, env }) => aiAssistant({ request, env }) },
-  { pattern: /^\/api\/yt-browse\/?$/, handler: ytBrowse },
-  { pattern: /^\/api\/yt-stream\/?$/, handler: ytStream },
-  { pattern: /^\/api\/yt-bg-init\/?$/, handler: ytBgInit },
-  { pattern: /^\/api\/yt-bg-token\/?$/, handler: ytBgToken },
+  {
+    pattern: /^\/api\/raw\/(.+)\/?$/,
+    handler: async ({ request, params }) =>
+      (await import('../functions/api/raw/[filename]')).onRequest({ request, params: { filename: params.filename } }),
+  },
+  {
+    pattern: /^\/api\/ugs\/(.+)\/?$/,
+    handler: async ({ request, params }) =>
+      (await import('../functions/api/ugs/[[path]]')).onRequest({ request, params: { path: params.filename } }),
+  },
+  {
+    pattern: /^\/api\/ckv\/(.+)\/?$/,
+    handler: async ({ request, params }) =>
+      (await import('../functions/api/ckv/[[path]]')).onRequest({ request, params: { path: params.filename } }),
+  },
+  {
+    pattern: /^\/api\/cover\/(.+)\/?$/,
+    handler: async ({ request, params }) =>
+      (await import('../functions/api/cover/[[path]]')).onRequest({ request, params: { path: params.filename } }),
+  },
+  {
+    pattern: /^\/api\/proxy-stream\/?$/,
+    handler: async ({ request }) => (await import('../functions/api/proxy-stream')).onRequest({ request }),
+  },
+  {
+    pattern: /^\/api\/proxy-image\/?$/,
+    handler: async ({ request }) => (await import('../functions/api/proxy-image')).onRequest({ request }),
+  },
+  {
+    pattern: /^\/api\/movie-server\/stream\/(.+)\/?$/,
+    handler: async ({ request, params }) =>
+      (await import('../functions/api/movie-server/stream/[[path]]')).onRequest({ request, params: { path: params.filename } }),
+  },
+  {
+    pattern: /^\/api\/movie-server\/subtitles\/(.+)\/?$/,
+    handler: async ({ request, params }) =>
+      (await import('../functions/api/movie-server/subtitles/[[path]]')).onRequest({ request, params: { path: params.filename } }),
+  },
+  {
+    pattern: /^\/api\/movie-server\/caption\/?$/,
+    handler: async ({ request }) => (await import('../functions/api/movie-server/caption')).onRequest({ request }),
+  },
+  {
+    pattern: /^\/api\/movie-server\/proxy\/?$/,
+    handler: async ({ request }) => (await import('../functions/api/movie-server/proxy')).onRequest({ request }),
+  },
+  {
+    pattern: /^\/api\/music\/(.+)\/?$/,
+    handler: async ({ request, params }) =>
+      (await import('../functions/api/music/[[path]]')).onRequest({ request, params: { path: params.filename } }),
+  },
+  {
+    pattern: /^\/api\/esrb\/image\/?$/,
+    handler: async ({ request }) => (await import('../functions/api/esrb/image')).onRequest({ request }),
+  },
+  {
+    pattern: /^\/api\/esrb\/ratings\/?$/,
+    handler: async ({ request, env }) =>
+      (await import('../functions/api/esrb/ratings')).onRequest({ request, env: env as unknown as Record<string, string | undefined> }),
+  },
+  {
+    pattern: /^\/api\/webrtc\/ice-servers\/?$/,
+    handler: async ({ request, env }) =>
+      (await import('../functions/api/webrtc/ice-servers')).onRequest({ request, env: env as unknown as Record<string, string | undefined> }),
+  },
+  {
+    pattern: /^\/api\/epg\/now-next\/?$/,
+    handler: async ({ request }) => (await import('../functions/api/epg/now-next')).onRequest({ request }),
+  },
+  {
+    pattern: /^\/api\/scramjet-http-fallback\/?$/,
+    handler: async ({ request }) => (await import('../functions/api/scramjet-http-fallback')).onRequest({ request }),
+  },
+  {
+    pattern: /^\/api\/ai\/models\/?$/,
+    handler: async ({ request, env }) => (await import('../functions/api/ai/models')).onRequest({ request, env }),
+  },
+  {
+    pattern: /^\/api\/ai\/assistant\/vision\/?$/,
+    handler: async ({ request, env }) => (await import('../functions/api/ai/assistant/vision')).onRequest({ request, env }),
+  },
+  {
+    pattern: /^\/api\/ai\/assistant\/file\/?$/,
+    handler: async ({ request, env }) => (await import('../functions/api/ai/assistant/vision')).onRequest({ request, env }),
+  },
+  {
+    pattern: /^\/api\/ai\/assistant\/stream\/?$/,
+    handler: async ({ request, env }) => (await import('../functions/api/ai/assistant/stream')).onRequest({ request, env }),
+  },
+  {
+    pattern: /^\/api\/ai\/assistant\/?$/,
+    handler: async ({ request, env }) => (await import('../functions/api/ai/assistant')).onRequest({ request, env }),
+  },
+  {
+    pattern: /^\/api\/yt-browse\/?$/,
+    handler: async ({ request }) => (await import('../functions/api/yt-browse')).onRequest({ request }),
+  },
+  {
+    pattern: /^\/api\/yt-stream\/?$/,
+    handler: async ({ request }) => (await import('../functions/api/yt-stream')).onRequest({ request }),
+  },
+  {
+    pattern: /^\/api\/yt-bg-init\/?$/,
+    handler: async () => (await import('../functions/api/yt-bg-init')).onRequest(),
+  },
+  {
+    pattern: /^\/api\/yt-bg-token\/?$/,
+    handler: async ({ request }) => (await import('../functions/api/yt-bg-token')).onRequest({ request }),
+  },
   {
     pattern: /^\/api\/yt-po-cache\/?$/,
     handler: async () =>
@@ -117,19 +184,28 @@ export default {
         reqPath === '/api/watch-history' ||
         reqPath === '/api/watch-history/'
       ) {
+        if (!env?.SIGNALING_HUB) {
+          return new Response(JSON.stringify({ error: 'SIGNALING_HUB binding unavailable' }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+          });
+        }
         const hub = env.SIGNALING_HUB.get(env.SIGNALING_HUB.idFromName('global'));
         return hub.fetch(request);
       }
 
       if (reqPath === '/wisp' || reqPath === '/wisp/' || reqPath.startsWith('/wisp/')) {
+        const { handleWispRequest } = await import('./wispServer');
         return handleWispRequest(request, env);
       }
 
       if (reqPath === '/__scramjet_cookie') {
+        const { handleScramjetCookieEndpoint } = await import('./scramjetEdgeProxy');
         return handleScramjetCookieEndpoint(request, env);
       }
 
       if (reqPath.startsWith('/scramjet-http/')) {
+        const { handleScramjetEdgeProxy } = await import('./scramjetEdgeProxy');
         return handleScramjetEdgeProxy(request, env, waitUntil);
       }
 
@@ -158,7 +234,11 @@ export default {
         if (!reqPath.startsWith('/__/auth/') && !reqPath.startsWith('/__/firebase/')) {
           headers.set('X-Frame-Options', 'ALLOWALL');
         }
-        return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+        return new Response(NULL_BODY_STATUSES.has(response.status) ? null : response.body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers,
+        });
       }
 
       if (reqPath.startsWith('/api/')) {
@@ -261,7 +341,7 @@ export default {
         assetHeaders.set('Cross-Origin-Resource-Policy', 'cross-origin');
       }
       assetHeaders.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
-      return new Response(assetRes.body, {
+      return new Response(NULL_BODY_STATUSES.has(assetRes.status) ? null : assetRes.body, {
         status: assetRes.status,
         statusText: assetRes.statusText,
         headers: assetHeaders,
