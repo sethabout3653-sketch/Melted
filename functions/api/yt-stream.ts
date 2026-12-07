@@ -2,10 +2,10 @@
 // Supports ?audio=1, ?pot= (BotGuard WebPO token), ?vd= (visitorData), and HTTP Range seeking.
 
 import {
-  resolveWithInvidious,
-  resolveWithYoutubeiJs,
+  resolveWithInvidiousEdge as resolveWithInvidious,
+  resolveWithYoutubeiJsEdge as resolveWithYoutubeiJs,
   type YoutubePoContext,
-} from '../../src/server/youtubeBoost';
+} from '../utils/youtubeBoostEdge';
 
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -144,7 +144,7 @@ async function resolveEdgeYoutubeStream(
       edgeStreamCache.set(cacheKey, { ...vr, expiresAt: Date.now() + 15 * 60_000 });
       return vr;
     }
-    const yti = await resolveWithYoutubeiJs(videoId, 'cf-worker', edgeFetch, poContext, audioOnly);
+    const yti = await resolveWithYoutubeiJs(videoId, edgeFetch, poContext, audioOnly);
     if (yti?.streamUrl) {
       const check = await verifyEdgeStream(yti.streamUrl);
       if (check.ok) {
@@ -173,8 +173,8 @@ async function resolveEdgeYoutubeStream(
     return vrFallback;
   }
 
-  // Strategy 4: youtubei.js multi-client deciphering (IOS / TV / MWEB / WEB)
-  const ytiFallback = await resolveWithYoutubeiJs(videoId, 'cf-worker', edgeFetch, poContext, audioOnly);
+  // Strategy 4: youtubei.js multi-client direct formats (IOS / TV / MWEB)
+  const ytiFallback = await resolveWithYoutubeiJs(videoId, edgeFetch, poContext, audioOnly);
   if (ytiFallback?.streamUrl) {
     const check = await verifyEdgeStream(ytiFallback.streamUrl);
     if (check.ok) {

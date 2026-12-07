@@ -2,7 +2,7 @@
 // Signed-out mode (retrieve_player:false) avoids eval()/JS decipher on the edge.
 // No cookies or bot verification required.
 
-import Innertube from 'youtubei.js';
+import Innertube from 'youtubei.js/cf-worker';
 
 const TYPE_VIDEO = 'video';
 const TYPE_SHORTS = 'shorts';
