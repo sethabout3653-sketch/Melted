@@ -1,9 +1,8 @@
-import { Innertube, ClientType, UniversalCache, Log, Parser } from 'youtubei.js/cf-worker';
+// Pure Web-API YouTube helpers for Cloudflare Workers & Pages Functions.
+// Zero Node builtins, zero fflate/createRequire, zero runtime eval().
 
-try {
-  Log.setLevel(Log.Level.NONE);
-  Parser.setParserErrorHandler(() => {});
-} catch {}
+const CHROME_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 export interface YoutubeEdgeBoostResult {
   streamUrl: string;
@@ -19,23 +18,6 @@ export interface YoutubePoContext {
   visitorData?: string;
 }
 
-async function createEdgeInnertube(
-  customFetch: typeof fetch,
-  poContext?: YoutubePoContext
-): Promise<Innertube> {
-  return Innertube.create({
-    fetch: customFetch as any,
-    cache: new UniversalCache(false),
-    generate_session_locally: true,
-    retrieve_player: false,
-    client_type: ClientType.WEB,
-    lang: 'en',
-    location: 'US',
-    ...(poContext?.poToken ? { po_token: poContext.poToken } : {}),
-    ...(poContext?.visitorData ? { visitor_data: poContext.visitorData } : {}),
-  });
-}
-
 export async function createYoutubeBotguardChallenge(customFetch: typeof fetch): Promise<{
   visitorData: string;
   globalName: string;
@@ -44,22 +26,55 @@ export async function createYoutubeBotguardChallenge(customFetch: typeof fetch):
   requestKey?: string;
 } | null> {
   try {
-    const yt = await createEdgeInnertube(customFetch);
-    const visitorData = yt.session?.context?.client?.visitorData || '';
-    const challRes = await yt.getAttestationChallenge('ENGAGEMENT_TYPE_UNBOUND');
-    const bgChall = (challRes as any)?.bg_challenge;
+    const client = {
+      clientName: 'WEB',
+      clientVersion: '2.20250101.00.00',
+      hl: 'en',
+      gl: 'US',
+    };
+    const vRes = await customFetch('https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://www.youtube.com',
+        'User-Agent': CHROME_UA,
+      },
+      body: JSON.stringify({ context: { client } }),
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!vRes.ok) return null;
+    const vJson = (await vRes.json()) as any;
+    const visitorData = String(vJson?.responseContext?.visitorData || '').trim();
+    if (!visitorData) return null;
+
+    const aRes = await customFetch('https://www.youtube.com/youtubei/v1/att/get?prettyPrint=false', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://www.youtube.com',
+        'User-Agent': CHROME_UA,
+        'X-Goog-Visitor-Id': visitorData,
+      },
+      body: JSON.stringify({
+        context: { client: { ...client, visitorData } },
+        engagementType: 'ENGAGEMENT_TYPE_UNBOUND',
+      }),
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!aRes.ok) return null;
+    const aJson = (await aRes.json()) as any;
+    const bg = aJson?.bgChallenge;
     const rawUrl =
-      bgChall?.interpreter_url?.private_do_not_access_or_else_trusted_resource_url_wrapped_value || '';
+      bg?.interpreterUrl?.privateDoNotAccessOrElseTrustedResourceUrlWrappedValue ||
+      (typeof bg?.interpreterUrl === 'string' ? bg.interpreterUrl : '');
     const interpreterUrl = rawUrl.startsWith('//') ? `https:${rawUrl}` : rawUrl;
-    if (!visitorData || !bgChall?.global_name || !bgChall?.program || !interpreterUrl) {
-      return null;
-    }
+    if (!bg?.globalName || !bg?.program || !interpreterUrl) return null;
     return {
       visitorData,
-      globalName: String(bgChall.global_name),
-      program: String(bgChall.program),
-      interpreterUrl,
-      requestKey: typeof bgChall.request_key === 'string' ? bgChall.request_key : undefined,
+      globalName: String(bg.globalName),
+      program: String(bg.program),
+      interpreterUrl: String(interpreterUrl),
+      requestKey: typeof bg.requestKey === 'string' ? bg.requestKey : 'O43z0dpjhgX20SCx4KAo',
     };
   } catch {
     return null;
@@ -72,46 +87,100 @@ export async function resolveWithYoutubeiJsEdge(
   poContext?: YoutubePoContext,
   audioOnly = false
 ): Promise<YoutubeEdgeBoostResult | null> {
-  try {
-    const yt = await createEdgeInnertube(customFetch, poContext);
-    const clients: Array<'ANDROID_VR' | 'IOS' | 'MWEB' | 'TV' | 'WEB'> =
-      poContext?.poToken
-        ? ['ANDROID_VR', 'IOS', 'MWEB', 'TV', 'WEB']
-        : ['ANDROID_VR', 'IOS', 'TV', 'MWEB'];
+  const clientConfigs: Array<{
+    name: string;
+    version: string;
+    ua: string;
+    extraClient?: Record<string, any>;
+    thirdParty?: boolean;
+  }> = [
+    {
+      name: 'ANDROID_VR',
+      version: '1.60.19',
+      ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+      extraClient: { deviceMake: 'Oculus', deviceModel: 'Quest 3', osName: 'Android', osVersion: '12L' },
+    },
+    {
+      name: 'IOS',
+      version: '20.10.4',
+      ua: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+      extraClient: { deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.3.2.22D82' },
+    },
+    {
+      name: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER',
+      version: '2.0',
+      ua: CHROME_UA,
+      thirdParty: true,
+    },
+    {
+      name: 'MWEB',
+      version: '2.20250101.00.00',
+      ua: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+    },
+  ];
 
-    for (const client of clients) {
-      try {
-        const info = await yt.getBasicInfo(videoId, { client: client as any });
-        const playability = info.playability_status?.status;
-        if (playability && playability !== 'OK') continue;
+  for (const cfg of clientConfigs) {
+    try {
+      const res = await customFetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': cfg.ua,
+          ...(poContext?.visitorData ? { 'X-Goog-Visitor-Id': poContext.visitorData } : {}),
+        },
+        body: JSON.stringify({
+          videoId,
+          ...(poContext?.poToken ? { serviceIntegrityDimensions: { poToken: poContext.poToken } } : {}),
+          context: {
+            client: {
+              clientName: cfg.name,
+              clientVersion: cfg.version,
+              hl: 'en',
+              gl: 'US',
+              ...(cfg.extraClient || {}),
+              ...(poContext?.visitorData ? { visitorData: poContext.visitorData } : {}),
+            },
+            ...(cfg.thirdParty
+              ? { thirdParty: { embedUrl: 'https://www.youtube.com/' } }
+              : {}),
+          },
+        }),
+        signal: AbortSignal.timeout(4500),
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as Record<string, any>;
+      if (json?.playabilityStatus?.status !== 'OK') continue;
 
-        const adaptiveAll = info.streaming_data?.adaptive_formats || [];
-        const muxedAll = info.streaming_data?.formats || [];
-        const audioFormats = adaptiveAll.filter((f: any) => f.has_audio && !f.has_video && f.url);
-        const muxedWithUrl = muxedAll.filter((f: any) => f.url);
+      const adaptiveAll = Array.isArray(json?.streamingData?.adaptiveFormats)
+        ? json.streamingData.adaptiveFormats
+        : [];
+      const muxedAll = Array.isArray(json?.streamingData?.formats) ? json.streamingData.formats : [];
 
-        const preferred = audioOnly
-          ? audioFormats.find((f: any) => String(f.mime_type || '').includes('audio/mp4')) ||
-            audioFormats.find((f: any) => String(f.mime_type || '').startsWith('audio/')) ||
-            muxedWithUrl.find((f: any) => f.has_audio && String(f.mime_type || '').includes('video/mp4')) ||
-            muxedWithUrl.find((f: any) => f.has_audio)
-          : muxedWithUrl.find((f: any) => f.has_video && f.has_audio && String(f.mime_type || '').includes('video/mp4')) ||
-            muxedWithUrl.find((f: any) => f.has_video && f.has_audio) ||
-            muxedWithUrl[0];
+      const audioFormats = adaptiveAll.filter(
+        (f: any) => f?.url && String(f?.mimeType || '').startsWith('audio/')
+      );
+      const muxedWithUrl = muxedAll.filter((f: any) => f?.url);
 
-        if (preferred?.url && /^https?:\/\//i.test(String(preferred.url))) {
-          return {
-            streamUrl: String(preferred.url),
-            title: info.basic_info?.title || 'YouTube Video',
-            author: info.basic_info?.author || '',
-            lengthSeconds: String(info.basic_info?.duration || 0),
-            isLive: Boolean(info.basic_info?.is_live),
-            mimeType: preferred.mime_type || (audioOnly ? 'audio/mp4' : 'video/mp4'),
-          };
-        }
-      } catch {}
-    }
-  } catch {}
+      const preferred = audioOnly
+        ? audioFormats.find((f: any) => String(f.mimeType || '').includes('audio/mp4')) ||
+          audioFormats[0] ||
+          muxedWithUrl.find((f: any) => String(f.mimeType || '').includes('video/mp4')) ||
+          muxedWithUrl[0]
+        : muxedWithUrl.find((f: any) => String(f.mimeType || '').includes('video/mp4')) ||
+          muxedWithUrl[0];
+
+      if (preferred?.url && /^https?:\/\//i.test(String(preferred.url))) {
+        return {
+          streamUrl: String(preferred.url),
+          title: String(json?.videoDetails?.title || 'YouTube Video'),
+          author: String(json?.videoDetails?.author || ''),
+          lengthSeconds: String(json?.videoDetails?.lengthSeconds || 0),
+          isLive: Boolean(json?.videoDetails?.isLiveContent),
+          mimeType: String(preferred.mimeType || (audioOnly ? 'audio/mp4' : 'video/mp4')),
+        };
+      }
+    } catch {}
+  }
   return null;
 }
 
@@ -153,11 +222,7 @@ export async function resolveWithInvidiousEdge(
   const tryInstance = async (base: string): Promise<YoutubeEdgeBoostResult> => {
     const res = await customFetch(`${base}/api/v1/videos/${encodeURIComponent(videoId)}`, {
       method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      },
+      headers: { Accept: 'application/json', 'User-Agent': CHROME_UA },
       signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) throw new Error(`Invidious HTTP ${res.status}`);

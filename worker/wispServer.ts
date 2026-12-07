@@ -131,58 +131,12 @@ interface GenericTcpSocket {
 }
 
 async function openOutboundSocket(hostname: string, port: number): Promise<GenericTcpSocket> {
-  // 1. Try Cloudflare Workers native connect() from cloudflare:sockets
-  try {
-    // @ts-ignore
-    const cf = await import('cloudflare:sockets');
-    if (cf && typeof cf.connect === 'function') {
-      return cf.connect({ hostname, port });
-    }
-  } catch {}
-
-  // 2. Fallback to Node.js 'net' module when running in Node/development
-  try {
-    const net = await import('net');
-    return await new Promise<GenericTcpSocket>((resolve, reject) => {
-      const s = net.createConnection({ host: hostname, port }, () => {
-        const readable = new ReadableStream<Uint8Array>({
-          start(controller) {
-            s.on('data', (chunk) => controller.enqueue(new Uint8Array(chunk)));
-            s.on('end', () => controller.close());
-            s.on('error', (err) => controller.error(err));
-          },
-          cancel() {
-            s.destroy();
-          },
-        });
-
-        const writable = new WritableStream<Uint8Array>({
-          write(chunk) {
-            return new Promise((res, rej) => {
-              s.write(chunk, (err) => (err ? rej(err) : res()));
-            });
-          },
-          close() {
-            s.end();
-          },
-          abort() {
-            s.destroy();
-          },
-        });
-
-        resolve({
-          readable,
-          writable,
-          close: () => {
-            s.destroy();
-          },
-        });
-      });
-      s.on('error', reject);
-    });
-  } catch (err) {
-    throw new Error(`Outbound TCP connect not supported in current runtime: ${err}`);
+  // @ts-ignore resolved by Cloudflare Workers runtime
+  const cf = await import('cloudflare:sockets');
+  if (cf && typeof cf.connect === 'function') {
+    return cf.connect({ hostname, port });
   }
+  throw new Error('cloudflare:sockets connect() unavailable in this runtime');
 }
 
 async function performSocks5Handshake(
