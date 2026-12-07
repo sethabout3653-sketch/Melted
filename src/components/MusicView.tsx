@@ -500,23 +500,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
     const queryKey = `${currentTrack.id}::${effectiveDuration}::t${showTranslation ? 1 : 0}:r${showRomanization ? 1 : 0}`;
     if (queryKey === lastLyricsQueryKeyRef.current) return;
 
-    // Skip redundant re-fetch if difference from previous query is < 1.5s and we already have synced lines
-    const prevParts = lastLyricsQueryKeyRef.current.split('::');
-    const prevDur = Number(prevParts[1] || 0);
-    if (
-      prevParts[0] === currentTrack.id &&
-      prevParts[2] === `t${showTranslation ? 1 : 0}:r${showRomanization ? 1 : 0}` &&
-      prevDur > 0 &&
-      effectiveDuration > 0 &&
-      Math.abs(effectiveDuration - prevDur) < 2 &&
-      lyricsData?.found
-    ) {
-      return;
-    }
+    // Always fetch new lyrics when track changes. Only skip if the query key is identical
+    // (which means same track, same duration, same settings - handled by the equality check above)
+    // Removed the aggressive early-return that was causing old lyrics to persist across track changes
 
     lastLyricsQueryKeyRef.current = queryKey;
     let cancelled = false;
-    if (!lyricsData || prevParts[0] !== currentTrack.id) {
+    if (!lyricsData) {
       setLyricsLoading(true);
       setManualLyricsScroll(false);
     }
