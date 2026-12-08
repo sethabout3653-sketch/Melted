@@ -612,7 +612,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
   );
 
   const buildYtStreamUrl = useCallback(async (videoId: string): Promise<string> => {
-    return `/api/yt-stream?v=${encodeURIComponent(videoId)}&audio=1`;
+    const po = await getYouTubePoContextForVideo(videoId, { timeoutMs: 2500 }).catch(() => null);
+    const qs = new URLSearchParams({ v: videoId, audio: '1' });
+    if (po?.poToken) qs.set('pot', po.poToken);
+    if (po?.visitorData) qs.set('vd', po.visitorData);
+    return `/api/yt-stream?${qs.toString()}`;
   }, []);
 
   const advanceFallbackOrFail = useCallback(
@@ -919,23 +923,23 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
   const likedIdSet = useMemo(() => new Set(likedTracks.map((t) => t.id)), [likedTracks]);
 
-  // Determine active lyric line index
+  // Determine active lyric line index with robust tolerance and intro anchoring
   const activeLineIndex = useMemo(() => {
     const lines = lyricsData?.lines || [];
     if (lines.length === 0) return -1;
     for (let i = lines.length - 1; i >= 0; i--) {
       const line = lines[i];
-      if (preciseMs >= line.startMs - 80) {
-        if (line.endMs > 0 && preciseMs > line.endMs + 1500) {
+      if (preciseMs >= line.startMs - 200) {
+        if (line.endMs > 0 && preciseMs > line.endMs + 2500) {
           const nextLine = lines[i + 1];
-          if (nextLine && preciseMs < nextLine.startMs - 120) {
+          if (nextLine && preciseMs < nextLine.startMs - 200) {
             return -1;
           }
         }
         return i;
       }
     }
-    return -1;
+    return preciseMs <= (lines[0]?.startMs || 0) + 15000 ? 0 : -1;
   }, [lyricsData?.lines, preciseMs]);
 
   // Smooth auto-scroll synced lyric stage unless user scrolled manually or music/lyrics are still loading

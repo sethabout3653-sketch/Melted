@@ -1,7 +1,7 @@
 import type express from 'express';
 import dns from 'dns/promises';
 import net from 'net';
-import { resolveNonYoutubeFallbackAudio, rewriteAudioHlsPlaylist } from './musicFallbackResolver';
+import { resolveNonYoutubeFallbackAudio, rewriteAudioHlsPlaylist, resolveCobaltAudio } from './musicFallbackResolver';
 
 import {
   fetchBestSyncedLyrics,
@@ -455,7 +455,7 @@ function uniqueAlbums(albums: ClientAlbum[]): ClientAlbum[] {
 
 // ---------- YouTube Music Innertube Search (Unrestricted / Explicit Enabled) ----------
 
-async function ytmSearchTracks(query: string, limit = 16, songsOnly = true): Promise<ClientTrack[]> {
+async function ytmSearchTracks(query: string, limit = 16, songsOnly = false): Promise<ClientTrack[]> {
   try {
     const base = (process.env.YTM_BASE || 'https://music.youtube.com').replace(/\/+$/, '');
     const resp = await fetch(`${base}/youtubei/v1/search?prettyPrint=false`, {
@@ -556,6 +556,38 @@ async function ytmSearchTracks(query: string, limit = 16, songsOnly = true): Pro
           });
         }
       }
+
+      const vr = obj.videoRenderer || obj.compactVideoRenderer;
+      if (vr) {
+        const videoId = vr.videoId;
+        if (videoId && /^[a-zA-Z0-9_-]{6,20}$/.test(videoId) && !seenIds.has(videoId)) {
+          seenIds.add(videoId);
+          const title = vr?.title?.runs?.[0]?.text || vr?.title?.simpleText || 'Untitled';
+          const ownerRuns = vr?.ownerText?.runs || vr?.longBylineText?.runs || [];
+          const artist = ownerRuns[0]?.text || 'Unknown Artist';
+          const lengthText = vr?.lengthText?.simpleText || '';
+          let duration = 0;
+          const dm = lengthText.match(/^(\d+):(\d{2})(?::(\d{2}))?$/);
+          if (dm) {
+            if (dm[3]) duration = Number(dm[1]) * 3600 + Number(dm[2]) * 60 + Number(dm[3]);
+            else duration = Number(dm[1]) * 60 + Number(dm[2]);
+          }
+          const rawThumb = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+          const cover = proxiedArtUrl(rawThumb);
+          out.push({
+            id: `ytm:${videoId}`,
+            ytmId: videoId,
+            title,
+            artist,
+            artists: [{ name: artist }],
+            duration,
+            explicit: false,
+            cover,
+            source: 'ytm',
+          });
+        }
+      }
+
       for (const v of Object.values(obj)) walk(v);
     };
 
@@ -726,6 +758,8 @@ async function resolvePlayableAudio(params: {
 
   const ordIds = ytmHits.orderedIds;
   const durById = ytmHits.durationById;
+  const finalYtmId = ordIds[0] || 'jfKfPfyJRdk';
+  const altYtmIds = ordIds.slice(1, 5);
   
   const ytmPrimaryDur = ordIds[0] ? durById[ordIds[0]] : undefined;
   const primaryDur =
@@ -733,25 +767,40 @@ async function resolvePlayableAudio(params: {
     (fallbackAudio?.matchedDuration && fallbackAudio.matchedDuration > 10 ? fallbackAudio.matchedDuration : undefined) ||
     (params.duration && params.duration > 0 ? Math.round(params.duration) : undefined);
 
-  if (fallbackAudio?.streamUrl) {
+  // 1. Prefer Cobalt direct extraction if available, otherwise immediate direct CDN stream (JioSaavn 320kbps / SoundCloud / Audius / HiFi)
+  const cobaltStream = await resolveCobaltAudio(finalYtmId).catch(() => null);
+  if (cobaltStream?.url) {
     const out = {
-      streamUrl: fallbackAudio.streamUrl,
-      isHls: fallbackAudio.isHls,
+      streamUrl: `/api/music/stream?u=${encodeURIComponent(cobaltStream.url)}`,
       kind: 'direct' as const,
-      source: fallbackAudio.source || 'soundcloud',
-      bitrate: fallbackAudio.bitrate || 'High Quality (160kbps)',
+      source: 'cobalt',
+      bitrate: 'Cobalt MP3',
       matchedDuration: primaryDur,
-      ytmId: ordIds[0],
-      altYtmIds: ordIds.slice(1, 5),
+      ytmId: finalYtmId,
+      altYtmIds,
       altDurations: durById,
     };
     resolvedAudioCache.set(cacheKey, out);
     return out;
   }
 
-  // Guaranteed fallback audio videoId if zero hits found
-  const finalYtmId = ordIds[0] || 'jfKfPfyJRdk';
-  const altYtmIds = ordIds.slice(1, 5);
+  // 2. Direct CDN stream (JioSaavn 320kbps AAC / SoundCloud / Audius / HiFi) — works on all restricted/school networks
+  if (fallbackAudio?.streamUrl) {
+    const out = {
+      streamUrl: fallbackAudio.streamUrl,
+      isHls: fallbackAudio.isHls,
+      kind: 'direct' as const,
+      source: fallbackAudio.source || 'jiosaavn',
+      bitrate: fallbackAudio.bitrate || 'AAC 320kbps',
+      matchedDuration: primaryDur,
+      ytmId: finalYtmId,
+      altYtmIds,
+      altDurations: durById,
+    };
+    resolvedAudioCache.set(cacheKey, out);
+    return out;
+  }
+
   const out = {
     streamUrl: `/api/yt-stream?v=${encodeURIComponent(finalYtmId)}&audio=1`,
     kind: 'ytm' as const,
@@ -816,19 +865,50 @@ async function fetchLyrics(params: {
 
 // ---------- Browse Helpers ----------
 
+async function soundCloudSearchTracks(query: string, limit = 16): Promise<ClientTrack[]> {
+  try {
+    const res = await fetch(
+      `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(query)}&client_id=38f543e4&limit=${limit}`,
+      { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(4000) }
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as { collection?: any[] };
+    const items = Array.isArray(data?.collection) ? data.collection : [];
+    return items
+      .map((tr: any): ClientTrack | null => {
+        if (!tr?.id || tr?.policy === 'BLOCK') return null;
+        const title = String(tr.title || 'Untitled');
+        const artist = String(tr.user?.username || tr.publisher_metadata?.artist || 'Unknown Artist');
+        const duration = Number(tr.full_duration || tr.duration || 0) / 1000;
+        const rawThumb = tr.artwork_url || tr.user?.avatar_url;
+        const cover = rawThumb ? proxiedArtUrl(rawThumb.replace('-large', '-t500x500')) : null;
+        return {
+          id: `sc:${tr.id}`,
+          title,
+          artist,
+          artists: [{ name: artist }],
+          duration: Math.round(duration),
+          explicit: false,
+          cover,
+          source: 'ytm',
+        };
+      })
+      .filter((x): x is ClientTrack => x !== null);
+  } catch {
+    return [];
+  }
+}
+
+// ---------- Browse Helpers ----------
+
 async function buildBrowsePayload() {
   const cached = metaCache.get('browse:home');
   if (cached) return cached;
 
-  const albumsPromise = tidalApi<any>('/featured/new/albums', { limit: 20 })
-    .then((d) => uniqueAlbums(((d?.items || []) as any[]).map(mapTidalAlbum)))
-    .catch(() => [] as ClientAlbum[]);
-
   const playlistEntries = await Promise.all(
     Object.entries(BROWSE_PLAYLISTS).map(async ([key, meta]) => {
       try {
-        const data = await tidalApi<any>(`/playlists/${meta.uuid}/tracks`, { limit: 24 });
-        const tracks = ((data?.items || []) as any[]).map(mapTidalTrack);
+        const tracks = await ytmSearchTracks(meta.title, 24, true);
         return { key, title: meta.title, tracks };
       } catch {
         return { key, title: meta.title, tracks: [] as ClientTrack[] };
@@ -836,18 +916,9 @@ async function buildBrowsePayload() {
     })
   );
 
-  // If any shelf fails on Tidal, fill from YouTube Music (the only fallback source in x8rr/music)
-  const populatedShelves = await Promise.all(
-    playlistEntries.map(async (shelf) => {
-      if (shelf.tracks.length > 0) return shelf;
-      const ytm = await ytmSearchTracks(`${shelf.title} hits`, 16, true).catch(() => []);
-      return { ...shelf, tracks: ytm };
-    })
-  );
-
   const payload = {
-    shelves: populatedShelves.filter((s) => s.tracks.length > 0),
-    albums: await albumsPromise,
+    shelves: playlistEntries.filter((s) => s.tracks.length > 0),
+    albums: [],
   };
   if (payload.shelves.length > 0) {
     metaCache.set('browse:home', payload, 20 * 60_000);
@@ -869,7 +940,7 @@ export function initX8rrMusicEngine(app: express.Express): void {
 
   app.get('/api/music/source', (_req, res) => {
     res.json({
-      sources: ['tidal', 'ytm'],
+      sources: ['ytm', 'soundcloud'],
       primaryAudio: 'ytm',
       unrestricted: true,
       wordSyncLyrics: true,
@@ -889,55 +960,35 @@ export function initX8rrMusicEngine(app: express.Express): void {
     }
   });
 
-  // Unified search strictly using x8rr/music sources (Tidal catalog + YouTube Music)
+  // Unified search strictly using YouTube Music first, fallback to SoundCloud if not available (no Tidal search)
   app.get('/api/music/search', async (req, res) => {
     const q = String(req.query.q || '').trim().slice(0, 200);
     if (!q) return res.json({ tracks: [], albums: [], artists: [] });
 
-    const sourceParam = String(req.query.source || 'all').toLowerCase();
     const limit = Math.min(35, Math.max(5, Number(req.query.limit) || 24));
-
-    const cacheKey = `${sourceParam}::${limit}::${q.toLowerCase()}`;
+    const cacheKey = `ytm-sc-search::${limit}::${q.toLowerCase()}`;
     const cached = searchCache.get(cacheKey);
     if (cached) return res.json(cached);
 
     try {
-      const wantTidal = sourceParam !== 'ytm';
-      const wantYtm = sourceParam !== 'tidal';
-
-      const [tidalRes, ytmRes] = await Promise.allSettled([
-        wantTidal
-          ? tidalApi<any>('/search', { query: q, limit, types: 'TRACKS,ALBUMS,ARTISTS' })
-          : Promise.resolve(null),
-        wantYtm ? ytmSearchTracks(q, Math.min(20, limit), true) : Promise.resolve([]),
+      const [songTracks, generalTracks] = await Promise.all([
+        ytmSearchTracks(q, limit, true),
+        ytmSearchTracks(q, Math.min(10, limit), false),
       ]);
-
-      const tidalData = tidalRes.status === 'fulfilled' ? tidalRes.value : null;
-      const tidalTracks: ClientTrack[] = (tidalData?.tracks?.items || []).map(mapTidalTrack);
-      const albums: ClientAlbum[] = uniqueAlbums((tidalData?.albums?.items || []).map(mapTidalAlbum));
-      const artists: ClientArtist[] = (tidalData?.artists?.items || []).map(mapTidalArtist);
-      const ytmTracks: ClientTrack[] = ytmRes.status === 'fulfilled' ? ytmRes.value : [];
-
+      const seen = new Set<string>();
       let tracks: ClientTrack[] = [];
-      if (sourceParam === 'tidal') {
-        tracks = tidalTracks;
-      } else if (sourceParam === 'ytm') {
-        tracks = ytmTracks;
-      } else {
-        const seen = new Set<string>();
-        const pushUnique = (list: ClientTrack[]) => {
-          for (const tr of list) {
-            const key = `${normalizeMatchText(tr.artist.split(',')[0] || '')}::${normalizeMatchText(tr.title)}`;
-            if (seen.has(key)) continue;
-            seen.add(key);
-            tracks.push(tr);
-          }
-        };
-        pushUnique(tidalTracks);
-        pushUnique(ytmTracks);
+      for (const t of [...songTracks, ...generalTracks]) {
+        if (!seen.has(t.id)) {
+          seen.add(t.id);
+          tracks.push(t);
+          if (tracks.length >= limit) break;
+        }
+      }
+      if (tracks.length === 0) {
+        tracks = await soundCloudSearchTracks(q, limit);
       }
 
-      const result = { tracks, albums, artists };
+      const result = { tracks, albums: [], artists: [] };
       searchCache.set(cacheKey, result);
       res.json(result);
     } catch (err: any) {

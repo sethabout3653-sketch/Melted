@@ -365,6 +365,90 @@ export async function resolveAudiusAudio(
   return result;
 }
 
+function decodeBasicEntities(s: string): string {
+  return String(s || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+}
+
+export async function resolveJioSaavnAudio(
+  title: string,
+  artist: string,
+  durationSec?: number
+): Promise<{ url: string; contentType: string; bitrate: string; matchedDuration?: number } | null> {
+  const firstArtist = artist.split(/[,&]|feat\.|ft\.| x /i)[0].trim();
+  const q = firstArtist ? `${title} ${firstArtist}` : title;
+  if (!q.trim()) return null;
+
+  const endpoints = [
+    `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${encodeURIComponent(q)}&limit=10`,
+    `https://jiosavan-api-with-playlist.vercel.app/api/search/songs?query=${encodeURIComponent(q)}&limit=10`,
+  ];
+
+  const fetchEndpoint = async (url: string) => {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': UA, Accept: 'application/json' },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as any;
+    const items: any[] = Array.isArray(data?.data?.results)
+      ? data.data.results
+      : Array.isArray(data?.results)
+        ? data.results
+        : [];
+    if (items.length === 0) throw new Error('No results');
+
+    const ranked = items
+      .map((tr) => {
+        const cTitle = decodeBasicEntities(String(tr?.name || tr?.title || ''));
+        const primaryList = Array.isArray(tr?.artists?.primary)
+          ? tr.artists.primary.map((a: any) => a?.name).filter(Boolean).join(', ')
+          : '';
+        const cArtist = decodeBasicEntities(
+          String(primaryList || tr?.primaryArtists || tr?.artist || '')
+        );
+        const cDur = Number(tr?.duration || 0);
+        const sc = scoreAudioCandidate(cTitle, cArtist, cDur, title, firstArtist, durationSec);
+        return { tr, sc, cDur };
+      })
+      .filter((x) => {
+        if (durationSec && durationSec > 60 && x.cDur > 0 && x.cDur < durationSec * 0.45) return false;
+        return x.sc >= 42;
+      })
+      .sort((a, b) => b.sc - a.sc);
+
+    const best = ranked[0];
+    if (!best) throw new Error('No strong match');
+
+    const downloads: any[] = Array.isArray(best.tr?.downloadUrl) ? best.tr.downloadUrl : [];
+    const pick =
+      downloads.find((d) => String(d?.quality || '').includes('320')) ||
+      downloads.find((d) => String(d?.quality || '').includes('160')) ||
+      downloads[downloads.length - 1];
+    const mediaUrl = pick?.link || pick?.url;
+    if (!mediaUrl || typeof mediaUrl !== 'string' || !mediaUrl.startsWith('http')) {
+      throw new Error('No downloadUrl');
+    }
+
+    return {
+      url: mediaUrl,
+      contentType: 'audio/mp4',
+      bitrate: pick?.quality ? `AAC ${pick.quality}` : 'AAC 320kbps',
+      matchedDuration: best.cDur > 0 ? Math.round(best.cDur) : undefined,
+    };
+  };
+
+  try {
+    return await Promise.any(endpoints.map(fetchEndpoint));
+  } catch {
+    return null;
+  }
+}
+
 export async function resolveNonYoutubeFallbackAudio(params: {
   tidalId?: number;
   title: string;
@@ -373,7 +457,7 @@ export async function resolveNonYoutubeFallbackAudio(params: {
   hifiBases?: string[];
 }): Promise<{
   streamUrl: string;
-  source: 'tidal' | 'soundcloud' | 'audius';
+  source: 'tidal' | 'jiosaavn' | 'soundcloud' | 'audius';
   isHls: boolean;
   bitrate: string;
   matchedDuration?: number;
@@ -390,18 +474,26 @@ export async function resolveNonYoutubeFallbackAudio(params: {
         matchedDuration: params.duration && params.duration > 0 ? Math.round(params.duration) : undefined,
       };
     }
-    // If HiFi mirror failed, continue to fallback sources below
-    // (don't return null yet - try SoundCloud/Audius)
   }
 
-  // Step 2: Try SoundCloud and Audius fallbacks concurrently
-  if (params.title && params.artist) {
-    const [scResult, audiusResult] = await Promise.allSettled([
-      resolveSoundCloudAudio(params.title, params.artist, params.duration),
-      resolveAudiusAudio(params.title, params.artist, params.duration),
+  // Step 2: Try JioSaavn (320kbps AAC/MP4, no DRM/no YouTube bot-gate), SoundCloud, and Audius concurrently
+  if (params.title) {
+    const [saavnResult, scResult, audiusResult] = await Promise.allSettled([
+      resolveJioSaavnAudio(params.title, params.artist || '', params.duration),
+      params.artist ? resolveSoundCloudAudio(params.title, params.artist, params.duration) : Promise.resolve(null),
+      params.artist ? resolveAudiusAudio(params.title, params.artist, params.duration) : Promise.resolve(null),
     ]);
 
-    // Try SoundCloud result if available
+    if (saavnResult.status === 'fulfilled' && saavnResult.value?.url) {
+      return {
+        streamUrl: `/api/music/stream?u=${encodeURIComponent(saavnResult.value.url)}`,
+        source: 'jiosaavn',
+        isHls: false,
+        bitrate: saavnResult.value.bitrate,
+        matchedDuration: saavnResult.value.matchedDuration,
+      };
+    }
+
     if (scResult.status === 'fulfilled' && scResult.value?.url) {
       return {
         streamUrl: `/api/music/stream?u=${encodeURIComponent(scResult.value.url)}`,
@@ -412,7 +504,6 @@ export async function resolveNonYoutubeFallbackAudio(params: {
       };
     }
 
-    // Try Audius result if available
     if (audiusResult.status === 'fulfilled' && audiusResult.value?.url) {
       return {
         streamUrl: `/api/music/stream?u=${encodeURIComponent(audiusResult.value.url)}`,
@@ -424,9 +515,6 @@ export async function resolveNonYoutubeFallbackAudio(params: {
     }
   }
 
-  // Step 3: If we had a tidalId but no HiFi mirror, and no fallback audio found,
-  // still try YouTube Music as last resort via the caller
-  // (return null to let the caller decide on YTM fallback)
   return null;
 }
 
@@ -454,3 +542,70 @@ export function rewriteAudioHlsPlaylist(m3u8Text: string, baseUrl: string): stri
     })
     .join('\n');
 }
+
+const DEFAULT_COBALT_INSTANCES = [
+  'https://cobalt-api.meowing.de',
+  'https://cobalt-backend.canine.tools',
+  'https://api.cobalt.tools',
+  'https://co.wuk.sh',
+];
+
+export async function resolveCobaltAudio(
+  videoIdOrUrl: string
+): Promise<{ url: string; contentType: string } | null> {
+  const targetUrl = videoIdOrUrl.startsWith('http')
+    ? videoIdOrUrl
+    : `https://www.youtube.com/watch?v=${videoIdOrUrl}`;
+
+  const customBase =
+    typeof process !== 'undefined' && process.env?.COBALT_API_URL
+      ? [process.env.COBALT_API_URL.trim().replace(/\/+$/, '')]
+      : [];
+  const instances = [...customBase, ...DEFAULT_COBALT_INSTANCES];
+  const apiKey = typeof process !== 'undefined' ? process.env?.COBALT_API_KEY?.trim() : undefined;
+
+  const tryInstance = async (base: string): Promise<{ url: string; contentType: string }> => {
+    const cleanBase = base.replace(/\/+$/, '');
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      'User-Agent': UA,
+      ...(apiKey ? { Authorization: `Api-Key ${apiKey}` } : {}),
+    };
+
+    // Try Cobalt v10 root POST first, then legacy v7 /api/json
+    for (const [endpoint, body] of [
+      [
+        `${cleanBase}/`,
+        { url: targetUrl, downloadMode: 'audio', audioFormat: 'mp3', audioBitrate: '320' },
+      ],
+      [
+        `${cleanBase}/api/json`,
+        { url: targetUrl, isAudioOnly: true, audioFormat: 'mp3', downloadMode: 'auto' },
+      ],
+    ] as const) {
+      try {
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(2500),
+        });
+        if (!resp.ok) continue;
+        const data = (await resp.json()) as any;
+        const streamUrl = data?.url || data?.picker?.[0]?.url;
+        if (streamUrl && typeof streamUrl === 'string' && streamUrl.startsWith('http')) {
+          return { url: streamUrl, contentType: 'audio/mpeg' };
+        }
+      } catch {}
+    }
+    throw new Error('Cobalt failed');
+  };
+
+  try {
+    return await Promise.any(instances.map(tryInstance));
+  } catch {
+    return null;
+  }
+}
+
