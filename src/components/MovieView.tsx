@@ -774,6 +774,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
       {isPlayerOpen && selectedMedia && createPortal(
         <div className="fixed inset-0 z-[999999] bg-black h-[100dvh] w-[100dvw] overflow-hidden">
           <CustomMoviePlayer
+            key={`${selectedMedia.id}-${isTV ? `s${season}e${episode}` : 'movie'}`}
             media={selectedMedia}
             isTV={isTV}
             season={season}

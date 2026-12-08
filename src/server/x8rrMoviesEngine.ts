@@ -36,6 +36,14 @@ export interface MovieStream {
   captions?: MovieCaption[];
 }
 
+export interface ScrapeProgressEvent {
+  phase: 'pstream' | 'fallback';
+  providerId: string;
+  providerName: string;
+  state: 'connecting' | 'checking' | 'connected' | 'unavailable' | 'fallback_started';
+  message: string;
+}
+
 const NON_ENGLISH_CODES = new Set([
   'es', 'spa', 'fr', 'fra', 'fre', 'de', 'deu', 'ger', 'it', 'ita',
   'pt', 'por', 'pob', 'ru', 'rus', 'ar', 'ara', 'zh', 'zho', 'chi', 'hi', 'hin',
@@ -1545,6 +1553,18 @@ const CORE_PROVIDERS: ProviderTask[] = [
 const EXTRA_PROVIDERS = new Map<string, ProviderTask>();
 
 const PROVIDER_ORDER = [
+  // Primary P-Stream Servers (Prioritized First)
+  'pstream-lookmovie',
+  'pstream-vidnest',
+  'pstream-ridomovies',
+  'pstream-fsharetv',
+  'pstream-cloudnestra',
+  'pstream-rgshows',
+  'pstream-hdrezka',
+  'pstream-tugaflix',
+  'pstream-zunime',
+  'pstream-animetsu',
+  // Fallback Servers
   'hexa',
   'vidlink',
   'vidfast',
@@ -1793,13 +1813,21 @@ function storeCache(key: string, streams: MovieStream[]) {
   }
 }
 
+export interface ScrapeMovieOptions {
+  mode?: 'auto' | 'pstream' | 'fallback';
+  onProgress?: (event: ScrapeProgressEvent) => void;
+  onPartialStreams?: (streams: MovieStream[]) => void;
+  signal?: AbortSignal;
+}
+
 export async function scrapeMovieStreams(
   type: 'movie' | 'tv',
   tmdbId: string,
   season?: number | string,
   episode?: number | string,
   bypassCache = false,
-  requestedProvider?: string
+  requestedProvider?: string,
+  options?: ScrapeMovieOptions
 ): Promise<MovieStream[]> {
   const cleanId = await resolveNumericTmdbId(type, tmdbId);
   if (!cleanId) return [];
@@ -1808,22 +1836,45 @@ export async function scrapeMovieStreams(
   const cleanEpisode = type === 'tv' ? Math.max(1, Number(episode) || 1) : undefined;
   const cleanProvider = (requestedProvider || '').trim().toLowerCase();
   const providerScope = cleanProvider && cleanProvider !== 'all' && cleanProvider !== 'auto' ? cleanProvider : 'all';
-  const key = ['en', type, cleanId, cleanSeason ?? '', cleanEpisode ?? '', providerScope].join(':');
-  if (!bypassCache) {
-    const hit = streamCache.get(key);
+  const mode = options?.mode || 'auto';
+  const key = ['en', type, cleanId, cleanSeason ?? '', cleanEpisode ?? '', providerScope, mode].join(':');
+  const fullAutoKey = ['en', type, cleanId, cleanSeason ?? '', cleanEpisode ?? '', 'all', 'auto'].join(':');
+
+  const emit = (event: ScrapeProgressEvent) => {
+    try {
+      options?.onProgress?.(event);
+    } catch {}
+  };
+
+  if (!bypassCache && mode !== 'fallback') {
+    const hit = streamCache.get(key) || (providerScope === 'all' ? streamCache.get(fullAutoKey) : undefined);
     if (hit && Date.now() - hit.at < CACHE_TTL) {
+      const firstStream = hit.streams[0];
+      if (firstStream) {
+        emit({
+          phase: firstStream.provider.startsWith('pstream-') ? 'pstream' : 'fallback',
+          providerId: firstStream.provider,
+          providerName: firstStream.providerName,
+          state: 'connected',
+          message: `Connected to ${firstStream.providerName}`,
+        });
+      }
       return hit.streams;
     }
   }
 
-  const providers = getActiveProviders(providerScope);
-  if (!providers.length) return [];
+  const allProviders = getActiveProviders(providerScope);
+  if (!allProviders.length) return [];
+
+  const isPstreamTask = (p: ProviderTask) => p.id.startsWith('pstream-');
+  const pstreamProviders = allProviders.filter(isPstreamTask);
+  const fallbackProviders = allProviders.filter((p) => !isPstreamTask(p));
 
   const startedAt = Date.now();
-  const liveSlots: Array<Array<MovieStream | undefined>> = providers.map(() => []);
-  const fallbackSlots: Array<Array<MovieStream | undefined>> = providers.map(() => []);
-  const liveProviders = new Set<string>();
-  const allUnverifiedProviders = new Set<string>();
+  const liveSlots: Array<Array<MovieStream | undefined>> = allProviders.map(() => []);
+  const fallbackSlots: Array<Array<MovieStream | undefined>> = allProviders.map(() => []);
+  const providerIndexMap = new Map<string, number>();
+  allProviders.forEach((p, idx) => providerIndexMap.set(p.id, idx));
 
   const sortStreams = (list: MovieStream[]): MovieStream[] => {
     const seenUrls = new Set<string>();
@@ -1834,6 +1885,7 @@ export async function scrapeMovieStreams(
     });
     const isHevc = (stream: MovieStream) =>
       /\(HEVC\)|h265|hevc/i.test(stream.providerName + ' ' + stream.url);
+    const isPstream = (stream: MovieStream) => stream.provider.startsWith('pstream-');
     const isPrioritizedEnglish = (stream: MovieStream) =>
       Boolean(stream.englishVerified) ||
       /\benglish\b/i.test(stream.providerName) ||
@@ -1841,10 +1893,11 @@ export async function scrapeMovieStreams(
       stream.provider === 'hexa' ||
       stream.provider.startsWith('vidprime');
 
-    const preferred = unique.filter((stream) => !isHevc(stream) && isPrioritizedEnglish(stream));
-    const other = unique.filter((stream) => !isHevc(stream) && !isPrioritizedEnglish(stream));
+    const pstreamFirst = unique.filter((s) => !isHevc(s) && isPstream(s));
+    const preferredFallback = unique.filter((s) => !isHevc(s) && !isPstream(s) && isPrioritizedEnglish(s));
+    const otherFallback = unique.filter((s) => !isHevc(s) && !isPstream(s) && !isPrioritizedEnglish(s));
     const hevc = unique.filter(isHevc);
-    return [...preferred, ...other, ...hevc];
+    return [...pstreamFirst, ...preferredFallback, ...otherFallback, ...hevc];
   };
 
   const collect = (): MovieStream[] => {
@@ -1853,126 +1906,227 @@ export async function scrapeMovieStreams(
     return sortStreams(fallbackSlots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s))));
   };
 
-  let onLive: (providerId: string) => void = () => {};
+  const collectLiveOnly = (): MovieStream[] =>
+    sortStreams(liveSlots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s))));
 
-  const runWave = (waveBudgetMs: number) =>
-    providers.map((provider, providerIndex) =>
-      withTimeout(
+  const executeProviderBatch = (
+    batch: ProviderTask[],
+    phase: 'pstream' | 'fallback',
+    waveBudgetMs: number,
+    onLiveProvider: (provider: ProviderTask) => void
+  ) => {
+    return batch.map((provider) => {
+      const providerIndex = providerIndexMap.get(provider.id)!;
+      return withTimeout(
         Promise.resolve()
-          .then(() => provider.extract(type, cleanId, cleanSeason, cleanEpisode))
-          .then(async (streams) => {
-            if (!Array.isArray(streams) || !streams.length) return;
+          .then(async () => {
+            if (options?.signal?.aborted) return;
+            emit({
+              phase,
+              providerId: provider.id,
+              providerName: provider.name,
+              state: 'connecting',
+              message:
+                phase === 'pstream'
+                  ? `Connecting to ${provider.name}...`
+                  : `Trying fallback server · ${provider.name}...`,
+            });
+            const extracted = await provider.extract(type, cleanId, cleanSeason, cleanEpisode);
+            if (options?.signal?.aborted) return;
+            if (!Array.isArray(extracted) || !extracted.length) {
+              emit({
+                phase,
+                providerId: provider.id,
+                providerName: provider.name,
+                state: 'unavailable',
+                message: `${provider.name} had no playable source`,
+              });
+              return;
+            }
+            emit({
+              phase,
+              providerId: provider.id,
+              providerName: provider.name,
+              state: 'checking',
+              message: `Verifying ${provider.name} stream...`,
+            });
+
+            let hadLive = false;
             await Promise.all(
-              streams.map(async (stream, streamIndex) => {
+              extracted.map(async (stream, streamIndex) => {
                 if (!stream || typeof stream.url !== 'string' || !/^https?:\/\//i.test(stream.url)) {
                   return;
                 }
                 const verdict = await isAlive(stream);
                 if (verdict === 'live') {
                   liveSlots[providerIndex][streamIndex] = stream;
-                  liveProviders.add(provider.id);
-                  onLive(provider.id);
+                  hadLive = true;
                 } else if (verdict === 'unverified') {
                   fallbackSlots[providerIndex][streamIndex] = stream;
-                  allUnverifiedProviders.add(provider.id);
                 }
               })
             );
+
+            if (hadLive) {
+              emit({
+                phase,
+                providerId: provider.id,
+                providerName: provider.name,
+                state: 'connected',
+                message: `Connected to ${provider.name}`,
+              });
+              onLiveProvider(provider);
+            } else {
+              emit({
+                phase,
+                providerId: provider.id,
+                providerName: provider.name,
+                state: 'unavailable',
+                message: `${provider.name} stream unreachable`,
+              });
+            }
           })
-          .catch(() => undefined),
+          .catch(() => {
+            emit({
+              phase,
+              providerId: provider.id,
+              providerName: provider.name,
+              state: 'unavailable',
+              message: `${provider.name} failed to respond`,
+            });
+          }),
         Math.min(provider.timeout ?? PROVIDER_TIMEOUT, Math.max(5000, waveBudgetMs)),
         undefined
-      )
-    );
-
-  const pendingWave1 = runWave(HARD_DEADLINE);
-
-  // Keep the cache fresh when slower providers finish after the response has been returned.
-  void Promise.all(pendingWave1).then(() => storeCache(key, collect()));
-
-  await new Promise<void>((resolve) => {
-    let finished = false;
-    let graceTimer: ReturnType<typeof setTimeout> | null = null;
-    let hardTimer: ReturnType<typeof setTimeout>;
-
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      clearTimeout(hardTimer);
-      if (graceTimer) clearTimeout(graceTimer);
-      resolve();
-    };
-
-    hardTimer = setTimeout(finish, HARD_DEADLINE);
-    void Promise.all(pendingWave1).then(finish);
-
-    onLive = () => {
-      if (finished) return;
-      if (providerScope !== 'all') {
-        finish();
-        return;
-      }
-      if (liveProviders.size >= 8) {
-        finish();
-        return;
-      }
-      if (!graceTimer) {
-        graceTimer = setTimeout(finish, GRACE_AFTER_FIRST);
-      }
-    };
-  });
-
-  let streams = collect();
-
-  // If wave 1 yielded zero streams and we still have time in our 500s budget, run follow-up waves
-  let wave = 1;
-  while (streams.length === 0 && wave < 3 && Date.now() - startedAt < HARD_DEADLINE - 5000) {
-    wave++;
-    const remaining = HARD_DEADLINE - (Date.now() - startedAt);
-    await Promise.race([
-      Promise.all(runWave(remaining)),
-      new Promise<void>((r) => setTimeout(r, remaining)),
-    ]);
-    streams = collect();
-  }
-
-  // If TV episode returned zero streams, try alternate episode offsets (e.g., episode - 1, episode + 1) in case of off-by-one provider indexing
-  if (streams.length === 0 && type === 'tv' && cleanEpisode != null && cleanEpisode > 0) {
-    for (const altEp of [cleanEpisode - 1, cleanEpisode + 1, cleanEpisode + 2]) {
-      if (altEp <= 0 || altEp > 100) continue;
-      const altLiveSlots: Array<Array<MovieStream | undefined>> = providers.map(() => []);
-      const altFallbackSlots: Array<Array<MovieStream | undefined>> = providers.map(() => []);
-      const altRun = providers.map((provider, providerIndex) =>
-        withTimeout(
-          Promise.resolve()
-            .then(() => provider.extract(type, cleanId, cleanSeason, altEp))
-            .then(async (resStreams) => {
-              if (!Array.isArray(resStreams) || !resStreams.length) return;
-              await Promise.all(
-                resStreams.map(async (stream, streamIndex) => {
-                  if (!stream || typeof stream.url !== 'string' || !/^https?:\/\//i.test(stream.url)) return;
-                  const verdict = await isAlive(stream);
-                  if (verdict === 'live') altLiveSlots[providerIndex][streamIndex] = stream;
-                  else if (verdict === 'unverified') altFallbackSlots[providerIndex][streamIndex] = stream;
-                })
-              );
-            })
-            .catch(() => undefined),
-          12000,
-          undefined
-        )
       );
-      await Promise.all(altRun);
-      const altLive = sortStreams(altLiveSlots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s))));
-      const altAll = altLive.length > 0 ? altLive : sortStreams(altFallbackSlots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s))));
-      if (altAll.length > 0) {
-        streams = altAll;
-        break;
-      }
+    });
+  };
+
+  const runBatchWithDeadline = async (
+    batch: ProviderTask[],
+    phase: 'pstream' | 'fallback',
+    deadlineMs: number,
+    graceAfterFirstMs: number,
+    earlyDoneLiveCount: number
+  ) => {
+    if (!batch.length || options?.signal?.aborted) return;
+    const liveIds = new Set<string>();
+    let onLiveHit = () => {};
+
+    const tasks = executeProviderBatch(batch, phase, deadlineMs, (prov) => {
+      liveIds.add(prov.id);
+      onLiveHit();
+    });
+
+    await new Promise<void>((resolve) => {
+      let finished = false;
+      let graceTimer: ReturnType<typeof setTimeout> | null = null;
+      let hardTimer: ReturnType<typeof setTimeout>;
+
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(hardTimer);
+        if (graceTimer) clearTimeout(graceTimer);
+        options?.signal?.removeEventListener('abort', finish);
+        resolve();
+      };
+
+      options?.signal?.addEventListener('abort', finish, { once: true });
+      hardTimer = setTimeout(finish, deadlineMs);
+      void Promise.all(tasks).then(finish);
+
+      onLiveHit = () => {
+        if (finished) return;
+        if (providerScope !== 'all') {
+          finish();
+          return;
+        }
+        if (liveIds.size >= earlyDoneLiveCount) {
+          finish();
+          return;
+        }
+        if (!graceTimer) {
+          graceTimer = setTimeout(finish, graceAfterFirstMs);
+        }
+      };
+    });
+  };
+
+  // Stage 1: Run P-Stream Primary Servers First (unless explicitly mode=fallback)
+  if (mode !== 'fallback' && pstreamProviders.length > 0) {
+    emit({
+      phase: 'pstream',
+      providerId: 'pstream',
+      providerName: 'P-Stream Servers',
+      state: 'connecting',
+      message: 'Connecting to P-Stream servers...',
+    });
+
+    await runBatchWithDeadline(pstreamProviders, 'pstream', 14_000, 2_500, 2);
+
+    const pstreamPartial = collectLiveOnly();
+    if (pstreamPartial.length > 0 && providerScope === 'all' && mode === 'auto') {
+      try {
+        options?.onPartialStreams?.(pstreamPartial);
+      } catch {}
     }
   }
 
-  storeCache(key, streams);
+  // Stage 2: Fallback Servers (run immediately if P-Stream didn't find enough live streams or if mode=fallback)
+  const afterPrimaryLive = collectLiveOnly();
+  const needImmediateFallbacks =
+    mode === 'fallback' ||
+    (mode === 'auto' && afterPrimaryLive.length === 0) ||
+    (providerScope !== 'all' && afterPrimaryLive.length === 0);
+
+  if (fallbackProviders.length > 0 && !options?.signal?.aborted) {
+    if (needImmediateFallbacks) {
+      if (mode === 'auto' && pstreamProviders.length > 0) {
+        emit({
+          phase: 'fallback',
+          providerId: 'fallback',
+          providerName: 'Fallback Servers',
+          state: 'fallback_started',
+          message: 'P-Stream unavailable — connecting to fallback servers...',
+        });
+      }
+      await runBatchWithDeadline(fallbackProviders, 'fallback', HARD_DEADLINE, GRACE_AFTER_FIRST, 6);
+    } else if (providerScope === 'all' && mode === 'auto') {
+      // Warm fallback servers in background so Server Switcher & failover have backup mirrors ready
+      const bgTasks = executeProviderBatch(fallbackProviders, 'fallback', 25_000, () => {});
+      void Promise.all(bgTasks).then(() => storeCache(fullAutoKey, collect()));
+    }
+  }
+
+  let streams = collect();
+
+  // Follow-up retry wave if zero streams found in remaining time
+  let wave = 1;
+  while (
+    streams.length === 0 &&
+    wave < 2 &&
+    Date.now() - startedAt < HARD_DEADLINE - 5000 &&
+    !options?.signal?.aborted
+  ) {
+    wave++;
+    const remaining = HARD_DEADLINE - (Date.now() - startedAt);
+    const retryBatch =
+      mode === 'fallback'
+        ? fallbackProviders
+        : mode === 'pstream'
+          ? pstreamProviders
+          : [...pstreamProviders, ...fallbackProviders];
+    await runBatchWithDeadline(retryBatch, mode === 'fallback' ? 'fallback' : 'pstream', Math.min(20_000, remaining), 4_000, 4);
+    streams = collect();
+  }
+
+
+  if (streams.length > 0) {
+    storeCache(key, streams);
+    if (providerScope === 'all' && mode === 'auto') {
+      storeCache(fullAutoKey, streams);
+    }
+  }
   return streams;
 }
 

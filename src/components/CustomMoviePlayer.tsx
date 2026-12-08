@@ -22,6 +22,7 @@ import {
   Sliders,
   Tv,
   Server,
+  Download,
 } from 'lucide-react';
 import { TMDBMedia, TMDBEpisode, tmdbService, IMAGE_BASE_URL } from '../services/tmdbService';
 import { watchHistoryService } from '../services/watchHistoryService';
@@ -131,6 +132,37 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
+  const activePlaybackUrlRef = useRef<string | null>(null);
+  const activeEpisodeKey = `${media.id}:${isTV ? `s${season}e${episode}` : 'movie'}`;
+  const playingEpisodeKeyRef = useRef<string>('');
+
+  const stopCurrentPlayback = useCallback(() => {
+    if (hlsRef.current) {
+      try {
+        hlsRef.current.stopLoad();
+        hlsRef.current.detachMedia();
+        hlsRef.current.destroy();
+      } catch {}
+      hlsRef.current = null;
+    }
+    const video = videoRef.current;
+    if (video) {
+      try {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      } catch {}
+    }
+    activePlaybackUrlRef.current = null;
+    playingEpisodeKeyRef.current = '';
+  }, []);
+
+  // Guarantee that when player unmounts, all video/audio playback stops immediately
+  useEffect(() => {
+    return () => {
+      stopCurrentPlayback();
+    };
+  }, [stopCurrentPlayback]);
 
   // Playback state
   const [isPlaying, setIsPlaying] = useState(false);
@@ -146,7 +178,25 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
   // Stream status & automatic failover
   const [status, setStatus] = useState<'loading' | 'playing' | 'error'>('loading');
-  const [statusMessage, setStatusMessage] = useState('Searching 60+ servers for stream...');
+  const [statusMessage, setStatusMessage] = useState('Connecting to P-Stream servers...');
+  const [connectionPhase, setConnectionPhase] = useState<'pstream' | 'fallback' | 'player'>('pstream');
+  const [serverAttempts, setServerAttempts] = useState<
+    Array<{
+      id: string;
+      name: string;
+      phase: 'pstream' | 'fallback';
+      state: 'connecting' | 'checking' | 'connected' | 'unavailable';
+    }>
+  >([]);
+  const [switchingServerLabel, setSwitchingServerLabel] = useState<string | null>(null);
+  const currentMediaKey = `${media.id}:${isTV ? `${season}:${episode}` : 'movie'}`;
+  const [scanState, setScanState] = useState<{ key: string; mode: 'auto' | 'fallback' }>({
+    key: currentMediaKey,
+    mode: 'auto',
+  });
+  const scanMode = scanState.key === currentMediaKey ? scanState.mode : 'auto';
+  const setScanMode = (nextMode: 'auto' | 'fallback') =>
+    setScanState({ key: currentMediaKey, mode: nextMode });
   const [searchElapsedSec, setSearchElapsedSec] = useState(0);
   const [streams, setStreams] = useState<ResolvedMovieStream[]>([]);
   const [currentStreamIndex, setCurrentStreamIndex] = useState(0);
@@ -163,11 +213,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const [captionCues, setCaptionCues] = useState<ParsedCue[]>([]);
   const [activeCueText, setActiveCueText] = useState<string | null>(null);
   const [captionFontSize, setCaptionFontSize] = useState<'small' | 'medium' | 'large'>('medium');
+  const preferredSubtitleLangRef = useRef<string | null>(null);
 
   // Menus & Dialogs
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const [showCaptionsMenu, setShowCaptionsMenu] = useState(false);
   const [showServersMenu, setShowServersMenu] = useState(false);
+  const [downloadToast, setDownloadToast] = useState<string | null>(null);
 
   // Volume scrubbing & tooltip
   const [isDraggingVolume, setIsDraggingVolume] = useState(false);
@@ -175,11 +227,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const prevVolumeRef = useRef(1);
   const volumeTrackRef = useRef<HTMLDivElement>(null);
 
-  // Scrubbing & Hover preview
+  // Scrubbing & Hover preview (YouTube-style frame thumbnail)
   const [isScrubbing, setIsScrubbing] = useState(false);
   const isScrubbingRef = useRef(false);
   const [hoverPosition, setHoverPosition] = useState<number | null>(null);
   const [hoverTime, setHoverTime] = useState<number>(0);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
 
   // Continue Watching & playback resilience
   const [resumeToast, setResumeToast] = useState<{ time: number } | null>(null);
@@ -373,9 +427,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
-  // ---------- Load Subtitles from Engine ----------
+  // ---------- Load Subtitles from Engine (Per Episode & Synchronized) ----------
   useEffect(() => {
     let cancelled = false;
+    // Reset previous episode subtitle cues and list immediately
+    setCaptionCues([]);
+    setActiveCueText(null);
+    setCaptionsList([]);
+
     const subUrl = isTV
       ? `/api/movie-server/subtitles/tv/${media.id}/${season}/${episode}`
       : `/api/movie-server/subtitles/movie/${media.id}`;
@@ -385,11 +444,28 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       .then((data: { captions?: MovieCaption[] }) => {
         if (cancelled) return;
         const apiCaps = Array.isArray(data.captions) ? data.captions : [];
-        setCaptionsList((prev) => {
-          const knownUrls = new Set(apiCaps.map((c) => c.url));
-          const streamCaps = prev.filter((c) => !knownUrls.has(c.url));
-          return [...apiCaps, ...streamCaps];
-        });
+        setCaptionsList(apiCaps);
+
+        // Auto-rebind to user's preferred language or English for the new episode
+        if (preferredSubtitleLangRef.current && preferredSubtitleLangRef.current !== 'off') {
+          const pref = preferredSubtitleLangRef.current.toLowerCase();
+          const match =
+            apiCaps.find((c) => (c.lang && c.lang.toLowerCase() === pref) || (c.label && c.label.toLowerCase().includes(pref))) ||
+            apiCaps.find((c) => /^(en|eng|english)$/i.test(c.lang || '') || /english/i.test(c.label || ''));
+          if (match) {
+            setSelectedCaptionId(match.id);
+          } else {
+            setSelectedCaptionId('off');
+          }
+        } else if (selectedCaptionId !== 'off') {
+          const match =
+            apiCaps.find((c) => /^(en|eng|english)$/i.test(c.lang || '') || /english/i.test(c.label || '')) || apiCaps[0];
+          if (match) {
+            setSelectedCaptionId(match.id);
+          } else {
+            setSelectedCaptionId('off');
+          }
+        }
       })
       .catch(() => {});
 
@@ -402,7 +478,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   useEffect(() => {
     const flushCurrentProgress = () => {
       const video = videoRef.current;
-      if (!video || !initialResumeHandled.current) return;
+      if (!video || !initialResumeHandled.current || !hasStartedPlayingRef.current) return;
+      if (playingEpisodeKeyRef.current !== activeEpisodeKey) return;
       if (video.duration && isFinite(video.duration) && video.currentTime > 5) {
         watchHistoryService.saveProgress(media, video.currentTime, video.duration, isTV, season, episode, {
           forceImmediate: true,
@@ -426,11 +503,24 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       window.removeEventListener('beforeunload', flushCurrentProgress);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [media, isTV, season, episode]);
+  }, [media, isTV, season, episode, activeEpisodeKey]);
 
-  // ---------- Stream Resolver & Automatic Server Selection (500s Search Budget) ----------
+  const streamsRef = useRef<ResolvedMovieStream[]>([]);
+  useEffect(() => {
+    streamsRef.current = streams;
+  }, [streams]);
+
+  // ---------- Stream Resolver & Automatic P-Stream First + Fallback Selection ----------
   useEffect(() => {
     let cancelled = false;
+    // Immediately stop any prior video playback and clear old episode state
+    stopCurrentPlayback();
+    hasStartedPlayingRef.current = false;
+    pendingSeekTimeRef.current = null;
+    setCurrentTime(0);
+    setDuration(0);
+    setBufferedTime(0);
+
     const abortCtrl = new AbortController();
     const fetchTimeout = window.setTimeout(() => abortCtrl.abort(), 505_000);
     setSearchElapsedSec(0);
@@ -444,72 +534,56 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         ? saved.currentTime
         : null;
 
-    if (retryCount === 0) {
-      hasStartedPlayingRef.current = false;
-      pendingSeekTimeRef.current = null;
+    if (retryCount === 0 && scanMode === 'auto') {
       resumeTargetRef.current = savedTime;
       initialResumeHandled.current = savedTime === null;
       lastSavedTime.current = savedTime || 0;
     } else if (!pendingSeekTimeRef.current && savedTime) {
       resumeTargetRef.current = savedTime;
       initialResumeHandled.current = false;
+    } else if (savedTime === null) {
+      resumeTargetRef.current = null;
+      initialResumeHandled.current = true;
+      lastSavedTime.current = 0;
     }
 
-    setStreams([]);
-    setCurrentStreamIndex(0);
+    if (scanMode === 'auto') {
+      setStreams([]);
+      setCurrentStreamIndex(0);
+      activePlaybackUrlRef.current = null;
+    }
     setHlsLevels([]);
     setDetectedHeight(null);
     setSelectedQuality('auto');
     setStatus('loading');
-    setStatusMessage('Searching 60+ servers for best stream...');
+    setConnectionPhase(scanMode === 'fallback' ? 'fallback' : 'pstream');
+    setServerAttempts([]);
+    setSwitchingServerLabel(null);
+    setStatusMessage(
+      scanMode === 'fallback'
+        ? 'Connecting to fallback servers...'
+        : 'Connecting to P-Stream servers...'
+    );
 
-    const streamUrl = isTV
-      ? `/api/movie-server/stream/tv/${media.id}/${season}/${episode}${retryCount > 0 ? '?refresh=1' : ''}`
-      : `/api/movie-server/stream/movie/${media.id}${retryCount > 0 ? '?refresh=1' : ''}`;
+    const params = new URLSearchParams();
+    if (retryCount > 0) params.set('refresh', '1');
+    if (scanMode === 'fallback') params.set('mode', 'fallback');
+    const qs = params.toString() ? `?${params.toString()}` : '';
 
-    fetch(streamUrl, { signal: abortCtrl.signal, cache: 'no-store' })
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json() as Promise<{ streams?: ResolvedMovieStream[] }>;
-      })
-      .then((data) => {
-        if (cancelled) return;
-        const list = Array.isArray(data.streams) ? data.streams : [];
-        if (!list.length) {
-          if (retryCount === 0) {
-            setStatusMessage('Expanding deep mirror search across backup servers...');
-            setRetryCount(1);
-            return;
-          }
-          setStatus('error');
-          setStatusMessage('No working stream responded yet. Click Retry to scan servers again.');
-          return;
-        }
-        setStreams(list);
-        let targetIndex = 0;
-        try {
-          const prefProvider = localStorage.getItem(`frosthub_preferred_server_${media.id}`);
-          if (prefProvider) {
-            const idx = list.findIndex(
-              (s) => s.provider === prefProvider || s.providerName.toLowerCase() === prefProvider.toLowerCase()
-            );
-            if (idx >= 0) targetIndex = idx;
-          }
-        } catch {}
-        setCurrentStreamIndex(targetIndex);
-        try {
-          const activeStream = list[targetIndex];
-          if (activeStream) {
-            localStorage.setItem(`frosthub_preferred_server_${media.id}`, activeStream.provider);
-          }
-        } catch {}
+    const eventsUrl = isTV
+      ? `/api/movie-server/stream-events/tv/${media.id}/${season}/${episode}${qs}`
+      : `/api/movie-server/stream-events/movie/${media.id}${qs}`;
+    const jsonFallbackUrl = isTV
+      ? `/api/movie-server/stream/tv/${media.id}/${season}/${episode}${qs}`
+      : `/api/movie-server/stream/movie/${media.id}${qs}`;
 
-        // Harvest any provider-bundled caption tracks
+    const applyResolvedStreams = (incomingList: ResolvedMovieStream[], isFinal: boolean) => {
+      if (cancelled || !incomingList.length) return;
+
+      const harvestCaptions = (list: ResolvedMovieStream[]) => {
         const extraCaps: MovieCaption[] = [];
         for (const s of list) {
-          if (Array.isArray(s.captions)) {
-            extraCaps.push(...s.captions);
-          }
+          if (Array.isArray(s.captions)) extraCaps.push(...s.captions);
         }
         if (extraCaps.length) {
           setCaptionsList((prev) => {
@@ -518,15 +592,176 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             return [...prev, ...fresh];
           });
         }
-      })
-      .catch((err) => {
-        if (cancelled || err?.name === 'AbortError') return;
-        if (retryCount === 0) {
-          setRetryCount(1);
+      };
+
+      const existing = streamsRef.current;
+      if (scanMode === 'fallback' && existing.length > 0) {
+        const seenUrls = new Set(existing.map((s) => s.url));
+        const merged = [...existing, ...incomingList.filter((s) => !seenUrls.has(s.url))];
+        const nextIdx = merged.length > existing.length ? existing.length : 0;
+        setStreams(merged);
+        setCurrentStreamIndex(nextIdx);
+        harvestCaptions(incomingList);
+        return;
+      }
+
+      if (activePlaybackUrlRef.current && existing.length > 0) {
+        const currentUrl = activePlaybackUrlRef.current;
+        const idxInIncoming = incomingList.findIndex((s) => s.url === currentUrl);
+        if (idxInIncoming >= 0) {
+          setStreams(incomingList);
+          if (idxInIncoming !== currentStreamIndex) {
+            setCurrentStreamIndex(idxInIncoming);
+          }
+          harvestCaptions(incomingList);
           return;
         }
-        setStatus('error');
-        setStatusMessage('Stream unavailable right now. Please try again.');
+      }
+
+      let targetIndex = 0;
+      try {
+        const manualPref = localStorage.getItem(`frosthub_manual_server_${media.id}`);
+        if (manualPref) {
+          const idx = incomingList.findIndex(
+            (s) => s.provider === manualPref || s.providerName.toLowerCase() === manualPref.toLowerCase()
+          );
+          if (idx >= 0) targetIndex = idx;
+        }
+      } catch {}
+
+      setStreams(incomingList);
+      setCurrentStreamIndex(targetIndex);
+      harvestCaptions(incomingList);
+      if (isFinal) {
+        setConnectionPhase('player');
+      }
+    };
+
+    const handleProgressEvent = (evt: {
+      phase?: 'pstream' | 'fallback';
+      providerId?: string;
+      providerName?: string;
+      state?: 'connecting' | 'checking' | 'connected' | 'unavailable' | 'fallback_started';
+      message?: string;
+    }) => {
+      if (cancelled) return;
+      if (evt.phase === 'pstream' || evt.phase === 'fallback') {
+        setConnectionPhase(evt.phase);
+      }
+      if (evt.message && !activePlaybackUrlRef.current) {
+        setStatusMessage(evt.message);
+      }
+      const pId = evt.providerId;
+      const pName = evt.providerName;
+      const st = evt.state;
+      if (
+        pId &&
+        pName &&
+        pId !== 'pstream' &&
+        pId !== 'fallback' &&
+        (st === 'connecting' || st === 'checking' || st === 'connected' || st === 'unavailable')
+      ) {
+        setServerAttempts((prev) => {
+          const filtered = prev.filter((item) => item.id !== pId);
+          const attemptPhase: 'pstream' | 'fallback' = evt.phase === 'fallback' ? 'fallback' : 'pstream';
+          const next = [
+            ...filtered,
+            { id: pId, name: pName, phase: attemptPhase, state: st },
+          ];
+          return next.slice(-8);
+        });
+      }
+    };
+
+    const handleEmptyResult = () => {
+      if (cancelled) return;
+      if (scanMode === 'auto' && retryCount === 0) {
+        setStatusMessage('P-Stream unavailable — expanding search across fallback servers...');
+        setRetryCount(1);
+        return;
+      }
+      setStatus('error');
+      setStatusMessage('No working server responded yet. Click Retry to scan servers again.');
+    };
+
+    const runSseStream = async () => {
+      const resp = await fetch(eventsUrl, { signal: abortCtrl.signal, cache: 'no-store' });
+      if (!resp.ok || !resp.body) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let receivedFinalStreams = false;
+
+      const processBlock = (rawBlock: string) => {
+        const lines = rawBlock.split(/\r?\n/);
+        let evName = 'message';
+        const dataLines: string[] = [];
+        for (const line of lines) {
+          if (!line || line.startsWith(':')) continue;
+          if (line.startsWith('event:')) evName = line.slice(6).trim();
+          else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+        }
+        if (!dataLines.length) return;
+        let parsed: any = null;
+        try {
+          parsed = JSON.parse(dataLines.join('\n'));
+        } catch {
+          return;
+        }
+        if (evName === 'status' && parsed) {
+          handleProgressEvent(parsed);
+        } else if (evName === 'streams' && parsed) {
+          const list = Array.isArray(parsed.streams) ? parsed.streams : [];
+          if (list.length > 0) applyResolvedStreams(list, false);
+        } else if (evName === 'done' && parsed) {
+          receivedFinalStreams = true;
+          const list = Array.isArray(parsed.streams) ? parsed.streams : [];
+          if (list.length > 0) {
+            applyResolvedStreams(list, true);
+          } else if (streamsRef.current.length === 0) {
+            handleEmptyResult();
+          }
+        } else if (evName === 'error') {
+          if (streamsRef.current.length === 0) {
+            handleEmptyResult();
+          }
+        }
+      };
+
+      while (!cancelled) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split(/\r?\n\r?\n/);
+        buffer = parts.pop() || '';
+        for (const block of parts) {
+          processBlock(block);
+        }
+      }
+      if (buffer.trim()) processBlock(buffer);
+      if (!receivedFinalStreams && streamsRef.current.length === 0 && !cancelled) {
+        handleEmptyResult();
+      }
+    };
+
+    runSseStream()
+      .catch(async (err) => {
+        if (cancelled || err?.name === 'AbortError') return;
+        // JSON fallback if SSE stream wasn't available
+        try {
+          const r = await fetch(jsonFallbackUrl, { signal: abortCtrl.signal, cache: 'no-store' });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const data = (await r.json()) as { streams?: ResolvedMovieStream[] };
+          const list = Array.isArray(data.streams) ? data.streams : [];
+          if (list.length > 0) applyResolvedStreams(list, true);
+          else handleEmptyResult();
+        } catch (err2: any) {
+          if (cancelled || err2?.name === 'AbortError') return;
+          handleEmptyResult();
+        }
       })
       .finally(() => {
         window.clearTimeout(fetchTimeout);
@@ -539,7 +774,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       window.clearInterval(elapsedInterval);
       abortCtrl.abort();
     };
-  }, [media.id, isTV, season, episode, retryCount]);
+  }, [media.id, isTV, season, episode, retryCount, scanMode]);
 
   // ---------- Mount and Play Stream Index ----------
   useEffect(() => {
@@ -559,6 +794,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       return;
     }
 
+    if (activePlaybackUrlRef.current === stream.url && hasStartedPlayingRef.current) {
+      return;
+    }
+    activePlaybackUrlRef.current = stream.url;
+
     const desiredResume = pendingSeekTimeRef.current ?? (!initialResumeHandled.current ? resumeTargetRef.current : null);
     const isFromSavedHistory = pendingSeekTimeRef.current === null && desiredResume !== null && desiredResume > 5;
 
@@ -575,11 +815,28 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     setHlsLevels([]);
     setDetectedHeight(null);
     setSelectedQuality('auto');
+    const qualityBadge = stream.quality ? ` (${stream.quality})` : '';
+    const connectingMsg = `Connecting to ${stream.providerName}${qualityBadge}...`;
+    setConnectionPhase('player');
+    setStatusMessage(connectingMsg);
+    setServerAttempts((prev) => {
+      const rest = prev.filter((item) => item.id !== stream.provider);
+      const attemptPhase: 'pstream' | 'fallback' = stream.provider.startsWith('pstream-') ? 'pstream' : 'fallback';
+      return [
+        ...rest,
+        {
+          id: stream.provider,
+          name: stream.providerName,
+          phase: attemptPhase,
+          state: 'connecting' as const,
+        },
+      ].slice(-8);
+    });
+
     if (!hasStartedPlayingRef.current) {
       setStatus('loading');
-      const qualityBadge = stream.quality ? ` (${stream.quality})` : '';
-      setStatusMessage(`Connecting to ${stream.providerName}${qualityBadge}...`);
     } else {
+      setSwitchingServerLabel(connectingMsg);
       setResumeToast({ time: video.currentTime || 0 });
       window.setTimeout(() => setResumeToast(null), 3000);
     }
@@ -590,12 +847,28 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if ((streamStarted || hasStartedPlayingRef.current) && video.currentTime > 5 && isFinite(video.currentTime)) {
         pendingSeekTimeRef.current = video.currentTime;
       }
+      setServerAttempts((prev) =>
+        prev.map((item) => (item.id === stream.provider ? { ...item, state: 'unavailable' } : item))
+      );
       const nextIdx = currentStreamIndex + 1;
       if (nextIdx < streams.length) {
+        const nextStream = streams[nextIdx];
+        const nextMsg = `${stream.providerName} unavailable — trying ${nextStream.providerName}...`;
+        setStatusMessage(nextMsg);
+        if (!hasStartedPlayingRef.current) setStatus('loading');
+        else setSwitchingServerLabel(nextMsg);
         setCurrentStreamIndex(nextIdx);
+      } else if (scanMode === 'auto' && streams.every((s) => s.provider.startsWith('pstream-'))) {
+        hasStartedPlayingRef.current = false;
+        setSwitchingServerLabel(null);
+        setStatus('loading');
+        setConnectionPhase('fallback');
+        setStatusMessage('P-Stream unavailable — connecting to fallback servers...');
+        setScanMode('fallback');
       } else {
+        setSwitchingServerLabel(null);
         setStatus('error');
-        setStatusMessage('Stream unavailable right now. Please try again.');
+        setStatusMessage('All tested servers were unavailable. Click Retry to scan again.');
       }
     };
 
@@ -636,10 +909,15 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if (cancelled) return;
       streamStarted = true;
       hasStartedPlayingRef.current = true;
+      playingEpisodeKeyRef.current = activeEpisodeKey;
+      setSwitchingServerLabel(null);
       if (stallTimer) {
         clearTimeout(stallTimer);
         stallTimer = null;
       }
+      setServerAttempts((prev) =>
+        prev.map((item) => (item.id === stream.provider ? { ...item, state: 'connected' } : item))
+      );
       setStatus('playing');
       setIsPlaying(true);
       if (video.videoHeight > 0) {
@@ -650,6 +928,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     const onCanPlay = () => {
       if (cancelled) return;
+      setSwitchingServerLabel(null);
       setStatus('playing');
       tryApplyDesiredSeek();
     };
@@ -796,8 +1075,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       video.removeEventListener('playing', onPlaying);
       video.removeEventListener('canplay', onCanPlay);
       video.removeEventListener('error', onNativeError);
+      stopCurrentPlayback();
     };
-  }, [currentStreamIndex, streams, media.id, isTV, season, episode]);
+  }, [currentStreamIndex, streams, media.id, isTV, season, episode, activeEpisodeKey, stopCurrentPlayback]);
 
   // ---------- Load Selected Caption File ----------
   useEffect(() => {
@@ -843,6 +1123,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const handleTimeUpdate = () => {
     const video = videoRef.current;
     if (!video) return;
+
+    // Never process or save time updates if video is not actively playing the current episode
+    if (playingEpisodeKeyRef.current !== activeEpisodeKey || !hasStartedPlayingRef.current) {
+      return;
+    }
 
     const cur = video.currentTime;
     if (!isScrubbingRef.current) {
@@ -998,9 +1283,39 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const toggleCaptionsQuick = () => {
     if (selectedCaptionId !== 'off') {
       setSelectedCaptionId('off');
+      preferredSubtitleLangRef.current = 'off';
     } else if (captionsList.length > 0) {
-      setSelectedCaptionId(captionsList[0].id);
+      const en =
+        captionsList.find((c) => /^(en|eng|english)$/i.test(c.lang || '') || /english/i.test(c.label || '')) ||
+        captionsList[0];
+      setSelectedCaptionId(en.id);
+      preferredSubtitleLangRef.current = en.lang || 'en';
     }
+  };
+
+  const handleDownloadCurrent = () => {
+    const stream = streams[currentStreamIndex];
+    const cleanTitle = isTV
+      ? `${media.title || media.name || 'Show'}.S${season}E${episode}`
+      : `${media.title || media.name || 'Movie'}`;
+
+    setDownloadToast(`Starting download: ${cleanTitle}...`);
+    window.setTimeout(() => setDownloadToast(null), 4000);
+
+    let downloadUrl = '';
+    if (stream?.url) {
+      const hParam = stream.headers ? encodeURIComponent(JSON.stringify(stream.headers)) : '';
+      downloadUrl = `/api/movie-server/download?url=${encodeURIComponent(stream.url)}&filename=${encodeURIComponent(cleanTitle)}&headers=${hParam}&type=${stream.type}`;
+    } else {
+      downloadUrl = `/api/movie-server/download-media?id=${media.id}&type=${isTV ? 'tv' : 'movie'}&season=${season}&episode=${episode}&title=${encodeURIComponent(cleanTitle)}`;
+    }
+
+    const a = document.createElement('a');
+    a.href = downloadUrl;
+    a.download = `${cleanTitle}.mp4`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
   };
 
   const handleRateChange = (rate: number) => {
@@ -1068,6 +1383,31 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     setHoverTime(pos * duration);
   };
 
+  const currentEpisodeStill = isTV
+    ? activeSeasonEpisodes.find((ep) => ep.episode_number === episode)?.still_path
+    : null;
+  const previewBackdropUrl = currentEpisodeStill
+    ? `${IMAGE_BASE_URL}/w300${currentEpisodeStill}`
+    : media.backdrop_path
+      ? `${IMAGE_BASE_URL}/w300${media.backdrop_path}`
+      : media.poster_path
+        ? `${IMAGE_BASE_URL}/w300${media.poster_path}`
+        : null;
+
+  useEffect(() => {
+    if (hoverPosition === null) return;
+    const canvas = previewCanvasRef.current;
+    const mainVideo = videoRef.current;
+    if (canvas && mainVideo && mainVideo.readyState >= 2) {
+      try {
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(mainVideo, 0, 0, canvas.width, canvas.height);
+        }
+      } catch {}
+    }
+  }, [hoverTime, hoverPosition]);
+
   const progressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
   const bufferedPercent = duration > 0 ? (bufferedTime / duration) * 100 : 0;
 
@@ -1080,6 +1420,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         isFullscreen && status === 'playing' && isPlaying && !showControls ? 'cursor-none' : ''
       }`}
     >
+      {/* Download Alert Toast */}
+      {downloadToast && (
+        <div className="absolute top-16 right-6 z-50 bg-[var(--brand-blue)]/90 border border-white/20 rounded-xl px-4 py-2 flex items-center gap-2 text-xs font-bold text-white shadow-2xl backdrop-blur-md animate-fade-in pointer-events-none">
+          <Download className="w-4 h-4 animate-bounce" />
+          <span>{downloadToast}</span>
+        </div>
+      )}
       {/* 1. Top Header Bar */}
       <div
         className={`absolute top-0 inset-x-0 z-40 bg-gradient-to-b from-black/95 via-black/60 to-transparent px-4 sm:px-6 py-3.5 pt-[max(0.75rem,env(safe-area-inset-top))] flex items-center justify-between gap-4 shadow-xl transition-all duration-300 ${
@@ -1107,63 +1454,78 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           </div>
         </div>
 
-        {/* TV Episode Selector */}
-        {isTV && (
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setShowEpisodesModal(true)}
-              className="px-3 py-1.5 rounded-lg bg-[var(--brand-blue)] hover:bg-[var(--brand-blue-hover)] text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer shadow"
-            >
-              <Tv className="w-3.5 h-3.5" />
-              <span>Episodes</span>
-            </button>
+        {/* Right Header Actions: TV Selector + Download Button */}
+        <div className="flex items-center gap-2 shrink-0">
+          {/* TV Episode Selector */}
+          {isTV && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowEpisodesModal(true)}
+                className="px-3 py-1.5 rounded-lg bg-[var(--brand-blue)] hover:bg-[var(--brand-blue-hover)] text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer shadow"
+              >
+                <Tv className="w-3.5 h-3.5" />
+                <span>Episodes</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={onPrevEpisode}
-              disabled={season === (resolvedSeasons[0]?.season_number || 1) && episode === 1}
-              className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 text-xs font-semibold text-white flex items-center gap-1 cursor-pointer transition-all"
-            >
-              <SkipBack className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Prev</span>
-            </button>
+              <button
+                type="button"
+                onClick={onPrevEpisode}
+                disabled={season === (resolvedSeasons[0]?.season_number || 1) && episode === 1}
+                className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 text-xs font-semibold text-white flex items-center gap-1 cursor-pointer transition-all"
+              >
+                <SkipBack className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Prev</span>
+              </button>
 
-            <select
-              value={season}
-              onChange={(e) => onSelectSeasonEpisode?.(Number(e.target.value), 1)}
-              className="bg-black/80 text-[var(--brand-blue)] border border-white/20 rounded-lg px-2 py-1.5 text-xs font-bold focus:outline-none"
-            >
-              {resolvedSeasons.map((s) => (
-                <option key={s.season_number} value={s.season_number}>
-                  S{s.season_number}
-                </option>
-              ))}
-            </select>
+              <select
+                value={season}
+                onChange={(e) => onSelectSeasonEpisode?.(Number(e.target.value), 1)}
+                className="bg-black/80 text-[var(--brand-blue)] border border-white/20 rounded-lg px-2 py-1.5 text-xs font-bold focus:outline-none"
+              >
+                {resolvedSeasons.map((s) => (
+                  <option key={s.season_number} value={s.season_number}>
+                    S{s.season_number}
+                  </option>
+                ))}
+              </select>
 
-            <select
-              value={episode}
-              onChange={(e) => onSelectSeasonEpisode?.(season, Number(e.target.value))}
-              className="bg-black/80 text-[var(--brand-blue)] border border-white/20 rounded-lg px-2 py-1.5 text-xs font-bold focus:outline-none"
-            >
-              {Array.from({ length: Math.max(1, resolvedEpisodeCount) }, (_, i) => (
-                <option key={i + 1} value={i + 1}>
-                  E{i + 1}
-                </option>
-              ))}
-            </select>
+              <select
+                value={episode}
+                onChange={(e) => onSelectSeasonEpisode?.(season, Number(e.target.value))}
+                className="bg-black/80 text-[var(--brand-blue)] border border-white/20 rounded-lg px-2 py-1.5 text-xs font-bold focus:outline-none"
+              >
+                {Array.from({ length: Math.max(1, resolvedEpisodeCount) }, (_, i) => (
+                  <option key={i + 1} value={i + 1}>
+                    E{i + 1}
+                  </option>
+                ))}
+              </select>
 
-            <button
-              type="button"
-              onClick={onNextEpisode}
-              disabled={season === resolvedTotalSeasons && episode >= resolvedEpisodeCount}
-              className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 text-xs font-semibold text-white flex items-center gap-1 cursor-pointer transition-all"
-            >
-              <span className="hidden sm:inline">Next</span>
-              <SkipForward className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
+              <button
+                type="button"
+                onClick={onNextEpisode}
+                disabled={season === resolvedTotalSeasons && episode >= resolvedEpisodeCount}
+                className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 text-xs font-semibold text-white flex items-center gap-1 cursor-pointer transition-all"
+              >
+                <span className="hidden sm:inline">Next</span>
+                <SkipForward className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Download Video Button */}
+          <button
+            type="button"
+            onClick={handleDownloadCurrent}
+            aria-label="Download Video"
+            title="Download full video file"
+            className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 active:scale-95 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer shadow transition-all shrink-0 border border-white/10"
+          >
+            <Download className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
+            <span className="hidden sm:inline">Download</span>
+          </button>
+        </div>
       </div>
 
       {/* 2. Main Video Frame */}
@@ -1207,14 +1569,64 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           </div>
         )}
 
-        {/* Loading Spinner & Status */}
-        {status === 'loading' && streams.length === 0 && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 gap-3 pointer-events-none px-4 text-center z-20">
+        {/* Loading Spinner & Live Server Connection Status */}
+        {status === 'loading' && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/85 gap-4 pointer-events-none px-4 text-center z-20">
             <Loader2 className="w-10 h-10 text-[var(--brand-blue)] animate-spin" />
-            <p className="text-sm font-semibold text-white/90 drop-shadow">{statusMessage}</p>
-            <p className="text-xs font-mono text-white/55 tabular-nums">
-              Finding stream · {searchElapsedSec}s / 500s
-            </p>
+            <div className="space-y-1.5 max-w-md">
+              <p className="text-xs font-semibold text-[var(--brand-blue)] tracking-wide">
+                {connectionPhase === 'pstream'
+                  ? 'Primary Servers · P-Stream'
+                  : connectionPhase === 'fallback'
+                    ? 'Fallback Servers'
+                    : 'Opening Stream'}
+              </p>
+              <p className="text-sm sm:text-base font-semibold text-white/95 drop-shadow">{statusMessage}</p>
+              <p className="text-xs font-mono text-white/55 tabular-nums">
+                Connecting · {searchElapsedSec}s
+              </p>
+            </div>
+
+            {serverAttempts.length > 0 && (
+              <div className="w-full max-w-sm mt-1 border-t border-white/10 pt-3 space-y-1.5 text-left">
+                {serverAttempts.slice(-5).map((attempt) => (
+                  <div
+                    key={attempt.id}
+                    className="flex items-center justify-between gap-3 text-xs px-1"
+                  >
+                    <span className="truncate text-white/80 font-medium">{attempt.name}</span>
+                    <span className="flex items-center gap-1.5 shrink-0 font-mono text-[11px] tabular-nums">
+                      {attempt.state === 'connected' ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          <span className="text-emerald-400">Connected</span>
+                        </>
+                      ) : attempt.state === 'unavailable' ? (
+                        <>
+                          <X className="w-3.5 h-3.5 text-white/40" />
+                          <span className="text-white/40">Unavailable</span>
+                        </>
+                      ) : (
+                        <>
+                          <Loader2 className="w-3 h-3 text-[var(--brand-blue)] animate-spin" />
+                          <span className="text-[var(--brand-blue)]">
+                            {attempt.state === 'checking' ? 'Verifying' : 'Trying'}
+                          </span>
+                        </>
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Server Switch Connection Banner (while switching servers mid-playback) */}
+        {switchingServerLabel && status === 'playing' && (
+          <div className="absolute top-20 left-1/2 -translate-x-1/2 z-30 bg-black/85 border border-white/15 rounded-xl px-4 py-2 flex items-center gap-2.5 text-xs font-semibold text-white shadow-xl backdrop-blur-md pointer-events-none">
+            <Loader2 className="w-3.5 h-3.5 text-[var(--brand-blue)] animate-spin shrink-0" />
+            <span className="whitespace-nowrap">{switchingServerLabel}</span>
           </div>
         )}
 
@@ -1225,8 +1637,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             <p className="text-sm sm:text-base font-semibold text-white/90 max-w-md">{statusMessage}</p>
             <button
               type="button"
-              onClick={() => setRetryCount((c) => c + 1)}
-              className="press inline-flex items-center gap-2 rounded-xl bg-[var(--brand-blue)] px-6 py-2.5 text-xs font-bold text-white hover:bg-[var(--brand-blue-hover)] transition-all cursor-pointer shadow-lg"
+              onClick={() => {
+                setScanMode('auto');
+                setRetryCount((c) => c + 1);
+              }}
+              className="press inline-flex items-center gap-2 rounded-xl bg-[var(--brand-blue)] px-6 py-2.5 text-xs font-bold text-white hover:bg-[var(--brand-blue-hover)] transition-all cursor-pointer shadow-lg whitespace-nowrap shrink-0"
             >
               <RotateCw className="w-4 h-4" />
               Retry Movie Server
@@ -1285,18 +1700,71 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       >
         {/* Timeline Scrubber */}
         <div
-          className="relative w-full h-4 flex items-center cursor-pointer group"
+          className="relative w-full h-4 flex items-center cursor-pointer group touch-none"
           onMouseDown={handleTimelineMouseDown}
           onMouseMove={handleTimelineMouseMove}
           onMouseLeave={() => setHoverPosition(null)}
+          onWheel={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!duration || !isFinite(duration)) return;
+            const step = e.shiftKey ? 30 : 5;
+            const delta = e.deltaY < 0 ? step : -step;
+            const baseTime = hoverPosition !== null ? hoverTime : currentTime;
+            const nextTime = Math.max(0, Math.min(duration, baseTime + delta));
+            const nextPct = (nextTime / duration) * 100;
+            setHoverPosition(nextPct);
+            setHoverTime(nextTime);
+          }}
         >
-          {/* Hover Time Tooltip */}
+          {/* YouTube-style Hover Thumbnail Card */}
           {hoverPosition !== null && duration > 0 && (
             <div
-              className="absolute -top-7 -translate-x-1/2 bg-black/90 border border-white/20 rounded px-1.5 py-0.5 text-[10px] font-mono font-bold text-white pointer-events-none tabular-nums shadow-lg"
-              style={{ left: `${hoverPosition}%` }}
+              className="absolute bottom-6 -translate-x-1/2 pointer-events-none z-50 flex flex-col items-center drop-shadow-2xl transition-all duration-75 select-none"
+              style={{
+                left: `clamp(100px, ${hoverPosition}%, calc(100% - 100px))`,
+              }}
             >
-              {formatTime(hoverTime)}
+              <div className="w-48 sm:w-56 aspect-video bg-black/95 border-2 border-white/20 rounded-xl overflow-hidden shadow-2xl relative flex items-center justify-center">
+                {/* Fallback Episode Still or Backdrop */}
+                {previewBackdropUrl ? (
+                  <img
+                    src={previewBackdropUrl}
+                    alt="Timeline Preview"
+                    className="absolute inset-0 w-full h-full object-cover opacity-75"
+                  />
+                ) : (
+                  <div className="absolute inset-0 bg-gradient-to-br from-slate-900 to-black" />
+                )}
+
+                {/* Live Video Frame Canvas */}
+                <canvas
+                  ref={previewCanvasRef}
+                  width={256}
+                  height={144}
+                  className="absolute inset-0 w-full h-full object-cover"
+                />
+
+                <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/30" />
+
+                {/* Top Info Bar */}
+                <div className="absolute top-1.5 left-2 right-2 flex items-center justify-between text-[10px] text-white/80 font-bold drop-shadow">
+                  <span className="truncate max-w-[120px]">{isTV ? `S${season} · E${episode}` : title}</span>
+                  <span className="tabular-nums font-mono text-[9px] bg-black/70 px-1.5 py-0.5 rounded text-white/90">
+                    {Math.floor(hoverTime / 60)}m {Math.floor(hoverTime % 60)}s
+                  </span>
+                </div>
+
+                {/* Bottom Time Pill */}
+                <div className="absolute bottom-1.5 inset-x-2 flex items-center justify-center">
+                  <span className="bg-black/90 border border-white/25 text-white font-mono font-bold text-xs px-2.5 py-0.5 rounded-lg shadow-lg tabular-nums">
+                    {formatTime(hoverTime)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Downward Pointer Caret */}
+              <div className="w-2.5 h-2.5 bg-black border-r-2 border-b-2 border-white/20 transform rotate-45 -mt-1.5 shadow-lg" />
             </div>
           )}
 
@@ -1460,55 +1928,87 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                     setShowSettingsMenu(false);
                   }}
                   aria-label="Switch Movie Server"
-                  className="px-2.5 h-9 rounded-lg hover:bg-white/10 text-white/85 hover:text-white flex items-center gap-1.5 transition-all cursor-pointer text-xs font-semibold"
+                  className="px-2.5 h-9 rounded-lg hover:bg-white/10 text-white/85 hover:text-white flex items-center gap-1.5 transition-all cursor-pointer text-xs font-semibold whitespace-nowrap shrink-0"
                 >
                   <Server className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
-                  <span className="hidden md:inline max-w-[110px] truncate">{currentStream?.providerName || 'Server'}</span>
+                  <span className="hidden md:inline max-w-[140px] truncate">{currentStream?.providerName || 'Server'}</span>
                   <span className="text-[10px] font-mono text-white/50 tabular-nums">({streams.length})</span>
                 </button>
 
                 {showServersMenu && (
-                  <div className="absolute bottom-12 right-0 w-72 max-h-80 bg-slate-900/95 border border-white/20 rounded-xl p-3 shadow-2xl backdrop-blur-md flex flex-col z-50 overflow-hidden text-xs text-white">
+                  <div className="absolute bottom-12 right-0 w-80 max-h-80 bg-slate-900/95 border border-white/20 rounded-xl p-3 shadow-2xl backdrop-blur-md flex flex-col z-50 overflow-hidden text-xs text-white">
                     <div className="flex items-center justify-between pb-2 border-b border-white/10 font-bold">
                       <span>Servers ({streams.length})</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowServersMenu(false);
-                          setRetryCount((c) => c + 1);
-                        }}
-                        className="text-[10px] text-[var(--brand-blue)] hover:underline cursor-pointer"
-                      >
-                        Rescan
-                      </button>
-                    </div>
-                    <div className="flex-1 overflow-y-auto mt-2 space-y-1 pr-1 scrollbar-thin">
-                      {streams.map((s, idx) => (
+                      <div className="flex items-center gap-3">
+                        {scanMode !== 'fallback' && !streams.some((s) => !s.provider.startsWith('pstream-')) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowServersMenu(false);
+                              setScanMode('fallback');
+                            }}
+                            className="text-[11px] text-white/70 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            Load Fallbacks
+                          </button>
+                        )}
                         <button
-                          key={`${s.provider}-${idx}`}
                           type="button"
                           onClick={() => {
-                            const v = videoRef.current;
-                            if (v && v.currentTime > 5 && isFinite(v.currentTime)) {
-                              pendingSeekTimeRef.current = v.currentTime;
-                            }
-                            setCurrentStreamIndex(idx);
                             setShowServersMenu(false);
-                            try {
-                              localStorage.setItem(`frosthub_preferred_server_${media.id}`, s.provider);
-                            } catch {}
+                            setScanMode('auto');
+                            setRetryCount((c) => c + 1);
                           }}
-                          className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer ${
-                            idx === currentStreamIndex ? 'bg-white/15 text-[var(--brand-blue)] font-bold' : 'text-white/80'
-                          }`}
+                          className="text-[11px] text-[var(--brand-blue)] hover:underline cursor-pointer whitespace-nowrap shrink-0"
                         >
-                          <span className="truncate pr-2">
-                            {s.providerName}
-                            {s.quality ? ` · ${s.quality}` : ''}
-                          </span>
-                          {idx === currentStreamIndex && <Check className="w-3.5 h-3.5 shrink-0" />}
+                          Rescan
                         </button>
-                      ))}
+                      </div>
+                    </div>
+                    <div className="flex-1 overflow-y-auto mt-2 space-y-1 pr-1 scrollbar-thin">
+                      {streams.map((s, idx) => {
+                        const isPstream = s.provider.startsWith('pstream-');
+                        const prevIsPstream = idx > 0 ? streams[idx - 1].provider.startsWith('pstream-') : null;
+                        const showPrimaryHeader = idx === 0 && isPstream;
+                        const showFallbackHeader = !isPstream && (idx === 0 || prevIsPstream === true);
+                        return (
+                          <React.Fragment key={`${s.provider}-${idx}`}>
+                            {showPrimaryHeader && (
+                              <div className="px-2 pt-1 pb-0.5 text-[11px] font-semibold text-white/45">
+                                Primary · P-Stream
+                              </div>
+                            )}
+                            {showFallbackHeader && (
+                              <div className={`px-2 pb-0.5 text-[11px] font-semibold text-white/45 ${idx > 0 ? 'pt-2 border-t border-white/10 mt-1.5' : 'pt-1'}`}>
+                                Fallback Servers
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const v = videoRef.current;
+                                if (v && v.currentTime > 5 && isFinite(v.currentTime)) {
+                                  pendingSeekTimeRef.current = v.currentTime;
+                                }
+                                setCurrentStreamIndex(idx);
+                                setShowServersMenu(false);
+                                try {
+                                  localStorage.setItem(`frosthub_manual_server_${media.id}`, s.provider);
+                                } catch {}
+                              }}
+                              className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer ${
+                                idx === currentStreamIndex ? 'bg-white/15 text-[var(--brand-blue)] font-bold' : 'text-white/80'
+                              }`}
+                            >
+                              <span className="truncate pr-2">
+                                {s.providerName}
+                                {s.quality ? ` · ${s.quality}` : ''}
+                              </span>
+                              {idx === currentStreamIndex && <Check className="w-3.5 h-3.5 shrink-0" />}
+                            </button>
+                          </React.Fragment>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -1560,6 +2060,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                       type="button"
                       onClick={() => {
                         setSelectedCaptionId('off');
+                        preferredSubtitleLangRef.current = 'off';
                         setShowCaptionsMenu(false);
                       }}
                       className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer ${
@@ -1576,6 +2077,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                         type="button"
                         onClick={() => {
                           setSelectedCaptionId(cap.id);
+                          preferredSubtitleLangRef.current = cap.lang || 'en';
                           setShowCaptionsMenu(false);
                         }}
                         className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer ${
@@ -1676,6 +2178,17 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Download Video Button */}
+            <button
+              type="button"
+              onClick={handleDownloadCurrent}
+              aria-label="Download Video"
+              title="Download full video file"
+              className="w-9 h-9 rounded-lg hover:bg-white/10 text-white/80 hover:text-white flex items-center justify-center transition-all cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+            </button>
 
             {/* Picture-in-Picture */}
             {document.pictureInPictureEnabled && (

@@ -550,28 +550,33 @@ export function rewriteAudioHlsPlaylist(m3u8Text: string, baseUrl: string): stri
     .join('\n');
 }
 
-const DEFAULT_COBALT_INSTANCES = [
-  'https://cobalt-api.meowing.de',
-  'https://cobalt-backend.canine.tools',
-  'https://api.cobalt.tools',
-  'https://co.wuk.sh',
-];
+function getPrivateCobaltInstances(): string[] {
+  if (typeof process === 'undefined' || !process.env?.COBALT_API_URL) {
+    return [];
+  }
+  return process.env.COBALT_API_URL.split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter((s) => /^https?:\/\//i.test(s));
+}
 
-export async function resolveCobaltAudio(
-  videoIdOrUrl: string
-): Promise<{ url: string; contentType: string } | null> {
-  const targetUrl = videoIdOrUrl.startsWith('http')
-    ? videoIdOrUrl
-    : `https://www.youtube.com/watch?v=${videoIdOrUrl}`;
+export function hasPrivateCobaltConfigured(): boolean {
+  return getPrivateCobaltInstances().length > 0;
+}
 
-  const customBase =
-    typeof process !== 'undefined' && process.env?.COBALT_API_URL
-      ? [process.env.COBALT_API_URL.trim().replace(/\/+$/, '')]
-      : [];
-  const instances = [...customBase, ...DEFAULT_COBALT_INSTANCES];
+async function requestPrivateCobalt(
+  targetUrl: string,
+  v10Body: Record<string, any>,
+  legacyBody: Record<string, any>,
+  defaultContentType: string
+): Promise<{ url: string; contentType: string; filename?: string } | null> {
+  const instances = getPrivateCobaltInstances();
+  if (instances.length === 0) return null;
+
   const apiKey = typeof process !== 'undefined' ? process.env?.COBALT_API_KEY?.trim() : undefined;
 
-  const tryInstance = async (base: string): Promise<{ url: string; contentType: string }> => {
+  const tryInstance = async (
+    base: string
+  ): Promise<{ url: string; contentType: string; filename?: string }> => {
     const cleanBase = base.replace(/\/+$/, '');
     const headers: Record<string, string> = {
       Accept: 'application/json',
@@ -580,33 +585,30 @@ export async function resolveCobaltAudio(
       ...(apiKey ? { Authorization: `Api-Key ${apiKey}` } : {}),
     };
 
-    // Try Cobalt v10 root POST first, then legacy v7 /api/json
     for (const [endpoint, body] of [
-      [
-        `${cleanBase}/`,
-        { url: targetUrl, downloadMode: 'audio', audioFormat: 'mp3', audioBitrate: '320' },
-      ],
-      [
-        `${cleanBase}/api/json`,
-        { url: targetUrl, isAudioOnly: true, audioFormat: 'mp3', downloadMode: 'auto' },
-      ],
+      [`${cleanBase}/`, v10Body],
+      [`${cleanBase}/api/json`, legacyBody],
     ] as const) {
       try {
         const resp = await fetch(endpoint, {
           method: 'POST',
           headers,
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(2500),
+          signal: AbortSignal.timeout(4500),
         });
         if (!resp.ok) continue;
         const data = (await resp.json()) as any;
         const streamUrl = data?.url || data?.picker?.[0]?.url;
-        if (streamUrl && typeof streamUrl === 'string' && streamUrl.startsWith('http')) {
-          return { url: streamUrl, contentType: 'audio/mpeg' };
+        if (streamUrl && typeof streamUrl === 'string' && /^https?:\/\//i.test(streamUrl)) {
+          return {
+            url: streamUrl,
+            contentType: defaultContentType,
+            filename: typeof data?.filename === 'string' ? data.filename : undefined,
+          };
         }
       } catch {}
     }
-    throw new Error('Cobalt failed');
+    throw new Error('Private Cobalt extraction failed');
   };
 
   try {
@@ -615,4 +617,52 @@ export async function resolveCobaltAudio(
     return null;
   }
 }
+
+export async function resolveCobaltAudio(
+  videoIdOrUrl: string
+): Promise<{ url: string; contentType: string } | null> {
+  const targetUrl = videoIdOrUrl.startsWith('http')
+    ? videoIdOrUrl
+    : `https://www.youtube.com/watch?v=${videoIdOrUrl}`;
+
+  const res = await requestPrivateCobalt(
+    targetUrl,
+    { url: targetUrl, downloadMode: 'audio', audioFormat: 'mp3', audioBitrate: '320' },
+    { url: targetUrl, isAudioOnly: true, audioFormat: 'mp3', downloadMode: 'auto' },
+    'audio/mpeg'
+  );
+  return res ? { url: res.url, contentType: res.contentType } : null;
+}
+
+export async function resolveCobaltVideo(
+  videoIdOrUrl: string,
+  quality = '720'
+): Promise<{ url: string; contentType: string; filename?: string } | null> {
+  const targetUrl = videoIdOrUrl.startsWith('http')
+    ? videoIdOrUrl
+    : `https://www.youtube.com/watch?v=${videoIdOrUrl}`;
+  const cleanQuality = ['144', '240', '360', '480', '720', '1080', '1440', '2160'].includes(quality)
+    ? quality
+    : '720';
+
+  return requestPrivateCobalt(
+    targetUrl,
+    {
+      url: targetUrl,
+      downloadMode: 'auto',
+      videoQuality: cleanQuality,
+      youtubeVideoCodec: 'h264',
+      filenameStyle: 'basic',
+    },
+    {
+      url: targetUrl,
+      vQuality: cleanQuality,
+      vCodec: 'h264',
+      isAudioOnly: false,
+      downloadMode: 'auto',
+    },
+    'video/mp4'
+  );
+}
+
 

@@ -1,0 +1,25 @@
+{
+  "u_gb2vz3": {
+    "items": [
+      {
+        "id": "tv-63401",
+        "tmdbId": "63401",
+        "mediaType": "tv",
+        "title": "We Bare Bears",
+        "posterPath": "/3xWzlLZ0kAD6SkVZTekFM9lxZyP.jpg",
+        "backdropPath": "/cl5FVcBEgddaC7dUL8HDMH6m2tp.jpg",
+        "season": 2,
+        "episode": 6,
+        "currentTime": 269,
+        "duration": 670,
+        "progress": 40,
+        "updatedAt": 1796764212521
+      }
+    ],
+    "removedIds": {
+      "movie-4232": 1796764173932,
+      "movie-1137888": 1796764175336
+    },
+    "updatedAt": 1796764212521
+  }
+}

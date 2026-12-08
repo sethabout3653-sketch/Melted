@@ -97,6 +97,19 @@ function normalizeItem(raw: any): WatchProgressItem | null {
   };
 }
 
+function deduplicateItems(items: WatchProgressItem[]): WatchProgressItem[] {
+  const byId = new Map<string, WatchProgressItem>();
+  for (const item of items) {
+    const prev = byId.get(item.id);
+    if (!prev || item.updatedAt > prev.updatedAt) {
+      byId.set(item.id, item);
+    }
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, MAX_ITEMS);
+}
+
 function getStore(): WatchProgressItem[] {
   if (cachedItems !== null) return cachedItems;
   if (typeof window === 'undefined') return [];
@@ -110,7 +123,7 @@ function getStore(): WatchProgressItem[] {
     const cleaned = Array.isArray(parsed)
       ? parsed.map(normalizeItem).filter((x): x is WatchProgressItem => x !== null)
       : [];
-    cachedItems = cleaned.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_ITEMS);
+    cachedItems = deduplicateItems(cleaned);
     return cachedItems;
   } catch {
     cachedItems = [];
@@ -124,7 +137,7 @@ function dispatchUpdate(items: WatchProgressItem[]) {
 }
 
 function writeLocalEnvelope(items: WatchProgressItem[], removedIds: Record<string, number>, updatedAt: number) {
-  const trimmed = [...items].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_ITEMS);
+  const trimmed = deduplicateItems(items);
   cachedItems = trimmed;
   cachedRemoved = removedIds;
   cachedUpdatedAt = updatedAt;
@@ -271,6 +284,45 @@ export const watchHistoryService = {
   get(tmdbId: string | number, mediaType: 'movie' | 'tv', season = 1, episode = 1): WatchProgressItem | null {
     const id = mediaType === 'tv' ? `tv-${tmdbId}` : `movie-${tmdbId}`;
     const items = getStore();
+
+    if (mediaType === 'tv') {
+      try {
+        const epKey = `frosthub_tv_ep_prog_${tmdbId}_s${season}_e${episode}`;
+        const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(epKey) : null;
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed.currentTime === 'number' && parsed.currentTime >= 0) {
+            const parent = items.find((item) => item.id === id);
+            return {
+              id,
+              tmdbId: String(tmdbId),
+              mediaType: 'tv',
+              title: parent?.title || 'Untitled',
+              posterPath: parent?.posterPath || null,
+              backdropPath: parent?.backdropPath || null,
+              season,
+              episode,
+              currentTime: parsed.currentTime,
+              duration: parsed.duration || 0,
+              progress: parsed.progress || 0,
+              updatedAt: parsed.updatedAt || Date.now(),
+            };
+          }
+        }
+      } catch {}
+
+      // If no per-episode record, only match top-level store item if season AND episode match exactly
+      const showItem = items.find((item) => item.id === id);
+      if (
+        showItem &&
+        Number(showItem.season ?? 1) === Number(season) &&
+        Number(showItem.episode ?? 1) === Number(episode)
+      ) {
+        return showItem;
+      }
+      return null;
+    }
+
     return items.find((item) => item.id === id) || null;
   },
 
@@ -301,6 +353,36 @@ export const watchHistoryService = {
 
     const currentItems = getStore();
     const existingItem = currentItems.find((i) => i.id === id);
+
+    // Save per-episode independent progress for TV
+    if (mediaType === 'tv') {
+      try {
+        const epKey = `frosthub_tv_ep_prog_${media.id}_s${season}_e${episode}`;
+        if (options?.allowResetToZero) {
+          localStorage.removeItem(epKey);
+        } else if (options?.isEnded || (progress >= 98 && duration > 60 && duration - currentTime < 12)) {
+          localStorage.setItem(
+            epKey,
+            JSON.stringify({
+              currentTime: 0,
+              duration: Math.floor(duration),
+              progress: 100,
+              updatedAt: Date.now(),
+            })
+          );
+        } else if (currentTime >= 5) {
+          localStorage.setItem(
+            epKey,
+            JSON.stringify({
+              currentTime: Math.floor(currentTime),
+              duration: Math.floor(duration),
+              progress: Math.round(progress),
+              updatedAt: Date.now(),
+            })
+          );
+        }
+      } catch {}
+    }
 
     // For movies, remove when ended or finished. For TV shows when ended, advance to next episode (episode + 1) with 0 progress
     if (options?.isEnded || (progress >= 98 && duration > 60 && duration - currentTime < 12)) {
