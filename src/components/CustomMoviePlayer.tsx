@@ -486,7 +486,23 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           return;
         }
         setStreams(list);
-        setCurrentStreamIndex(0);
+        let targetIndex = 0;
+        try {
+          const prefProvider = localStorage.getItem(`frosthub_preferred_server_${media.id}`);
+          if (prefProvider) {
+            const idx = list.findIndex(
+              (s) => s.provider === prefProvider || s.providerName.toLowerCase() === prefProvider.toLowerCase()
+            );
+            if (idx >= 0) targetIndex = idx;
+          }
+        } catch {}
+        setCurrentStreamIndex(targetIndex);
+        try {
+          const activeStream = list[targetIndex];
+          if (activeStream) {
+            localStorage.setItem(`frosthub_preferred_server_${media.id}`, activeStream.provider);
+          }
+        } catch {}
 
         // Harvest any provider-bundled caption tracks
         const extraCaps: MovieCaption[] = [];
@@ -1478,6 +1494,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                             }
                             setCurrentStreamIndex(idx);
                             setShowServersMenu(false);
+                            try {
+                              localStorage.setItem(`frosthub_preferred_server_${media.id}`, s.provider);
+                            } catch {}
                           }}
                           className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer ${
                             idx === currentStreamIndex ? 'bg-white/15 text-[var(--brand-blue)] font-bold' : 'text-white/80'
