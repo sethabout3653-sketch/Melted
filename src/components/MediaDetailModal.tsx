@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Play, Star, Clock, Calendar, Download } from 'lucide-react';
+import { X, Play, Star, Clock, Calendar } from 'lucide-react';
 import { tmdbService, TMDBMedia, TMDBEpisode, getBackdropUrl, getPosterUrl } from '../services/tmdbService';
 
 interface MediaDetailModalProps {
@@ -197,8 +197,8 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                 </div>
               </div>
 
-              {/* Play & Download Buttons */}
-              <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 w-full sm:w-auto shrink-0">
+              {/* Play Button */}
+              <div className="flex items-center gap-3 w-full sm:w-auto shrink-0">
                 <button
                   type="button"
                   onClick={() => onPlay(selectedSeason, selectedEpisode)}
@@ -206,27 +206,6 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                 >
                   <Play className="w-5 h-5 fill-current" />
                   {isTV ? `Play S${selectedSeason} E${selectedEpisode}` : 'Play Movie'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const cleanTitle = isTV
-                      ? `${detailedMedia.title || detailedMedia.name || 'Show'}.S${selectedSeason}E${selectedEpisode}`
-                      : `${detailedMedia.title || detailedMedia.name || 'Movie'}`;
-                    const url = `/api/movie-server/download-media?id=${detailedMedia.id}&type=${isTV ? 'tv' : 'movie'}&season=${selectedSeason}&episode=${selectedEpisode}&title=${encodeURIComponent(cleanTitle)}`;
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = `${cleanTitle}.mp4`;
-                    document.body.appendChild(a);
-                    a.click();
-                    document.body.removeChild(a);
-                  }}
-                  className="press inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-sm sm:text-base border border-white/20 shadow-xl transition-all cursor-pointer shrink-0 flex-1 sm:flex-initial min-h-[44px]"
-                  title="Download Video File"
-                >
-                  <Download className="w-5 h-5 text-[var(--brand-blue)]" />
-                  <span>Download</span>
                 </button>
               </div>
             </div>

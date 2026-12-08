@@ -1,25 +1,23 @@
 {
-  "u_gb2vz3": {
+  "u_1ijwjb": {
     "items": [
       {
-        "id": "tv-63401",
-        "tmdbId": "63401",
-        "mediaType": "tv",
-        "title": "We Bare Bears",
-        "posterPath": "/3xWzlLZ0kAD6SkVZTekFM9lxZyP.jpg",
-        "backdropPath": "/cl5FVcBEgddaC7dUL8HDMH6m2tp.jpg",
-        "season": 2,
-        "episode": 6,
-        "currentTime": 269,
-        "duration": 670,
-        "progress": 40,
-        "updatedAt": 1796764212521
+        "id": "movie-677638",
+        "tmdbId": "677638",
+        "mediaType": "movie",
+        "title": "We Bare Bears: The Movie",
+        "posterPath": "/khtIr0Gxtz52T10RRQZ42o1a5Ry.jpg",
+        "backdropPath": "/pO1SnM5a1fEsYrFaVZW78Wb0zRJ.jpg",
+        "currentTime": 2850,
+        "duration": 4138,
+        "progress": 69,
+        "updatedAt": 1796767089178
       }
     ],
     "removedIds": {
-      "movie-4232": 1796764173932,
-      "movie-1137888": 1796764175336
+      "movie-1368337": 1796766756810,
+      "movie-1400940": 1796766757607
     },
-    "updatedAt": 1796764212521
+    "updatedAt": 1796767089178
   }
 }

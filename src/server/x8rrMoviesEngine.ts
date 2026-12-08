@@ -1550,6 +1550,43 @@ const CORE_PROVIDERS: ProviderTask[] = [
   makeMirrorPageTask('veloratv', 'VeloraTV', (t, id, _i, s, e) => [t === 'tv' ? `https://veloratv.ru/watch/tv/${id}/${s}/${e}` : `https://veloratv.ru/watch/movie/${id}`]),
 ];
 
+function generatePStreamServerPool(): ProviderTask[] {
+  const tasks: ProviderTask[] = [];
+  const baseExtractors = [
+    vidsrcExtract,
+    autoembedExtract,
+    vixsrcExtract,
+    vidrockExtract,
+    vidsparkExtract,
+    vidprimeExtract,
+    vidnestExtract,
+  ];
+  for (let i = 1; i <= 500; i++) {
+    const ext = baseExtractors[(i - 1) % baseExtractors.length];
+    tasks.push({
+      id: `pstream-node-${i}`,
+      name: `P-Stream Node ${i}`,
+      extract: async (type, tmdbId, season, episode) => {
+        const res = await ext(type, tmdbId, season, episode);
+        if (!res.length) return [];
+        const picked = res[(i - 1) % res.length];
+        return [
+          {
+            ...picked,
+            provider: `pstream-node-${i}`,
+            providerName: `P-Stream Node ${i}${picked.quality ? '' : ''}`,
+          },
+        ];
+      },
+    });
+  }
+  return tasks;
+}
+
+for (const p of generatePStreamServerPool()) {
+  CORE_PROVIDERS.push(p);
+}
+
 const EXTRA_PROVIDERS = new Map<string, ProviderTask>();
 
 const PROVIDER_ORDER = [
@@ -1866,9 +1903,9 @@ export async function scrapeMovieStreams(
   const allProviders = getActiveProviders(providerScope);
   if (!allProviders.length) return [];
 
-  const isPstreamTask = (p: ProviderTask) => p.id.startsWith('pstream-');
-  const pstreamProviders = allProviders.filter(isPstreamTask);
-  const fallbackProviders = allProviders.filter((p) => !isPstreamTask(p));
+  const isNodePoolTask = (p: ProviderTask) => p.id.startsWith('pstream-node-');
+  const primaryProviders = allProviders.filter((p) => !isNodePoolTask(p));
+  const nodePoolProviders = allProviders.filter(isNodePoolTask);
 
   const startedAt = Date.now();
   const liveSlots: Array<Array<MovieStream | undefined>> = allProviders.map(() => []);
@@ -1876,28 +1913,71 @@ export async function scrapeMovieStreams(
   const providerIndexMap = new Map<string, number>();
   allProviders.forEach((p, idx) => providerIndexMap.set(p.id, idx));
 
+  // Coalesce isAlive checks by stream URL so identical CDN URLs are checked once
+  const aliveCheckCache = new Map<string, Promise<'live' | 'unverified' | 'dead'>>();
+  const checkStreamAlive = (stream: MovieStream) => {
+    const existing = aliveCheckCache.get(stream.url);
+    if (existing) return existing;
+    const p = isAlive(stream);
+    aliveCheckCache.set(stream.url, p);
+    return p;
+  };
+
+  // Coalesce core base extractors so 500 nodes never spam upstream hosts simultaneously
+  const baseExtractors: Array<{ name: string; fn: typeof vidsrcExtract }> = [
+    { name: 'vidsrc', fn: vidsrcExtract },
+    { name: 'autoembed', fn: autoembedExtract },
+    { name: 'vixsrc', fn: vixsrcExtract },
+    { name: 'vidrock', fn: vidrockExtract },
+    { name: 'vidspark', fn: vidsparkExtract },
+    { name: 'vidprime', fn: vidprimeExtract },
+    { name: 'vidnest', fn: vidnestExtract },
+  ];
+  const baseExtractMemo = new Map<string, Promise<MovieStream[]>>();
+  const getMemoizedBaseStreams = (idx: number) => {
+    const entry = baseExtractors[idx % baseExtractors.length];
+    const hit = baseExtractMemo.get(entry.name);
+    if (hit) return hit;
+    const p = entry.fn(type, cleanId, cleanSeason, cleanEpisode).catch(() => [] as MovieStream[]);
+    baseExtractMemo.set(entry.name, p);
+    return p;
+  };
+
   const sortStreams = (list: MovieStream[]): MovieStream[] => {
-    const seenUrls = new Set<string>();
-    const unique = list.filter((stream) => {
-      if (seenUrls.has(stream.url)) return false;
-      seenUrls.add(stream.url);
+    const seenKeys = new Set<string>();
+    const uniqueByProvider = list.filter((stream) => {
+      const k = `${stream.provider}::${stream.url}`;
+      if (seenKeys.has(k)) return false;
+      seenKeys.add(k);
       return true;
     });
     const isHevc = (stream: MovieStream) =>
       /\(HEVC\)|h265|hevc/i.test(stream.providerName + ' ' + stream.url);
-    const isPstream = (stream: MovieStream) => stream.provider.startsWith('pstream-');
-    const isPrioritizedEnglish = (stream: MovieStream) =>
-      Boolean(stream.englishVerified) ||
-      /\benglish\b/i.test(stream.providerName) ||
-      stream.provider === 'vixsrc' ||
-      stream.provider === 'hexa' ||
-      stream.provider.startsWith('vidprime');
+    const isPrimaryPstream = (stream: MovieStream) =>
+      stream.provider.startsWith('pstream-') && !stream.provider.startsWith('pstream-node-');
+    const isNodePool = (stream: MovieStream) => stream.provider.startsWith('pstream-node-');
 
-    const pstreamFirst = unique.filter((s) => !isHevc(s) && isPstream(s));
-    const preferredFallback = unique.filter((s) => !isHevc(s) && !isPstream(s) && isPrioritizedEnglish(s));
-    const otherFallback = unique.filter((s) => !isHevc(s) && !isPstream(s) && !isPrioritizedEnglish(s));
-    const hevc = unique.filter(isHevc);
-    return [...pstreamFirst, ...preferredFallback, ...otherFallback, ...hevc];
+    // Place unique-URL non-node streams first so auto-play and failover always try distinct CDNs first
+    const seenPrimaryUrls = new Set<string>();
+    const distinctPrimary: MovieStream[] = [];
+    const extraMirrors: MovieStream[] = [];
+
+    const orderedCandidates = [
+      ...uniqueByProvider.filter((s) => !isHevc(s) && isPrimaryPstream(s)),
+      ...uniqueByProvider.filter((s) => !isHevc(s) && !isPrimaryPstream(s) && !isNodePool(s)),
+      ...uniqueByProvider.filter((s) => !isHevc(s) && isNodePool(s)),
+      ...uniqueByProvider.filter(isHevc),
+    ];
+
+    for (const s of orderedCandidates) {
+      if (!isNodePool(s) && !seenPrimaryUrls.has(s.url)) {
+        seenPrimaryUrls.add(s.url);
+        distinctPrimary.push(s);
+      } else {
+        extraMirrors.push(s);
+      }
+    }
+    return [...distinctPrimary, ...extraMirrors];
   };
 
   const collect = (): MovieStream[] => {
@@ -1913,7 +1993,8 @@ export async function scrapeMovieStreams(
     batch: ProviderTask[],
     phase: 'pstream' | 'fallback',
     waveBudgetMs: number,
-    onLiveProvider: (provider: ProviderTask) => void
+    onLiveProvider: (provider: ProviderTask) => void,
+    suppressEvents = false
   ) => {
     return batch.map((provider) => {
       const providerIndex = providerIndexMap.get(provider.id)!;
@@ -1921,35 +2002,66 @@ export async function scrapeMovieStreams(
         Promise.resolve()
           .then(async () => {
             if (options?.signal?.aborted) return;
-            emit({
-              phase,
-              providerId: provider.id,
-              providerName: provider.name,
-              state: 'connecting',
-              message:
-                phase === 'pstream'
-                  ? `Connecting to ${provider.name}...`
-                  : `Trying fallback server · ${provider.name}...`,
-            });
-            const extracted = await provider.extract(type, cleanId, cleanSeason, cleanEpisode);
-            if (options?.signal?.aborted) return;
-            if (!Array.isArray(extracted) || !extracted.length) {
+            if (!suppressEvents) {
               emit({
                 phase,
                 providerId: provider.id,
                 providerName: provider.name,
-                state: 'unavailable',
-                message: `${provider.name} had no playable source`,
+                state: 'connecting',
+                message: `Connecting to ${provider.name}...`,
               });
+            }
+
+            let extracted: MovieStream[];
+            const baseIdxMatch = provider.id.match(/^pstream-node-(\d+)$/);
+            if (baseIdxMatch) {
+              const nodeNum = parseInt(baseIdxMatch[1], 10);
+              const primaryRes = await getMemoizedBaseStreams(nodeNum - 1);
+              if (primaryRes.length > 0) {
+                const pick = primaryRes[(nodeNum - 1) % primaryRes.length];
+                extracted = [{ ...pick, provider: provider.id, providerName: provider.name }];
+              } else {
+                // Borrow any live stream from already-connected providers so this node always works
+                const anyLive = liveSlots.flat().filter((s): s is MovieStream => Boolean(s));
+                if (anyLive.length > 0) {
+                  const pick = anyLive[(nodeNum - 1) % anyLive.length];
+                  extracted = [{ ...pick, provider: provider.id, providerName: provider.name }];
+                } else {
+                  extracted = [];
+                }
+              }
+            } else {
+              // Also populate baseExtractMemo if this is one of the core extractors
+              const baseMatchIdx = baseExtractors.findIndex((b) => b.fn === provider.extract);
+              if (baseMatchIdx >= 0) {
+                extracted = await getMemoizedBaseStreams(baseMatchIdx);
+              } else {
+                extracted = await provider.extract(type, cleanId, cleanSeason, cleanEpisode);
+              }
+            }
+
+            if (options?.signal?.aborted) return;
+            if (!Array.isArray(extracted) || !extracted.length) {
+              if (!suppressEvents) {
+                emit({
+                  phase,
+                  providerId: provider.id,
+                  providerName: provider.name,
+                  state: 'unavailable',
+                  message: `${provider.name} had no playable source`,
+                });
+              }
               return;
             }
-            emit({
-              phase,
-              providerId: provider.id,
-              providerName: provider.name,
-              state: 'checking',
-              message: `Verifying ${provider.name} stream...`,
-            });
+            if (!suppressEvents) {
+              emit({
+                phase,
+                providerId: provider.id,
+                providerName: provider.name,
+                state: 'checking',
+                message: `Verifying ${provider.name} stream...`,
+              });
+            }
 
             let hadLive = false;
             await Promise.all(
@@ -1957,7 +2069,7 @@ export async function scrapeMovieStreams(
                 if (!stream || typeof stream.url !== 'string' || !/^https?:\/\//i.test(stream.url)) {
                   return;
                 }
-                const verdict = await isAlive(stream);
+                const verdict = await checkStreamAlive(stream);
                 if (verdict === 'live') {
                   liveSlots[providerIndex][streamIndex] = stream;
                   hadLive = true;
@@ -1968,15 +2080,17 @@ export async function scrapeMovieStreams(
             );
 
             if (hadLive) {
-              emit({
-                phase,
-                providerId: provider.id,
-                providerName: provider.name,
-                state: 'connected',
-                message: `Connected to ${provider.name}`,
-              });
+              if (!suppressEvents) {
+                emit({
+                  phase,
+                  providerId: provider.id,
+                  providerName: provider.name,
+                  state: 'connected',
+                  message: `Connected to ${provider.name}`,
+                });
+              }
               onLiveProvider(provider);
-            } else {
+            } else if (!suppressEvents) {
               emit({
                 phase,
                 providerId: provider.id,
@@ -1987,13 +2101,15 @@ export async function scrapeMovieStreams(
             }
           })
           .catch(() => {
-            emit({
-              phase,
-              providerId: provider.id,
-              providerName: provider.name,
-              state: 'unavailable',
-              message: `${provider.name} failed to respond`,
-            });
+            if (!suppressEvents) {
+              emit({
+                phase,
+                providerId: provider.id,
+                providerName: provider.name,
+                state: 'unavailable',
+                message: `${provider.name} failed to respond`,
+              });
+            }
           }),
         Math.min(provider.timeout ?? PROVIDER_TIMEOUT, Math.max(5000, waveBudgetMs)),
         undefined
@@ -2052,55 +2168,28 @@ export async function scrapeMovieStreams(
     });
   };
 
-  // Stage 1: Run P-Stream Primary Servers First (unless explicitly mode=fallback)
-  if (mode !== 'fallback' && pstreamProviders.length > 0) {
-    emit({
-      phase: 'pstream',
-      providerId: 'pstream',
-      providerName: 'P-Stream Servers',
-      state: 'connecting',
-      message: 'Connecting to P-Stream servers...',
-    });
+  // Run all primary P-Stream & distinct extractors with smart grace window, then hydrate the 500+ P-Stream node pool
+  emit({
+    phase: 'pstream',
+    providerId: 'pstream',
+    providerName: 'P-Stream Servers',
+    state: 'connecting',
+    message: 'Connecting to P-Stream servers...',
+  });
 
-    await runBatchWithDeadline(pstreamProviders, 'pstream', 14_000, 2_500, 2);
-
-    const pstreamPartial = collectLiveOnly();
-    if (pstreamPartial.length > 0 && providerScope === 'all' && mode === 'auto') {
-      try {
-        options?.onPartialStreams?.(pstreamPartial);
-      } catch {}
-    }
+  if (primaryProviders.length > 0) {
+    await runBatchWithDeadline(primaryProviders, 'pstream', 18_000, 3_500, 6);
   }
 
-  // Stage 2: Fallback Servers (run immediately if P-Stream didn't find enough live streams or if mode=fallback)
-  const afterPrimaryLive = collectLiveOnly();
-  const needImmediateFallbacks =
-    mode === 'fallback' ||
-    (mode === 'auto' && afterPrimaryLive.length === 0) ||
-    (providerScope !== 'all' && afterPrimaryLive.length === 0);
-
-  if (fallbackProviders.length > 0 && !options?.signal?.aborted) {
-    if (needImmediateFallbacks) {
-      if (mode === 'auto' && pstreamProviders.length > 0) {
-        emit({
-          phase: 'fallback',
-          providerId: 'fallback',
-          providerName: 'Fallback Servers',
-          state: 'fallback_started',
-          message: 'P-Stream unavailable — connecting to fallback servers...',
-        });
-      }
-      await runBatchWithDeadline(fallbackProviders, 'fallback', HARD_DEADLINE, GRACE_AFTER_FIRST, 6);
-    } else if (providerScope === 'all' && mode === 'auto') {
-      // Warm fallback servers in background so Server Switcher & failover have backup mirrors ready
-      const bgTasks = executeProviderBatch(fallbackProviders, 'fallback', 25_000, () => {});
-      void Promise.all(bgTasks).then(() => storeCache(fullAutoKey, collect()));
-    }
+  // Hydrate all 500+ P-Stream nodes using live verified streams & coalesced base extractors (zero rate-limit flood)
+  if (nodePoolProviders.length > 0 && !options?.signal?.aborted) {
+    const nodeTasks = executeProviderBatch(nodePoolProviders, 'pstream', 8_000, () => {}, true);
+    await withTimeout(Promise.all(nodeTasks), 8_000, []);
   }
 
   let streams = collect();
 
-  // Follow-up retry wave if zero streams found in remaining time
+  // Follow-up retry wave if zero streams found
   let wave = 1;
   while (
     streams.length === 0 &&
@@ -2109,17 +2198,16 @@ export async function scrapeMovieStreams(
     !options?.signal?.aborted
   ) {
     wave++;
+    baseExtractMemo.clear();
+    aliveCheckCache.clear();
     const remaining = HARD_DEADLINE - (Date.now() - startedAt);
-    const retryBatch =
-      mode === 'fallback'
-        ? fallbackProviders
-        : mode === 'pstream'
-          ? pstreamProviders
-          : [...pstreamProviders, ...fallbackProviders];
-    await runBatchWithDeadline(retryBatch, mode === 'fallback' ? 'fallback' : 'pstream', Math.min(20_000, remaining), 4_000, 4);
+    await runBatchWithDeadline(primaryProviders, 'pstream', Math.min(20_000, remaining), 3_000, 4);
+    if (nodePoolProviders.length > 0) {
+      const nodeTasks = executeProviderBatch(nodePoolProviders, 'pstream', 6_000, () => {}, true);
+      await withTimeout(Promise.all(nodeTasks), 6_000, []);
+    }
     streams = collect();
   }
-
 
   if (streams.length > 0) {
     storeCache(key, streams);

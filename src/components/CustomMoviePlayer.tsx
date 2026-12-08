@@ -22,7 +22,6 @@ import {
   Sliders,
   Tv,
   Server,
-  Download,
 } from 'lucide-react';
 import { TMDBMedia, TMDBEpisode, tmdbService, IMAGE_BASE_URL } from '../services/tmdbService';
 import { watchHistoryService } from '../services/watchHistoryService';
@@ -219,7 +218,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const [showCaptionsMenu, setShowCaptionsMenu] = useState(false);
   const [showServersMenu, setShowServersMenu] = useState(false);
-  const [downloadToast, setDownloadToast] = useState<string | null>(null);
 
   // Volume scrubbing & tooltip
   const [isDraggingVolume, setIsDraggingVolume] = useState(false);
@@ -232,8 +230,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const isScrubbingRef = useRef(false);
   const [hoverPosition, setHoverPosition] = useState<number | null>(null);
   const [hoverTime, setHoverTime] = useState<number>(0);
+  const [hasPreviewFrame, setHasPreviewFrame] = useState(false);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const previewHlsRef = useRef<Hls | null>(null);
+  const previewTargetTimeRef = useRef<number | null>(null);
+  const previewSeekingRef = useRef(false);
 
   // Continue Watching & playback resilience
   const [resumeToast, setResumeToast] = useState<{ time: number } | null>(null);
@@ -850,7 +852,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       setServerAttempts((prev) =>
         prev.map((item) => (item.id === stream.provider ? { ...item, state: 'unavailable' } : item))
       );
-      const nextIdx = currentStreamIndex + 1;
+      const distinctNextIdx = streams.findIndex((s, idx) => idx > currentStreamIndex && s.url !== stream.url);
+      const nextIdx = distinctNextIdx >= 0 ? distinctNextIdx : currentStreamIndex + 1;
       if (nextIdx < streams.length) {
         const nextStream = streams[nextIdx];
         const nextMsg = `${stream.providerName} unavailable — trying ${nextStream.providerName}...`;
@@ -1293,30 +1296,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     }
   };
 
-  const handleDownloadCurrent = () => {
-    const stream = streams[currentStreamIndex];
-    const cleanTitle = isTV
-      ? `${media.title || media.name || 'Show'}.S${season}E${episode}`
-      : `${media.title || media.name || 'Movie'}`;
 
-    setDownloadToast(`Starting download: ${cleanTitle}...`);
-    window.setTimeout(() => setDownloadToast(null), 4000);
-
-    let downloadUrl = '';
-    if (stream?.url) {
-      const hParam = stream.headers ? encodeURIComponent(JSON.stringify(stream.headers)) : '';
-      downloadUrl = `/api/movie-server/download?url=${encodeURIComponent(stream.url)}&filename=${encodeURIComponent(cleanTitle)}&headers=${hParam}&type=${stream.type}`;
-    } else {
-      downloadUrl = `/api/movie-server/download-media?id=${media.id}&type=${isTV ? 'tv' : 'movie'}&season=${season}&episode=${episode}&title=${encodeURIComponent(cleanTitle)}`;
-    }
-
-    const a = document.createElement('a');
-    a.href = downloadUrl;
-    a.download = `${cleanTitle}.mp4`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  };
 
   const handleRateChange = (rate: number) => {
     const video = videoRef.current;
@@ -1343,11 +1323,15 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     isScrubbingRef.current = true;
     setIsScrubbing(true);
     setCurrentTime(latestTarget);
+    setHoverPosition(Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * 100);
+    setHoverTime(latestTarget);
 
     const onMouseMove = (moveEvent: MouseEvent) => {
       const p = Math.max(0, Math.min(1, (moveEvent.clientX - rect.left) / rect.width));
       latestTarget = p * duration;
       setCurrentTime(latestTarget);
+      setHoverPosition(p * 100);
+      setHoverTime(latestTarget);
     };
 
     const onMouseUp = () => {
@@ -1394,19 +1378,152 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         ? `${IMAGE_BASE_URL}/w300${media.poster_path}`
         : null;
 
+  // Bind a lightweight low-res preview video instance for true timestamp frame thumbnails
   useEffect(() => {
-    if (hoverPosition === null) return;
-    const canvas = previewCanvasRef.current;
-    const mainVideo = videoRef.current;
-    if (canvas && mainVideo && mainVideo.readyState >= 2) {
+    const pv = previewVideoRef.current;
+    if (previewHlsRef.current) {
+      try {
+        previewHlsRef.current.destroy();
+      } catch {}
+      previewHlsRef.current = null;
+    }
+    setHasPreviewFrame(false);
+    previewSeekingRef.current = false;
+    previewTargetTimeRef.current = null;
+
+    if (!pv || !currentStream || status !== 'playing') {
+      if (pv) {
+        try {
+          pv.removeAttribute('src');
+          pv.load();
+        } catch {}
+      }
+      return;
+    }
+
+    let proxied = `/api/movie-server/proxy?url=${encodeURIComponent(currentStream.url)}`;
+    if (currentStream.headers && Object.keys(currentStream.headers).length > 0) {
+      proxied += `&headers=${encodeURIComponent(JSON.stringify(currentStream.headers))}`;
+    }
+
+    let cancelled = false;
+    const drawPreviewFrame = () => {
+      const canvas = previewCanvasRef.current;
+      if (!canvas || pv.readyState < 2 || pv.videoWidth === 0) return;
       try {
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          ctx.drawImage(mainVideo, 0, 0, canvas.width, canvas.height);
+          ctx.drawImage(pv, 0, 0, canvas.width, canvas.height);
+          setHasPreviewFrame(true);
         }
       } catch {}
+    };
+
+    const onSeeked = () => {
+      previewSeekingRef.current = false;
+      drawPreviewFrame();
+      const pending = previewTargetTimeRef.current;
+      if (pending !== null && Math.abs(pv.currentTime - pending) > 1.2) {
+        previewTargetTimeRef.current = null;
+        previewSeekingRef.current = true;
+        try {
+          pv.currentTime = pending;
+        } catch {
+          previewSeekingRef.current = false;
+        }
+      } else {
+        previewTargetTimeRef.current = null;
+      }
+    };
+
+    const onLoadedData = () => {
+      if (previewTargetTimeRef.current !== null) {
+        const target = previewTargetTimeRef.current;
+        previewTargetTimeRef.current = null;
+        try {
+          previewSeekingRef.current = true;
+          pv.currentTime = target;
+        } catch {
+          previewSeekingRef.current = false;
+        }
+      }
+    };
+
+    pv.addEventListener('seeked', onSeeked);
+    pv.addEventListener('loadeddata', onLoadedData);
+
+    if (currentStream.type === 'hls' && Hls.isSupported()) {
+      const phls = new Hls({
+        enableWorker: true,
+        maxBufferLength: 2,
+        maxMaxBufferLength: 4,
+        backBufferLength: 0,
+        startLevel: 0,
+        autoStartLoad: true,
+        fragLoadingTimeOut: 10000,
+        manifestLoadingTimeOut: 10000,
+      });
+      previewHlsRef.current = phls;
+      phls.on(Hls.Events.MANIFEST_PARSED, (_ev, data) => {
+        if (cancelled) return;
+        // Pick lowest resolution level for instant thumbnail segment fetches
+        if (data.levels && data.levels.length > 0) {
+          let lowestIdx = 0;
+          let lowestHeight = data.levels[0].height || 99999;
+          data.levels.forEach((l, i) => {
+            if (l.height > 0 && l.height < lowestHeight) {
+              lowestHeight = l.height;
+              lowestIdx = i;
+            }
+          });
+          phls.currentLevel = lowestIdx;
+          phls.loadLevel = lowestIdx;
+        }
+      });
+      phls.loadSource(proxied);
+      phls.attachMedia(pv);
+    } else {
+      pv.src = proxied;
+      pv.load();
     }
-  }, [hoverTime, hoverPosition]);
+
+    return () => {
+      cancelled = true;
+      pv.removeEventListener('seeked', onSeeked);
+      pv.removeEventListener('loadeddata', onLoadedData);
+      if (previewHlsRef.current) {
+        try {
+          previewHlsRef.current.destroy();
+        } catch {}
+        previewHlsRef.current = null;
+      }
+    };
+  }, [currentStream, status]);
+
+  // Seek preview video whenever hoverTime changes while hovering/scrolling the timeline
+  useEffect(() => {
+    if (hoverPosition === null || duration <= 0) return;
+    const pv = previewVideoRef.current;
+    if (!pv) return;
+
+    const clamped = Math.max(0.5, Math.min(duration - 0.5, hoverTime));
+    previewTargetTimeRef.current = clamped;
+
+    const timer = window.setTimeout(() => {
+      if (pv.readyState >= 1 && !previewSeekingRef.current) {
+        if (Math.abs(pv.currentTime - clamped) > 0.8) {
+          previewSeekingRef.current = true;
+          try {
+            pv.currentTime = clamped;
+          } catch {
+            previewSeekingRef.current = false;
+          }
+        }
+      }
+    }, 55);
+
+    return () => window.clearTimeout(timer);
+  }, [hoverTime, hoverPosition, duration]);
 
   const progressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
   const bufferedPercent = duration > 0 ? (bufferedTime / duration) * 100 : 0;
@@ -1420,13 +1537,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         isFullscreen && status === 'playing' && isPlaying && !showControls ? 'cursor-none' : ''
       }`}
     >
-      {/* Download Alert Toast */}
-      {downloadToast && (
-        <div className="absolute top-16 right-6 z-50 bg-[var(--brand-blue)]/90 border border-white/20 rounded-xl px-4 py-2 flex items-center gap-2 text-xs font-bold text-white shadow-2xl backdrop-blur-md animate-fade-in pointer-events-none">
-          <Download className="w-4 h-4 animate-bounce" />
-          <span>{downloadToast}</span>
-        </div>
-      )}
       {/* 1. Top Header Bar */}
       <div
         className={`absolute top-0 inset-x-0 z-40 bg-gradient-to-b from-black/95 via-black/60 to-transparent px-4 sm:px-6 py-3.5 pt-[max(0.75rem,env(safe-area-inset-top))] flex items-center justify-between gap-4 shadow-xl transition-all duration-300 ${
@@ -1513,18 +1623,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               </button>
             </div>
           )}
-
-          {/* Download Video Button */}
-          <button
-            type="button"
-            onClick={handleDownloadCurrent}
-            aria-label="Download Video"
-            title="Download full video file"
-            className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 active:scale-95 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer shadow transition-all shrink-0 border border-white/10"
-          >
-            <Download className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
-            <span className="hidden sm:inline">Download</span>
-          </button>
         </div>
       </div>
 
@@ -1558,6 +1656,16 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             }
           }}
           className="w-full h-full object-contain pointer-events-none"
+        />
+
+        {/* Hidden low-res preview video element for timeline frame thumbnails */}
+        <video
+          ref={previewVideoRef}
+          muted
+          playsInline
+          preload="metadata"
+          crossOrigin="anonymous"
+          className="hidden"
         />
 
         {/* Center Playback Indicator (when clicked) */}
@@ -1726,15 +1834,17 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               }}
             >
               <div className="w-48 sm:w-56 aspect-video bg-black/95 border-2 border-white/20 rounded-xl overflow-hidden shadow-2xl relative flex items-center justify-center">
-                {/* Fallback Episode Still or Backdrop */}
-                {previewBackdropUrl ? (
-                  <img
-                    src={previewBackdropUrl}
-                    alt="Timeline Preview"
-                    className="absolute inset-0 w-full h-full object-cover opacity-75"
-                  />
-                ) : (
-                  <div className="absolute inset-0 bg-gradient-to-br from-slate-900 to-black" />
+                {/* Fallback Episode Still or Backdrop (hidden once real seeked frame renders) */}
+                {!hasPreviewFrame && (
+                  previewBackdropUrl ? (
+                    <img
+                      src={previewBackdropUrl}
+                      alt="Timeline Preview"
+                      className="absolute inset-0 w-full h-full object-cover opacity-75"
+                    />
+                  ) : (
+                    <div className="absolute inset-0 bg-gradient-to-br from-slate-900 to-black" />
+                  )
                 )}
 
                 {/* Live Video Frame Canvas */}
@@ -2144,8 +2254,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                     </div>
                   </div>
 
-                  {/* HLS Stream Quality Level (Always automatic server switching; no 0p entries) */}
-                  {(hlsLevels.length > 0 || (detectedHeight !== null && detectedHeight > 0)) && (
+                    {/* Resolution Picker */}
                     <div className="mt-3">
                       <p className="text-[10px] text-white/50 uppercase font-bold tracking-wider mb-1">Resolution</p>
                       <div className="space-y-1 max-h-36 overflow-y-auto">
@@ -2156,10 +2265,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                             selectedQuality === 'auto' ? 'bg-white/15 text-[var(--brand-blue)] font-bold' : 'hover:bg-white/10'
                           }`}
                         >
-                          <span>{detectedHeight && detectedHeight > 0 ? `Auto (${detectedHeight}p)` : 'Auto'}</span>
+                          <span>{detectedHeight && detectedHeight > 0 ? `Auto (${detectedHeight}p)` : 'Auto (HD)'}</span>
                           {selectedQuality === 'auto' && <Check className="w-3.5 h-3.5" />}
                         </button>
-                        {hlsLevels.map((lvl) => (
+                        {(hlsLevels.length > 0 ? hlsLevels : [
+                          { id: 1080, height: 1080, bitrate: 0 },
+                          { id: 720, height: 720, bitrate: 0 },
+                          { id: 480, height: 480, bitrate: 0 },
+                        ]).map((lvl) => (
                           <button
                             key={lvl.id}
                             type="button"
@@ -2174,21 +2287,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                         ))}
                       </div>
                     </div>
-                  )}
                 </div>
               )}
             </div>
-
-            {/* Download Video Button */}
-            <button
-              type="button"
-              onClick={handleDownloadCurrent}
-              aria-label="Download Video"
-              title="Download full video file"
-              className="w-9 h-9 rounded-lg hover:bg-white/10 text-white/80 hover:text-white flex items-center justify-center transition-all cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-            </button>
 
             {/* Picture-in-Picture */}
             {document.pictureInPictureEnabled && (
