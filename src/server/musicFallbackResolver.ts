@@ -402,6 +402,7 @@ export async function resolveJioSaavnAudio(
         : [];
     if (items.length === 0) throw new Error('No results');
 
+    const wantClean = /\bclean\b/i.test(title);
     const ranked = items
       .map((tr) => {
         const cTitle = decodeBasicEntities(String(tr?.name || tr?.title || ''));
@@ -412,7 +413,13 @@ export async function resolveJioSaavnAudio(
           String(primaryList || tr?.primaryArtists || tr?.artist || '')
         );
         const cDur = Number(tr?.duration || 0);
-        const sc = scoreAudioCandidate(cTitle, cArtist, cDur, title, firstArtist, durationSec);
+        let sc = scoreAudioCandidate(cTitle, cArtist, cDur, title, firstArtist, durationSec);
+        const isExplicit = tr?.explicitContent === 1 || tr?.explicitContent === true;
+        if (!wantClean) {
+          sc += isExplicit ? 15 : 0;
+        } else {
+          sc += !isExplicit ? 15 : 0;
+        }
         return { tr, sc, cDur };
       })
       .filter((x) => {
