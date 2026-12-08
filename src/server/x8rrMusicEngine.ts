@@ -694,21 +694,31 @@ async function resolvePlayableAudio(params: {
     orderedIds.push(params.ytmId);
   }
 
-  // 3. Resolve direct high-quality audio (SoundCloud / Audius / HiFi) concurrently with YouTube Music
+  // 3. Resolve Cobalt + direct fallback audio (JioSaavn / SoundCloud / Audius / HiFi) concurrently with YouTube Music lookup
   const searchTitle = cleanTitle || params.title;
-  const [fallbackAudio, ytmHits] = await Promise.all([
-    resolveNonYoutubeFallbackAudio({
-      tidalId: params.tidalId,
-      title: searchTitle,
-      artist: firstArtist,
-      duration: params.duration,
-      hifiBases: getHifiBases(),
-    }).catch(() => null),
+  const cobaltOnly = process.env.COBALT_ONLY === 'true' && Boolean(process.env.COBALT_API_URL || process.env.COBALT_API_KEY);
+  const directYtmId = params.ytmId && /^[a-zA-Z0-9_-]{6,20}$/.test(params.ytmId) ? params.ytmId : undefined;
+
+  const [directCobalt, fallbackAudio, ytmHits] = await Promise.all([
+    directYtmId ? resolveCobaltAudio(directYtmId).catch(() => null) : Promise.resolve(null),
+    cobaltOnly
+      ? Promise.resolve(null)
+      : resolveNonYoutubeFallbackAudio({
+          tidalId: params.tidalId,
+          title: searchTitle,
+          artist: firstArtist,
+          duration: params.duration,
+          hifiBases: getHifiBases(),
+        }).catch(() => null),
     (async () => {
       const durById: Record<string, number> = {};
       const ord: string[] = [];
-      if (params.ytmId && /^[a-zA-Z0-9_-]{6,20}$/.test(params.ytmId)) {
-        ord.push(params.ytmId);
+      if (directYtmId) {
+        ord.push(directYtmId);
+        if (params.duration && params.duration > 0) {
+          durById[directYtmId] = Math.round(params.duration);
+        }
+        return { orderedIds: ord, durationById: durById };
       }
       if (!searchTitle && !params.artist) return { orderedIds: ord, durationById: durById };
 
@@ -760,15 +770,15 @@ async function resolvePlayableAudio(params: {
   const durById = ytmHits.durationById;
   const finalYtmId = ordIds[0] || 'jfKfPfyJRdk';
   const altYtmIds = ordIds.slice(1, 5);
-  
+
   const ytmPrimaryDur = ordIds[0] ? durById[ordIds[0]] : undefined;
   const primaryDur =
     ytmPrimaryDur ||
     (fallbackAudio?.matchedDuration && fallbackAudio.matchedDuration > 10 ? fallbackAudio.matchedDuration : undefined) ||
     (params.duration && params.duration > 0 ? Math.round(params.duration) : undefined);
 
-  // 1. Prefer Cobalt direct extraction if available, otherwise immediate direct CDN stream (JioSaavn 320kbps / SoundCloud / Audius / HiFi)
-  const cobaltStream = await resolveCobaltAudio(finalYtmId).catch(() => null);
+  // 1. Prefer Cobalt direct extraction if available
+  const cobaltStream = directCobalt ?? (await resolveCobaltAudio(finalYtmId).catch(() => null));
   if (cobaltStream?.url) {
     const out = {
       streamUrl: `/api/music/stream?u=${encodeURIComponent(cobaltStream.url)}`,
@@ -782,6 +792,10 @@ async function resolvePlayableAudio(params: {
     };
     resolvedAudioCache.set(cacheKey, out);
     return out;
+  }
+
+  if (cobaltOnly) {
+    return null;
   }
 
   // 2. Direct CDN stream (JioSaavn 320kbps AAC / SoundCloud / Audius / HiFi) — works on all restricted/school networks
