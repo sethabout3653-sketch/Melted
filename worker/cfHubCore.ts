@@ -1,4 +1,4 @@
-// Shared zero-Node-dependency WebSocket + REST signaling/presence hub core for Cloudflare Workers & Pages
+// Shared zero-Node-dependency WebSocket (Hibernation-aware) + REST signaling/presence hub core for Cloudflare Workers & Pages
 export interface StoredCookieEntry {
   name: string;
   value: string;
@@ -76,27 +76,224 @@ export interface EdgePendingSignal {
   timestamp: number;
 }
 
-const DISCONNECT_GRACE_MS = 20000;
-const USER_TTL_MS = 300000;
+interface SocketAttachment {
+  boundUserId: string | null;
+  room: string;
+  connectedAt: number;
+}
 
-interface CfStorageLike {
+export interface CfStorageLike {
   get<T = unknown>(key: string): Promise<T | undefined>;
   put(key: string, value: unknown): Promise<void>;
+  delete?(key: string): Promise<boolean | void>;
+  setAlarm?(scheduledTime: number | Date): Promise<void>;
+  deleteAlarm?(): Promise<void>;
 }
+
+export interface CfDurableObjectState {
+  storage?: CfStorageLike;
+  acceptWebSocket?(ws: WebSocket, tags?: string[]): void;
+  getWebSockets?(tag?: string): WebSocket[];
+  setWebSocketAutoResponse?(pair: unknown): void;
+  blockConcurrencyWhile?<T>(callback: () => Promise<T>): Promise<T>;
+  waitUntil?(promise: Promise<unknown>): void;
+}
+
+interface PersistedHubState {
+  users: Record<string, EdgeUser>;
+  messages: EdgeMessage[];
+  deletedIds: string[];
+  pendingSignals: Record<string, EdgePendingSignal[]>;
+  disconnectDeadlines: Record<string, number>;
+}
+
+const DISCONNECT_GRACE_MS = 20000;
+const USER_TTL_MS = 300000;
+const MAX_WS_MESSAGE_BYTES = 16 * 1024 * 1024;
+const HUB_STATE_KEY = 'hub_state_v1';
 
 export class CfHubCore {
   private users = new Map<string, EdgeUser>();
   private messages: EdgeMessage[] = [];
   private deletedIds = new Set<string>();
   private sockets = new Set<any>();
-  private userToSockets = new Map<string, Set<any>>();
+  private socketMeta = new WeakMap<any, SocketAttachment>();
   private pendingSignals = new Map<string, EdgePendingSignal[]>();
   private disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private disconnectDeadlines = new Map<string, number>();
   private rhCookieBuckets = new Map<string, { cookies: Record<string, StoredCookieEntry>; updatedAt: number }>();
-  private readonly storage?: CfStorageLike;
 
-  constructor(storage?: CfStorageLike) {
-    this.storage = storage;
+  private readonly doState?: CfDurableObjectState;
+  private readonly storage?: CfStorageLike;
+  private readonly useHibernation: boolean;
+  private hydrated = false;
+  private hydratePromise: Promise<void> | null = null;
+  private dirty = false;
+
+  constructor(stateOrStorage?: CfDurableObjectState | CfStorageLike) {
+    if (stateOrStorage && ('storage' in stateOrStorage || 'acceptWebSocket' in stateOrStorage)) {
+      this.doState = stateOrStorage as CfDurableObjectState;
+      this.storage = this.doState.storage;
+      this.useHibernation = typeof this.doState.acceptWebSocket === 'function' && typeof this.doState.getWebSockets === 'function';
+    } else {
+      this.storage = stateOrStorage as CfStorageLike | undefined;
+      this.useHibernation = false;
+    }
+  }
+
+  public async hydrate(): Promise<void> {
+    if (this.hydrated) return;
+    if (this.storage) {
+      try {
+        const saved = await this.storage.get<PersistedHubState>(HUB_STATE_KEY);
+        if (saved && typeof saved === 'object') {
+          if (saved.users && typeof saved.users === 'object') {
+            this.users = new Map(Object.entries(saved.users));
+          }
+          if (Array.isArray(saved.messages)) {
+            this.messages = saved.messages.slice(-200);
+          }
+          if (Array.isArray(saved.deletedIds)) {
+            this.deletedIds = new Set(saved.deletedIds.slice(-1000));
+          }
+          if (saved.pendingSignals && typeof saved.pendingSignals === 'object') {
+            this.pendingSignals = new Map(Object.entries(saved.pendingSignals));
+          }
+          if (saved.disconnectDeadlines && typeof saved.disconnectDeadlines === 'object') {
+            this.disconnectDeadlines = new Map(
+              Object.entries(saved.disconnectDeadlines).map(([k, v]) => [k, Number(v) || 0])
+            );
+          }
+        }
+      } catch (err) {
+        console.error('[CfHubCore] Hydrate error:', err);
+      }
+    }
+    this.hydrated = true;
+  }
+
+  public async ensureHydrated(): Promise<void> {
+    if (this.hydrated) return;
+    if (!this.hydratePromise) {
+      this.hydratePromise = this.hydrate().finally(() => {
+        this.hydratePromise = null;
+      });
+    }
+    await this.hydratePromise;
+  }
+
+  private async persistState(): Promise<void> {
+    if (!this.storage) return;
+    const payload: PersistedHubState = {
+      users: Object.fromEntries(this.users.entries()),
+      messages: this.messages.slice(-200),
+      deletedIds: Array.from(this.deletedIds).slice(-1000),
+      pendingSignals: Object.fromEntries(this.pendingSignals.entries()),
+      disconnectDeadlines: Object.fromEntries(this.disconnectDeadlines.entries()),
+    };
+    this.dirty = false;
+    try {
+      await this.storage.put(HUB_STATE_KEY, payload);
+    } catch (err) {
+      console.error('[CfHubCore] Persist error:', err);
+    }
+  }
+
+  private flushPersistAsync(): void {
+    if (!this.storage || !this.dirty) return;
+    const p = this.persistState();
+    if (typeof this.doState?.waitUntil === 'function') {
+      this.doState.waitUntil(p);
+    } else {
+      void p;
+    }
+  }
+
+  private schedulePersist(): void {
+    this.dirty = true;
+    this.flushPersistAsync();
+  }
+
+  private async syncNextAlarm(): Promise<void> {
+    if (!this.storage?.setAlarm) return;
+    let earliest: number | null = null;
+    for (const deadline of this.disconnectDeadlines.values()) {
+      if (deadline > 0 && (earliest === null || deadline < earliest)) {
+        earliest = deadline;
+      }
+    }
+    try {
+      if (earliest !== null) {
+        await this.storage.setAlarm(Math.max(Date.now() + 250, earliest));
+      } else if (typeof this.storage.deleteAlarm === 'function') {
+        await this.storage.deleteAlarm();
+      }
+    } catch {}
+  }
+
+  private getAllSockets(): any[] {
+    if (this.useHibernation && this.doState?.getWebSockets) {
+      try {
+        return this.doState.getWebSockets();
+      } catch {}
+    }
+    return Array.from(this.sockets);
+  }
+
+  private getAttachment(ws: any): SocketAttachment {
+    const cached = this.socketMeta.get(ws);
+    if (cached) return cached;
+    if (typeof ws?.deserializeAttachment === 'function') {
+      try {
+        const data = ws.deserializeAttachment();
+        if (data && typeof data === 'object') {
+          const restored: SocketAttachment = {
+            boundUserId: typeof data.boundUserId === 'string' ? data.boundUserId : null,
+            room: typeof data.room === 'string' ? data.room : 'global',
+            connectedAt: Number(data.connectedAt) || Date.now(),
+          };
+          this.socketMeta.set(ws, restored);
+          return restored;
+        }
+      } catch {}
+    }
+    const fallback: SocketAttachment = { boundUserId: null, room: 'global', connectedAt: Date.now() };
+    this.socketMeta.set(ws, fallback);
+    return fallback;
+  }
+
+  private setAttachment(ws: any, next: SocketAttachment): void {
+    this.socketMeta.set(ws, next);
+    if (typeof ws?.serializeAttachment === 'function') {
+      try {
+        ws.serializeAttachment(next);
+      } catch {}
+    }
+  }
+
+  private getLiveSocketsForUser(userId: string): any[] {
+    if (!userId) return [];
+    const matched: any[] = [];
+    for (const sock of this.getAllSockets()) {
+      const meta = this.getAttachment(sock);
+      if (meta.boundUserId === userId) {
+        matched.push(sock);
+      }
+    }
+    return matched;
+  }
+
+  private safeSocketSend(sock: any, data: string): boolean {
+    try {
+      if (typeof sock?.readyState === 'number' && sock.readyState !== 1) {
+        return false;
+      }
+      sock.send(data);
+      return true;
+    } catch {
+      this.sockets.delete(sock);
+      return false;
+    }
   }
 
   private markDeleted(id: string): void {
@@ -116,14 +313,25 @@ export class CfHubCore {
 
   public getUsers(): EdgeUser[] {
     const now = Date.now();
+    const activeUserIdsWithSockets = new Set<string>();
+    for (const sock of this.getAllSockets()) {
+      const uid = this.getAttachment(sock).boundUserId;
+      if (uid) activeUserIdsWithSockets.add(uid);
+    }
+
     const active: EdgeUser[] = [];
+    let removedAny = false;
     for (const [id, u] of this.users.entries()) {
-      if (now - (u.updated_at || 0) < USER_TTL_MS) {
+      const hasLiveSocket = activeUserIdsWithSockets.has(id);
+      if (hasLiveSocket || now - (u.updated_at || 0) < USER_TTL_MS) {
         active.push(u);
       } else {
         this.users.delete(id);
+        removedAny = true;
       }
     }
+    if (removedAny) this.schedulePersist();
+
     return active.sort((a, b) => {
       const nameA = (a.username || '').toLowerCase();
       const nameB = (b.username || '').toLowerCase();
@@ -134,12 +342,8 @@ export class CfHubCore {
 
   private broadcast(payload: unknown): void {
     const data = typeof payload === 'string' ? payload : JSON.stringify(payload);
-    for (const sock of this.sockets) {
-      try {
-        sock.send(data);
-      } catch {
-        this.sockets.delete(sock);
-      }
+    for (const sock of this.getAllSockets()) {
+      this.safeSocketSend(sock, data);
     }
   }
 
@@ -154,16 +358,13 @@ export class CfHubCore {
 
   private sendToUserSockets(targetUserId: string, payload: unknown): boolean {
     if (!targetUserId) return false;
-    const targetSockets = this.userToSockets.get(targetUserId);
-    if (!targetSockets || targetSockets.size === 0) return false;
+    const targetSockets = this.getLiveSocketsForUser(targetUserId);
+    if (targetSockets.length === 0) return false;
     const raw = typeof payload === 'string' ? payload : JSON.stringify(payload);
     let delivered = false;
     for (const sock of targetSockets) {
-      try {
-        sock.send(raw);
+      if (this.safeSocketSend(sock, raw)) {
         delivered = true;
-      } catch {
-        targetSockets.delete(sock);
       }
     }
     return delivered;
@@ -174,11 +375,15 @@ export class CfHubCore {
     list.push(sig);
     if (list.length > 50) list.shift();
     this.pendingSignals.set(sig.targetUserId, list);
+    this.schedulePersist();
   }
 
   private popPendingSignals(userId: string): EdgePendingSignal[] {
     const list = this.pendingSignals.get(userId) || [];
-    this.pendingSignals.delete(userId);
+    if (list.length > 0) {
+      this.pendingSignals.delete(userId);
+      this.schedulePersist();
+    }
     return list;
   }
 
@@ -220,13 +425,18 @@ export class CfHubCore {
     }
 
     this.users.set(updated.id, updated);
+    this.schedulePersist();
     return updated;
   }
 
   private removeUserImmediate(userId: string): void {
     const existing = this.users.get(userId);
     const oldChannel = existing?.current_channel;
-    this.users.delete(userId);
+    const removedDeadline = this.disconnectDeadlines.delete(userId);
+    const removedUser = this.users.delete(userId);
+    if (removedDeadline || removedUser) {
+      this.schedulePersist();
+    }
     this.broadcastUsers();
     if (oldChannel === 'voice-general' || oldChannel === 'video-general') {
       this.broadcast({
@@ -238,369 +448,483 @@ export class CfHubCore {
     }
   }
 
-  public handleRequest(request: Request): Promise<Response> {
+  public async handleRequest(request: Request): Promise<Response> {
+    await this.ensureHydrated();
+    const url = new URL(request.url);
+    const pathname = url.pathname.replace(/\/+$/, '');
     const upgradeHeader = request.headers.get('Upgrade');
     if (upgradeHeader && upgradeHeader.toLowerCase() === 'websocket') {
-      return Promise.resolve(this.handleWebSocket(request));
+      return this.handleWebSocket(request);
+    }
+    if (pathname === '/ws-db' && request.method !== 'OPTIONS') {
+      return new Response('Expected WebSocket Upgrade', {
+        status: 426,
+        headers: {
+          Upgrade: 'websocket',
+          'Access-Control-Allow-Origin': '*',
+        },
+      });
     }
     return this.handleHttpRequest(request);
   }
 
-  public handleWebSocket(_request: Request): Response {
+  public handleWebSocket(request: Request): Response {
     const WebSocketPairCtor = (globalThis as any).WebSocketPair;
     if (!WebSocketPairCtor) {
       return new Response('WebSocketPair not available in this runtime', { status: 501 });
     }
 
+    const reqUrl = new URL(request.url);
+    const room = (reqUrl.searchParams.get('room') || request.headers.get('x-room-id') || 'global')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 64) || 'global';
+
     const pair = new WebSocketPairCtor();
     const [client, server] = [pair[0], pair[1]];
-    server.accept();
-    this.sockets.add(server);
 
-    let boundUserId: string | null = null;
-
-    try {
-      server.send(
-        JSON.stringify({
-          type: 'DB_INIT',
-          tables: {
-            users: this.getUsers(),
-            messages: this.messages.filter((m) => !this.deletedIds.has(m.id)),
-            channels: this.channels,
-            deletedIds: Array.from(this.deletedIds).slice(-200),
-          },
-        })
-      );
-    } catch {}
-
-    const pingInterval = setInterval(() => {
-      try {
-        server.send(JSON.stringify({ type: 'PING', timestamp: Date.now() }));
-      } catch {
-        clearInterval(pingInterval);
-      }
-    }, 25000);
-
-    server.addEventListener('message', (event: any) => {
-      try {
-        const msg = JSON.parse(typeof event.data === 'string' ? event.data : '');
-        if (boundUserId) {
-          const u = this.users.get(boundUserId);
-          if (u) u.updated_at = Date.now();
-        }
-
-        switch (msg.type) {
-          case 'PING': {
-            try {
-              server.send(JSON.stringify({ type: 'PONG', timestamp: Date.now() }));
-            } catch {}
-            break;
-          }
-
-          case 'PONG':
-            break;
-
-          case 'GET_USERS': {
-            try {
-              server.send(
-                JSON.stringify({
-                  type: 'DB_SYNC',
-                  table: 'users',
-                  data: this.getUsers(),
-                  timestamp: Date.now(),
-                })
-              );
-            } catch {}
-            break;
-          }
-
-          case 'REGISTER_USER': {
-            if (msg.user && typeof msg.user.id === 'string') {
-              const uId = msg.user.id;
-              const prevBoundId = boundUserId;
-              const replacedId =
-                typeof msg.replacesUserId === 'string' && msg.replacesUserId && msg.replacesUserId !== uId
-                  ? msg.replacesUserId
-                  : prevBoundId && prevBoundId !== uId
-                  ? prevBoundId
-                  : undefined;
-
-              if (replacedId) {
-                const staleTimer = this.disconnectTimers.get(replacedId);
-                if (staleTimer) {
-                  clearTimeout(staleTimer);
-                  this.disconnectTimers.delete(replacedId);
-                }
-                const oldSocks = this.userToSockets.get(replacedId);
-                if (oldSocks) {
-                  oldSocks.delete(server);
-                  if (oldSocks.size === 0 || replacedId === msg.replacesUserId) {
-                    this.userToSockets.delete(replacedId);
-                  }
-                }
-                if (!this.userToSockets.has(replacedId) || replacedId === msg.replacesUserId) {
-                  const staleUser = this.users.get(replacedId);
-                  const staleChannel = staleUser?.current_channel;
-                  this.users.delete(replacedId);
-                  if (staleChannel === 'voice-general' || staleChannel === 'video-general') {
-                    this.broadcast({
-                      type: 'USER_LEFT_MEDIA',
-                      userId: replacedId,
-                      channel: staleChannel,
-                      timestamp: Date.now(),
-                    });
-                  }
-                }
-              }
-
-              boundUserId = uId;
-
-              const pendingTimer = this.disconnectTimers.get(uId);
-              if (pendingTimer) {
-                clearTimeout(pendingTimer);
-                this.disconnectTimers.delete(uId);
-              }
-
-              if (!this.userToSockets.has(uId)) {
-                this.userToSockets.set(uId, new Set());
-              }
-              this.userToSockets.get(uId)!.add(server);
-
-              const userObj = this.upsertUser({ ...msg.user, id: uId });
-              this.broadcastUsers();
-
-              if (userObj.current_channel === 'voice-general' || userObj.current_channel === 'video-general') {
-                this.broadcast({
-                  type: 'USER_JOINED_MEDIA',
-                  userId: uId,
-                  channel: userObj.current_channel,
-                  timestamp: Date.now(),
-                });
-              }
-
-              const queued = this.popPendingSignals(uId);
-              for (const sig of queued) {
-                try {
-                  server.send(JSON.stringify(sig));
-                } catch {}
-              }
-            }
-            break;
-          }
-
-          case 'SQL_INSERT': {
-            if (msg.table === 'messages' && msg.row) {
-              const row = msg.row;
-              const msgId = row.id || 'msg-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
-              if (this.deletedIds.has(msgId)) break;
-              const newMsg: EdgeMessage = {
-                id: msgId,
-                channel_id: row.channel_id || 'text-general',
-                sender_id: row.sender_id || boundUserId || 'anon',
-                sender_name: row.sender_name || 'Player',
-                avatar_color: row.avatar_color || '#0066ff',
-                sender_avatar_url: row.sender_avatar_url || '',
-                content: row.content || '',
-                attachment_url: row.attachment_url,
-                attachment_type: row.attachment_type,
-                attachment_name: row.attachment_name,
-                timestamp:
-                  row.timestamp ||
-                  'Today at ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-                created_at: Number(row.created_at) || Date.now(),
-              };
-              if (!this.messages.some((m) => m.id === newMsg.id)) {
-                this.messages.push(newMsg);
-                if (this.messages.length > 200) this.messages.shift();
-              }
-
-              this.broadcast({
-                type: 'DB_SYNC',
-                table: 'messages',
-                data: [newMsg],
-                timestamp: Date.now(),
-              });
-            }
-            break;
-          }
-
-          case 'SQL_UPDATE': {
-            if (msg.table === 'users' && msg.id) {
-              const existing = this.users.get(msg.id);
-              const oldChannel = existing?.current_channel || 'text-general';
-              const updated = this.upsertUser({
-                ...(existing || {}),
-                ...(msg.set || {}),
-                id: msg.id,
-              });
-
-              this.broadcastUsers();
-
-              if (msg.set?.current_channel !== undefined && msg.set.current_channel !== oldChannel) {
-                if (msg.set.current_channel === 'voice-general' || msg.set.current_channel === 'video-general') {
-                  this.broadcast({
-                    type: 'USER_JOINED_MEDIA',
-                    userId: msg.id,
-                    channel: msg.set.current_channel,
-                    timestamp: Date.now(),
-                  });
-                }
-                if (oldChannel === 'voice-general' || oldChannel === 'video-general') {
-                  this.broadcast({
-                    type: 'USER_LEFT_MEDIA',
-                    userId: msg.id,
-                    channel: oldChannel,
-                    timestamp: Date.now(),
-                  });
-                }
-              }
-
-              if (
-                msg.set?.has_video !== undefined ||
-                msg.set?.is_muted !== undefined ||
-                msg.set?.is_screen_sharing !== undefined ||
-                msg.set?.is_hand_raised !== undefined
-              ) {
-                this.broadcast({
-                  type: 'USER_MEDIA_UPDATE',
-                  userId: msg.id,
-                  channel: updated.current_channel,
-                  timestamp: Date.now(),
-                });
-              }
-            }
-            break;
-          }
-
-          case 'SQL_DELETE': {
-            if (msg.table === 'messages' && msg.id) {
-              this.markDeleted(msg.id);
-              const idx = this.messages.findIndex((m) => m.id === msg.id);
-              if (idx >= 0) this.messages.splice(idx, 1);
-              this.broadcast({ type: 'SQL_DELETE', table: 'messages', id: msg.id });
-            }
-            break;
-          }
-
-          case 'SQL_DELETE_CHANNEL': {
-            if (msg.channel_id) {
-              this.messages.forEach((m) => {
-                if (m.channel_id === msg.channel_id) this.markDeleted(m.id);
-              });
-              this.messages = this.messages.filter((m) => m.channel_id !== msg.channel_id);
-              this.broadcast({
-                type: 'SQL_DELETE_CHANNEL',
-                table: 'messages',
-                channel_id: msg.channel_id,
-              });
-            }
-            break;
-          }
-
-          case 'SQL_DELETE_ALL': {
-            this.messages = [];
-            this.deletedIds.clear();
-            this.broadcast({ type: 'DB_CLEAR_MESSAGES' });
-            break;
-          }
-
-          case 'RTC_SIGNAL': {
-            if (msg.targetUserId && msg.targetUserId !== (msg.fromUserId || boundUserId)) {
-              const signalPayload = {
-                type: 'RTC_SIGNAL' as const,
-                fromUserId: msg.fromUserId || boundUserId || 'anon',
-                targetUserId: msg.targetUserId,
-                signal: msg.signal,
-                sigId: msg.sigId,
-                timestamp: Date.now(),
-              };
-
-              const delivered = this.sendToUserSockets(msg.targetUserId, signalPayload);
-              if (!delivered) {
-                this.addPendingSignal({
-                  id: `sig-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-                  fromUserId: signalPayload.fromUserId,
-                  targetUserId: msg.targetUserId,
-                  type: 'RTC_SIGNAL',
-                  signal: msg.signal,
-                  sigId: msg.sigId,
-                  timestamp: Date.now(),
-                });
-              }
-            }
-            break;
-          }
-
-          case 'USER_CALL': {
-            if (msg.targetUserId) {
-              this.sendToUserSockets(msg.targetUserId, {
-                type: 'USER_CALL',
-                fromUserId: msg.fromUserId || boundUserId,
-                fromUserName: msg.fromUserName,
-                callType: msg.callType,
-              });
-            }
-            break;
-          }
-
-          case 'USER_OFFLINE':
-          case 'USER_DISCONNECT': {
-            const uId = msg.userId || boundUserId;
-            if (uId) {
-              const timer = this.disconnectTimers.get(uId);
-              if (timer) {
-                clearTimeout(timer);
-                this.disconnectTimers.delete(uId);
-              }
-              const userSockets = this.userToSockets.get(uId);
-              if (userSockets) {
-                userSockets.delete(server);
-                if (userSockets.size === 0) this.userToSockets.delete(uId);
-              }
-              this.removeUserImmediate(uId);
-            }
-            break;
-          }
-
-          default:
-            break;
-        }
-      } catch (err) {
-        console.error('[Cloudflare WS] Message error:', err);
-      }
-    });
-
-    const cleanup = () => {
-      clearInterval(pingInterval);
-      this.sockets.delete(server);
-      if (boundUserId) {
-        const uId = boundUserId;
-        const userSockets = this.userToSockets.get(uId);
-        if (userSockets) {
-          userSockets.delete(server);
-          if (userSockets.size === 0) {
-            this.userToSockets.delete(uId);
-            const timer = setTimeout(() => {
-              this.disconnectTimers.delete(uId);
-              if (this.userToSockets.has(uId)) return;
-              this.removeUserImmediate(uId);
-            }, DISCONNECT_GRACE_MS);
-            this.disconnectTimers.set(uId, timer);
-          }
-        }
-      }
+    const attachment: SocketAttachment = {
+      boundUserId: null,
+      room,
+      connectedAt: Date.now(),
     };
 
-    server.addEventListener('close', cleanup);
-    server.addEventListener('error', cleanup);
+    if (this.useHibernation && this.doState?.acceptWebSocket) {
+      // Cloudflare Durable Object Hibernation API: socket survives hibernation without holding open JS event listeners
+      this.doState.acceptWebSocket(server, [`room:${room}`]);
+      this.setAttachment(server, attachment);
+    } else {
+      // Standard stateless isolate fallback (Pages Functions without DO binding)
+      server.accept();
+      this.sockets.add(server);
+      this.setAttachment(server, attachment);
+
+      server.addEventListener('message', (event: any) => {
+        void this.handleWebSocketMessage(server, event.data);
+      });
+      const onCloseOrError = () => {
+        void this.handleWebSocketClose(server);
+      };
+      server.addEventListener('close', onCloseOrError);
+      server.addEventListener('error', onCloseOrError);
+    }
+
+    // Send initial hydrated snapshot to newly connected socket
+    this.safeSocketSend(
+      server,
+      JSON.stringify({
+        type: 'DB_INIT',
+        room,
+        hibernation: this.useHibernation,
+        tables: {
+          users: this.getUsers(),
+          messages: this.messages.filter((m) => !this.deletedIds.has(m.id)),
+          channels: this.channels,
+          deletedIds: Array.from(this.deletedIds).slice(-200),
+        },
+      })
+    );
+
+    const headers: Record<string, string> = {};
+    const requestedProto = request.headers.get('Sec-WebSocket-Protocol');
+    if (requestedProto) {
+      const firstProto = requestedProto.split(',')[0]?.trim();
+      if (firstProto) headers['Sec-WebSocket-Protocol'] = firstProto;
+    }
 
     return new Response(null, {
       status: 101,
       webSocket: client,
+      headers,
     } as any);
   }
 
+  public async handleWebSocketMessage(ws: any, rawData: string | ArrayBuffer | ArrayBufferView): Promise<void> {
+    await this.ensureHydrated();
+
+    const byteLen =
+      typeof rawData === 'string'
+        ? rawData.length
+        : rawData instanceof ArrayBuffer
+        ? rawData.byteLength
+        : rawData?.byteLength || 0;
+
+    if (byteLen > MAX_WS_MESSAGE_BYTES) {
+      try {
+        ws.close(1009, 'Message exceeds 16 MiB limit');
+      } catch {}
+      await this.handleWebSocketClose(ws, 1009, 'Message too big');
+      return;
+    }
+
+    const text =
+      typeof rawData === 'string'
+        ? rawData
+        : new TextDecoder().decode(
+            rawData instanceof ArrayBuffer
+              ? new Uint8Array(rawData)
+              : new Uint8Array(rawData.buffer, rawData.byteOffset, rawData.byteLength)
+          );
+
+    if (!text) return;
+
+    const trimmed = text.trim();
+    if (trimmed === 'PING' || trimmed === 'ping') {
+      this.safeSocketSend(ws, 'PONG');
+      return;
+    }
+    if (trimmed === 'PONG' || trimmed === 'pong') return;
+
+    try {
+      const msg = JSON.parse(trimmed);
+      if (!msg || typeof msg !== 'object') return;
+
+      const meta = this.getAttachment(ws);
+      let boundUserId = meta.boundUserId;
+
+      if (boundUserId) {
+        const u = this.users.get(boundUserId);
+        if (u) u.updated_at = Date.now();
+      }
+
+      switch (msg.type) {
+        case 'PING':
+        case 'KEEPALIVE': {
+          this.safeSocketSend(ws, JSON.stringify({ type: 'PONG', timestamp: Date.now() }));
+          break;
+        }
+
+        case 'PONG':
+          break;
+
+        case 'GET_USERS': {
+          this.safeSocketSend(
+            ws,
+            JSON.stringify({
+              type: 'DB_SYNC',
+              table: 'users',
+              data: this.getUsers(),
+              timestamp: Date.now(),
+            })
+          );
+          break;
+        }
+
+        case 'REGISTER_USER': {
+          if (msg.user && typeof msg.user.id === 'string') {
+            const uId = msg.user.id;
+            const prevBoundId = boundUserId;
+            const replacedId =
+              typeof msg.replacesUserId === 'string' && msg.replacesUserId && msg.replacesUserId !== uId
+                ? msg.replacesUserId
+                : prevBoundId && prevBoundId !== uId
+                ? prevBoundId
+                : undefined;
+
+            if (replacedId) {
+              const staleTimer = this.disconnectTimers.get(replacedId);
+              if (staleTimer) {
+                clearTimeout(staleTimer);
+                this.disconnectTimers.delete(replacedId);
+              }
+              this.disconnectDeadlines.delete(replacedId);
+
+              // Clear old attachment from current socket first
+              this.setAttachment(ws, { ...meta, boundUserId: uId });
+
+              const remainingForReplaced = this.getLiveSocketsForUser(replacedId);
+              if (remainingForReplaced.length === 0 || replacedId === msg.replacesUserId) {
+                const staleUser = this.users.get(replacedId);
+                const staleChannel = staleUser?.current_channel;
+                this.users.delete(replacedId);
+                if (staleChannel === 'voice-general' || staleChannel === 'video-general') {
+                  this.broadcast({
+                    type: 'USER_LEFT_MEDIA',
+                    userId: replacedId,
+                    channel: staleChannel,
+                    timestamp: Date.now(),
+                  });
+                }
+              }
+            } else {
+              this.setAttachment(ws, { ...meta, boundUserId: uId });
+            }
+
+            boundUserId = uId;
+
+            const pendingTimer = this.disconnectTimers.get(uId);
+            if (pendingTimer) {
+              clearTimeout(pendingTimer);
+              this.disconnectTimers.delete(uId);
+            }
+            if (this.disconnectDeadlines.delete(uId)) {
+              await this.syncNextAlarm();
+            }
+
+            const userObj = this.upsertUser({ ...msg.user, id: uId });
+            this.broadcastUsers();
+
+            if (userObj.current_channel === 'voice-general' || userObj.current_channel === 'video-general') {
+              this.broadcast({
+                type: 'USER_JOINED_MEDIA',
+                userId: uId,
+                channel: userObj.current_channel,
+                timestamp: Date.now(),
+              });
+            }
+
+            const queued = this.popPendingSignals(uId);
+            for (const sig of queued) {
+              this.safeSocketSend(ws, JSON.stringify(sig));
+            }
+            await this.persistState();
+          }
+          break;
+        }
+
+        case 'SQL_INSERT': {
+          if (msg.table === 'messages' && msg.row) {
+            const row = msg.row;
+            const msgId = row.id || 'msg-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+            if (this.deletedIds.has(msgId)) break;
+            const newMsg: EdgeMessage = {
+              id: msgId,
+              channel_id: row.channel_id || 'text-general',
+              sender_id: row.sender_id || boundUserId || 'anon',
+              sender_name: row.sender_name || 'Player',
+              avatar_color: row.avatar_color || '#0066ff',
+              sender_avatar_url: row.sender_avatar_url || '',
+              content: row.content || '',
+              attachment_url: row.attachment_url,
+              attachment_type: row.attachment_type,
+              attachment_name: row.attachment_name,
+              timestamp:
+                row.timestamp ||
+                'Today at ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              created_at: Number(row.created_at) || Date.now(),
+            };
+            if (!this.messages.some((m) => m.id === newMsg.id)) {
+              this.messages.push(newMsg);
+              if (this.messages.length > 200) this.messages.shift();
+              this.schedulePersist();
+            }
+
+            this.broadcast({
+              type: 'DB_SYNC',
+              table: 'messages',
+              data: [newMsg],
+              timestamp: Date.now(),
+            });
+          }
+          break;
+        }
+
+        case 'SQL_UPDATE': {
+          if (msg.table === 'users' && msg.id) {
+            const existing = this.users.get(msg.id);
+            const oldChannel = existing?.current_channel || 'text-general';
+            const updated = this.upsertUser({
+              ...(existing || {}),
+              ...(msg.set || {}),
+              id: msg.id,
+            });
+
+            this.broadcastUsers();
+
+            if (msg.set?.current_channel !== undefined && msg.set.current_channel !== oldChannel) {
+              if (msg.set.current_channel === 'voice-general' || msg.set.current_channel === 'video-general') {
+                this.broadcast({
+                  type: 'USER_JOINED_MEDIA',
+                  userId: msg.id,
+                  channel: msg.set.current_channel,
+                  timestamp: Date.now(),
+                });
+              }
+              if (oldChannel === 'voice-general' || oldChannel === 'video-general') {
+                this.broadcast({
+                  type: 'USER_LEFT_MEDIA',
+                  userId: msg.id,
+                  channel: oldChannel,
+                  timestamp: Date.now(),
+                });
+              }
+            }
+
+            if (
+              msg.set?.has_video !== undefined ||
+              msg.set?.is_muted !== undefined ||
+              msg.set?.is_screen_sharing !== undefined ||
+              msg.set?.is_hand_raised !== undefined
+            ) {
+              this.broadcast({
+                type: 'USER_MEDIA_UPDATE',
+                userId: msg.id,
+                channel: updated.current_channel,
+                timestamp: Date.now(),
+              });
+            }
+          }
+          break;
+        }
+
+        case 'SQL_DELETE': {
+          if (msg.table === 'messages' && msg.id) {
+            this.markDeleted(msg.id);
+            const idx = this.messages.findIndex((m) => m.id === msg.id);
+            if (idx >= 0) this.messages.splice(idx, 1);
+            this.schedulePersist();
+            this.broadcast({ type: 'SQL_DELETE', table: 'messages', id: msg.id });
+          }
+          break;
+        }
+
+        case 'SQL_DELETE_CHANNEL': {
+          if (msg.channel_id) {
+            this.messages.forEach((m) => {
+              if (m.channel_id === msg.channel_id) this.markDeleted(m.id);
+            });
+            this.messages = this.messages.filter((m) => m.channel_id !== msg.channel_id);
+            this.schedulePersist();
+            this.broadcast({
+              type: 'SQL_DELETE_CHANNEL',
+              table: 'messages',
+              channel_id: msg.channel_id,
+            });
+          }
+          break;
+        }
+
+        case 'SQL_DELETE_ALL': {
+          this.messages = [];
+          this.deletedIds.clear();
+          this.schedulePersist();
+          this.broadcast({ type: 'DB_CLEAR_MESSAGES' });
+          break;
+        }
+
+        case 'RTC_SIGNAL': {
+          if (msg.targetUserId && msg.targetUserId !== (msg.fromUserId || boundUserId)) {
+            const signalPayload = {
+              type: 'RTC_SIGNAL' as const,
+              fromUserId: msg.fromUserId || boundUserId || 'anon',
+              targetUserId: msg.targetUserId,
+              signal: msg.signal,
+              sigId: msg.sigId,
+              timestamp: Date.now(),
+            };
+
+            const delivered = this.sendToUserSockets(msg.targetUserId, signalPayload);
+            if (!delivered) {
+              this.addPendingSignal({
+                id: `sig-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                fromUserId: signalPayload.fromUserId,
+                targetUserId: msg.targetUserId,
+                type: 'RTC_SIGNAL',
+                signal: msg.signal,
+                sigId: msg.sigId,
+                timestamp: Date.now(),
+              });
+            }
+          }
+          break;
+        }
+
+        case 'USER_CALL': {
+          if (msg.targetUserId) {
+            this.sendToUserSockets(msg.targetUserId, {
+              type: 'USER_CALL',
+              fromUserId: msg.fromUserId || boundUserId,
+              fromUserName: msg.fromUserName,
+              callType: msg.callType,
+            });
+          }
+          break;
+        }
+
+        case 'USER_OFFLINE':
+        case 'USER_DISCONNECT': {
+          const uId = msg.userId || boundUserId;
+          if (uId) {
+            const timer = this.disconnectTimers.get(uId);
+            if (timer) {
+              clearTimeout(timer);
+              this.disconnectTimers.delete(uId);
+            }
+            if (uId === boundUserId) {
+              this.setAttachment(ws, { ...meta, boundUserId: null });
+            }
+            this.removeUserImmediate(uId);
+            await this.syncNextAlarm();
+          }
+          break;
+        }
+
+        default:
+          break;
+      }
+    } catch (err) {
+      console.error('[Cloudflare WS] Message error:', err);
+    }
+  }
+
+  public async handleWebSocketClose(ws: any, _code?: number, _reason?: string): Promise<void> {
+    await this.ensureHydrated();
+    const meta = this.getAttachment(ws);
+    const boundUserId = meta.boundUserId;
+    this.sockets.delete(ws);
+
+    if (boundUserId) {
+      this.setAttachment(ws, { ...meta, boundUserId: null });
+    }
+
+    try {
+      ws.close?.();
+    } catch {}
+
+    if (boundUserId) {
+      const remaining = this.getLiveSocketsForUser(boundUserId).filter((s) => s !== ws);
+      if (remaining.length === 0) {
+        if (this.storage?.setAlarm) {
+          // Hibernation-safe Durable Object alarm grace period
+          this.disconnectDeadlines.set(boundUserId, Date.now() + DISCONNECT_GRACE_MS);
+          await this.persistState();
+          await this.syncNextAlarm();
+        } else {
+          // Non-DO isolate fallback
+          const timer = setTimeout(() => {
+            this.disconnectTimers.delete(boundUserId);
+            if (this.getLiveSocketsForUser(boundUserId).length > 0) return;
+            this.removeUserImmediate(boundUserId);
+          }, DISCONNECT_GRACE_MS);
+          this.disconnectTimers.set(boundUserId, timer);
+        }
+      }
+    }
+  }
+
+  public async handleAlarm(): Promise<void> {
+    await this.ensureHydrated();
+    const now = Date.now();
+    let changed = false;
+
+    for (const [uId, deadline] of Array.from(this.disconnectDeadlines.entries())) {
+      if (now >= deadline) {
+        this.disconnectDeadlines.delete(uId);
+        changed = true;
+        if (this.getLiveSocketsForUser(uId).length === 0) {
+          this.removeUserImmediate(uId);
+        }
+      }
+    }
+
+    if (changed) {
+      await this.persistState();
+      await this.syncNextAlarm();
+    }
+  }
+
   public async handleHttpRequest(request: Request): Promise<Response> {
+    await this.ensureHydrated();
     const url = new URL(request.url);
     const pathname = url.pathname.replace(/\/+$/, '');
     const headers = {
@@ -659,6 +983,8 @@ export class CfHubCore {
           success: true,
           users: this.getUsers(),
           channels: this.channels,
+          hibernation: this.useHibernation,
+          socketCount: this.getAllSockets().length,
           timestamp: Date.now(),
         });
       }
@@ -670,8 +996,9 @@ export class CfHubCore {
         const replacesUserId = typeof body?.replacesUserId === 'string' ? body.replacesUserId : '';
         if (replacesUserId && replacesUserId !== user.id) {
           this.users.delete(replacesUserId);
-          this.userToSockets.delete(replacesUserId);
+          this.disconnectDeadlines.delete(replacesUserId);
         }
+        this.disconnectDeadlines.delete(user.id);
         const userObj = this.upsertUser(user);
         this.broadcastUsers();
         return json({ success: true, user: userObj, users: this.getUsers() });
@@ -738,6 +1065,7 @@ export class CfHubCore {
         if (!this.messages.some((m) => m.id === newMsg.id)) {
           this.messages.push(newMsg);
           if (this.messages.length > 200) this.messages.shift();
+          this.schedulePersist();
         }
         this.broadcast({
           type: 'DB_SYNC',
@@ -754,6 +1082,7 @@ export class CfHubCore {
           this.markDeleted(messageId);
           const idx = this.messages.findIndex((m) => m.id === messageId);
           if (idx >= 0) this.messages.splice(idx, 1);
+          this.schedulePersist();
           this.broadcast({ type: 'SQL_DELETE', table: 'messages', id: messageId });
         }
         return json({ success: true });
@@ -766,6 +1095,7 @@ export class CfHubCore {
             if (m.channel_id === channelId) this.markDeleted(m.id);
           });
           this.messages = this.messages.filter((m) => m.channel_id !== channelId);
+          this.schedulePersist();
           this.broadcast({ type: 'SQL_DELETE_CHANNEL', table: 'messages', channel_id: channelId });
         }
         return json({ success: true });
@@ -774,6 +1104,7 @@ export class CfHubCore {
       if (request.method === 'DELETE' && pathname === '/api/ws-db/messages/all') {
         this.messages = [];
         this.deletedIds.clear();
+        this.schedulePersist();
         this.broadcast({ type: 'DB_CLEAR_MESSAGES' });
         return json({ success: true });
       }

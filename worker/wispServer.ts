@@ -272,7 +272,7 @@ export async function handleWispRequest(request: Request, env?: any): Promise<Re
   const socks5Pool = resolveSocks5Pool(env, clientKey);
 
   const safeWsSend = (payload: Uint8Array | string) => {
-    if (server.readyState !== 1) return;
+    if (typeof (server as any).readyState === 'number' && (server as any).readyState !== 1) return;
     try {
       server.send(payload);
     } catch {}
@@ -323,16 +323,15 @@ export async function handleWispRequest(request: Request, env?: any): Promise<Re
     // 1. Zero-latency intercept for text ping/pong heartbeats
     if (typeof event.data === 'string') {
       const trimmed = event.data.trim();
+      const lower = trimmed.toLowerCase();
       if (
-        trimmed === '{"type":"ping"}' ||
-        trimmed === 'ping' ||
-        trimmed === '{"type":"PING"}' ||
-        trimmed === '{"type":"pong"}'
+        lower === '{"type":"ping"}' ||
+        lower === 'ping' ||
+        lower === '{"type":"pong"}' ||
+        lower === 'pong'
       ) {
-        if (trimmed.includes('ping')) {
-          try {
-            server.send('{"type":"pong"}');
-          } catch {}
+        if (lower.includes('ping')) {
+          safeWsSend(trimmed === '{"type":"PING"}' ? '{"type":"PONG"}' : '{"type":"pong"}');
         }
         return;
       }

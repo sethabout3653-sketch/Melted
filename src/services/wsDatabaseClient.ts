@@ -198,7 +198,9 @@ export function resolveWebSocketUrl(): string {
     }
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return `${protocol}//${window.location.host}/ws-db`;
+    const roomParam = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('room') : null;
+    const base = `${protocol}//${window.location.host}/ws-db`;
+    return roomParam ? `${base}?room=${encodeURIComponent(roomParam)}` : base;
   } catch {
     return 'ws://localhost:3000/ws-db';
   }
@@ -239,6 +241,7 @@ export function useWebSocketDatabase(currentUser: {
   const processedRtcSignalsRef = useRef<Set<string>>(new Set());
   const sessionBootTimeRef = useRef<number>(Date.now());
   const lastHttpSyncAtRef = useRef<number>(0);
+  const lastWsRxAtRef = useRef<number>(Date.now());
 
   const currentUserRef = useRef(currentUser);
   currentUserRef.current = currentUser;
@@ -561,12 +564,19 @@ export function useWebSocketDatabase(currentUser: {
     };
   }, []);
 
-  // Presence heartbeat: the server's user TTL is refreshed by application messages, not transport pings
+  // Presence heartbeat: exact {"type":"PING"} allows Cloudflare DO setWebSocketAutoResponse to reply without waking from hibernation
   const startHeartbeat = useCallback(() => {
     if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
+    lastWsRxAtRef.current = Date.now();
     pingIntervalRef.current = setInterval(() => {
-      sendTransportMessage({ type: 'PING', timestamp: Date.now() });
-    }, 12000);
+      if (rawWsRef.current && rawWsRef.current.readyState === WebSocket.OPEN) {
+        if (Date.now() - lastWsRxAtRef.current > 45000) {
+          try { rawWsRef.current.close(4000, 'Heartbeat timeout'); } catch {}
+          return;
+        }
+      }
+      sendTransportMessage({ type: 'PING' });
+    }, 15000);
   }, [sendTransportMessage]);
 
   const stopHeartbeat = useCallback(() => {
@@ -579,9 +589,10 @@ export function useWebSocketDatabase(currentUser: {
   const handleIncomingMessage = useCallback(
     (msg: any) => {
       try {
+        lastWsRxAtRef.current = Date.now();
         if (!msg || typeof msg !== 'object') return;
         if (msg.type === 'PING') {
-          sendTransportMessage({ type: 'PONG', timestamp: Date.now() });
+          sendTransportMessage({ type: 'PONG' });
           return;
         }
         if (msg.type === 'PONG') return;
@@ -748,7 +759,9 @@ export function useWebSocketDatabase(currentUser: {
       };
 
       ws.onmessage = (event) => {
+        lastWsRxAtRef.current = Date.now();
         try {
+          if (typeof event.data === 'string' && event.data === 'PONG') return;
           const parsed = JSON.parse(typeof event.data === 'string' ? event.data : String(event.data));
           handleIncomingMessage(parsed);
         } catch {}
@@ -795,13 +808,14 @@ export function useWebSocketDatabase(currentUser: {
     connect();
     httpSyncIntervalRef.current = setInterval(() => {
       const wsOpen = isTransportConnected();
-      const minInterval = wsOpen ? 4000 : 400;
+      // Skip HTTP fallback polling while WebSocket is live so Cloudflare Durable Object can hibernate
+      if (wsOpen) return;
       const now = Date.now();
-      if (now - lastHttpSyncAtRef.current >= minInterval) {
+      if (now - lastHttpSyncAtRef.current >= 600) {
         lastHttpSyncAtRef.current = now;
         fetchHttpSync();
       }
-    }, 400);
+    }, 600);
     const handleOnline = () => {
       lastHttpSyncAtRef.current = Date.now();
       fetchHttpSync();

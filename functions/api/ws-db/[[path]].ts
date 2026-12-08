@@ -1,7 +1,13 @@
 import { CfHubCore } from '../../../worker/cfHubCore';
+import {
+  forwardToExternalWebSocket,
+  isWebSocketUpgrade,
+  resolveRoomName,
+  toHttpProxyUrl,
+} from '../../../worker/wsProxy';
 
 // Cloudflare Pages Function: /api/ws-db/* HTTP signaling & presence endpoints
-// Shares the same isolate hub as /functions/ws-db.ts, or forwards to SIGNALING_HUB / WS_HUB_URL if configured.
+// Routes through bound SIGNALING_HUB Durable Object, relays to WS_HUB_URL, or uses isolate hub.
 interface PagesWsEnv {
   SIGNALING_HUB?: {
     idFromName(name: string): unknown;
@@ -17,14 +23,19 @@ export async function onRequest(context: { request: Request; env?: PagesWsEnv })
   const { request, env } = context;
 
   if (env?.SIGNALING_HUB) {
-    const hub = env.SIGNALING_HUB.get(env.SIGNALING_HUB.idFromName('global'));
+    const roomName = resolveRoomName(request);
+    const hub = env.SIGNALING_HUB.get(env.SIGNALING_HUB.idFromName(roomName));
     return hub.fetch(request);
   }
 
   if (env?.WS_HUB_URL) {
     try {
       const incomingUrl = new URL(request.url);
-      const targetUrl = new URL(`${incomingUrl.pathname}${incomingUrl.search}`, env.WS_HUB_URL);
+      const baseHubUrl = toHttpProxyUrl(env.WS_HUB_URL);
+      const targetUrl = new URL(`${incomingUrl.pathname}${incomingUrl.search}`, baseHubUrl);
+      if (isWebSocketUpgrade(request)) {
+        return await forwardToExternalWebSocket(request, targetUrl.toString());
+      }
       return await fetch(new Request(targetUrl.toString(), request));
     } catch {}
   }

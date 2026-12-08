@@ -5,6 +5,7 @@ import {
   rewriteCss,
   rewriteJsWithEsmUrls,
 } from '../src/server/scramjetRewriter';
+import { forwardToExternalWebSocket, isWebSocketUpgrade } from './wsProxy';
 
 export const SCRAMJET_HTTP_PREFIX = '/scramjet-http/';
 
@@ -309,6 +310,12 @@ export async function handleScramjetEdgeProxy(
     return new Response('Invalid Scramjet target URL', {
       status: 400,
       headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    });
+  }
+
+  if (isWebSocketUpgrade(request)) {
+    return forwardToExternalWebSocket(request, targetUrl.href, {
+      Origin: targetUrl.origin,
     });
   }
 

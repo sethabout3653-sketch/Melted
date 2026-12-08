@@ -1,4 +1,5 @@
 import { SignalingHub } from './signalingHub';
+import { isWebSocketUpgrade, resolveRoomName } from './wsProxy';
 
 export { SignalingHub };
 
@@ -184,13 +185,23 @@ export default {
         reqPath === '/api/watch-history' ||
         reqPath === '/api/watch-history/'
       ) {
+        if ((reqPath === '/ws-db' || reqPath === '/ws-db/') && request.method !== 'OPTIONS' && !isWebSocketUpgrade(request)) {
+          return new Response('Expected WebSocket Upgrade', {
+            status: 426,
+            headers: {
+              Upgrade: 'websocket',
+              'Access-Control-Allow-Origin': '*',
+            },
+          });
+        }
         if (!env?.SIGNALING_HUB) {
           return new Response(JSON.stringify({ error: 'SIGNALING_HUB binding unavailable' }), {
             status: 503,
             headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
           });
         }
-        const hub = env.SIGNALING_HUB.get(env.SIGNALING_HUB.idFromName('global'));
+        const roomName = resolveRoomName(request);
+        const hub = env.SIGNALING_HUB.get(env.SIGNALING_HUB.idFromName(roomName));
         return hub.fetch(request);
       }
 
