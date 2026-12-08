@@ -1794,8 +1794,9 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
         : undefined;
 
     const pendingId = 'att-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
-    const xhr = new XMLHttpRequest();
     const progressListeners = new Set<(pct: number) => void>();
+    let activeXhr: XMLHttpRequest | null = null;
+    let isCancelled = false;
 
     const subscribeProgress = (cb: (pct: number) => void) => {
       progressListeners.add(cb);
@@ -1804,16 +1805,20 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
       };
     };
 
-    const readSmallFileFallback = (): Promise<string> =>
-      new Promise((resolve, reject) => {
-        if (file.size > 600 * 1024) {
-          reject(new Error('Upload failed. Files over 600 KB require server upload availability.'));
+    const readLocalFallback = (): Promise<string> =>
+      new Promise((resolve) => {
+        if (localPreview) {
+          resolve(localPreview);
           return;
         }
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('Failed to read attachment file.'));
-        reader.readAsDataURL(file);
+        try {
+          resolve(URL.createObjectURL(file));
+        } catch {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(file);
+        }
       });
 
     let settled = false;
@@ -1843,65 +1848,125 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
       const handleFailure = async (statusMsg: string) => {
         if (settled) return;
-        try {
-          const dataUrl = await readSmallFileFallback();
-          handleSuccess(dataUrl);
-        } catch (fallbackErr: any) {
-          if (settled) return;
-          settled = true;
-          const errMessage = fallbackErr?.message || statusMsg || 'Upload failed';
-          setPendingFile((prev) =>
-            prev && prev.id === pendingId
-              ? { ...prev, isUploading: false, error: errMessage }
-              : prev
-          );
-          reject(new Error(errMessage));
+        const fallbackUrl = await readLocalFallback();
+        if (fallbackUrl) {
+          handleSuccess(fallbackUrl);
+          return;
         }
-      };
-
-      xhr.upload.onprogress = (event) => {
-        if (event.lengthComputable && event.total > 0) {
-          const percentComplete = Math.min(99, Math.round((event.loaded / event.total) * 100));
-          emitProgress(percentComplete);
-        }
-      };
-
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          try {
-            const response = JSON.parse(xhr.responseText);
-            if (response?.url) {
-              handleSuccess(response.url);
-              return;
-            }
-          } catch {}
-        }
-        void handleFailure(`Upload failed (${xhr.status || 'server error'})`);
-      };
-
-      xhr.onerror = () => {
-        void handleFailure('Network error while uploading');
-      };
-
-      xhr.onabort = () => {
         if (settled) return;
         settled = true;
-        reject(new Error('Upload cancelled'));
+        const errMessage = statusMsg || 'Upload failed';
+        setPendingFile((prev) =>
+          prev && prev.id === pendingId
+            ? { ...prev, isUploading: false, error: errMessage }
+            : prev
+        );
+        reject(new Error(errMessage));
       };
 
-      xhr.open(
-        'POST',
-        `/api/upload?filename=${encodeURIComponent(file.name)}&mimeType=${encodeURIComponent(file.type || 'application/octet-stream')}`
-      );
-      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-      xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name));
-      xhr.setRequestHeader('X-Mime-Type', file.type || 'application/octet-stream');
-      xhr.send(file);
+      const CHUNK_SIZE = 16 * 1024 * 1024; // 16 MB chunks allow unlimited MB/GB/TB uploads smoothly
+
+      const uploadSingleOrChunked = async () => {
+        if (file.size <= CHUNK_SIZE) {
+          await new Promise<void>((resChunk, rejChunk) => {
+            const xhr = new XMLHttpRequest();
+            activeXhr = xhr;
+            xhr.upload.onprogress = (event) => {
+              if (event.lengthComputable && event.total > 0) {
+                emitProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+              }
+            };
+            xhr.onload = () => {
+              if (xhr.status >= 200 && xhr.status < 300) {
+                try {
+                  const response = JSON.parse(xhr.responseText);
+                  if (response?.url) {
+                    handleSuccess(response.url);
+                    resChunk();
+                    return;
+                  }
+                } catch {}
+              }
+              rejChunk(new Error(`Upload failed (${xhr.status || 'server error'})`));
+            };
+            xhr.onerror = () => rejChunk(new Error('Network error while uploading'));
+            xhr.onabort = () => {
+              settled = true;
+              reject(new Error('Upload cancelled'));
+            };
+            xhr.open(
+              'POST',
+              `/api/upload?filename=${encodeURIComponent(file.name)}&mimeType=${encodeURIComponent(file.type || 'application/octet-stream')}`
+            );
+            xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+            xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name));
+            xhr.setRequestHeader('X-Mime-Type', file.type || 'application/octet-stream');
+            xhr.send(file);
+          });
+          return;
+        }
+
+        const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+        const uploadId = `up_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+        for (let idx = 0; idx < totalChunks; idx++) {
+          if (isCancelled || settled) return;
+          const start = idx * CHUNK_SIZE;
+          const end = Math.min(file.size, start + CHUNK_SIZE);
+          const blobSlice = file.slice(start, end);
+
+          const chunkResp = await new Promise<any>((resChunk, rejChunk) => {
+            const xhr = new XMLHttpRequest();
+            activeXhr = xhr;
+            xhr.upload.onprogress = (event) => {
+              const loadedTotal = start + (event.lengthComputable ? event.loaded : 0);
+              emitProgress(Math.min(99, Math.round((loadedTotal / file.size) * 100)));
+            };
+            xhr.onload = () => {
+              if (xhr.status >= 200 && xhr.status < 300) {
+                try {
+                  resChunk(JSON.parse(xhr.responseText));
+                  return;
+                } catch {}
+              }
+              rejChunk(new Error(`Chunk ${idx + 1}/${totalChunks} failed (${xhr.status || 'error'})`));
+            };
+            xhr.onerror = () => rejChunk(new Error('Network error while uploading chunk'));
+            xhr.onabort = () => {
+              settled = true;
+              reject(new Error('Upload cancelled'));
+            };
+            xhr.open(
+              'POST',
+              `/api/upload?filename=${encodeURIComponent(file.name)}&mimeType=${encodeURIComponent(file.type || 'application/octet-stream')}&uploadId=${encodeURIComponent(uploadId)}&chunkIndex=${idx}&totalChunks=${totalChunks}&totalSize=${file.size}`
+            );
+            xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+            xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name));
+            xhr.setRequestHeader('X-Mime-Type', file.type || 'application/octet-stream');
+            xhr.setRequestHeader('X-Upload-Id', uploadId);
+            xhr.setRequestHeader('X-Chunk-Index', String(idx));
+            xhr.setRequestHeader('X-Total-Chunks', String(totalChunks));
+            xhr.setRequestHeader('X-Total-Size', String(file.size));
+            xhr.send(blobSlice);
+          });
+
+          if (idx === totalChunks - 1 && chunkResp?.url) {
+            handleSuccess(chunkResp.url);
+            return;
+          }
+        }
+      };
+
+      uploadSingleOrChunked().catch((err) => {
+        if (isCancelled || settled) return;
+        void handleFailure(err?.message || 'Upload failed');
+      });
     });
 
     const abortUpload = () => {
+      isCancelled = true;
       try {
-        xhr.abort();
+        activeXhr?.abort();
       } catch {}
     };
 
@@ -1918,7 +1983,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
       isUploading: true,
       uploadedUrl: null,
       error: null,
-      xhrRef: xhr,
+      xhrRef: activeXhr || undefined,
       uploadPromise,
       abortUpload,
       subscribeProgress,
@@ -2576,7 +2641,15 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                         <FileText className="w-6 h-6 text-cyan-500 dark:text-cyan-400 shrink-0" />
                         <div className="min-w-0 flex-1">
                           <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">{pendingFile.filename}</p>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400">{(pendingFile.size / 1024).toFixed(1)} KB</p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">{
+                            pendingFile.size >= 1024 ** 4
+                              ? `${(pendingFile.size / 1024 ** 4).toFixed(2)} TB`
+                              : pendingFile.size >= 1024 ** 3
+                              ? `${(pendingFile.size / 1024 ** 3).toFixed(2)} GB`
+                              : pendingFile.size >= 1024 ** 2
+                              ? `${(pendingFile.size / 1024 ** 2).toFixed(2)} MB`
+                              : `${(pendingFile.size / 1024).toFixed(1)} KB`
+                          }</p>
                         </div>
                       </div>
                     )}

@@ -29,9 +29,12 @@ export async function onRequest(context: {
   const parts = rawPath.split('/').filter(Boolean);
   const bypassCache = url.searchParams.get('refresh') === '1';
   const requestedProvider = url.searchParams.get('provider') || url.searchParams.get('server') || undefined;
+  const rawMode = (url.searchParams.get('mode') || 'auto').trim().toLowerCase();
+  const mode: 'auto' | 'pstream' | 'fallback' =
+    rawMode === 'pstream' || rawMode === 'fallback' ? rawMode : 'auto';
   try {
     if (parts[0] === 'movie' && parts[1]) {
-      const streams = await scrapeMovieStreams('movie', decodeURIComponent(parts[1]), undefined, undefined, bypassCache, requestedProvider);
+      const streams = await scrapeMovieStreams('movie', decodeURIComponent(parts[1]), undefined, undefined, bypassCache, requestedProvider, { mode });
       return new Response(JSON.stringify({ streams, providers: listMovieProviders() }), { status: 200, headers: CORS_HEADERS });
     }
     if (parts[0] === 'tv' && parts[1] && parts[2] && parts[3]) {
@@ -41,7 +44,8 @@ export async function onRequest(context: {
         decodeURIComponent(parts[2]),
         decodeURIComponent(parts[3]),
         bypassCache,
-        requestedProvider
+        requestedProvider,
+        { mode }
       );
       return new Response(JSON.stringify({ streams, providers: listMovieProviders() }), { status: 200, headers: CORS_HEADERS });
     }

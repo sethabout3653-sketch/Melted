@@ -1729,14 +1729,18 @@ async function looksLikeMedia(r: Response): Promise<boolean> {
   return !head.startsWith('<') && !head.startsWith('{');
 }
 
+const isEdgeWorkerRuntime = (): boolean =>
+  typeof (globalThis as any).WebSocketPair !== 'undefined' || typeof process === 'undefined';
+
 async function isAlive(stream: MovieStream): Promise<'live' | 'unverified' | 'dead'> {
   if (NON_ENGLISH_NAME_REGEX.test(stream.providerName)) {
     return 'dead';
   }
+  const edge = isEdgeWorkerRuntime();
   const get = (url: string, extra: Record<string, string> = {}) =>
     fetch(url, {
       headers: { ...upstreamHeaders(url, stream.headers), ...extra },
-      signal: AbortSignal.timeout(CHECK_TIMEOUT),
+      signal: AbortSignal.timeout(edge ? 8000 : CHECK_TIMEOUT),
     });
 
   try {
@@ -1749,7 +1753,8 @@ async function isAlive(stream: MovieStream): Promise<'live' | 'unverified' | 'de
       return 'unverified';
     }
     let url = stream.url;
-    for (let depth = 0; depth < 3; depth++) {
+    const maxDepth = edge ? 1 : 3;
+    for (let depth = 0; depth < maxDepth; depth++) {
       const r = await get(url);
       if (r.status === 404 || r.status === 410) return 'dead';
       const ct = (r.headers.get('content-type') || '').toLowerCase();
@@ -1777,6 +1782,10 @@ async function isAlive(stream: MovieStream): Promise<'live' | 'unverified' | 'de
         .map((l) => l.trim())
         .find((l) => l && !l.startsWith('#'));
       if (!ref) return 'unverified';
+      // On Cloudflare Workers/Pages edge runtime, stay well within the 50-subrequest cap:
+      // once the playlist confirms #EXTM3U + playable stream/segment entries, mark live without chaining 2+ extra fetches.
+      if (edge) return 'live';
+
       const next = childUrl(ref, r.url || url, new URL(url).searchParams.get('token'));
       if (!text.includes('#EXT-X-STREAM-INF')) {
         const ok = await looksLikeMedia(await get(next)).catch(() => false);
@@ -2016,18 +2025,30 @@ export async function scrapeMovieStreams(
             const baseIdxMatch = provider.id.match(/^pstream-node-(\d+)$/);
             if (baseIdxMatch) {
               const nodeNum = parseInt(baseIdxMatch[1], 10);
-              const primaryRes = await getMemoizedBaseStreams(nodeNum - 1);
-              if (primaryRes.length > 0) {
-                const pick = primaryRes[(nodeNum - 1) % primaryRes.length];
-                extracted = [{ ...pick, provider: provider.id, providerName: provider.name }];
-              } else {
-                // Borrow any live stream from already-connected providers so this node always works
+              const edge = isEdgeWorkerRuntime();
+              if (edge) {
+                // On Cloudflare edge, hydrate all 500+ P-Stream nodes from already-verified live/cached pools with ZERO extra subrequests
                 const anyLive = liveSlots.flat().filter((s): s is MovieStream => Boolean(s));
-                if (anyLive.length > 0) {
-                  const pick = anyLive[(nodeNum - 1) % anyLive.length];
+                const anyPool = anyLive.length > 0 ? anyLive : fallbackSlots.flat().filter((s): s is MovieStream => Boolean(s));
+                if (anyPool.length > 0) {
+                  const pick = anyPool[(nodeNum - 1) % anyPool.length];
                   extracted = [{ ...pick, provider: provider.id, providerName: provider.name }];
                 } else {
                   extracted = [];
+                }
+              } else {
+                const primaryRes = await getMemoizedBaseStreams(nodeNum - 1);
+                if (primaryRes.length > 0) {
+                  const pick = primaryRes[(nodeNum - 1) % primaryRes.length];
+                  extracted = [{ ...pick, provider: provider.id, providerName: provider.name }];
+                } else {
+                  const anyLive = liveSlots.flat().filter((s): s is MovieStream => Boolean(s));
+                  if (anyLive.length > 0) {
+                    const pick = anyLive[(nodeNum - 1) % anyLive.length];
+                    extracted = [{ ...pick, provider: provider.id, providerName: provider.name }];
+                  } else {
+                    extracted = [];
+                  }
                 }
               }
             } else {
@@ -2168,7 +2189,6 @@ export async function scrapeMovieStreams(
     });
   };
 
-  // Run all primary P-Stream & distinct extractors with smart grace window, then hydrate the 500+ P-Stream node pool
   emit({
     phase: 'pstream',
     providerId: 'pstream',
@@ -2177,11 +2197,70 @@ export async function scrapeMovieStreams(
     message: 'Connecting to P-Stream servers...',
   });
 
+  const edge = isEdgeWorkerRuntime();
+
   if (primaryProviders.length > 0) {
-    await runBatchWithDeadline(primaryProviders, 'pstream', 18_000, 3_500, 6);
+    if (edge && providerScope === 'all') {
+      // Cloudflare Workers / Pages free limit is 50 subrequests per request.
+      // Execute in focused priority waves so fast P-Stream & core backends never hit "Too many subrequests".
+      const wave1Ids = new Set([
+        'pstream-vidnest',
+        'pstream-ridomovies',
+        'pstream-fsharetv',
+        'pstream-rgshows',
+        'pstream-cloudnestra',
+        'vidrock',
+        'vidzee-v6english',
+        'vidzee-peak',
+        'vidsrc',
+        'autoembed',
+        'vixsrc',
+        'vidlink',
+      ]);
+      const wave2Ids = new Set([
+        'vidfast',
+        'vidcore',
+        'twoembed',
+        'vidspark',
+        'cinesrc',
+        'vidprime-helix',
+        'vidnest-alfa',
+        'vidzee-dcloud',
+        'vidzee-tik',
+        'vidup',
+      ]);
+
+      const wave1 = primaryProviders.filter((p) => wave1Ids.has(p.id));
+      const wave2 = primaryProviders.filter((p) => wave2Ids.has(p.id));
+
+      if (mode !== 'fallback' && wave1.length > 0) {
+        await runBatchWithDeadline(wave1, 'pstream', 14_000, 3_500, 3);
+      }
+      const liveAfterWave1 = collectLiveOnly();
+      if (liveAfterWave1.length > 0) {
+        try { options?.onPartialStreams?.(liveAfterWave1); } catch {}
+      }
+
+      if ((mode === 'fallback' || liveAfterWave1.length < 2) && wave2.length > 0 && !options?.signal?.aborted) {
+        emit({
+          phase: 'fallback',
+          providerId: 'fallback',
+          providerName: 'Fallback Servers',
+          state: 'fallback_started',
+          message: 'Expanding search across fallback servers...',
+        });
+        await runBatchWithDeadline(wave2, 'fallback', 12_000, 3_000, 2);
+      }
+    } else {
+      await runBatchWithDeadline(primaryProviders, 'pstream', 18_000, 3_500, 6);
+      const livePrimary = collectLiveOnly();
+      if (livePrimary.length > 0) {
+        try { options?.onPartialStreams?.(livePrimary); } catch {}
+      }
+    }
   }
 
-  // Hydrate all 500+ P-Stream nodes using live verified streams & coalesced base extractors (zero rate-limit flood)
+  // Hydrate all 500+ P-Stream nodes using live verified streams & coalesced base extractors
   if (nodePoolProviders.length > 0 && !options?.signal?.aborted) {
     const nodeTasks = executeProviderBatch(nodePoolProviders, 'pstream', 8_000, () => {}, true);
     await withTimeout(Promise.all(nodeTasks), 8_000, []);
@@ -2189,9 +2268,10 @@ export async function scrapeMovieStreams(
 
   let streams = collect();
 
-  // Follow-up retry wave if zero streams found
+  // Follow-up retry wave if zero streams found (non-edge or edge with remaining budget)
   let wave = 1;
   while (
+    !edge &&
     streams.length === 0 &&
     wave < 2 &&
     Date.now() - startedAt < HARD_DEADLINE - 5000 &&

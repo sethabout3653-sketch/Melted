@@ -1920,7 +1920,7 @@ app.use(express.urlencoded({ limit: '250mb', extended: true }));
 app.use('/api', (req, res, next) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-SJ-Url, X-SJ-Method, X-SJ-Headers, X-Filename, X-Mime-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-SJ-Url, X-SJ-Method, X-SJ-Headers, X-Filename, X-Mime-Type, X-Upload-Id, X-Chunk-Index, X-Total-Chunks');
   res.setHeader('Access-Control-Expose-Headers', 'X-SJ-Meta, X-SJ-Meta-In-Body');
   if (req.method === 'OPTIONS') {
     return res.sendStatus(200);
@@ -2254,63 +2254,138 @@ app.use('/uploads', (req, res, next) => {
   next();
 }, express.static(uploadsDir));
 
-// File Upload Endpoint (supports fast raw binary streaming and JSON base64 fallback)
-app.post(
-  '/api/upload',
-  express.raw({
-    type: (req) => !String(req.headers['content-type'] || '').toLowerCase().includes('application/json'),
-    limit: '100mb',
-  }),
-  async (req, res) => {
-    try {
-      let filename = '';
-      let mimeType = 'application/octet-stream';
-      let buffer: Buffer;
+// File Upload Endpoint (unlimited KB/MB/GB/TB streaming + chunked upload to disk + JSON base64 fallback)
+app.post('/api/upload', async (req, res) => {
+  req.setTimeout(0);
+  res.setTimeout(0);
+  try {
+    const contentType = String(req.headers['content-type'] || '').toLowerCase();
 
-      if (Buffer.isBuffer(req.body)) {
-        const rawHeaderName = String(req.headers['x-filename'] || req.query.filename || 'upload.bin');
-        try {
-          filename = decodeURIComponent(rawHeaderName);
-        } catch {
-          filename = rawHeaderName;
-        }
-        mimeType = String(req.headers['x-mime-type'] || req.query.mimeType || 'application/octet-stream');
-        buffer = req.body;
-      } else {
-        const { filename: jsonName, base64Data, mimeType: jsonMime } = req.body || {};
-        filename = String(jsonName || '');
-        mimeType = String(jsonMime || 'application/octet-stream');
-        if (!filename || !base64Data) {
-          return res.status(400).json({ error: 'Missing filename or file data' });
-        }
-        const cleanBase64 = String(base64Data).replace(/^data:[^;]+;base64,/, '');
-        buffer = Buffer.from(cleanBase64, 'base64');
+    if (contentType.includes('application/json')) {
+      const { filename: jsonName, base64Data, mimeType: jsonMime } = (req.body || {}) as any;
+      const filename = String(jsonName || '');
+      const mimeType = String(jsonMime || 'application/octet-stream');
+      if (!filename || !base64Data) {
+        return res.status(400).json({ error: 'Missing filename or file data' });
       }
-
-      if (!filename || !buffer || buffer.length === 0) {
+      const cleanBase64 = String(base64Data).replace(/^data:[^;]+;base64,/, '');
+      const buffer = Buffer.from(cleanBase64, 'base64');
+      if (!buffer.length) {
         return res.status(400).json({ error: 'Empty upload payload' });
       }
-
       const safeBase = path.basename(filename).replace(/[^a-zA-Z0-9_.-]/g, '_') || 'file';
       const safeName = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}_${safeBase}`;
-      const filePath = path.join(uploadsDir, safeName);
-
-      await fs.promises.writeFile(filePath, buffer);
-
-      const publicUrl = `/uploads/${safeName}`;
-      res.json({
+      await fs.promises.writeFile(path.join(uploadsDir, safeName), buffer);
+      return res.json({
         success: true,
-        url: publicUrl,
+        url: `/uploads/${safeName}`,
         filename,
         size: buffer.length,
         mimeType,
       });
-    } catch (err: any) {
-      console.error('File upload error:', err);
+    }
+
+    const rawHeaderName = String(req.headers['x-filename'] || req.query.filename || 'upload.bin');
+    let filename = rawHeaderName;
+    try {
+      filename = decodeURIComponent(rawHeaderName);
+    } catch {}
+    const mimeType = String(req.headers['x-mime-type'] || req.query.mimeType || 'application/octet-stream');
+    const safeBase = path.basename(filename).replace(/[^a-zA-Z0-9_.-]/g, '_') || 'file';
+
+    const rawUploadId = String(req.headers['x-upload-id'] || req.query.uploadId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    const chunkIndex = Number(req.headers['x-chunk-index'] ?? req.query.chunkIndex ?? -1);
+    const totalChunks = Number(req.headers['x-total-chunks'] ?? req.query.totalChunks ?? -1);
+
+    if (rawUploadId && chunkIndex >= 0 && totalChunks >= 1) {
+      const tempName = `.part_${rawUploadId}_${safeBase}`;
+      const tempPath = path.join(uploadsDir, tempName);
+      const ws = fs.createWriteStream(tempPath, { flags: chunkIndex === 0 ? 'w' : 'a' });
+      let chunkBytes = 0;
+
+      await new Promise<void>((resolve, reject) => {
+        req.on('data', (chunk: Buffer) => {
+          chunkBytes += chunk.length;
+        });
+        req.on('aborted', () => {
+          ws.destroy();
+          reject(new Error('Upload aborted'));
+        });
+        req.on('error', (err) => {
+          ws.destroy();
+          reject(err);
+        });
+        ws.on('error', reject);
+        ws.on('finish', resolve);
+        req.pipe(ws);
+      });
+
+      if (chunkIndex < totalChunks - 1) {
+        return res.json({
+          success: true,
+          partial: true,
+          chunkIndex,
+          totalChunks,
+          chunkBytes,
+        });
+      }
+
+      const finalName = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}_${safeBase}`;
+      const finalPath = path.join(uploadsDir, finalName);
+      await fs.promises.rename(tempPath, finalPath);
+      const stat = await fs.promises.stat(finalPath);
+      return res.json({
+        success: true,
+        url: `/uploads/${finalName}`,
+        filename,
+        size: stat.size,
+        mimeType,
+      });
+    }
+
+    const safeName = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}_${safeBase}`;
+    const filePath = path.join(uploadsDir, safeName);
+    const ws = fs.createWriteStream(filePath);
+    let totalBytes = 0;
+
+    await new Promise<void>((resolve, reject) => {
+      req.on('data', (chunk: Buffer) => {
+        totalBytes += chunk.length;
+      });
+      req.on('aborted', () => {
+        ws.destroy();
+        fs.promises.unlink(filePath).catch(() => {});
+        reject(new Error('Upload aborted'));
+      });
+      req.on('error', (err) => {
+        ws.destroy();
+        fs.promises.unlink(filePath).catch(() => {});
+        reject(err);
+      });
+      ws.on('error', reject);
+      ws.on('finish', resolve);
+      req.pipe(ws);
+    });
+
+    if (totalBytes === 0) {
+      await fs.promises.unlink(filePath).catch(() => {});
+      return res.status(400).json({ error: 'Empty upload payload' });
+    }
+
+    return res.json({
+      success: true,
+      url: `/uploads/${safeName}`,
+      filename,
+      size: totalBytes,
+      mimeType,
+    });
+  } catch (err: any) {
+    console.error('File upload error:', err);
+    if (!res.headersSent) {
       res.status(500).json({ error: 'Failed to upload file to server', message: err?.message });
     }
   }
-);
+});
 
 // User Favorites Persistent Storage Endpoint
 const favoritesStorePath = path.join(uploadsDir, 'favorites_store.json');

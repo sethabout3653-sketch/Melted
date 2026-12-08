@@ -18,10 +18,74 @@ const TMDB_DEFAULT_KEY = 'e378bd904d6b4952f9261f8f27882a9c';
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
+const isEdgeRuntime = (): boolean =>
+  typeof (globalThis as any).WebSocketPair !== 'undefined' || typeof process === 'undefined';
+
+// Lightweight Buffer shim for Cloudflare Pages deployments without nodejs_compat
+if (typeof (globalThis as any).Buffer === 'undefined') {
+  const decodeUtf8 = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+  const encodeUtf8 = (str: string) => new TextEncoder().encode(str);
+  const fromBase64 = (b64: string) => {
+    let norm = b64.replace(/-/g, '+').replace(/_/g, '/');
+    while (norm.length % 4) norm += '=';
+    const bin = atob(norm);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return arr;
+  };
+  const toBase64Url = (bytes: Uint8Array) => {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  };
+  (globalThis as any).Buffer = {
+    isBuffer: (v: unknown) => v instanceof Uint8Array,
+    from(input: string | Uint8Array | ArrayBuffer, encoding?: string) {
+      let bytes: Uint8Array;
+      if (typeof input === 'string') {
+        bytes = encoding === 'base64' || encoding === 'base64url' ? fromBase64(input) : encodeUtf8(input);
+      } else if (input instanceof Uint8Array) {
+        bytes = input;
+      } else {
+        bytes = new Uint8Array(input);
+      }
+      const wrapped: any = bytes;
+      wrapped.toString = (enc?: string) => {
+        if (enc === 'base64url') return toBase64Url(bytes);
+        if (enc === 'base64') {
+          let bin = '';
+          for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+          return btoa(bin);
+        }
+        return decodeUtf8(bytes);
+      };
+      return wrapped;
+    },
+  };
+}
+
 const tmdbMediaCache = new Map<string, Promise<MovieMedia | ShowMedia | null>>();
 
 function getTmdbKey(): string {
-  return process.env.TMDB_API_KEY || process.env.VITE_TMDB_API_KEY || TMDB_DEFAULT_KEY;
+  try {
+    if (typeof process !== 'undefined' && process.env) {
+      return process.env.TMDB_API_KEY || process.env.VITE_TMDB_API_KEY || TMDB_DEFAULT_KEY;
+    }
+  } catch {}
+  return TMDB_DEFAULT_KEY;
+}
+
+// Cloudflare Workers throws TypeError on RequestInit.credentials / mode and requires unbound-safe globalThis.fetch
+function edgeSafeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const rawInit: Record<string, any> = init ? { ...init } : {};
+  delete rawInit.credentials;
+  delete rawInit.mode;
+  const headers = new Headers(rawInit.headers || {});
+  if (!headers.has('User-Agent')) {
+    headers.set('User-Agent', UA);
+  }
+  rawInit.headers = headers;
+  return globalThis.fetch(input as any, rawInit as RequestInit);
 }
 
 async function resolveScrapeMedia(
@@ -44,7 +108,7 @@ async function resolveScrapeMedia(
     try {
       const apiKey = getTmdbKey();
       if (type === 'movie') {
-        const resp = await fetch(
+        const resp = await globalThis.fetch(
           `https://api.themoviedb.org/3/movie/${tmdbId}?api_key=${encodeURIComponent(apiKey)}&append_to_response=external_ids`,
           { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) }
         );
@@ -65,11 +129,11 @@ async function resolveScrapeMedia(
       }
 
       const [showResp, seasonResp] = await Promise.all([
-        fetch(
+        globalThis.fetch(
           `https://api.themoviedb.org/3/tv/${tmdbId}?api_key=${encodeURIComponent(apiKey)}&append_to_response=external_ids`,
           { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) }
         ),
-        fetch(
+        globalThis.fetch(
           `https://api.themoviedb.org/3/tv/${tmdbId}/season/${sNum}?api_key=${encodeURIComponent(apiKey)}`,
           { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) }
         ),
@@ -114,7 +178,7 @@ async function resolveScrapeMedia(
 }
 
 const pstreamControls = makeProviders({
-  fetcher: makeStandardFetcher(fetch as any),
+  fetcher: makeStandardFetcher(edgeSafeFetch as any),
   target: targets.ANY,
   proxyStreams: false,
 });
@@ -183,7 +247,7 @@ function makePstreamSourceTask(sourceId: string, displayName: string): ProviderT
   return {
     id: fullId,
     name: displayName,
-    timeout: 18000,
+    timeout: 14000,
     extract: async (type, tmdbId, season, episode) => {
       try {
         const media = await resolveScrapeMedia(type, tmdbId, season, episode);
@@ -200,9 +264,10 @@ function makePstreamSourceTask(sourceId: string, displayName: string): ProviderT
         }
 
         if (Array.isArray(out.embeds) && out.embeds.length > 0) {
+          const maxEmbeds = isEdgeRuntime() ? 2 : 4;
           const validEmbeds = out.embeds
             .filter((e) => !/latino|spanish|hindi/i.test(e.embedId || '') && isEnglishLanguageTag(e.embedId))
-            .slice(0, 4);
+            .slice(0, maxEmbeds);
 
           const embedResults = await Promise.all(
             validEmbeds.map(async (embed) => {
@@ -233,14 +298,11 @@ function makePstreamSourceTask(sourceId: string, displayName: string): ProviderT
 }
 
 export const PSTREAM_MOVIE_PROVIDERS: ProviderTask[] = [
-  makePstreamSourceTask('lookmovie', 'LookMovie'),
-  makePstreamSourceTask('vidnest', 'VidNest'),
   makePstreamSourceTask('ridomovies', 'RidoMovies'),
-  makePstreamSourceTask('hdrezka', 'HDRezka'),
-  makePstreamSourceTask('tugaflix', 'Tugaflix'),
   makePstreamSourceTask('fsharetv', 'FShareTV'),
   makePstreamSourceTask('cloudnestra', 'CloudNestra'),
   makePstreamSourceTask('rgshows', 'RGShows'),
+  makePstreamSourceTask('vidnest', 'VidNest'),
   makePstreamSourceTask('zunime', 'Zunime'),
   makePstreamSourceTask('animetsu', 'Animetsu'),
 ];

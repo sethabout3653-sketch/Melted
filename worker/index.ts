@@ -73,12 +73,29 @@ const routes: Array<{ pattern: RegExp; handler: Handler }> = [
       (await import('../functions/api/cover/[[path]]')).onRequest({ request, params: { path: params.filename } }),
   },
   {
+    pattern: /^\/api\/upload(?:\/(.+))?\/?$/,
+    handler: async ({ request, params }) =>
+      (await import('../functions/api/upload')).onRequest({ request, params: { path: params.filename } }),
+  },
+  {
     pattern: /^\/api\/proxy-stream\/?$/,
     handler: async ({ request }) => (await import('../functions/api/proxy-stream')).onRequest({ request }),
   },
   {
     pattern: /^\/api\/proxy-image\/?$/,
     handler: async ({ request }) => (await import('../functions/api/proxy-image')).onRequest({ request }),
+  },
+  {
+    pattern: /^\/api\/movie-server\/providers\/?$/,
+    handler: async ({ request }) => (await import('../functions/api/movie-server/providers')).onRequest({ request }),
+  },
+  {
+    pattern: /^\/api\/movie-server\/stream-events\/(.+)\/?$/,
+    handler: async ({ request, params }) =>
+      (await import('../functions/api/movie-server/stream-events/[[path]]')).onRequest({
+        request,
+        params: { path: params.filename },
+      }),
   },
   {
     pattern: /^\/api\/movie-server\/stream\/(.+)\/?$/,

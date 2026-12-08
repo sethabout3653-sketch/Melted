@@ -972,8 +972,9 @@ export function useWebSocketDatabase(currentUser: {
         }).catch(() => {});
       }
 
-      // 3. Firebase ONLY saves chat messages
+      // 3. Firebase ONLY saves chat messages (skip oversize raw data URLs > 850KB while /uploads/... & /api/upload/... save normally)
       if (deletedIdsRef.current.has(msgId)) return;
+      if (typeof finalMsg.attachment_url === 'string' && finalMsg.attachment_url.startsWith('data:') && finalMsg.attachment_url.length > 850_000) return;
       try {
         await setDoc(doc(db, 'messages', finalMsg.id), cleanData(finalMsg));
       } catch (err) {

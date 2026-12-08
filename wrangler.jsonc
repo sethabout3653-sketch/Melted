@@ -3,6 +3,7 @@
   "name": "melted",
   "main": "worker/index.ts",
   "compatibility_date": "2026-01-01",
+  "compatibility_flags": ["nodejs_compat"],
   "durable_objects": {
     "bindings": [{ "name": "SIGNALING_HUB", "class_name": "SignalingHub" }]
   },
