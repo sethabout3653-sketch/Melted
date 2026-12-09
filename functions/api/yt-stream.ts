@@ -10,8 +10,10 @@ import {
   hasPrivateCobaltConfigured,
   isCobaltOnly,
   isCobaltTunnelUrl,
+  lookupYoutubeOEmbedMetadata,
   resolveCobaltAudio,
   resolveCobaltVideo,
+  resolveDirectAudioStream,
   type CobaltEnv,
 } from '../../src/server/musicFallbackResolver';
 
@@ -127,12 +129,34 @@ async function resolveVrDirect(
   }
 }
 
+async function resolveFastNonYoutubeAudioForId(
+  videoId: string,
+  hint?: { title?: string; artist?: string; duration?: number }
+): Promise<ResolvedEdgeStream | null> {
+  const meta =
+    hint?.title
+      ? { title: hint.title, artist: hint.artist || '' }
+      : await lookupYoutubeOEmbedMetadata(videoId).catch(() => null);
+  if (!meta?.title) return null;
+  const direct = await resolveDirectAudioStream({
+    title: meta.title,
+    artist: meta.artist,
+    duration: hint?.duration,
+  }).catch(() => null);
+  if (!direct?.url || direct.isHls) return null;
+  return {
+    url: direct.url,
+    contentType: direct.contentType || 'audio/mp4',
+  };
+}
+
 async function resolveEdgeYoutubeStream(
   videoId: string,
   audioOnly: boolean,
   forceRefresh: boolean,
   poContext?: YoutubePoContext,
-  env?: CobaltEnv
+  env?: CobaltEnv,
+  audioHint?: { title?: string; artist?: string; duration?: number }
 ): Promise<ResolvedEdgeStream | null> {
   const cacheKey = `${videoId}:${audioOnly ? 'a' : 'v'}`;
   if (!forceRefresh) {
@@ -144,17 +168,28 @@ async function resolveEdgeYoutubeStream(
     edgeStreamCache.delete(cacheKey);
   }
 
-  // Always try Cobalt first when configured (zero direct embeds)
+  const edgeFetch: typeof fetch = (input, init) => fetch(input, init);
+
+  // For audio=1, race fast cookie-less audio (Saavn 320kbps / SoundCloud via oEmbed or hint) concurrently with Cobalt/Edge Innertube
+  const fastAudioPromise = audioOnly
+    ? resolveFastNonYoutubeAudioForId(videoId, audioHint).catch(() => null)
+    : Promise.resolve(null);
+
   if (hasPrivateCobaltConfigured(env)) {
-    const cobaltRes = audioOnly
-      ? await resolveCobaltAudio(videoId, env).catch(() => null)
-      : await resolveCobaltVideo(videoId, '720', env).catch(() => null);
+    const cobaltPromise = (audioOnly
+      ? resolveCobaltAudio(videoId, env)
+      : resolveCobaltVideo(videoId, '720', env)
+    ).catch(() => null);
+    const [fastAudio, cobaltRes] = await Promise.all([fastAudioPromise, cobaltPromise]);
+    if (fastAudio?.url) {
+      edgeStreamCache.set(cacheKey, { ...fastAudio, expiresAt: Date.now() + 10 * 60_000 });
+      return fastAudio;
+    }
     if (cobaltRes?.url) {
       const out: ResolvedEdgeStream = {
         url: cobaltRes.url,
         contentType: cobaltRes.contentType || (audioOnly ? 'audio/mpeg' : 'video/mp4'),
       };
-      // Never cache one-shot Cobalt /tunnel URLs across requests
       if (!isCobaltTunnelUrl(cobaltRes.url)) {
         edgeStreamCache.set(cacheKey, { ...out, expiresAt: Date.now() + 5 * 60_000 });
       }
@@ -162,17 +197,16 @@ async function resolveEdgeYoutubeStream(
     }
   }
 
-  if (isCobaltOnly(env)) {
-    return null;
-  }
-
-  const edgeFetch: typeof fetch = (input, init) => fetch(input, init);
-
-  // Race Invidious public extractors and multi-client Innertube concurrently
-  const [inv, yti] = await Promise.all([
-    resolveWithInvidious(videoId, edgeFetch, audioOnly).catch(() => null),
-    resolveWithYoutubeiJs(videoId, edgeFetch, poContext, audioOnly).catch(() => null),
+  const [fastAudio, inv, yti] = await Promise.all([
+    fastAudioPromise,
+    isCobaltOnly(env) ? Promise.resolve(null) : resolveWithInvidious(videoId, edgeFetch, audioOnly).catch(() => null),
+    isCobaltOnly(env) ? Promise.resolve(null) : resolveWithYoutubeiJs(videoId, edgeFetch, poContext, audioOnly).catch(() => null),
   ]);
+
+  if (fastAudio?.url) {
+    edgeStreamCache.set(cacheKey, { ...fastAudio, expiresAt: Date.now() + 10 * 60_000 });
+    return fastAudio;
+  }
 
   for (const candidate of [yti, inv]) {
     if (candidate?.streamUrl) {
@@ -225,10 +259,14 @@ export async function onRequest(context: { request: Request; env?: any; params?:
     url.searchParams.get('audio') === '1' || url.searchParams.get('audio') === 'true';
   const pot = (url.searchParams.get('pot') || '').trim();
   const vd = (url.searchParams.get('vd') || '').trim();
+  const hintTitle = (url.searchParams.get('title') || '').trim();
+  const hintArtist = (url.searchParams.get('artist') || '').trim();
+  const hintDuration = url.searchParams.get('duration') ? Number(url.searchParams.get('duration')) : undefined;
+  const audioHint = hintTitle ? { title: hintTitle, artist: hintArtist, duration: hintDuration } : undefined;
   const poContext: YoutubePoContext | undefined = pot ? { poToken: pot, visitorData: vd || undefined } : undefined;
 
   try {
-    let resolved = await resolveEdgeYoutubeStream(videoId, audioOnly, forceRefresh, poContext, env);
+    let resolved = await resolveEdgeYoutubeStream(videoId, audioOnly, forceRefresh, poContext, env, audioHint);
     if (!resolved) {
       return new Response(JSON.stringify({ error: 'Unable to resolve stream URL' }), {
         status: 502,

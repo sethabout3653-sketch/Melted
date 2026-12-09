@@ -41,8 +41,10 @@ import {
 import {
   hasPrivateCobaltConfigured,
   isCobaltOnly,
+  lookupYoutubeOEmbedMetadata,
   resolveCobaltAudio,
   resolveCobaltVideo,
+  resolveDirectAudioStream,
 } from './src/server/musicFallbackResolver';
 import { processGameHtml, getScaffoldingBuffer } from './src/server/scaffoldingLoader';
 import {
@@ -2103,8 +2105,38 @@ async function streamYoutubeVideoById(
         }
       : undefined;
 
+  const queryTitle = typeof req.query.title === 'string' ? req.query.title.trim() : '';
+  const queryArtist = typeof req.query.artist === 'string' ? req.query.artist.trim() : '';
+  const queryDuration = req.query.duration ? Number(req.query.duration) : undefined;
+
   const pipeAttempt = async (forceRefresh: boolean): Promise<boolean> => {
-    const resolved = await resolvePlayableYoutubeStream(videoId, forceRefresh, effectivePo, audioOnly);
+    let resolved = await resolvePlayableYoutubeStream(videoId, forceRefresh, effectivePo, audioOnly);
+    if (!resolved && audioOnly) {
+      const meta = queryTitle
+        ? { title: queryTitle, artist: queryArtist }
+        : await lookupYoutubeOEmbedMetadata(videoId).catch(() => null);
+      if (meta?.title) {
+        const direct = await resolveDirectAudioStream({
+          title: meta.title,
+          artist: meta.artist,
+          duration: queryDuration,
+        }).catch(() => null);
+        if (direct?.url && !direct.isHls) {
+          resolved = {
+            videoId,
+            url: direct.url,
+            proxyUrlStr: null,
+            contentType: direct.contentType || 'audio/mp4',
+            playerResponse: {
+              playabilityStatus: { status: 'OK', playableInEmbed: false },
+              videoDetails: { videoId },
+              streamingData: { expiresInSeconds: '600', formats: [], adaptiveFormats: [] },
+            },
+            expiresAt: Date.now() + 10 * 60 * 1000,
+          };
+        }
+      }
+    }
     if (!resolved) return false;
 
     if (resolved.audioUrl) {

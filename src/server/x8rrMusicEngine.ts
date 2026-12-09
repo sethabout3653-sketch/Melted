@@ -673,17 +673,18 @@ async function resolvePlayableAudio(params: {
     return null;
   }
 
-  // Case 2: User selected a YouTube Music track -> always try Cobalt first!
+  // Case 2: YouTube Music track -> prioritize fast cookie-less direct audio (320kbps AAC + SoundCloud), with Cobalt & YTM as backups
   if (resolvedYtmId) {
-    const strictCobaltOnly = hasPrivateCobaltConfigured() && isCobaltOnly();
-    const [cobaltStream, scFallback, altSearch] = await Promise.all([
-      resolveCobaltAudio(resolvedYtmId).catch(() => null),
-      !strictCobaltOnly && searchTitle
+    const [fastAudio, cobaltStream, altSearch] = await Promise.all([
+      searchTitle
         ? resolveNonYoutubeFallbackAudio({
             title: searchTitle,
             artist: firstArtist,
             duration: params.duration,
           }).catch(() => null)
+        : Promise.resolve(null),
+      hasPrivateCobaltConfigured()
+        ? resolveCobaltAudio(resolvedYtmId).catch(() => null)
         : Promise.resolve(null),
       searchTitle
         ? findStrictYtmCandidates(searchTitle, firstArtist, params.duration).catch(() => ({
@@ -697,63 +698,59 @@ async function resolvePlayableAudio(params: {
     const altYtmIds = altSearch.orderedIds.filter((v) => v !== resolvedYtmId).slice(0, 2);
     const primaryDur =
       (params.duration && params.duration > 0 ? Math.round(params.duration) : undefined) ||
-      scFallback?.matchedDuration ||
+      fastAudio?.matchedDuration ||
       altSearch.durationById[resolvedYtmId];
 
-    if (cobaltStream?.url) {
+    const cobaltFallbackUrl = cobaltStream?.url
+      ? `/api/music/stream?u=${encodeURIComponent(cobaltStream.url)}&ct=${encodeURIComponent(cobaltStream.contentType || 'audio/mpeg')}`
+      : null;
+
+    if (fastAudio?.streamUrl) {
       const out = {
-        streamUrl: `/api/music/stream?u=${encodeURIComponent(cobaltStream.url)}&ct=${encodeURIComponent(cobaltStream.contentType || 'audio/mpeg')}`,
+        streamUrl: fastAudio.streamUrl,
+        isHls: fastAudio.isHls,
+        kind: 'direct' as const,
+        source: fastAudio.source,
+        ytmId: resolvedYtmId,
+        altYtmIds,
+        fallbackStreams: cobaltFallbackUrl
+          ? [{ url: cobaltFallbackUrl, isHls: false, source: 'cobalt', matchedDuration: primaryDur }]
+          : [],
+        altDurations: altSearch.durationById,
+        matchedDuration: primaryDur,
+        bitrate: fastAudio.bitrate,
+      };
+      resolvedAudioCache.set(cacheKey, out);
+      return out;
+    }
+
+    if (cobaltFallbackUrl) {
+      const out = {
+        streamUrl: cobaltFallbackUrl,
         isHls: false,
         kind: 'direct' as const,
         source: 'cobalt',
         ytmId: resolvedYtmId,
         altYtmIds,
-        fallbackStreams: !strictCobaltOnly && scFallback?.streamUrl
-          ? [{ url: scFallback.streamUrl, isHls: scFallback.isHls, source: 'soundcloud', matchedDuration: scFallback.matchedDuration }]
-          : [],
+        fallbackStreams: [],
         altDurations: altSearch.durationById,
         matchedDuration: primaryDur,
         bitrate: 'Cobalt MP3',
       };
-      if (!isCobaltTunnelUrl(cobaltStream.url)) {
+      if (!isCobaltTunnelUrl(cobaltStream!.url)) {
         resolvedAudioCache.set(cacheKey, out);
       }
       return out;
     }
 
-    if (strictCobaltOnly) {
-      for (const altId of altYtmIds) {
-        const altCobalt = await resolveCobaltAudio(altId).catch(() => null);
-        if (altCobalt?.url) {
-          const out = {
-            streamUrl: `/api/music/stream?u=${encodeURIComponent(altCobalt.url)}&ct=${encodeURIComponent(altCobalt.contentType || 'audio/mpeg')}`,
-            isHls: false,
-            kind: 'direct' as const,
-            source: 'cobalt',
-            ytmId: altId,
-            altYtmIds: [],
-            altDurations: altSearch.durationById,
-            matchedDuration: altSearch.durationById[altId] || primaryDur,
-            bitrate: 'Cobalt MP3',
-          };
-          if (!isCobaltTunnelUrl(altCobalt.url)) {
-            resolvedAudioCache.set(cacheKey, out);
-          }
-          return out;
-        }
-      }
-      return null;
-    }
-
+    const ytHintQs = `${searchTitle ? `&title=${encodeURIComponent(searchTitle)}` : ''}${firstArtist ? `&artist=${encodeURIComponent(firstArtist)}` : ''}`;
     const out = {
-      streamUrl: `/api/yt-stream?v=${encodeURIComponent(resolvedYtmId)}&audio=1`,
+      streamUrl: `/api/yt-stream?v=${encodeURIComponent(resolvedYtmId)}&audio=1${ytHintQs}`,
       kind: 'ytm' as const,
       source: 'ytm',
       ytmId: resolvedYtmId,
       altYtmIds,
-      fallbackStreams: scFallback?.streamUrl
-        ? [{ url: scFallback.streamUrl, isHls: scFallback.isHls, source: 'soundcloud', matchedDuration: scFallback.matchedDuration }]
-        : [],
+      fallbackStreams: [],
       altDurations: altSearch.durationById,
       matchedDuration: primaryDur,
       bitrate: 'YouTube Music',
@@ -762,7 +759,7 @@ async function resolvePlayableAudio(params: {
     return out;
   }
 
-  // Case 3: Title/artist metadata only (strictly matched against SoundCloud & YTM + Cobalt first if configured)
+  // Case 3: Title/artist metadata only -> prefer fast direct 320kbps AAC / SoundCloud first, then Cobalt / YTM
   if (!searchTitle) return null;
 
   const [scFallback, ytmHits] = await Promise.all([
@@ -779,6 +776,25 @@ async function resolvePlayableAudio(params: {
   ]);
 
   const primaryYtmId = ytmHits.orderedIds[0];
+  if (scFallback?.streamUrl) {
+    const out = {
+      streamUrl: scFallback.streamUrl,
+      isHls: scFallback.isHls,
+      kind: 'direct' as const,
+      source: scFallback.source,
+      ytmId: primaryYtmId,
+      altYtmIds: ytmHits.orderedIds.slice(1, 3),
+      altDurations: ytmHits.durationById,
+      matchedDuration:
+        scFallback.matchedDuration ||
+        (primaryYtmId ? ytmHits.durationById[primaryYtmId] : undefined) ||
+        (params.duration && params.duration > 0 ? Math.round(params.duration) : undefined),
+      bitrate: scFallback.bitrate,
+    };
+    resolvedAudioCache.set(cacheKey, out);
+    return out;
+  }
+
   if (primaryYtmId && hasPrivateCobaltConfigured()) {
     const cobaltMeta = await resolveCobaltAudio(primaryYtmId).catch(() => null);
     if (cobaltMeta?.url) {
@@ -789,13 +805,10 @@ async function resolvePlayableAudio(params: {
         source: 'cobalt',
         ytmId: primaryYtmId,
         altYtmIds: ytmHits.orderedIds.slice(1, 3),
-        fallbackStreams: scFallback?.streamUrl
-          ? [{ url: scFallback.streamUrl, isHls: scFallback.isHls, source: 'soundcloud', matchedDuration: scFallback.matchedDuration }]
-          : [],
+        fallbackStreams: [],
         altDurations: ytmHits.durationById,
         matchedDuration:
           ytmHits.durationById[primaryYtmId] ||
-          scFallback?.matchedDuration ||
           (params.duration && params.duration > 0 ? Math.round(params.duration) : undefined),
         bitrate: 'Cobalt MP3',
       };
@@ -807,39 +820,19 @@ async function resolvePlayableAudio(params: {
   }
 
   if (primaryYtmId) {
+    const ytHintQs = `${searchTitle ? `&title=${encodeURIComponent(searchTitle)}` : ''}${firstArtist ? `&artist=${encodeURIComponent(firstArtist)}` : ''}`;
     const out = {
-      streamUrl: `/api/yt-stream?v=${encodeURIComponent(primaryYtmId)}&audio=1`,
+      streamUrl: `/api/yt-stream?v=${encodeURIComponent(primaryYtmId)}&audio=1${ytHintQs}`,
       kind: 'ytm' as const,
       source: 'ytm',
       ytmId: primaryYtmId,
       altYtmIds: ytmHits.orderedIds.slice(1, 3),
-      fallbackStreams: scFallback?.streamUrl
-        ? [{ url: scFallback.streamUrl, isHls: scFallback.isHls, source: 'soundcloud', matchedDuration: scFallback.matchedDuration }]
-        : [],
+      fallbackStreams: [],
       altDurations: ytmHits.durationById,
       matchedDuration:
         ytmHits.durationById[primaryYtmId] ||
-        scFallback?.matchedDuration ||
         (params.duration && params.duration > 0 ? Math.round(params.duration) : undefined),
       bitrate: 'YouTube Music',
-    };
-    resolvedAudioCache.set(cacheKey, out);
-    return out;
-  }
-
-  if (scFallback?.streamUrl) {
-    const out = {
-      streamUrl: scFallback.streamUrl,
-      isHls: scFallback.isHls,
-      kind: 'direct' as const,
-      source: 'soundcloud',
-      ytmId: primaryYtmId,
-      altYtmIds: ytmHits.orderedIds.slice(1, 3),
-      altDurations: ytmHits.durationById,
-      matchedDuration:
-        scFallback.matchedDuration ||
-        (params.duration && params.duration > 0 ? Math.round(params.duration) : undefined),
-      bitrate: scFallback.bitrate,
     };
     resolvedAudioCache.set(cacheKey, out);
     return out;

@@ -22,8 +22,9 @@ function normText(s: string): string {
     .replace(/&quot;/g, '"')
     .replace(/&#039;|&apos;/g, "'")
     .toLowerCase()
-    .replace(/\([^)]*(feat|ft|with|remaster|deluxe|explicit|clean|version|edit|bonus|official|audio|video|lyric)[^)]*\)/gi, ' ')
+    .replace(/\([^)]*(feat|ft|featuring|with|remaster|deluxe|explicit|clean|version|edit|bonus|official|audio|video|lyric)[^)]*\)/gi, ' ')
     .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\s+(?:feat\.?|ft\.?|featuring)\s+.*$/i, ' ')
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -387,34 +388,187 @@ export async function resolveSoundCloudTrackById(
   return null;
 }
 
+function cleanQueryTitle(rawTitle: string): string {
+  return String(rawTitle || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;|&apos;/g, "'")
+    .replace(/\s*\((?:feat\.?|ft\.?|featuring|with)\s+[^)]+\)/gi, '')
+    .replace(/\s*\[(?:explicit|clean|remastered|deluxe|bonus track)\]/gi, '')
+    .replace(/\s+(?:feat\.?|ft\.?|featuring)\s+.*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export async function lookupYoutubeOEmbedMetadata(
+  videoId: string
+): Promise<{ title: string; artist: string } | null> {
+  if (!videoId || !/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) return null;
+  try {
+    const res = await fetch(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}&format=json`,
+      {
+        headers: { 'User-Agent': UA, Accept: 'application/json' },
+        signal: AbortSignal.timeout(2200),
+      }
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { title?: string; author_name?: string };
+    const rawTitle = String(data?.title || '').trim();
+    const rawAuthor = String(data?.author_name || '')
+      .replace(/\s*-\s*Topic$/i, '')
+      .replace(/VEVO$/i, '')
+      .trim();
+    if (!rawTitle) return null;
+    // Handle "Artist - Song Title" oEmbed video titles
+    const dashMatch = rawTitle.match(/^([^-–—]{2,45})\s*[-–—]\s+(.+)$/);
+    if (dashMatch && (!rawAuthor || rawTitle.toLowerCase().startsWith(rawAuthor.toLowerCase().slice(0, 4)))) {
+      return {
+        artist: dashMatch[1].trim(),
+        title: cleanQueryTitle(dashMatch[2].trim()) || dashMatch[2].trim(),
+      };
+    }
+    return {
+      title: cleanQueryTitle(rawTitle) || rawTitle,
+      artist: rawAuthor,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveSaavnAudio(
+  title: string,
+  artist: string,
+  durationSec?: number
+): Promise<{
+  url: string;
+  contentType: string;
+  isHls: false;
+  matchedDuration?: number;
+  bitrate: string;
+  score: number;
+} | null> {
+  const cleanT = cleanQueryTitle(title) || title.trim();
+  const firstArtist = artist.split(/[,&]|feat\.|ft\.| x /i)[0].trim();
+  const q = firstArtist ? `${cleanT} ${firstArtist}` : cleanT;
+  if (!q.trim()) return null;
+
+  const endpoints = [
+    `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${encodeURIComponent(q)}&limit=10`,
+  ];
+
+  const wantsClean = /\b(?:clean|radio edit|edited)\b/i.test(title);
+
+  for (const endpoint of endpoints) {
+    try {
+      const res = await fetch(endpoint, {
+        headers: { 'User-Agent': UA, Accept: 'application/json' },
+        signal: AbortSignal.timeout(3500),
+      });
+      if (!res.ok) continue;
+      const data = (await res.json()) as { data?: { results?: any[] } };
+      const results = Array.isArray(data?.data?.results) ? data.data.results : [];
+      if (results.length === 0) continue;
+
+      const ranked = results
+        .map((item) => {
+          const itemTitle = String(item?.name || item?.title || '')
+            .replace(/&amp;/g, '&')
+            .replace(/&quot;/g, '"')
+            .replace(/&#039;|&apos;/g, "'");
+          const itemArtist = String(item?.primaryArtists || item?.artists?.primary?.map((a: any) => a?.name).join(', ') || '');
+          const itemDur = Number(item?.duration || 0);
+          let sc = scoreAudioCandidate(itemTitle, itemArtist, itemDur, cleanT, firstArtist, durationSec);
+          const isExplicit = item?.explicitContent === 1 || item?.explicitContent === '1' || item?.explicitContent === true;
+          if (!wantsClean) {
+            if (isExplicit) sc += 14;
+          } else if (!isExplicit) {
+            sc += 10;
+          }
+          const dlList = Array.isArray(item?.downloadUrl) ? item.downloadUrl : [];
+          const best =
+            dlList.find((d: any) => d?.quality === '320kbps' && d?.link) ||
+            dlList.find((d: any) => d?.quality === '160kbps' && d?.link) ||
+            dlList[dlList.length - 1];
+          const rawUrl = String(best?.link || best?.url || '').replace(/^http:\/\//i, 'https://');
+          const qualityLabel = String(best?.quality || '320kbps');
+          return { item, itemDur, sc, rawUrl, qualityLabel };
+        })
+        .filter((x) => {
+          if (!x.rawUrl || !x.rawUrl.startsWith('http')) return false;
+          if (x.itemDur > 0 && x.itemDur < 15) return false;
+          if (durationSec && durationSec > 15 && x.itemDur > 0) {
+            const diff = Math.abs(x.itemDur - durationSec);
+            if (diff > Math.max(12, durationSec * 0.14)) return false;
+          }
+          return x.sc >= 70;
+        })
+        .sort((a, b) => b.sc - a.sc);
+
+      const winner = ranked[0];
+      if (winner) {
+        return {
+          url: winner.rawUrl,
+          contentType: 'audio/mp4',
+          isHls: false,
+          matchedDuration: winner.itemDur > 0 ? Math.round(winner.itemDur) : undefined,
+          bitrate: `${winner.qualityLabel} AAC`,
+          score: winner.sc,
+        };
+      }
+    } catch {}
+  }
+
+  return null;
+}
+
 export async function resolveSoundCloudAudio(
   title: string,
   artist: string,
   durationSec?: number
-): Promise<{ url: string; contentType: string; isHls: boolean; matchedDuration?: number } | null> {
+): Promise<{ url: string; contentType: string; isHls: boolean; matchedDuration?: number; score?: number } | null> {
+  const cleanT = cleanQueryTitle(title) || title.trim();
   const firstArtist = artist.split(/[,&]|feat\.|ft\.| x /i)[0].trim();
-  const q = firstArtist ? `${title} ${firstArtist}` : title;
-  if (!q.trim()) return null;
+  const q1 = firstArtist ? `${firstArtist} ${cleanT}` : cleanT;
+  const q2 = firstArtist ? `${cleanT} ${firstArtist}` : '';
+  if (!q1.trim()) return null;
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const clientId = await getSoundCloudClientId(attempt > 0);
     if (!clientId) return null;
 
     try {
-      const res = await fetch(
-        `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(q)}&client_id=${encodeURIComponent(clientId)}&limit=25`,
-        {
-          headers: { 'User-Agent': UA, Accept: 'application/json', Referer: 'https://soundcloud.com/' },
-          signal: AbortSignal.timeout(4500),
-        }
+      const queries = q2 && q2 !== q1 ? [q1, q2] : [q1];
+      const responses = await Promise.all(
+        queries.map((q) =>
+          fetch(
+            `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(q)}&client_id=${encodeURIComponent(clientId)}&limit=35`,
+            {
+              headers: { 'User-Agent': UA, Accept: 'application/json', Referer: 'https://soundcloud.com/' },
+              signal: AbortSignal.timeout(3800),
+            }
+          ).catch(() => null)
+        )
       );
-      if (res.status === 401 || res.status === 403) {
+
+      if (responses.some((r) => r && (r.status === 401 || r.status === 403))) {
         if (attempt === 0) continue;
         return null;
       }
-      if (!res.ok) return null;
-      const data = (await res.json()) as { collection?: any[] };
-      const items = Array.isArray(data?.collection) ? data.collection : [];
+
+      const items: any[] = [];
+      const seenTrackIds = new Set<string | number>();
+      for (const res of responses) {
+        if (!res || !res.ok) continue;
+        const data = (await res.json().catch(() => null)) as { collection?: any[] } | null;
+        for (const tr of Array.isArray(data?.collection) ? data.collection : []) {
+          if (tr?.id && !seenTrackIds.has(tr.id)) {
+            seenTrackIds.add(tr.id);
+            items.push(tr);
+          }
+        }
+      }
       if (items.length === 0) return null;
 
       const ranked = items
@@ -433,28 +587,100 @@ export async function resolveSoundCloudAudio(
         .map((tr) => {
           const tDur = Number(tr.full_duration || tr.duration || 0) / 1000;
           const trArtist = String(tr?.publisher_metadata?.artist || tr?.user?.username || '');
-          const sc = scoreAudioCandidate(String(tr?.title || ''), trArtist, tDur, title, firstArtist, durationSec);
-          return { tr, sc, tDur };
+          const sc = scoreAudioCandidate(String(tr?.title || ''), trArtist, tDur, cleanT, firstArtist, durationSec);
+          const plays = Number(tr?.playback_count || 0);
+          const rankScore = sc + (plays > 0 ? Math.min(12, Math.log10(plays + 1) * 1.8) : 0);
+          return { tr, sc, rankScore, tDur };
         })
         .filter((x) => {
           if (x.tDur > 0 && x.tDur < 22) return false;
           if (durationSec && durationSec > 15 && x.tDur > 0) {
             const diff = Math.abs(x.tDur - durationSec);
-            if (diff > Math.max(10, durationSec * 0.14)) return false;
+            if (diff > Math.max(12, durationSec * 0.14)) return false;
           }
           return x.sc >= 72;
         })
-        .sort((a, b) => b.sc - a.sc);
+        .sort((a, b) => b.rankScore - a.rankScore);
 
-      for (const { tr } of ranked.slice(0, 3)) {
+      for (const { tr, sc } of ranked.slice(0, 3)) {
         const resolved = await resolveTranscodings(tr, clientId);
-        if (resolved) return resolved;
+        if (resolved) return { ...resolved, score: sc };
       }
       return null;
     } catch {
       return null;
     }
   }
+  return null;
+}
+
+export async function resolveDirectAudioStream(params: {
+  scId?: string;
+  title: string;
+  artist: string;
+  duration?: number;
+}): Promise<{
+  url: string;
+  contentType: string;
+  source: 'soundcloud' | 'direct';
+  isHls: boolean;
+  bitrate: string;
+  matchedDuration?: number;
+} | null> {
+  if (params.scId) {
+    const exactSc = await resolveSoundCloudTrackById(params.scId).catch(() => null);
+    if (exactSc?.url) {
+      return {
+        url: exactSc.url,
+        contentType: exactSc.contentType,
+        source: 'soundcloud',
+        isHls: exactSc.isHls,
+        bitrate: exactSc.isHls ? 'SoundCloud HLS' : 'SoundCloud MP3',
+        matchedDuration: exactSc.matchedDuration,
+      };
+    }
+  }
+
+  if (params.title) {
+    const [saavnRes, scRes] = await Promise.all([
+      resolveSaavnAudio(params.title, params.artist || '', params.duration).catch(() => null),
+      resolveSoundCloudAudio(params.title, params.artist || '', params.duration).catch(() => null),
+    ]);
+
+    if (saavnRes?.url && (!scRes?.url || (saavnRes.score >= (scRes.score || 0) - 10))) {
+      return {
+        url: saavnRes.url,
+        contentType: saavnRes.contentType,
+        source: 'direct',
+        isHls: false,
+        bitrate: saavnRes.bitrate,
+        matchedDuration: saavnRes.matchedDuration,
+      };
+    }
+
+    if (scRes?.url) {
+      return {
+        url: scRes.url,
+        contentType: scRes.contentType,
+        source: 'soundcloud',
+        isHls: scRes.isHls,
+        bitrate: scRes.isHls ? 'SoundCloud HLS' : 'SoundCloud MP3',
+        matchedDuration: scRes.matchedDuration,
+      };
+    }
+
+    if (saavnRes?.url) {
+      return {
+        url: saavnRes.url,
+        contentType: saavnRes.contentType,
+        source: 'direct',
+        isHls: false,
+        bitrate: saavnRes.bitrate,
+        matchedDuration: saavnRes.matchedDuration,
+      };
+    }
+  }
+
   return null;
 }
 
@@ -465,38 +691,22 @@ export async function resolveNonYoutubeFallbackAudio(params: {
   duration?: number;
 }): Promise<{
   streamUrl: string;
-  source: 'soundcloud';
+  source: 'soundcloud' | 'direct';
   isHls: boolean;
   bitrate: string;
   matchedDuration?: number;
+  contentType?: string;
 } | null> {
-  if (params.scId) {
-    const exactSc = await resolveSoundCloudTrackById(params.scId);
-    if (exactSc?.url) {
-      return {
-        streamUrl: `/api/music/stream?u=${encodeURIComponent(exactSc.url)}`,
-        source: 'soundcloud',
-        isHls: exactSc.isHls,
-        bitrate: exactSc.isHls ? 'SoundCloud HLS' : 'SoundCloud MP3',
-        matchedDuration: exactSc.matchedDuration,
-      };
-    }
-  }
-
-  if (params.title) {
-    const scResult = await resolveSoundCloudAudio(params.title, params.artist || '', params.duration);
-    if (scResult?.url) {
-      return {
-        streamUrl: `/api/music/stream?u=${encodeURIComponent(scResult.url)}`,
-        source: 'soundcloud',
-        isHls: scResult.isHls,
-        bitrate: scResult.isHls ? 'SoundCloud HLS' : 'SoundCloud MP3',
-        matchedDuration: scResult.matchedDuration,
-      };
-    }
-  }
-
-  return null;
+  const direct = await resolveDirectAudioStream(params);
+  if (!direct?.url) return null;
+  return {
+    streamUrl: `/api/music/stream?u=${encodeURIComponent(direct.url)}&ct=${encodeURIComponent(direct.contentType || 'audio/mp4')}`,
+    source: direct.source,
+    isHls: direct.isHls,
+    bitrate: direct.bitrate,
+    matchedDuration: direct.matchedDuration,
+    contentType: direct.contentType,
+  };
 }
 
 export function rewriteAudioHlsPlaylist(m3u8Text: string, baseUrl: string): string {
@@ -644,7 +854,7 @@ async function requestPrivateCobalt(
           method: 'POST',
           headers,
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(12000),
+          signal: AbortSignal.timeout(5000),
         });
         const data = (await resp.json().catch(() => null)) as any;
         if (resp.status === 401 || resp.status === 403) {

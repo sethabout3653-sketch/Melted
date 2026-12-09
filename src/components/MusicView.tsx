@@ -305,6 +305,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
   const autoScrollTimerRef = useRef<number | null>(null);
   const playRequestIdRef = useRef(0);
   const lastLyricsQueryKeyRef = useRef('');
+  const lastLyricsFetchedDurRef = useRef<number>(0);
 
   const currentTrack = queueIndex >= 0 && queueIndex < queue.length ? queue[queueIndex] : null;
   const isMusicAudioLoading = Boolean(currentTrack && isTrackLoading);
@@ -490,32 +491,51 @@ export const MusicView: React.FC<MusicViewProps> = ({
   }, [volume, isMuted]);
 
   const prevLyricsTrackIdRef = useRef<string>('');
+  const lyricsReqIdRef = useRef<number>(0);
 
   // Fetch Lyrics using actual resolved audio duration first (+ catalogDuration for auto intro-offset shift)
   useEffect(() => {
     if (!currentTrack) {
+      lyricsReqIdRef.current += 1;
       prevLyricsTrackIdRef.current = '';
       setLyricsData(null);
+      setLyricsLoading(false);
       lastLyricsQueryKeyRef.current = '';
+      lastLyricsFetchedDurRef.current = 0;
       return;
     }
 
     const isNewTrack = prevLyricsTrackIdRef.current !== currentTrack.id;
+    const effectiveDuration = Math.round(actualAudioDuration > 0 ? actualAudioDuration : currentTrack.duration || 0);
+    const catalogDuration = Math.round(currentTrack.duration || 0);
+
     if (isNewTrack) {
       prevLyricsTrackIdRef.current = currentTrack.id;
+      lastLyricsQueryKeyRef.current = '';
+      lastLyricsFetchedDurRef.current = 0;
       setLyricsData(null);
       setLyricsLoading(true);
       setManualLyricsScroll(false);
       setSyncOffsetMs(0);
+    } else if (
+      lastLyricsFetchedDurRef.current > 0 &&
+      effectiveDuration > 0 &&
+      Math.abs(effectiveDuration - lastLyricsFetchedDurRef.current) <= 3 &&
+      lastLyricsQueryKeyRef.current.endsWith(`::t${showTranslation ? 1 : 0}:r${showRomanization ? 1 : 0}`)
+    ) {
+      setLyricsLoading(false);
+      return;
     }
 
-    const effectiveDuration = Math.round(actualAudioDuration > 0 ? actualAudioDuration : currentTrack.duration || 0);
-    const catalogDuration = Math.round(currentTrack.duration || 0);
     const queryKey = `${currentTrack.id}::${effectiveDuration}::t${showTranslation ? 1 : 0}:r${showRomanization ? 1 : 0}`;
-    if (queryKey === lastLyricsQueryKeyRef.current) return;
+    if (queryKey === lastLyricsQueryKeyRef.current) {
+      setLyricsLoading(false);
+      return;
+    }
 
-    lastLyricsQueryKeyRef.current = queryKey;
-    let cancelled = false;
+    const myReqId = ++lyricsReqIdRef.current;
+    const ctrl = new AbortController();
+    const timeoutId = window.setTimeout(() => ctrl.abort(), 9500);
     if (isNewTrack) {
       setLyricsLoading(true);
     }
@@ -535,19 +555,27 @@ export const MusicView: React.FC<MusicViewProps> = ({
     if (showTranslation) qs.set('translate', '1');
     if (showRomanization) qs.set('romanize', '1');
 
-    fetchMusicJson<LyricsPayload>(`/api/music/lyrics?${qs}`)
+    fetchMusicJson<LyricsPayload>(`/api/music/lyrics?${qs}`, ctrl.signal)
       .then((data: LyricsPayload) => {
-        if (!cancelled) setLyricsData(data);
+        if (lyricsReqIdRef.current !== myReqId) return;
+        lastLyricsQueryKeyRef.current = queryKey;
+        lastLyricsFetchedDurRef.current = effectiveDuration;
+        setLyricsData(data);
+        setLyricsLoading(false);
       })
       .catch(() => {
-        if (!cancelled) setLyricsData({ ok: false, found: false, syncType: 'none', lines: [] });
+        if (lyricsReqIdRef.current !== myReqId) return;
+        lastLyricsQueryKeyRef.current = queryKey;
+        setLyricsData((prev) => prev || { ok: false, found: false, syncType: 'none', lines: [] });
+        setLyricsLoading(false);
       })
       .finally(() => {
-        if (!cancelled) setLyricsLoading(false);
+        window.clearTimeout(timeoutId);
       });
 
     return () => {
-      cancelled = true;
+      window.clearTimeout(timeoutId);
+      ctrl.abort();
     };
   }, [currentTrack?.id, actualAudioDuration, showTranslation, showRomanization]);
 
@@ -667,8 +695,12 @@ export const MusicView: React.FC<MusicViewProps> = ({
   );
 
   const buildYtStreamUrl = useCallback(async (videoId: string): Promise<string> => {
-    const po = await getYouTubePoContextForVideo(videoId, { timeoutMs: 4200 }).catch(() => null);
+    const po = await getYouTubePoContextForVideo(videoId, { timeoutMs: 1200 }).catch(() => null);
     const qs = new URLSearchParams({ v: videoId, audio: '1' });
+    const active = currentTrackRef.current;
+    if (active?.title) qs.set('title', active.title);
+    if (active?.artist) qs.set('artist', active.artist);
+    if (active?.duration && active.duration > 0) qs.set('duration', String(Math.round(active.duration)));
     if (po?.poToken) qs.set('pot', po.poToken);
     if (po?.visitorData) qs.set('vd', po.visitorData);
     return `/api/yt-stream?${qs.toString()}`;

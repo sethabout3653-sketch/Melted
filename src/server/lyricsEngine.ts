@@ -1438,51 +1438,70 @@ export async function fetchBestSyncedLyrics(params: {
     params.catalogDuration && params.catalogDuration > 15 ? params.catalogDuration : undefined;
 
   if ((!targetDuration || isVariantTrack) && baseTitle) {
-    const lookedUpDur = await lookupCanonicalTrackDuration(baseTitle, firstArtist);
+    const lookedUpDur = await Promise.race([
+      lookupCanonicalTrackDuration(baseTitle, firstArtist),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1800)),
+    ]);
     if (!canonicalStudioDuration && lookedUpDur) canonicalStudioDuration = lookedUpDur;
     if (!targetDuration && lookedUpDur) targetDuration = lookedUpDur;
   }
 
   const lookupDurForBase = isVariantTrack && canonicalStudioDuration ? canonicalStudioDuration : targetDuration;
 
+  const capProvider = <T,>(p: Promise<T>, ms = 3200): Promise<T | null> =>
+    Promise.race([
+      p.catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
+    ]);
+
   // Query BetterLyrics (Apple TTML), LyricsPlus (Apple/Musixmatch/Spotify), LRCLIB (both variant + base), and NetEase concurrently
   const [lpRes, blRes, lrcRes, neRes, lrcBaseRes] = await Promise.allSettled([
-    fetchFromLyricsPlus({
-      title: baseTitle,
-      artist: firstArtist,
-      album: params.album,
-      duration: lookupDurForBase,
-    }),
-    fetchFromBetterLyrics({
-      title: baseTitle,
-      artist: firstArtist,
-      album: params.album,
-      duration: lookupDurForBase,
-    }),
-    fetchFromLrcLib({
-      rawTitle,
-      rawArtist,
-      cleanTitle,
-      firstArtist,
-      album: params.album,
-      audioDuration: params.audioDuration || targetDuration,
-      catalogDuration: params.catalogDuration || targetDuration,
-    }),
-    fetchFromNetEase({
-      title: baseTitle,
-      artist: firstArtist,
-      duration: targetDuration,
-    }),
+    capProvider(
+      fetchFromLyricsPlus({
+        title: baseTitle,
+        artist: firstArtist,
+        album: params.album,
+        duration: lookupDurForBase,
+      })
+    ),
+    capProvider(
+      fetchFromBetterLyrics({
+        title: baseTitle,
+        artist: firstArtist,
+        album: params.album,
+        duration: lookupDurForBase,
+      })
+    ),
+    capProvider(
+      fetchFromLrcLib({
+        rawTitle,
+        rawArtist,
+        cleanTitle,
+        firstArtist,
+        album: params.album,
+        audioDuration: params.audioDuration || targetDuration,
+        catalogDuration: params.catalogDuration || targetDuration,
+      })
+    ),
+    capProvider(
+      fetchFromNetEase({
+        title: baseTitle,
+        artist: firstArtist,
+        duration: targetDuration,
+      })
+    ),
     isVariantTrack
-      ? fetchFromLrcLib({
-          rawTitle: baseTitle,
-          rawArtist: firstArtist,
-          cleanTitle: baseTitle,
-          firstArtist,
-          album: params.album,
-          audioDuration: canonicalStudioDuration,
-          catalogDuration: canonicalStudioDuration,
-        })
+      ? capProvider(
+          fetchFromLrcLib({
+            rawTitle: baseTitle,
+            rawArtist: firstArtist,
+            cleanTitle: baseTitle,
+            firstArtist,
+            album: params.album,
+            audioDuration: canonicalStudioDuration,
+            catalogDuration: canonicalStudioDuration,
+          })
+        )
       : Promise.resolve(null),
   ]);
 
@@ -1500,13 +1519,16 @@ export async function fetchBestSyncedLyrics(params: {
 
   // If LyricsPlus primary match was rejected (e.g., Apple returned a Slowed edit for a normal track), check Musixmatch + Spotify on LyricsPlus too
   if (lpRejected) {
-    const mxmCand = await fetchFromLyricsPlus({
-      title: baseTitle,
-      artist: firstArtist,
-      album: params.album,
-      duration: lookupDurForBase,
-      sourceList: 'musixmatch,spotify,lyricsplus',
-    }).catch(() => null);
+    const mxmCand = await capProvider(
+      fetchFromLyricsPlus({
+        title: baseTitle,
+        artist: firstArtist,
+        album: params.album,
+        duration: lookupDurForBase,
+        sourceList: 'musixmatch,spotify,lyricsplus',
+      }),
+      2500
+    );
     if (mxmCand && isAcceptableLyricsMatch(mxmCand, baseTitle, firstArtist, targetDuration)) {
       candidates.push(mxmCand);
     }
@@ -1538,7 +1560,7 @@ export async function fetchBestSyncedLyrics(params: {
     try {
       const ovhResp = await fetch(
         `https://api.lyrics.ovh/v1/${encodeURIComponent(firstArtist)}/${encodeURIComponent(baseTitle)}`,
-        { signal: AbortSignal.timeout(4000) }
+        { signal: AbortSignal.timeout(2200) }
       );
       if (ovhResp.ok) {
         const ovh = (await ovhResp.json()) as { lyrics?: string };
