@@ -167,7 +167,6 @@ class RotatingKey {
   private current: string;
   private discover: () => Promise<string[]>;
   private lastRefresh = 0;
-  private refreshing: Promise<string[]> | null = null;
 
   constructor(opts: { name: string; env?: string; fallback: string; discover: () => Promise<string[]> }) {
     this.name = opts.name;
@@ -198,17 +197,15 @@ class RotatingKey {
     }
   }
 
-  private refresh(): Promise<string[]> {
-    if (this.refreshing) return this.refreshing;
-    if (Date.now() - this.lastRefresh < REFRESH_COOLDOWN) return Promise.resolve([]);
+  private async refresh(): Promise<string[]> {
+    if (Date.now() - this.lastRefresh < REFRESH_COOLDOWN) return [];
     this.lastRefresh = Date.now();
-    this.refreshing = this.discover()
-      .then((list) => [...new Set(list)])
-      .catch(() => [])
-      .finally(() => {
-        this.refreshing = null;
-      });
-    return this.refreshing;
+    try {
+      const list = await this.discover();
+      return [...new Set(list)];
+    } catch {
+      return [];
+    }
   }
 }
 
@@ -237,25 +234,24 @@ function stringLiterals(code: string, bodyRegex: string): string[] {
 
 // ---------- Shared WASM Decryptor Cache (VidSrc & AutoEmbed) ----------
 
-const wasmModuleCache = new Map<string, Promise<WebAssembly.Module>>();
+const wasmModuleCache = new Map<string, WebAssembly.Module>();
 
-function getWasmModule(cfg: { wasm_url?: string; w?: string; wasm?: string }): Promise<WebAssembly.Module> {
+async function getWasmModule(cfg: { wasm_url?: string; w?: string; wasm?: string }): Promise<WebAssembly.Module> {
   const key = cfg.wasm_url || cfg.w || cfg.wasm?.slice(0, 64) || '';
   if (!key) throw new Error('no decrypt module');
-  if (!wasmModuleCache.has(key)) {
-    const p = cfg.wasm_url
-      ? fetch(cfg.wasm_url, {
-          headers: { 'User-Agent': UA },
-          signal: AbortSignal.timeout(6000),
-        }).then((r) => {
-          if (!r.ok) throw new Error(`wasm ${r.status}`);
-          return r.arrayBuffer().then((b) => WebAssembly.compile(b));
-        })
-      : WebAssembly.compile(toArrayBuffer(base64ToBytes(cfg.wasm || '')));
-    p.catch(() => wasmModuleCache.delete(key));
-    wasmModuleCache.set(key, p);
-  }
-  return wasmModuleCache.get(key)!;
+  const cached = wasmModuleCache.get(key);
+  if (cached) return cached;
+  const mod = cfg.wasm_url
+    ? await fetch(cfg.wasm_url, {
+        headers: { 'User-Agent': UA },
+        signal: AbortSignal.timeout(6000),
+      }).then((r) => {
+        if (!r.ok) throw new Error(`wasm ${r.status}`);
+        return r.arrayBuffer().then((b) => WebAssembly.compile(b));
+      })
+    : await WebAssembly.compile(toArrayBuffer(base64ToBytes(cfg.wasm || '')));
+  wasmModuleCache.set(key, mod);
+  return mod;
 }
 
 async function decryptWasmUrls(cfg: { wasm_url?: string; w?: string; wasm?: string }, b64: string): Promise<string[]> {
@@ -579,25 +575,21 @@ async function vixsrcExtract(
 
 // ---------- Provider 4: VidZee (vidzee.wtf) ----------
 
-let vidzeeWasmPromise: Promise<WebAssembly.Module> | null = null;
+let cachedVidzeeWasm: WebAssembly.Module | null = null;
 
 async function getVidzeeWasm(): Promise<WebAssembly.Module> {
-  if (vidzeeWasmPromise) return vidzeeWasmPromise;
+  if (cachedVidzeeWasm) return cachedVidzeeWasm;
   const PLAYER = 'https://player.vidzee.wtf';
   const CRYPTO_CHUNK = '/assets/streams-BHpSC3gU.js';
-  vidzeeWasmPromise = (async () => {
-    const js = await fetch(PLAYER + CRYPTO_CHUNK, {
-      headers: { 'User-Agent': UA, Referer: PLAYER + '/', Origin: PLAYER },
-      signal: AbortSignal.timeout(8000),
-    }).then((r) => r.text());
-    const b64 = js.match(/["'](AGFzbQ[A-Za-z0-9+/=]+)["']/)?.[1];
-    if (!b64) throw new Error('wasm not found');
-    return WebAssembly.compile(toArrayBuffer(base64ToBytes(b64)));
-  })().catch((e) => {
-    vidzeeWasmPromise = null;
-    throw e;
-  });
-  return vidzeeWasmPromise;
+  const js = await fetch(PLAYER + CRYPTO_CHUNK, {
+    headers: { 'User-Agent': UA, Referer: PLAYER + '/', Origin: PLAYER },
+    signal: AbortSignal.timeout(8000),
+  }).then((r) => r.text());
+  const b64 = js.match(/["'](AGFzbQ[A-Za-z0-9+/=]+)["']/)?.[1];
+  if (!b64) throw new Error('wasm not found');
+  const mod = await WebAssembly.compile(toArrayBuffer(base64ToBytes(b64)));
+  cachedVidzeeWasm = mod;
+  return mod;
 }
 
 async function decryptVidzeeCipher(c: string): Promise<any> {

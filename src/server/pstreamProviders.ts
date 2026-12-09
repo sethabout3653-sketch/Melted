@@ -64,7 +64,7 @@ if (typeof (globalThis as any).Buffer === 'undefined') {
   };
 }
 
-const tmdbMediaCache = new Map<string, Promise<MovieMedia | ShowMedia | null>>();
+const tmdbMediaCache = new Map<string, MovieMedia | ShowMedia | null>();
 
 function getTmdbKey(): string {
   try {
@@ -101,33 +101,35 @@ async function resolveScrapeMedia(
   const eNum = Math.max(1, Number(episode) || 1);
   const cacheKey = type === 'tv' ? `tv:${tmdbId}:${sNum}:${eNum}` : `movie:${tmdbId}`;
 
-  const existing = tmdbMediaCache.get(cacheKey);
-  if (existing) return existing;
+  if (tmdbMediaCache.has(cacheKey)) {
+    return tmdbMediaCache.get(cacheKey) ?? null;
+  }
 
-  const promise = (async (): Promise<MovieMedia | ShowMedia | null> => {
-    try {
-      const apiKey = getTmdbKey();
-      if (type === 'movie') {
-        const resp = await globalThis.fetch(
-          `https://api.themoviedb.org/3/movie/${tmdbId}?api_key=${encodeURIComponent(apiKey)}&append_to_response=external_ids`,
-          { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) }
-        );
-        if (!resp.ok) return null;
+  let resolved: MovieMedia | ShowMedia | null = null;
+  try {
+    const apiKey = getTmdbKey();
+    if (type === 'movie') {
+      const resp = await globalThis.fetch(
+        `https://api.themoviedb.org/3/movie/${tmdbId}?api_key=${encodeURIComponent(apiKey)}&append_to_response=external_ids`,
+        { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) }
+      );
+      if (resp.ok) {
         const data = (await resp.json()) as any;
         const title = String(data.title || data.original_title || '').trim();
         const year = parseInt(String(data.release_date || '2020').slice(0, 4), 10) || 2020;
-        if (!title) return null;
-        return {
-          type: 'movie',
-          title,
-          releaseYear: year,
-          tmdbId: String(tmdbId),
-          ...(data.external_ids?.imdb_id || data.imdb_id
-            ? { imdbId: String(data.external_ids?.imdb_id || data.imdb_id) }
-            : {}),
-        };
+        if (title) {
+          resolved = {
+            type: 'movie',
+            title,
+            releaseYear: year,
+            tmdbId: String(tmdbId),
+            ...(data.external_ids?.imdb_id || data.imdb_id
+              ? { imdbId: String(data.external_ids?.imdb_id || data.imdb_id) }
+              : {}),
+          };
+        }
       }
-
+    } else {
       const [showResp, seasonResp] = await Promise.all([
         globalThis.fetch(
           `https://api.themoviedb.org/3/tv/${tmdbId}?api_key=${encodeURIComponent(apiKey)}&append_to_response=external_ids`,
@@ -138,43 +140,46 @@ async function resolveScrapeMedia(
           { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) }
         ),
       ]);
-      if (!showResp.ok) return null;
-      const show = (await showResp.json()) as any;
-      const seasonData = seasonResp.ok ? ((await seasonResp.json()) as any) : null;
-      const epData = Array.isArray(seasonData?.episodes)
-        ? seasonData.episodes.find((ep: any) => Number(ep.episode_number) === eNum)
-        : null;
+      if (showResp.ok) {
+        const show = (await showResp.json()) as any;
+        const seasonData = seasonResp.ok ? ((await seasonResp.json()) as any) : null;
+        const epData = Array.isArray(seasonData?.episodes)
+          ? seasonData.episodes.find((ep: any) => Number(ep.episode_number) === eNum)
+          : null;
 
-      const title = String(show.name || show.original_name || '').trim();
-      const year = parseInt(String(show.first_air_date || '2020').slice(0, 4), 10) || 2020;
-      if (!title) return null;
-
-      return {
-        type: 'show',
-        title,
-        releaseYear: year,
-        tmdbId: String(tmdbId),
-        ...(show.external_ids?.imdb_id ? { imdbId: String(show.external_ids.imdb_id) } : {}),
-        season: {
-          number: sNum,
-          tmdbId: String(seasonData?.id || tmdbId),
-        },
-        episode: {
-          number: eNum,
-          tmdbId: String(epData?.id || tmdbId),
-        },
-      };
-    } catch {
-      return null;
+        const title = String(show.name || show.original_name || '').trim();
+        const year = parseInt(String(show.first_air_date || '2020').slice(0, 4), 10) || 2020;
+        if (title) {
+          resolved = {
+            type: 'show',
+            title,
+            releaseYear: year,
+            tmdbId: String(tmdbId),
+            ...(show.external_ids?.imdb_id ? { imdbId: String(show.external_ids.imdb_id) } : {}),
+            season: {
+              number: sNum,
+              tmdbId: String(seasonData?.id || tmdbId),
+            },
+            episode: {
+              number: eNum,
+              tmdbId: String(epData?.id || tmdbId),
+            },
+          };
+        }
+      }
     }
-  })();
-
-  tmdbMediaCache.set(cacheKey, promise);
-  if (tmdbMediaCache.size > 200) {
-    const oldest = tmdbMediaCache.keys().next().value;
-    if (oldest) tmdbMediaCache.delete(oldest);
+  } catch {
+    resolved = null;
   }
-  return promise;
+
+  if (resolved) {
+    tmdbMediaCache.set(cacheKey, resolved);
+    if (tmdbMediaCache.size > 200) {
+      const oldest = tmdbMediaCache.keys().next().value;
+      if (oldest) tmdbMediaCache.delete(oldest);
+    }
+  }
+  return resolved;
 }
 
 const pstreamControls = makeProviders({

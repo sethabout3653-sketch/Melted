@@ -190,7 +190,6 @@ const TMDB_API_KEY = process.env.TMDB_API_KEY || 'e378bd904d6b4952f9261f8f27882a
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 const TMDB_TIMEOUT_MS = 8000;
 const TMDB_LOOKUP_CONCURRENCY = 12;
-const tmdbRatingLookups = new Map<string, Promise<string | undefined>>();
 const tmdbRatingResults = new Map<string, string | undefined>();
 
 function buildChannelMetaMap(): Record<string, EpgChannelMeta> {
@@ -489,23 +488,17 @@ async function resolveTmdbRating(title: string): Promise<string | undefined> {
   return undefined;
 }
 
-export function lookupTmdbRating(title: string): Promise<string | undefined> {
+export async function lookupTmdbRating(title: string): Promise<string | undefined> {
   const key = normalizeTitleKey(title);
-  if (!key) return Promise.resolve(undefined);
-  if (tmdbRatingResults.has(key)) return Promise.resolve(tmdbRatingResults.get(key));
-  const existing = tmdbRatingLookups.get(key);
-  if (existing) return existing;
-  const lookup = resolveTmdbRating(title)
-    .then((rating) => {
-      tmdbRatingResults.set(key, rating);
-      return rating;
-    })
-    .catch(() => {
-      tmdbRatingLookups.delete(key);
-      return undefined;
-    });
-  tmdbRatingLookups.set(key, lookup);
-  return lookup;
+  if (!key) return undefined;
+  if (tmdbRatingResults.has(key)) return tmdbRatingResults.get(key);
+  try {
+    const rating = await resolveTmdbRating(title);
+    tmdbRatingResults.set(key, rating);
+    return rating;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function prewarmAllTmdbRatings(maxTitles = 1200): Promise<number> {

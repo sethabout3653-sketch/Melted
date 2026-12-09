@@ -279,7 +279,6 @@ export async function verifyAudioStreamUrl(
 }
 
 let cachedScClientId: { id: string; expiresAt: number } | null = null;
-let scClientIdJob: Promise<string | null> | null = null;
 
 export async function getSoundCloudClientId(forceRefresh = false): Promise<string | null> {
   if (!forceRefresh && cachedScClientId && cachedScClientId.expiresAt > Date.now()) {
@@ -288,50 +287,43 @@ export async function getSoundCloudClientId(forceRefresh = false): Promise<strin
   if (forceRefresh) {
     cachedScClientId = null;
   }
-  if (scClientIdJob) return scClientIdJob;
 
-  scClientIdJob = (async () => {
-    for (const pageUrl of ['https://soundcloud.com/discover', 'https://soundcloud.com/']) {
-      try {
-        const pageRes = await fetch(pageUrl, {
-          headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml' },
-          signal: AbortSignal.timeout(4500),
-        });
-        if (!pageRes.ok) continue;
-        const html = await pageRes.text();
-        const inlineMatch = html.match(/client_id\s*[:=]\s*["']([a-zA-Z0-9]{20,40})["']/);
-        if (inlineMatch?.[1]) {
-          cachedScClientId = { id: inlineMatch[1], expiresAt: Date.now() + 60 * 60_000 };
-          return inlineMatch[1];
-        }
-        const assetUrls = Array.from(
-          html.matchAll(/https:\/\/a-v2\.sndcdn\.com\/assets\/[^"'\s>]+\.js/g),
-          (m) => m[0]
-        ).slice(-8);
+  for (const pageUrl of ['https://soundcloud.com/discover', 'https://soundcloud.com/']) {
+    try {
+      const pageRes = await fetch(pageUrl, {
+        headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml' },
+        signal: AbortSignal.timeout(4500),
+      });
+      if (!pageRes.ok) continue;
+      const html = await pageRes.text();
+      const inlineMatch = html.match(/client_id\s*[:=]\s*["']([a-zA-Z0-9]{20,40})["']/);
+      if (inlineMatch?.[1]) {
+        cachedScClientId = { id: inlineMatch[1], expiresAt: Date.now() + 60 * 60_000 };
+        return inlineMatch[1];
+      }
+      const assetUrls = Array.from(
+        html.matchAll(/https:\/\/a-v2\.sndcdn\.com\/assets\/[^"'\s>]+\.js/g),
+        (m) => m[0]
+      ).slice(-8);
 
-        for (const jsUrl of assetUrls.reverse()) {
-          try {
-            const jsRes = await fetch(jsUrl, {
-              headers: { 'User-Agent': UA },
-              signal: AbortSignal.timeout(3500),
-            });
-            if (!jsRes.ok) continue;
-            const js = await jsRes.text();
-            const match = js.match(/client_id\s*[:=]\s*["']([a-zA-Z0-9]{20,40})["']/);
-            if (match?.[1]) {
-              cachedScClientId = { id: match[1], expiresAt: Date.now() + 60 * 60_000 };
-              return match[1];
-            }
-          } catch {}
-        }
-      } catch {}
-    }
-    return null;
-  })().finally(() => {
-    scClientIdJob = null;
-  });
-
-  return scClientIdJob;
+      for (const jsUrl of assetUrls.reverse()) {
+        try {
+          const jsRes = await fetch(jsUrl, {
+            headers: { 'User-Agent': UA },
+            signal: AbortSignal.timeout(3500),
+          });
+          if (!jsRes.ok) continue;
+          const js = await jsRes.text();
+          const match = js.match(/client_id\s*[:=]\s*["']([a-zA-Z0-9]{20,40})["']/);
+          if (match?.[1]) {
+            cachedScClientId = { id: match[1], expiresAt: Date.now() + 60 * 60_000 };
+            return match[1];
+          }
+        } catch {}
+      }
+    } catch {}
+  }
+  return null;
 }
 
 async function resolveTranscodings(

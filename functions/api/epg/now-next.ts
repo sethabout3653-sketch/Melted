@@ -28,7 +28,7 @@ interface EpgContext {
 const ADULT_SWIM_SCHEDULE_URL = 'https://www.adultswim.com/api/schedule/marathons/5801264b1bb9661440d5f845';
 const EDGE_LIVE_TTL_MS = 15 * 60 * 1000;
 
-let snapshotPromise: Promise<EpgSnapshot> | null = null;
+let cachedSnapshot: EpgSnapshot | null = null;
 let cachedTmdbMap: Record<string, string | undefined> | null = null;
 
 interface LiveEdgeData {
@@ -38,26 +38,22 @@ interface LiveEdgeData {
 }
 
 let liveEdgeCache: LiveEdgeData | null = null;
-let liveEdgeInFlight: Promise<LiveEdgeData> | null = null;
 
 async function loadSnapshot(context: EpgContext): Promise<EpgSnapshot> {
-  if (!snapshotPromise) {
+  if (cachedSnapshot) return cachedSnapshot;
+  try {
     const assetUrl = new URL('/epg-cache.json', context.request.url);
     const fetcher = context.env?.ASSETS
       ? context.env.ASSETS.fetch(new Request(assetUrl.toString()))
       : fetch(assetUrl.toString());
-
-    snapshotPromise = fetcher
-      .then(async (res) => {
-        if (!res.ok) return {};
-        return (await res.json()) as EpgSnapshot;
-      })
-      .catch(() => {
-        snapshotPromise = null;
-        return {};
-      });
+    const res = await fetcher;
+    if (!res.ok) return {};
+    const parsed = (await res.json()) as EpgSnapshot;
+    cachedSnapshot = parsed;
+    return parsed;
+  } catch {
+    return {};
   }
-  return snapshotPromise;
 }
 
 async function fetchAdultSwimLive(): Promise<EpgProgramme[]> {
@@ -150,24 +146,16 @@ async function getLiveEdgeFeeds(): Promise<LiveEdgeData> {
   if (liveEdgeCache && now - liveEdgeCache.fetchedAt < EDGE_LIVE_TTL_MS) {
     return liveEdgeCache;
   }
-  if (!liveEdgeInFlight) {
-    liveEdgeInFlight = Promise.all([fetchAdultSwimLive(), fetchPlutoLive()])
-      .then(([adultSwim, plutoById]) => {
-        const next: LiveEdgeData = {
-          fetchedAt: Date.now(),
-          adultSwim,
-          plutoById,
-        };
-        if (adultSwim.length > 0 || Object.keys(plutoById).length > 0) {
-          liveEdgeCache = next;
-        }
-        return next;
-      })
-      .finally(() => {
-        liveEdgeInFlight = null;
-      });
+  const [adultSwim, plutoById] = await Promise.all([fetchAdultSwimLive(), fetchPlutoLive()]);
+  const next: LiveEdgeData = {
+    fetchedAt: Date.now(),
+    adultSwim,
+    plutoById,
+  };
+  if (adultSwim.length > 0 || Object.keys(plutoById).length > 0) {
+    liveEdgeCache = next;
   }
-  return liveEdgeInFlight;
+  return next;
 }
 
 function projectExpiredScheduleForward(list: EpgProgramme[], nowMs: number): EpgProgramme[] {

@@ -23,7 +23,6 @@ interface CachedDnsEntry {
 }
 
 const dohCache = new Map<string, CachedDnsEntry>();
-const inFlightLookups = new Map<string, Promise<string[]>>();
 
 const DOH_ENDPOINTS = [
   { host: '1.1.1.1', path: '/dns-query', servername: 'cloudflare-dns.com' },
@@ -105,35 +104,23 @@ async function resolveViaDoh(hostname: string, family: 4 | 6 = 4): Promise<strin
     return cached.ips;
   }
 
-  const existingPromise = inFlightLookups.get(cacheKey);
-  if (existingPromise) {
-    return existingPromise;
-  }
-
   const rrType = family === 6 ? 'AAAA' : 'A';
-  const lookupPromise = (async () => {
-    for (const endpoint of DOH_ENDPOINTS) {
-      const ips = await queryDohEndpoint(endpoint, cleanHost, rrType);
-      if (ips.length > 0) {
-        dohCache.set(cacheKey, {
-          ips,
-          family,
-          expiresAt: Date.now() + 5 * 60 * 1000,
-        });
-        if (dohCache.size > 2000) {
-          const oldestKey = dohCache.keys().next().value;
-          if (oldestKey) dohCache.delete(oldestKey);
-        }
-        return ips;
+  for (const endpoint of DOH_ENDPOINTS) {
+    const ips = await queryDohEndpoint(endpoint, cleanHost, rrType);
+    if (ips.length > 0) {
+      dohCache.set(cacheKey, {
+        ips,
+        family,
+        expiresAt: Date.now() + 5 * 60 * 1000,
+      });
+      if (dohCache.size > 2000) {
+        const oldestKey = dohCache.keys().next().value;
+        if (oldestKey) dohCache.delete(oldestKey);
       }
+      return ips;
     }
-    return [];
-  })().finally(() => {
-    inFlightLookups.delete(cacheKey);
-  });
-
-  inFlightLookups.set(cacheKey, lookupPromise);
-  return lookupPromise;
+  }
+  return [];
 }
 
 export async function resolveUnfilteredIp(hostname: string, preferredFamily: 4 | 6 = 4): Promise<string | null> {
