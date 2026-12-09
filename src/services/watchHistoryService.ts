@@ -385,6 +385,7 @@ export const watchHistoryService = {
     }
 
     // For movies, remove when ended or finished. For TV shows when ended, advance to next episode (episode + 1) with 0 progress
+    // Also support up-next suggestions for both movies and TV
     if (options?.isEnded || (progress >= 98 && duration > 60 && duration - currentTime < 12)) {
       if (mediaType === 'tv') {
         const removed = { ...readRemovedIds() };
@@ -405,15 +406,20 @@ export const watchHistoryService = {
         };
         const nextItems = [newItem, ...currentItems.filter((i) => i.id !== id)];
         saveStore(nextItems, removed, Boolean(options?.forceImmediate));
+        // Schedule up-next suggestions after a delay
+        scheduleUpNextSuggestions(media.id, 'tv');
         return;
       }
 
+      // For movies: mark as finished and schedule up-next suggestions
       const removed = { ...readRemovedIds(), [id]: Date.now() };
       saveStore(
         currentItems.filter((i) => i.id !== id),
         removed,
         Boolean(options?.forceImmediate)
       );
+      // Schedule up-next suggestions after a delay
+      scheduleUpNextSuggestions(media.id, 'movie');
       return;
     }
 
@@ -455,6 +461,16 @@ export const watchHistoryService = {
   flushRemoteSync() {
     scheduleRemoteSync(true);
   },
+
+  // Schedule up-next suggestions to be shown after finishing content
+  private scheduleUpNextSuggestions(mediaId: string, mediaType: 'movie' | 'tv') {
+    // Use setTimeout to delay suggestions so current playback can complete
+    setTimeout(() => {
+      // This will be consumed by the UI component that reads continueWatchingList
+      // The UI can check for upNextSuggestions flag or reload continue watching
+      window.dispatchEvent(new CustomEvent('up-next-suggestions', { detail: { mediaId, mediaType } }));
+    }, 3000);
+  }
 
   remove(id: string) {
     const removed = { ...readRemovedIds(), [id]: Date.now() };

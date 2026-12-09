@@ -1068,7 +1068,20 @@ async function buildBrowsePayload() {
     shelves = [...shelves, ...extraShelves];
   }
 
-  const payload = { shelves, albums: [] };
+  // Collect unique artists from all tracks across shelves
+  const artistMap = new Map<string, string>();
+  for (const shelf of shelves) {
+    for (const track of shelf.tracks) {
+      if (track.artist && !isBogusArtistName(track.artist)) {
+        const normArtist = track.artist.trim().toLowerCase().replace(/\s+/g, ' ');
+        if (!artistMap.has(normArtist)) {
+          artistMap.set(normArtist, track.artist);
+        }
+      }
+    }
+  }
+
+  const payload = { shelves, albums: [], artists: Array.from(artistMap.values()).map((name) => ({ name })) };
   if (payload.shelves.length > 0) {
     metaCache.set('browse:home', payload, 20 * 60_000);
   }
@@ -1175,7 +1188,22 @@ export function initX8rrMusicEngine(app: express.Express): void {
         .map((x) => x.t)
         .slice(0, limit);
 
-      const result = { tracks, albums: [], artists: [] };
+      // Collect unique artists from all tracks
+      const artistMap = new Map<string, string>();
+      for (const track of combined) {
+        if (track.artist && !isBogusArtistName(track.artist)) {
+          const normArtist = track.artist.trim().toLowerCase().replace(/\s+/g, ' ');
+          if (!artistMap.has(normArtist)) {
+            artistMap.set(normArtist, track.artist);
+          }
+        }
+      }
+
+      const result = {
+        tracks,
+        albums: [],
+        artists: Array.from(artistMap.values()).map((name) => ({ name })),
+      };
       if (tracks.length > 0) {
         searchCache.set(cacheKey, result);
       }
