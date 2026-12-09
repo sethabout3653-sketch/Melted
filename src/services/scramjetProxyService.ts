@@ -445,18 +445,29 @@ export async function fetchViaServerHttpFallback(
     }
   }
 
-  const res = await fetch('/api/scramjet-http-fallback', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      url: remote.href,
-      method,
-      headers: outboundHeaders,
-      bodyBase64,
-    }),
-    signal,
-    cache: 'no-store',
-  });
+  const timeoutCtrl = new AbortController();
+  const timeoutTimer = window.setTimeout(() => timeoutCtrl.abort(), 18000);
+  const onCallerAbort = () => timeoutCtrl.abort();
+  signal?.addEventListener('abort', onCallerAbort, { once: true });
+
+  let res: Response;
+  try {
+    res = await fetch('/api/scramjet-http-fallback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: remote.href,
+        method,
+        headers: outboundHeaders,
+        bodyBase64,
+      }),
+      signal: timeoutCtrl.signal,
+      cache: 'no-store',
+    });
+  } finally {
+    window.clearTimeout(timeoutTimer);
+    signal?.removeEventListener('abort', onCallerAbort);
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
@@ -678,9 +689,82 @@ class ResilientScramjetTransport {
 
     const cleanHeaders = sanitizeHeadersForHttp2(headers, method);
 
-    // Prefer our backend HTTP fallback for all HTTP requests when available:
-    // eliminates third-party Wisp instability, TLS/H2 errors, and WASM abort closure panics.
-    if (this.httpFallbackEndpointAvailable || isHttp2ProblemHost(remote.hostname, this.blockedHttp2Hosts)) {
+    // Try our own /wisp/ + Libcurl multiplexed transport first so full pages load concurrently
+    // without browser HTTP connection caps. Fall back cleanly to /api/scramjet-http-fallback if
+    // Wisp is cooling down, fails TLS/H2, or targets a Cloudflare-blocked socket.
+    const shouldBypassWisp =
+      this.transportPoisoned ||
+      Date.now() < this.wispCooldownUntil ||
+      isHttp2ProblemHost(remote.hostname, this.blockedHttp2Hosts);
+
+    if (!shouldBypassWisp) {
+      const wispReady = await this.ensureWispReady(false);
+      if (wispReady && this.inner) {
+        try {
+          // Never pass live AbortSignal directly into WASM LibcurlClient to prevent abort-callback races
+          const response = await waitWithTimeout<any>(
+            this.inner.request(remote, method, body, cleanHeaders, undefined),
+            22000,
+            'Wisp request timed out'
+          );
+          if (response && typeof response.status === 'number') {
+            if (NULL_BODY_STATUSES.has(response.status)) {
+              return { ...response, body: null };
+            }
+            return response;
+          }
+        } catch (err: any) {
+          if (signal?.aborted || err?.name === 'AbortError') {
+            throw err;
+          }
+
+          const msg = String(err?.message || err || '').toLowerCase();
+          const isWasmPanic =
+            (typeof WebAssembly !== 'undefined' && err instanceof WebAssembly.RuntimeError) ||
+            msg.includes('closure invoked') ||
+            msg.includes('unreachable') ||
+            msg.includes('recursive use') ||
+            msg.includes('aborted(');
+
+          const isH2OrTlsError =
+            msg.includes('http2') ||
+            msg.includes('protocol_error') ||
+            msg.includes('hyper') ||
+            msg.includes('sendrequest') ||
+            msg.includes('reset(') ||
+            msg.includes('goaway') ||
+            msg.includes('tls') ||
+            msg.includes('ssl');
+
+          const isWispConnError =
+            isWasmPanic ||
+            msg.includes('wisp') ||
+            msg.includes('websocket') ||
+            msg.includes('libcurl') ||
+            msg.includes('dropped') ||
+            msg.includes('disconnected') ||
+            msg.includes('failed to connect') ||
+            msg.includes('broken pipe') ||
+            msg.includes('eof');
+
+          if (isH2OrTlsError) {
+            if (this.blockedHttp2Hosts.size > 512) {
+              this.blockedHttp2Hosts.clear();
+            }
+            this.blockedHttp2Hosts.add(remote.hostname.toLowerCase());
+          }
+          if (isWasmPanic) {
+            this.transportPoisoned = true;
+          }
+          if (isWispConnError) {
+            this.needsReconnect = true;
+            this.wispCooldownUntil = Date.now() + (isWasmPanic ? 45000 : 6000);
+          }
+        }
+      }
+    }
+
+    if (this.httpFallbackEndpointAvailable) {
       try {
         return await fetchViaServerHttpFallback(remote, method, body, cleanHeaders, signal);
       } catch (fbErr: any) {
@@ -691,7 +775,6 @@ class ResilientScramjetTransport {
         if (fbMsg.includes('status 404')) {
           this.httpFallbackEndpointAvailable = false;
         } else {
-          // Return clean 502 instead of falling back to unstable third-party Wisp/Libcurl WASM on transient network errors
           return {
             body: null,
             status: 502,
@@ -702,67 +785,12 @@ class ResilientScramjetTransport {
       }
     }
 
-    const wispReady = await this.ensureWispReady(false);
-    if (!wispReady || !this.inner) {
-      return fetchViaServerHttpFallback(remote, method, body, cleanHeaders, signal);
-    }
-
-    try {
-      // Never pass live AbortSignal directly into WASM LibcurlClient to prevent abort-callback races
-      const response = await this.inner.request(remote, method, body, cleanHeaders, undefined);
-      if (response && NULL_BODY_STATUSES.has(response.status)) {
-        return { ...response, body: null };
-      }
-      return response;
-    } catch (err: any) {
-      if (signal?.aborted || err?.name === 'AbortError') {
-        throw err;
-      }
-
-      const msg = String(err?.message || err || '').toLowerCase();
-      const isWasmPanic =
-        (typeof WebAssembly !== 'undefined' && err instanceof WebAssembly.RuntimeError) ||
-        msg.includes('closure invoked') ||
-        msg.includes('unreachable') ||
-        msg.includes('recursive use') ||
-        msg.includes('aborted(');
-
-      const isH2OrTlsError =
-        msg.includes('http2') ||
-        msg.includes('protocol_error') ||
-        msg.includes('hyper') ||
-        msg.includes('sendrequest') ||
-        msg.includes('reset(') ||
-        msg.includes('goaway') ||
-        msg.includes('tls') ||
-        msg.includes('ssl');
-
-      const isWispConnError =
-        isWasmPanic ||
-        msg.includes('wisp') ||
-        msg.includes('websocket') ||
-        msg.includes('libcurl') ||
-        msg.includes('dropped') ||
-        msg.includes('disconnected') ||
-        msg.includes('failed to connect') ||
-        msg.includes('broken pipe') ||
-        msg.includes('eof');
-
-      if (isH2OrTlsError) {
-        if (this.blockedHttp2Hosts.size > 512) {
-          this.blockedHttp2Hosts.clear();
-        }
-        this.blockedHttp2Hosts.add(remote.hostname.toLowerCase());
-      }
-      if (isWasmPanic) {
-        this.transportPoisoned = true;
-      }
-      if (isWispConnError) {
-        this.needsReconnect = true;
-        this.wispCooldownUntil = Date.now() + (isWasmPanic ? 60000 : 12000);
-      }
-      return fetchViaServerHttpFallback(remote, method, body, cleanHeaders, signal);
-    }
+    return {
+      body: null,
+      status: 502,
+      statusText: 'Bad Gateway',
+      headers: [['cache-control', 'no-store']],
+    };
   }
 
   connect(url: URL, protocols: string[], requestHeaders: any, onopen: any, onmessage: any, onclose: any, onerror: any) {
@@ -865,21 +893,10 @@ export async function getConfiguredWispUrl(): Promise<string> {
   if (cachedBestWispUrl) return cachedBestWispUrl;
   if (wispSelectionPromise) return wispSelectionPromise;
 
-  wispSelectionPromise = (async () => {
-    const primaryWisp = 'wss://broughton-hotel.com/';
-    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const localWisp = `${wsProto}//${window.location.host}/wisp/`;
-
-    const ok = await probeWispEndpoint(primaryWisp, 1800);
-    if (ok) {
-      cachedBestWispUrl = primaryWisp;
-      return primaryWisp;
-    }
-    cachedBestWispUrl = localWisp;
-    return localWisp;
-  })();
-
-  return wispSelectionPromise;
+  const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const localWisp = `${wsProto}//${window.location.host}/wisp/`;
+  cachedBestWispUrl = localWisp;
+  return localWisp;
 }
 
 function probeWispEndpoint(wispUrl: string, timeoutMs = 2500): Promise<boolean> {

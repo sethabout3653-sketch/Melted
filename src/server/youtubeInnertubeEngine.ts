@@ -61,40 +61,39 @@ async function fetchPipedJson(path: string): Promise<any> {
 async function fetchPipedStreamDetails(videoId: string) {
   try {
     const data = await fetchPipedJson(`/streams/${videoId}`);
-    if (data && (data.hlsUrl || (data.videoStreams && data.videoStreams.length > 0))) {
-      const best = data.videoStreams?.[0] || {};
+    const videoStreams = Array.isArray(data?.videoStreams) ? data.videoStreams : [];
+    const audioStreams = Array.isArray(data?.audioStreams) ? data.audioStreams : [];
+    const muxedBest =
+      videoStreams.find((v: any) => v?.url && !v.videoOnly && /mp4/i.test(String(v.mimeType || v.format || ''))) ||
+      videoStreams.find((v: any) => v?.url && !v.videoOnly) ||
+      videoStreams.find((v: any) => v?.url) ||
+      null;
+    const audioBest =
+      audioStreams.find((a: any) => a?.url && /m4a|mp4/i.test(String(a.mimeType || a.format || ''))) ||
+      audioStreams.find((a: any) => a?.url) ||
+      null;
+
+    const primaryUrl = muxedBest?.url || data?.hlsUrl || audioBest?.url || null;
+    if (data && primaryUrl) {
       return {
-        streamUrl: data.hlsUrl || best.url,
+        streamUrl: primaryUrl,
         hlsUrl: data.hlsUrl || null,
-        audioUrl: data.audioStreams?.[0]?.url,
+        audioUrl: audioBest?.url || undefined,
+        audioMimeType: String(audioBest?.mimeType || 'audio/mp4').split(';')[0].trim(),
         title: data.title || 'YouTube Video',
         author: data.uploader || 'Creator',
         lengthSeconds: Number(data.duration || 0),
         isLive: Boolean(data.isLiveStream),
-        itag: best.itag || 22,
-        mimeType: best.mimeType || 'video/mp4',
-        width: best.width || 1280,
-        height: best.height || 720,
-        qualityLabel: best.quality || '720p',
-        clientUsed: 'piped'
+        itag: muxedBest?.itag || 22,
+        mimeType: String(muxedBest?.mimeType || 'video/mp4').split(';')[0].trim(),
+        width: muxedBest?.width || 1280,
+        height: muxedBest?.height || 720,
+        qualityLabel: muxedBest?.quality || '720p',
+        clientUsed: 'piped',
       };
     }
   } catch {}
-  return {
-    streamUrl: `https://pipedapi.kavin.rocks/streams/${videoId}`,
-    hlsUrl: null,
-    audioUrl: undefined,
-    title: 'YouTube Video',
-    author: 'Creator',
-    lengthSeconds: 0,
-    isLive: false,
-    itag: 22,
-    mimeType: 'video/mp4',
-    width: 1280,
-    height: 720,
-    qualityLabel: '720p',
-    clientUsed: 'piped'
-  };
+  return null;
 }
 
 export async function browseYouTubeHome(_category = 'all', _continuation?: string | null, _visitorData?: string) {
@@ -215,7 +214,14 @@ export async function extractYouTubeStreamsFastDetailed(
           client: 'mweb',
         }],
         adaptiveVideoStreams: [],
-        bestAudioStream: null,
+        bestAudioStream: pipedData.audioUrl
+          ? {
+              url: pipedData.audioUrl,
+              proxiedUrl: `/api/yt-innertube/proxy?url=${encodeURIComponent(pipedData.audioUrl)}&c=mweb`,
+              mimeType: pipedData.audioMimeType || 'audio/mp4',
+              itag: 140,
+            }
+          : null,
         captions: [],
         videoDetails: {
           title: pipedData.title || 'YouTube Video',

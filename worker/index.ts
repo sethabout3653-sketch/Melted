@@ -295,8 +295,8 @@ export default {
       }
 
       // If /scramjet/<target> reaches Worker directly without Service Worker controlling,
-      // cleanly 307 redirect once to /scramjet-http/<target> (zero flicker or JS loop).
-      if (reqPath.startsWith('/scramjet/') && !/\.(js|wasm|map|css)$/i.test(reqPath)) {
+      // cleanly 307 redirect once to /scramjet-http/<target> so subresources never hit SPA fallback.
+      if (reqPath.startsWith('/scramjet/') && reqPath.length > '/scramjet/'.length) {
         const rest = reqPath.slice('/scramjet/'.length);
         return Response.redirect(`${url.origin}/scramjet-http/${rest}${url.search}`, 307);
       }

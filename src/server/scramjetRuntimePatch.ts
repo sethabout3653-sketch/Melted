@@ -349,7 +349,7 @@ export function patchScramjetControllerSwJs(code: string): string {
   // Guard missing controller port during SW revive race
   out = out.replace(
     'r=i.find(e=>t.pathname.startsWith(e.prefix)),o=await clients.get(e.clientId),s=[...e.request.headers],n=await r.rpc.call',
-    'r=i.find(e=>t.pathname.startsWith(e.prefix));if(!r){await new Promise(k=>setTimeout(k,150));r=i.find(e=>t.pathname.startsWith(e.prefix))}if(!r)return new Response("Proxy controller reconnecting",{status:503});let o=await clients.get(e.clientId),s=[...e.request.headers],n=await r.rpc.call'
+    'r=i.find(e=>t.pathname.startsWith(e.prefix));for(let __w=0;!r&&__w<30;__w++){await new Promise(k=>setTimeout(k,50));r=i.find(e=>t.pathname.startsWith(e.prefix))}if(!r)return new Response("Proxy controller reconnecting",{status:503});let o=await clients.get(e.clientId),s=[...e.request.headers],n=await r.rpc.call'
   );
   // Clamp SW Response status and enforce null body for 101/204/205/304 statuses
   out = out.replace(

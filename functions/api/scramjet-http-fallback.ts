@@ -149,6 +149,7 @@ export async function onRequest(context: CFContext): Promise<Response> {
       headers: outHeaders,
       body: bodyBytes,
       redirect: 'manual',
+      signal: AbortSignal.timeout(18000),
     });
 
     const respHeaders: Array<[string, string]> = [];

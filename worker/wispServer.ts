@@ -304,8 +304,8 @@ export async function handleWispRequest(request: Request, env?: any): Promise<Re
     }
 
     try {
-      await stream.writer.close().catch(() => {});
-      await stream.reader.cancel().catch(() => {});
+      void stream.reader.cancel().catch(() => {});
+      void stream.writer.abort().catch(() => {});
       stream.socket.close();
     } catch {}
   };
@@ -445,13 +445,16 @@ export async function handleWispRequest(request: Request, env?: any): Promise<Re
               }
             } else {
               // Direct connect() through Cloudflare Worker for normal fast web traffic
-              socket = await openOutboundSocket(targetHost, port);
+              socket = await Promise.race([
+                openOutboundSocket(targetHost, port),
+                new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Outbound TCP connect timed out')), 10000)),
+              ]);
             }
 
             if ((socket as any)?.opened && typeof (socket as any).opened.then === 'function') {
               await Promise.race([
                 (socket as any).opened,
-                new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Outbound TCP connect timed out')), 12000)),
+                new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Outbound TCP connect timed out')), 10000)),
               ]);
             }
 
@@ -475,13 +478,21 @@ export async function handleWispRequest(request: Request, env?: any): Promise<Re
             new DataView(cont.buffer).setUint32(5, WISP_SEND_BUFFER_SIZE, true);
             safeWsSend(cont);
 
+            const sendChunkedData = (chunk: Uint8Array) => {
+              const MAX_FRAME = 65536;
+              for (let offset = 0; offset < chunk.length; offset += MAX_FRAME) {
+                const slice = chunk.subarray(offset, Math.min(offset + MAX_FRAME, chunk.length));
+                const dataPacket = new Uint8Array(5 + slice.length);
+                dataPacket[0] = PACKET_TYPE_DATA;
+                new DataView(dataPacket.buffer).setUint32(1, streamId, true);
+                dataPacket.set(slice, 5);
+                safeWsSend(dataPacket);
+              }
+            };
+
             // Forward any leftover bytes from SOCKS5 handshake buffer
             if (leftover && leftover.length > 0) {
-              const dataPacket = new Uint8Array(5 + leftover.length);
-              dataPacket[0] = PACKET_TYPE_DATA;
-              new DataView(dataPacket.buffer).setUint32(1, streamId, true);
-              dataPacket.set(leftover, 5);
-              safeWsSend(dataPacket);
+              sendChunkedData(leftover);
             }
 
             // Pipe socket readable stream to Wisp DATA packets
@@ -490,12 +501,7 @@ export async function handleWispRequest(request: Request, env?: any): Promise<Re
                 while (!active.closed) {
                   const { done, value } = await streamReader.read();
                   if (done || !value) break;
-
-                  const dataPacket = new Uint8Array(5 + value.length);
-                  dataPacket[0] = PACKET_TYPE_DATA;
-                  new DataView(dataPacket.buffer).setUint32(1, streamId, true);
-                  dataPacket.set(value, 5);
-                  safeWsSend(dataPacket);
+                  sendChunkedData(value);
                 }
               } catch {}
               await closeStream(streamId, CLOSE_REASON_VOLUNTARY);

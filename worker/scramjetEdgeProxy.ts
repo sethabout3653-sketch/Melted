@@ -375,6 +375,7 @@ export async function handleScramjetEdgeProxy(
       headers: upHeaders,
       body: bodyBuf && bodyBuf.byteLength > 0 ? bodyBuf : undefined,
       redirect: 'manual',
+      signal: AbortSignal.timeout(18000),
     });
 
     const rawSetCookies = extractSetCookieList(upRes.headers);
