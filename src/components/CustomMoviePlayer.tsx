@@ -1309,6 +1309,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const handleQualityChange = (levelId: number | 'auto') => {
     if (hlsRef.current) {
       hlsRef.current.currentLevel = levelId === 'auto' ? -1 : levelId;
+      hlsRef.current.loadLevel = levelId === 'auto' ? -1 : levelId;
     }
     setSelectedQuality(levelId);
     setShowSettingsMenu(false);
