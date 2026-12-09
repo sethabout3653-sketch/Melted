@@ -14,6 +14,7 @@ import {
   resolveCobaltAudio,
   resolveCobaltVideo,
   resolveDirectAudioStream,
+  resolvePipedAudioStream,
   type CobaltEnv,
 } from '../../src/server/musicFallbackResolver';
 
@@ -197,8 +198,10 @@ async function resolveEdgeYoutubeStream(
     }
   }
 
-  const [fastAudio, inv, yti] = await Promise.all([
+  const [fastAudio, vr, piped, inv, yti] = await Promise.all([
     fastAudioPromise,
+    isCobaltOnly(env) ? Promise.resolve(null) : resolveVrDirect(videoId, audioOnly, poContext).catch(() => null),
+    audioOnly && !isCobaltOnly(env) ? resolvePipedAudioStream(videoId).catch(() => null) : Promise.resolve(null),
     isCobaltOnly(env) ? Promise.resolve(null) : resolveWithInvidious(videoId, edgeFetch, audioOnly).catch(() => null),
     isCobaltOnly(env) ? Promise.resolve(null) : resolveWithYoutubeiJs(videoId, edgeFetch, poContext, audioOnly).catch(() => null),
   ]);
@@ -206,6 +209,17 @@ async function resolveEdgeYoutubeStream(
   if (fastAudio?.url) {
     edgeStreamCache.set(cacheKey, { ...fastAudio, expiresAt: Date.now() + 10 * 60_000 });
     return fastAudio;
+  }
+
+  if (vr?.url) {
+    edgeStreamCache.set(cacheKey, { ...vr, expiresAt: Date.now() + 15 * 60_000 });
+    return vr;
+  }
+
+  if (piped?.url) {
+    const out: ResolvedEdgeStream = { url: piped.url, contentType: piped.contentType || 'audio/mp4' };
+    edgeStreamCache.set(cacheKey, { ...out, expiresAt: Date.now() + 10 * 60_000 });
+    return out;
   }
 
   for (const candidate of [yti, inv]) {
@@ -299,7 +313,7 @@ export async function onRequest(context: { request: Request; env?: any; params?:
     let fetchRes = await fetch(resolved.url, { headers: reqHeaders, redirect: 'follow' });
     if ([400, 403, 404, 410, 416, 500, 502].includes(fetchRes.status) && !forceRefresh) {
       edgeStreamCache.delete(`${videoId}:${audioOnly ? 'a' : 'v'}`);
-      resolved = await resolveEdgeYoutubeStream(videoId, audioOnly, true, poContext, env);
+      resolved = await resolveEdgeYoutubeStream(videoId, audioOnly, true, poContext, env, audioHint);
       if (resolved) {
         const retryTunnel = isCobaltTunnelUrl(resolved.url);
         const retryHeaders = range && !retryTunnel ? { ...baseHeaders, Range: range } : baseHeaders;

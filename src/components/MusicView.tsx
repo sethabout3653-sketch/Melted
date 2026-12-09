@@ -232,6 +232,8 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchRetryNonce, setSearchRetryNonce] = useState(0);
   const [searchResults, setSearchResults] = useState<{
     tracks: MusicTrack[];
     albums: MusicAlbum[];
@@ -265,6 +267,18 @@ export const MusicView: React.FC<MusicViewProps> = ({
   const volumeRef = useRef(0.85);
   const isMutedRef = useRef(false);
   const handleNextRef = useRef<() => void>(() => {});
+  const audioUnlockedRef = useRef(false);
+  const ignoreAudioEventsRef = useRef(false);
+  const shouldBePlayingRef = useRef(false);
+  const lastKnownTimeRef = useRef(0);
+  const pendingResumeTimeRef = useRef(0);
+  const midSongRetryCountRef = useRef(0);
+  const activeSourceRef = useRef<{ src: string; isHls: boolean; cursorIdx: number }>({
+    src: '',
+    isHls: false,
+    cursorIdx: 0,
+  });
+  const stallWatchdogRef = useRef<number | null>(null);
 
   const [queue, setQueue] = useState<MusicTrack[]>([]);
   const [queueIndex, setQueueIndex] = useState<number>(-1);
@@ -295,6 +309,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
   const [isLyricsOpen, setIsLyricsOpen] = useState(false);
   const [lyricsData, setLyricsData] = useState<LyricsPayload | null>(null);
   const [lyricsLoading, setLyricsLoading] = useState(false);
+  const [lyricsRetryNonce, setLyricsRetryNonce] = useState(0);
   const [manualLyricsScroll, setManualLyricsScroll] = useState(false);
   const [showRomanization, setShowRomanization] = useState(true);
   const [showTranslation, setShowTranslation] = useState(false);
@@ -306,6 +321,12 @@ export const MusicView: React.FC<MusicViewProps> = ({
   const playRequestIdRef = useRef(0);
   const lastLyricsQueryKeyRef = useRef('');
   const lastLyricsFetchedDurRef = useRef<number>(0);
+
+  const retryLyricsFetch = useCallback(() => {
+    lastLyricsQueryKeyRef.current = '';
+    setLyricsLoading(true);
+    setLyricsRetryNonce((n) => n + 1);
+  }, []);
 
   const currentTrack = queueIndex >= 0 && queueIndex < queue.length ? queue[queueIndex] : null;
   const isMusicAudioLoading = Boolean(currentTrack && isTrackLoading);
@@ -341,23 +362,40 @@ export const MusicView: React.FC<MusicViewProps> = ({
     warmYouTubeBotguard();
   }, [loadBrowse]);
 
-  // Unified Search (SoundCloud + YouTube Music only)
+  // Unified Search (SoundCloud + YouTube Music + fallback catalogs)
   useEffect(() => {
     const trimmed = searchQuery.trim();
     if (!trimmed) {
       setSearchResults(null);
+      setSearchError(null);
       setSearchLoading(false);
       return;
     }
 
     const ctrl = new AbortController();
     setSearchLoading(true);
+    setSearchError(null);
     const timer = window.setTimeout(async () => {
       try {
-        const data = await fetchMusicJson<{ tracks?: MusicTrack[]; albums?: MusicAlbum[]; artists?: MusicArtist[] }>(
-          `/api/music/search?q=${encodeURIComponent(trimmed)}&limit=28`,
-          ctrl.signal
-        );
+        let data: { tracks?: MusicTrack[]; albums?: MusicAlbum[]; artists?: MusicArtist[] } | null = null;
+        let lastErr: any = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            data = await fetchMusicJson<{ tracks?: MusicTrack[]; albums?: MusicAlbum[]; artists?: MusicArtist[] }>(
+              `/api/music/search?q=${encodeURIComponent(trimmed)}&limit=28`,
+              ctrl.signal
+            );
+            lastErr = null;
+            break;
+          } catch (err: any) {
+            if (err?.name === 'AbortError') throw err;
+            lastErr = err;
+            if (attempt === 0) {
+              await new Promise((r) => setTimeout(r, 450));
+            }
+          }
+        }
+        if (lastErr) throw lastErr;
         setSearchResults({
           tracks: Array.isArray(data?.tracks) ? data.tracks : [],
           albums: Array.isArray(data?.albums) ? data.albums : [],
@@ -365,18 +403,21 @@ export const MusicView: React.FC<MusicViewProps> = ({
         });
       } catch (err: any) {
         if (err?.name !== 'AbortError') {
-          setSearchResults({ tracks: [], albums: [], artists: [] });
+          setSearchError(err?.message || 'Unable to load search results right now.');
+          setSearchResults(null);
         }
       } finally {
-        setSearchLoading(false);
+        if (!ctrl.signal.aborted) {
+          setSearchLoading(false);
+        }
       }
-    }, 280);
+    }, 260);
 
     return () => {
       ctrl.abort();
       window.clearTimeout(timer);
     };
-  }, [searchQuery]);
+  }, [searchQuery, searchRetryNonce]);
 
   // Load Album / Artist Details when navigated
   useEffect(() => {
@@ -560,13 +601,26 @@ export const MusicView: React.FC<MusicViewProps> = ({
         if (lyricsReqIdRef.current !== myReqId) return;
         lastLyricsQueryKeyRef.current = queryKey;
         lastLyricsFetchedDurRef.current = effectiveDuration;
-        setLyricsData(data);
+        setLyricsData((prev) => {
+          if (data?.found && (data.lines?.length > 0 || data.plainLyrics || data.instrumental)) {
+            return data;
+          }
+          if (!isNewTrack && prev?.found && (prev.lines?.length > 0 || prev.plainLyrics || prev.instrumental)) {
+            return prev;
+          }
+          return data;
+        });
         setLyricsLoading(false);
       })
       .catch(() => {
         if (lyricsReqIdRef.current !== myReqId) return;
         lastLyricsQueryKeyRef.current = queryKey;
-        setLyricsData((prev) => prev || { ok: false, found: false, syncType: 'none', lines: [] });
+        setLyricsData((prev) => {
+          if (prev?.found && (prev.lines?.length > 0 || prev.plainLyrics || prev.instrumental)) {
+            return prev;
+          }
+          return { ok: false, found: false, syncType: 'none', lines: [] };
+        });
         setLyricsLoading(false);
       })
       .finally(() => {
@@ -577,16 +631,24 @@ export const MusicView: React.FC<MusicViewProps> = ({
       window.clearTimeout(timeoutId);
       ctrl.abort();
     };
-  }, [currentTrack?.id, actualAudioDuration, showTranslation, showRomanization]);
+  }, [currentTrack?.id, actualAudioDuration, showTranslation, showRomanization, lyricsRetryNonce]);
 
   const streamLoadTimerRef = useRef<number | null>(null);
 
+  const clearStallWatchdog = useCallback(() => {
+    if (stallWatchdogRef.current !== null) {
+      window.clearTimeout(stallWatchdogRef.current);
+      stallWatchdogRef.current = null;
+    }
+  }, []);
+
   const clearStreamLoadTimer = useCallback(() => {
+    clearStallWatchdog();
     if (streamLoadTimerRef.current !== null) {
       window.clearTimeout(streamLoadTimerRef.current);
       streamLoadTimerRef.current = null;
     }
-  }, []);
+  }, [clearStallWatchdog]);
 
   const destroyHls = useCallback(() => {
     clearStreamLoadTimer();
@@ -598,12 +660,54 @@ export const MusicView: React.FC<MusicViewProps> = ({
     }
   }, [clearStreamLoadTimer]);
 
-  const advanceFallbackRef = useRef<(reqId: number, fromCursor?: number) => Promise<void>>(async () => {});
+  // Synchronous user-gesture unlock for iOS Safari / Android Chrome / iPadOS HTML5 Audio
+  const unlockAudioElement = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio || audioUnlockedRef.current) return;
+    const curSrc = audio.getAttribute('src') || '';
+    if (curSrc && !curSrc.startsWith('data:')) {
+      audioUnlockedRef.current = true;
+      return;
+    }
+    try {
+      ignoreAudioEventsRef.current = true;
+      audio.muted = true;
+      audio.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            audioUnlockedRef.current = true;
+            try { audio.pause(); } catch {}
+            audio.muted = isMutedRef.current;
+            ignoreAudioEventsRef.current = false;
+          })
+          .catch(() => {
+            audio.muted = isMutedRef.current;
+            ignoreAudioEventsRef.current = false;
+          });
+      } else {
+        audioUnlockedRef.current = true;
+        audio.muted = isMutedRef.current;
+        ignoreAudioEventsRef.current = false;
+      }
+    } catch {
+      ignoreAudioEventsRef.current = false;
+    }
+  }, []);
+
+  const advanceFallbackRef = useRef<(reqId: number, fromCursor?: number, resumeAtSec?: number) => Promise<void>>(
+    async () => {}
+  );
 
   const loadHtmlAudioSource = useCallback(
-    async (src: string, isHlsHint: boolean, reqId: number, cursorIdx: number) => {
+    async (src: string, isHlsHint: boolean, reqId: number, cursorIdx: number, resumeAtSec = 0) => {
       const audio = audioRef.current;
       if (!audio || reqId !== playRequestIdRef.current || !src) return;
+
+      ignoreAudioEventsRef.current = false;
+      activeSourceRef.current = { src, isHls: isHlsHint, cursorIdx };
+      pendingResumeTimeRef.current = resumeAtSec > 1 ? resumeAtSec : 0;
 
       destroyHls();
       audio.pause();
@@ -618,7 +722,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
           if (reqId !== playRequestIdRef.current) return;
           if (audio.readyState < 2) {
             destroyHls();
-            void advanceFallbackRef.current(reqId, cursorIdx);
+            void advanceFallbackRef.current(reqId, cursorIdx, pendingResumeTimeRef.current);
           }
         }, 12000);
       };
@@ -634,7 +738,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
       const looksHls = isHlsHint || /\.m3u8(\?|$)/i.test(src);
       if (looksHls && Hls.isSupported()) {
-        const hls = new Hls({ enableWorker: true });
+        const hls = new Hls({
+          enableWorker: true,
+          lowLatencyMode: false,
+          maxBufferLength: 60,
+          maxMaxBufferLength: 120,
+          ...(resumeAtSec > 1 ? { startPosition: resumeAtSec } : {}),
+        });
         hlsRef.current = hls;
         let recoveredMedia = false;
         let recoveredNet = false;
@@ -651,8 +761,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
               hls.recoverMediaError();
               return;
             }
+            const resumeTime = Math.max(lastKnownTimeRef.current, audio.currentTime || 0);
             destroyHls();
-            void advanceFallbackRef.current(reqId, cursorIdx);
+            void advanceFallbackRef.current(reqId, cursorIdx, resumeTime);
           }
         });
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -663,10 +774,12 @@ export const MusicView: React.FC<MusicViewProps> = ({
               clearStreamLoadTimer();
               setIsTrackLoading(false);
               setIsPlaying(false);
+              setPlaybackError('Tap Play to start audio');
               return;
             }
+            const resumeTime = Math.max(lastKnownTimeRef.current, audio.currentTime || 0);
             destroyHls();
-            void advanceFallbackRef.current(reqId, cursorIdx);
+            void advanceFallbackRef.current(reqId, cursorIdx, resumeTime);
           });
         });
         hls.loadSource(src);
@@ -677,6 +790,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
       audio.src = src;
       audio.playbackRate = 1;
       try {
+        audio.load();
+      } catch {}
+      try {
         await audio.play();
       } catch (err: any) {
         if (reqId !== playRequestIdRef.current) return;
@@ -684,11 +800,12 @@ export const MusicView: React.FC<MusicViewProps> = ({
           clearStreamLoadTimer();
           setIsTrackLoading(false);
           setIsPlaying(false);
+          setPlaybackError('Tap Play to start audio');
           return;
         }
         if (err?.name === 'AbortError') return;
         clearStreamLoadTimer();
-        await advanceFallbackRef.current(reqId, cursorIdx);
+        await advanceFallbackRef.current(reqId, cursorIdx, pendingResumeTimeRef.current);
       }
     },
     [clearStreamLoadTimer, destroyHls]
@@ -707,7 +824,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
   }, []);
 
   const advanceFallbackOrFail = useCallback(
-    async (reqId: number, fromCursor?: number) => {
+    async (reqId: number, fromCursor?: number, resumeAtSec = 0) => {
       if (reqId !== playRequestIdRef.current) return;
       if (fromCursor !== undefined && fromCursor !== fallbackCursorRef.current) return;
 
@@ -719,7 +836,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
           ? await buildYtStreamUrl(candidate.ytmId)
           : candidate.url;
         if (reqId !== playRequestIdRef.current) return;
-        await loadHtmlAudioSource(nextUrl, Boolean(candidate.isHls), reqId, nextIdx);
+        await loadHtmlAudioSource(nextUrl, Boolean(candidate.isHls), reqId, nextIdx, resumeAtSec);
         return;
       }
 
@@ -744,7 +861,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
             if (fb.matchedDuration && fb.matchedDuration > 10) {
               setActualAudioDuration(fb.matchedDuration);
             }
-            await loadHtmlAudioSource(fb.streamUrl, Boolean(fb.isHls), reqId, nextIdx);
+            await loadHtmlAudioSource(fb.streamUrl, Boolean(fb.isHls), reqId, nextIdx, resumeAtSec);
             return;
           }
         } catch {}
@@ -752,17 +869,80 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
       if (reqId === playRequestIdRef.current) {
         clearStreamLoadTimer();
+        shouldBePlayingRef.current = false;
         setIsTrackLoading(false);
         setIsPlaying(false);
-        setPlaybackError('Audio stream unavailable for this track.');
+        setPlaybackError('Connection lost — tap Play to reconnect.');
       }
     },
     [buildYtStreamUrl, clearStreamLoadTimer, loadHtmlAudioSource]
   );
 
+  const armStallRecovery = useCallback(() => {
+    clearStallWatchdog();
+    const audio = audioRef.current;
+    if (!audio || !shouldBePlayingRef.current) return;
+    const reqId = playRequestIdRef.current;
+    const snapTime = audio.currentTime;
+    const cursorIdx = fallbackCursorRef.current;
+    stallWatchdogRef.current = window.setTimeout(() => {
+      if (reqId !== playRequestIdRef.current || !shouldBePlayingRef.current) return;
+      const el = audioRef.current;
+      if (!el || el.paused) return;
+      if (el.currentTime <= snapTime + 0.05 && (el.readyState < 3 || el.networkState === 2)) {
+        const resumeSec = Math.max(lastKnownTimeRef.current, el.currentTime || 0);
+        if (midSongRetryCountRef.current < 1 && activeSourceRef.current.src) {
+          midSongRetryCountRef.current += 1;
+          void loadHtmlAudioSource(
+            activeSourceRef.current.src,
+            activeSourceRef.current.isHls,
+            reqId,
+            cursorIdx,
+            resumeSec
+          );
+        } else {
+          void advanceFallbackOrFail(reqId, cursorIdx, resumeSec);
+        }
+      }
+    }, 8500);
+  }, [advanceFallbackOrFail, clearStallWatchdog, loadHtmlAudioSource]);
+
   useEffect(() => {
     advanceFallbackRef.current = advanceFallbackOrFail;
   }, [advanceFallbackOrFail]);
+
+  // Auto-resume on network restore or mobile wake / tab return when user was actively listening
+  useEffect(() => {
+    const resumeIfNeeded = () => {
+      const audio = audioRef.current;
+      if (!audio || !currentTrackRef.current || !shouldBePlayingRef.current) return;
+      const src = audio.getAttribute('src') || '';
+      if (!src || src.startsWith('data:')) return;
+      if (audio.error || audio.readyState === 0) {
+        const resumeSec = Math.max(lastKnownTimeRef.current, audio.currentTime || 0);
+        if (activeSourceRef.current.src) {
+          void loadHtmlAudioSource(
+            activeSourceRef.current.src,
+            activeSourceRef.current.isHls,
+            playRequestIdRef.current,
+            activeSourceRef.current.cursorIdx,
+            resumeSec
+          );
+        }
+      } else if (audio.paused) {
+        void audio.play().catch(() => {});
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') resumeIfNeeded();
+    };
+    window.addEventListener('online', resumeIfNeeded);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('online', resumeIfNeeded);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [loadHtmlAudioSource]);
 
   // Load & Play currentTrack strictly via same-origin proxied HTML5 Audio (zero YouTube embeds)
   useEffect(() => {
@@ -772,10 +952,19 @@ export const MusicView: React.FC<MusicViewProps> = ({
     if (!track || !audio) return;
 
     const reqId = ++playRequestIdRef.current;
+    shouldBePlayingRef.current = true;
+    lastKnownTimeRef.current = 0;
+    pendingResumeTimeRef.current = 0;
+    midSongRetryCountRef.current = 0;
+    activeSourceRef.current = { src: '', isHls: false, cursorIdx: 0 };
+
     destroyHls();
+    ignoreAudioEventsRef.current = true;
     audio.pause();
     audio.removeAttribute('src');
     audio.load();
+    ignoreAudioEventsRef.current = false;
+
     fallbackChainRef.current = [];
     fallbackCursorRef.current = 0;
     fallbackLookupTriedRef.current = false;
@@ -844,7 +1033,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 continue;
               }
             }
-            chain.push({ url: fb.url, isHls: Boolean(fb.isHls) });
+            if (!chain.some((c) => c.url === fb.url)) {
+              chain.push({ url: fb.url, isHls: Boolean(fb.isHls) });
+            }
           }
         }
 
@@ -872,7 +1063,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
         const firstUrl = first.ytmId ? await buildYtStreamUrl(first.ytmId) : first.url;
         if (reqId !== playRequestIdRef.current) return;
         await loadHtmlAudioSource(firstUrl, Boolean(first.isHls), reqId, 0);
-      } catch (err: any) {
+      } catch {
         if (reqId === playRequestIdRef.current) {
           fallbackChainRef.current = [];
           fallbackCursorRef.current = -1;
@@ -892,7 +1083,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
     let rafId = 0;
     const tick = () => {
       const audio = audioRef.current;
-      if (audio) {
+      if (audio && !ignoreAudioEventsRef.current) {
         setPreciseMs(audio.currentTime * 1000);
       }
       if (isPlaying) {
@@ -905,6 +1096,8 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
   // Track actions
   const playTrackFromList = useCallback((track: MusicTrack, list?: MusicTrack[]) => {
+    unlockAudioElement();
+    shouldBePlayingRef.current = true;
     const sourceList = list && list.length > 0 ? list : [track];
     const idx = sourceList.findIndex((t) => t.id === track.id);
     if (idx === -1) {
@@ -914,37 +1107,74 @@ export const MusicView: React.FC<MusicViewProps> = ({
       setQueue(sourceList);
       setQueueIndex(idx);
     }
-  }, []);
+  }, [unlockAudioElement]);
 
   const addToQueue = useCallback((track: MusicTrack) => {
     setQueue((prev) => {
       if (prev.length === 0) {
+        unlockAudioElement();
+        shouldBePlayingRef.current = true;
         setQueueIndex(0);
         return [track];
       }
       return [...prev, track];
     });
-  }, []);
+  }, [unlockAudioElement]);
 
   const togglePlayPause = useCallback(() => {
     if (!currentTrack) return;
+    unlockAudioElement();
     const audio = audioRef.current;
     if (!audio) return;
-    if (playbackError) {
+    const curSrc = audio.getAttribute('src') || '';
+
+    if (playbackError === 'Tap Play to start audio' && curSrc && !curSrc.startsWith('data:')) {
       setPlaybackError(null);
-      void advanceFallbackOrFail(playRequestIdRef.current);
+      shouldBePlayingRef.current = true;
+      void audio.play().catch(() => {
+        setPlaybackError('Tap Play to start audio');
+      });
       return;
     }
+
+    if (playbackError) {
+      setPlaybackError(null);
+      shouldBePlayingRef.current = true;
+      const resumeSec = Math.max(lastKnownTimeRef.current, audio.currentTime || 0);
+      if (fallbackCursorRef.current >= fallbackChainRef.current.length) {
+        fallbackCursorRef.current = -1;
+        fallbackLookupTriedRef.current = false;
+      }
+      void advanceFallbackOrFail(playRequestIdRef.current, undefined, resumeSec);
+      return;
+    }
+
     if (audio.paused) {
-      void audio.play().catch(() => {});
+      shouldBePlayingRef.current = true;
+      if ((!curSrc || curSrc.startsWith('data:')) && activeSourceRef.current.src) {
+        const resumeSec = Math.max(lastKnownTimeRef.current, audio.currentTime || 0);
+        void loadHtmlAudioSource(
+          activeSourceRef.current.src,
+          activeSourceRef.current.isHls,
+          playRequestIdRef.current,
+          activeSourceRef.current.cursorIdx,
+          resumeSec
+        );
+      } else {
+        void audio.play().catch(() => {});
+      }
     } else {
+      shouldBePlayingRef.current = false;
+      clearStallWatchdog();
       audio.pause();
     }
-  }, [currentTrack, playbackError, advanceFallbackOrFail]);
+  }, [currentTrack, playbackError, advanceFallbackOrFail, clearStallWatchdog, loadHtmlAudioSource, unlockAudioElement]);
 
   const handleNext = useCallback(() => {
+    unlockAudioElement();
     if (queue.length === 0) return;
     if (repeatMode === 'one' && audioRef.current) {
+      shouldBePlayingRef.current = true;
       audioRef.current.currentTime = 0;
       void audioRef.current.play().catch(() => {});
       return;
@@ -962,20 +1192,23 @@ export const MusicView: React.FC<MusicViewProps> = ({
     } else if (repeatMode === 'all') {
       setQueueIndex(0);
     } else {
+      shouldBePlayingRef.current = false;
       setIsPlaying(false);
     }
-  }, [queue.length, queueIndex, repeatMode, shuffleOn]);
+  }, [queue.length, queueIndex, repeatMode, shuffleOn, unlockAudioElement]);
 
   useEffect(() => {
     handleNextRef.current = handleNext;
   }, [handleNext]);
 
   const handlePrev = useCallback(() => {
+    unlockAudioElement();
     const activeSec = Number(audioRef.current?.currentTime || 0);
     if (activeSec > 3) {
       if (audioRef.current) {
         audioRef.current.currentTime = 0;
       }
+      lastKnownTimeRef.current = 0;
       setCurrentTime(0);
       setPreciseMs(0);
       return;
@@ -985,7 +1218,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
     } else if (repeatMode === 'all' && queue.length > 0) {
       setQueueIndex(queue.length - 1);
     }
-  }, [queueIndex, queue.length, repeatMode]);
+  }, [queueIndex, queue.length, repeatMode, unlockAudioElement]);
 
   const seekToMs = useCallback((ms: number) => {
     if (!currentTrack) return;
@@ -1181,53 +1414,117 @@ export const MusicView: React.FC<MusicViewProps> = ({
         ref={audioRef}
         preload="auto"
         playsInline
-        onPlay={() => {
+        onPlay={(e) => {
+          const src = e.currentTarget.getAttribute('src') || '';
+          if (ignoreAudioEventsRef.current || !src || src.startsWith('data:')) return;
+          clearStallWatchdog();
           setIsPlaying(true);
           setIsTrackLoading(false);
         }}
-        onPause={() => {
+        onPause={(e) => {
+          const src = e.currentTarget.getAttribute('src') || '';
+          if (ignoreAudioEventsRef.current || !src || src.startsWith('data:')) return;
           setIsPlaying(false);
         }}
-        onPlaying={() => {
+        onPlaying={(e) => {
+          const src = e.currentTarget.getAttribute('src') || '';
+          if (ignoreAudioEventsRef.current || !src || src.startsWith('data:')) return;
+          clearStallWatchdog();
           setIsPlaying(true);
           setIsTrackLoading(false);
           setPlaybackError(null);
         }}
-        onWaiting={() => {
+        onWaiting={(e) => {
+          const src = e.currentTarget.getAttribute('src') || '';
+          if (ignoreAudioEventsRef.current || !src || src.startsWith('data:')) return;
           setIsTrackLoading(true);
+          armStallRecovery();
         }}
-        onCanPlay={() => {
+        onStalled={(e) => {
+          const src = e.currentTarget.getAttribute('src') || '';
+          if (ignoreAudioEventsRef.current || !src || src.startsWith('data:')) return;
+          armStallRecovery();
+        }}
+        onCanPlay={(e) => {
+          const el = e.currentTarget;
+          const src = el.getAttribute('src') || '';
+          if (ignoreAudioEventsRef.current || !src || src.startsWith('data:')) return;
+          clearStallWatchdog();
+          if (pendingResumeTimeRef.current > 1 && el.currentTime < 1) {
+            const target = pendingResumeTimeRef.current;
+            pendingResumeTimeRef.current = 0;
+            try {
+              el.currentTime = target;
+            } catch {}
+          }
           setIsTrackLoading(false);
         }}
-        onLoadedData={() => {
+        onLoadedData={(e) => {
+          const src = e.currentTarget.getAttribute('src') || '';
+          if (ignoreAudioEventsRef.current || !src || src.startsWith('data:')) return;
           setIsTrackLoading(false);
         }}
         onTimeUpdate={(e) => {
           const el = e.currentTarget;
+          const src = el.getAttribute('src') || '';
+          if (ignoreAudioEventsRef.current || !src || src.startsWith('data:')) return;
+          clearStallWatchdog();
+          if (el.currentTime > 0) lastKnownTimeRef.current = el.currentTime;
           setCurrentTime(el.currentTime);
           setPreciseMs(el.currentTime * 1000);
         }}
         onSeeked={(e) => {
           const el = e.currentTarget;
+          const src = el.getAttribute('src') || '';
+          if (ignoreAudioEventsRef.current || !src || src.startsWith('data:')) return;
+          lastKnownTimeRef.current = el.currentTime;
           setCurrentTime(el.currentTime);
           setPreciseMs(el.currentTime * 1000);
         }}
         onLoadedMetadata={(e) => {
-          e.currentTarget.playbackRate = 1;
-          const d = e.currentTarget.duration;
+          const el = e.currentTarget;
+          const src = el.getAttribute('src') || '';
+          if (ignoreAudioEventsRef.current || !src || src.startsWith('data:')) return;
+          el.playbackRate = 1;
+          const d = el.duration;
           if (Number.isFinite(d) && d > 0) {
             setDuration(d);
             if (d > 10) setActualAudioDuration(Math.round(d));
           }
+          if (pendingResumeTimeRef.current > 1) {
+            const target =
+              Number.isFinite(d) && d > 3 ? Math.min(pendingResumeTimeRef.current, d - 1.5) : pendingResumeTimeRef.current;
+            pendingResumeTimeRef.current = 0;
+            try {
+              el.currentTime = Math.max(0, target);
+            } catch {}
+          }
         }}
-        onEnded={() => {
+        onEnded={(e) => {
+          const src = e.currentTarget.getAttribute('src') || '';
+          if (ignoreAudioEventsRef.current || !src || src.startsWith('data:')) return;
+          clearStallWatchdog();
           handleNext();
         }}
         onError={(e) => {
+          const el = e.currentTarget;
+          const src = el.getAttribute('src') || '';
           if (hlsRef.current) return;
-          if (!e.currentTarget.getAttribute('src')) return;
+          if (ignoreAudioEventsRef.current || !src || src.startsWith('data:')) return;
           clearStreamLoadTimer();
-          void advanceFallbackOrFail(playRequestIdRef.current, fallbackCursorRef.current);
+          const resumeSec = Math.max(lastKnownTimeRef.current, el.currentTime || 0);
+          if (resumeSec > 2 && midSongRetryCountRef.current < 1 && activeSourceRef.current.src) {
+            midSongRetryCountRef.current += 1;
+            void loadHtmlAudioSource(
+              activeSourceRef.current.src,
+              activeSourceRef.current.isHls,
+              playRequestIdRef.current,
+              fallbackCursorRef.current,
+              resumeSec
+            );
+            return;
+          }
+          void advanceFallbackOrFail(playRequestIdRef.current, fallbackCursorRef.current, resumeSec);
         }}
       />
 
@@ -1361,6 +1658,17 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 <div className="py-20 flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400">
                   <Loader2 className="w-6 h-6 animate-spin text-[var(--brand-blue)]" />
                   <span className="text-sm">Searching music...</span>
+                </div>
+              ) : searchError ? (
+                <div className="py-16 text-center space-y-3">
+                  <p className="text-sm text-slate-500 dark:text-slate-400">{searchError}</p>
+                  <button
+                    type="button"
+                    onClick={() => setSearchRetryNonce((n) => n + 1)}
+                    className="px-4 py-2 rounded-xl bg-[var(--brand-blue)] text-white text-sm font-medium cursor-pointer"
+                  >
+                    Try again
+                  </button>
                 </div>
               ) : searchResults ? (
                 <div className="space-y-8">
@@ -2077,7 +2385,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   <button
                     key={`${item.id}-${idx}`}
                     type="button"
-                    onClick={() => setQueueIndex(idx)}
+                    onClick={() => {
+                      unlockAudioElement();
+                      shouldBePlayingRef.current = true;
+                      setQueueIndex(idx);
+                    }}
                     className={`w-full flex items-center gap-2.5 p-2 rounded-xl text-left transition-colors cursor-pointer ${
                       isCur
                         ? 'bg-[var(--brand-blue)]/15 text-[var(--brand-blue)] dark:text-white'
@@ -2465,9 +2777,16 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     )}
                   </div>
                 ) : (
-                  <div className="h-full flex flex-col items-center justify-center text-center text-white/50 space-y-2">
+                  <div className="h-full flex flex-col items-center justify-center text-center text-white/50 space-y-3">
                     <Mic2 className="w-8 h-8 opacity-40" />
                     <p className="text-sm">No lyrics found for this track yet.</p>
+                    <button
+                      type="button"
+                      onClick={retryLyricsFetch}
+                      className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-medium text-white/80 hover:text-white transition-colors cursor-pointer"
+                    >
+                      Search lyrics again
+                    </button>
                   </div>
                 )}
               </div>

@@ -45,6 +45,7 @@ import {
   resolveCobaltAudio,
   resolveCobaltVideo,
   resolveDirectAudioStream,
+  resolvePipedAudioStream,
 } from './src/server/musicFallbackResolver';
 import { processGameHtml, getScaffoldingBuffer } from './src/server/scaffoldingLoader';
 import {
@@ -2112,6 +2113,23 @@ async function streamYoutubeVideoById(
   const pipeAttempt = async (forceRefresh: boolean): Promise<boolean> => {
     let resolved = await resolvePlayableYoutubeStream(videoId, forceRefresh, effectivePo, audioOnly);
     if (!resolved && audioOnly) {
+      const piped = await resolvePipedAudioStream(videoId).catch(() => null);
+      if (piped?.url) {
+        resolved = {
+          videoId,
+          url: piped.url,
+          proxyUrlStr: null,
+          contentType: piped.contentType || 'audio/mp4',
+          playerResponse: {
+            playabilityStatus: { status: 'OK', playableInEmbed: false },
+            videoDetails: { videoId },
+            streamingData: { expiresInSeconds: '600', formats: [], adaptiveFormats: [] },
+          },
+          expiresAt: Date.now() + 10 * 60 * 1000,
+        };
+      }
+    }
+    if (!resolved && audioOnly) {
       const meta = queryTitle
         ? { title: queryTitle, artist: queryArtist }
         : await lookupYoutubeOEmbedMetadata(videoId).catch(() => null);
@@ -2134,6 +2152,86 @@ async function streamYoutubeVideoById(
             },
             expiresAt: Date.now() + 10 * 60 * 1000,
           };
+        } else if (direct?.url && direct.isHls) {
+          if (req.method === 'HEAD') {
+            res.status(200);
+            res.setHeader('Content-Type', 'audio/mpeg');
+            res.setHeader('Accept-Ranges', 'none');
+            res.setHeader('X-Accel-Buffering', 'no');
+            res.setHeader('Cache-Control', 'no-transform, no-store');
+            res.end();
+            return true;
+          }
+          const hlsHeaders =
+            'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\nReferer: https://soundcloud.com/\r\n';
+          const ffAudio = spawn(
+            'ffmpeg',
+            [
+              '-y',
+              '-hide_banner',
+              '-loglevel',
+              'error',
+              '-reconnect',
+              '1',
+              '-reconnect_streamed',
+              '1',
+              '-reconnect_delay_max',
+              '5',
+              '-headers',
+              hlsHeaders,
+              '-i',
+              direct.url,
+              '-vn',
+              '-c:a',
+              'libmp3lame',
+              '-q:a',
+              '2',
+              '-f',
+              'mp3',
+              'pipe:1',
+            ],
+            { stdio: ['ignore', 'pipe', 'pipe'] }
+          );
+          let wroteAudio = false;
+          ffAudio.stdout.once('data', (firstChunk: Buffer) => {
+            wroteAudio = true;
+            if (!res.headersSent) {
+              res.status(200);
+              res.setHeader('Content-Type', 'audio/mpeg');
+              res.setHeader('Accept-Ranges', 'none');
+              res.setHeader('X-Accel-Buffering', 'no');
+              res.setHeader('Cache-Control', 'no-transform, no-store');
+            }
+            res.write(firstChunk);
+          });
+          ffAudio.stdout.on('data', (chunk: Buffer) => {
+            if (wroteAudio && !res.writableEnded) {
+              res.write(chunk);
+            }
+          });
+          ffAudio.stdout.on('end', () => {
+            if (wroteAudio && !res.writableEnded) res.end();
+          });
+          const killFfAudio = () => {
+            try {
+              if (!ffAudio.killed) ffAudio.kill('SIGKILL');
+            } catch {}
+          };
+          res.on('close', killFfAudio);
+          return await new Promise<boolean>((resolve) => {
+            ffAudio.once('error', () => {
+              killFfAudio();
+              resolve(wroteAudio);
+            });
+            ffAudio.once('close', (code) => {
+              if (wroteAudio) {
+                if (!res.writableEnded) res.end();
+                resolve(true);
+              } else {
+                resolve(code === 0);
+              }
+            });
+          });
         }
       }
     }

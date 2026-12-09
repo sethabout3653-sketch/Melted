@@ -3,6 +3,7 @@ import dns from 'dns/promises';
 import net from 'net';
 import {
   hasPrivateCobaltConfigured,
+  isBogusArtistName,
   isCobaltOnly,
   isCobaltTunnelUrl,
   resolveNonYoutubeFallbackAudio,
@@ -10,6 +11,8 @@ import {
   rewriteAudioHlsPlaylist,
   resolveCobaltAudio,
   scoreAudioCandidate,
+  searchItunesTracks,
+  searchSaavnTracks,
   searchSoundCloudTracks,
 } from './musicFallbackResolver';
 
@@ -53,12 +56,16 @@ const ALLOWED_ART_HOSTS = [
   'i1.sndcdn.com',
   'a1.sndcdn.com',
   'sndcdn.com',
+  'c.saavncdn.com',
+  'a.saavncdn.com',
 ];
 const ALLOWED_ART_SUFFIXES = [
   '.ytimg.com',
   '.googleusercontent.com',
   '.ggpht.com',
   '.sndcdn.com',
+  '.saavncdn.com',
+  '.mzstatic.com',
 ];
 
 export type MusicSourceName = 'ytm' | 'soundcloud';
@@ -402,7 +409,7 @@ async function ytmSearchTracks(query: string, limit = 16, songsOnly = true): Pro
             if (t && t !== '•') metaParts.push(t);
           }
 
-          let artist = metaParts[0] || 'Unknown Artist';
+          let artist = metaParts.find((p) => !isBogusArtistName(p)) || 'Music Artist';
           let albumTitle = '';
           let duration = 0;
 
@@ -413,12 +420,9 @@ async function ytmSearchTracks(query: string, limit = 16, songsOnly = true): Pro
               else duration = Number(dm[1]) * 60 + Number(dm[2]);
             }
           }
-          if (metaParts.length >= 3 && !/^\d+:\d{2}/.test(metaParts[1])) {
-            albumTitle = metaParts[1];
-          }
-          if (/^(song|video|single|ep)$/i.test(artist) && metaParts[1]) {
-            artist = metaParts[1];
-            albumTitle = metaParts[2] && !/^\d+:\d{2}/.test(metaParts[2]) ? metaParts[2] : '';
+          const artistIdx = metaParts.indexOf(artist);
+          if (artistIdx >= 0 && metaParts[artistIdx + 1] && !isBogusArtistName(metaParts[artistIdx + 1])) {
+            albumTitle = metaParts[artistIdx + 1];
           }
 
           const explicit = Boolean(
@@ -452,9 +456,25 @@ async function ytmSearchTracks(query: string, limit = 16, songsOnly = true): Pro
         const videoId = vr.videoId;
         if (videoId && /^[a-zA-Z0-9_-]{6,20}$/.test(videoId) && !seenIds.has(videoId)) {
           seenIds.add(videoId);
-          const title = vr?.title?.runs?.[0]?.text || vr?.title?.simpleText || 'Untitled';
-          const ownerRuns = vr?.ownerText?.runs || vr?.longBylineText?.runs || [];
-          const artist = ownerRuns[0]?.text || 'Unknown Artist';
+          let title = vr?.title?.runs?.[0]?.text || vr?.title?.simpleText || 'Untitled';
+          const candidateRuns = [
+            ...(vr?.ownerText?.runs || []),
+            ...(vr?.longBylineText?.runs || []),
+            ...(vr?.shortBylineText?.runs || []),
+          ];
+          let artist =
+            candidateRuns
+              .map((run: any) => String(run?.text || '').trim())
+              .find((txt: string) => txt && txt !== '•' && !isBogusArtistName(txt)) || '';
+          if (!artist) {
+            const dashMatch = title.match(/^([^-–—]{2,40})\s*[-–—]\s+(.+)$/);
+            if (dashMatch) {
+              artist = dashMatch[1].trim();
+              title = dashMatch[2].trim();
+            } else {
+              artist = 'Music Artist';
+            }
+          }
           const lengthText = vr?.lengthText?.simpleText || '';
           let duration = 0;
           const dm = lengthText.match(/^(\d+):(\d{2})(?::(\d{2}))?$/);
@@ -597,13 +617,18 @@ async function resolvePlayableAudio(params: {
   if (cached) return cached;
 
   const cleanTitle = cleanTrackTitleForSearch(params.title);
-  const firstArtist = params.artist.split(/[,&]|feat\.|ft\.| x /i)[0].trim();
+  const rawArtist = isBogusArtistName(params.artist) ? '' : params.artist;
+  const firstArtist = rawArtist.split(/[,&]|feat\.|ft\.| x /i)[0].trim();
   const searchTitle = cleanTitle || params.title;
+  const ytHintQs = `${searchTitle ? `&title=${encodeURIComponent(searchTitle)}` : ''}${firstArtist ? `&artist=${encodeURIComponent(firstArtist)}` : ''}${params.duration && params.duration > 0 ? `&duration=${Math.round(params.duration)}` : ''}`;
 
-  // Case 1: User selected a SoundCloud track -> resolve that exact SoundCloud track ID first!
+  // Case 1: User selected a SoundCloud track -> resolve exact SC + verified Saavn + YTM backups
   if (resolvedScId && /^\d+$/.test(resolvedScId)) {
-    const [exactSc, ytmBackup] = await Promise.all([
+    const [exactSc, directBackups, ytmBackup] = await Promise.all([
       resolveSoundCloudTrackById(resolvedScId).catch(() => null),
+      searchTitle
+        ? resolveNonYoutubeFallbackAudio({ title: searchTitle, artist: firstArtist, duration: params.duration }).catch(() => null)
+        : Promise.resolve(null),
       searchTitle
         ? findStrictYtmCandidates(searchTitle, firstArtist, params.duration).catch(() => ({
             orderedIds: [] as string[],
@@ -613,15 +638,24 @@ async function resolvePlayableAudio(params: {
         : Promise.resolve({ orderedIds: [] as string[], durationById: {} as Record<string, number>, bestScore: 0 }),
     ]);
 
-    const strictYtmAlts = ytmBackup.bestScore >= 70 ? ytmBackup.orderedIds.slice(0, 2) : [];
+    const strictYtmAlts = ytmBackup.bestScore >= 70 ? ytmBackup.orderedIds.slice(0, 3) : [];
+    const extraDirectFallbacks = directBackups
+      ? [
+          { url: directBackups.streamUrl, isHls: directBackups.isHls, source: directBackups.source, matchedDuration: directBackups.matchedDuration },
+          ...(directBackups.fallbackStreams || []),
+        ]
+      : [];
+
     if (exactSc?.url) {
+      const exactStreamUrl = `/api/music/stream?u=${encodeURIComponent(exactSc.url)}&ct=${encodeURIComponent(exactSc.contentType || 'audio/mpeg')}`;
       const out = {
-        streamUrl: `/api/music/stream?u=${encodeURIComponent(exactSc.url)}`,
+        streamUrl: exactStreamUrl,
         isHls: exactSc.isHls,
         kind: 'direct' as const,
         source: 'soundcloud',
         scId: resolvedScId,
         altYtmIds: strictYtmAlts,
+        fallbackStreams: extraDirectFallbacks.filter((f) => f.url !== exactStreamUrl),
         altDurations: ytmBackup.durationById,
         matchedDuration:
           exactSc.matchedDuration ||
@@ -633,9 +667,26 @@ async function resolvePlayableAudio(params: {
       return out;
     }
 
+    if (directBackups?.streamUrl) {
+      const out = {
+        streamUrl: directBackups.streamUrl,
+        isHls: directBackups.isHls,
+        kind: 'direct' as const,
+        source: directBackups.source,
+        scId: resolvedScId,
+        altYtmIds: strictYtmAlts,
+        fallbackStreams: directBackups.fallbackStreams || [],
+        altDurations: ytmBackup.durationById,
+        matchedDuration: directBackups.matchedDuration || (params.duration && params.duration > 0 ? Math.round(params.duration) : undefined),
+        bitrate: directBackups.bitrate,
+      };
+      resolvedAudioCache.set(cacheKey, out);
+      return out;
+    }
+
     if (strictYtmAlts.length > 0) {
       const vid = strictYtmAlts[0];
-      const cobaltAlt = await resolveCobaltAudio(vid).catch(() => null);
+      const cobaltAlt = hasPrivateCobaltConfigured() ? await resolveCobaltAudio(vid).catch(() => null) : null;
       if (cobaltAlt?.url) {
         const out = {
           streamUrl: `/api/music/stream?u=${encodeURIComponent(cobaltAlt.url)}&ct=${encodeURIComponent(cobaltAlt.contentType || 'audio/mpeg')}`,
@@ -656,7 +707,7 @@ async function resolvePlayableAudio(params: {
         return out;
       }
       const out = {
-        streamUrl: `/api/yt-stream?v=${encodeURIComponent(vid)}&audio=1`,
+        streamUrl: `/api/yt-stream?v=${encodeURIComponent(vid)}&audio=1${ytHintQs}`,
         kind: 'ytm' as const,
         source: 'ytm',
         ytmId: vid,
@@ -670,10 +721,9 @@ async function resolvePlayableAudio(params: {
       resolvedAudioCache.set(cacheKey, out);
       return out;
     }
-    return null;
   }
 
-  // Case 2: YouTube Music track -> prioritize fast cookie-less direct audio (320kbps AAC + SoundCloud), with Cobalt & YTM as backups
+  // Case 2: YouTube Music track -> prioritize fast verified direct audio (Saavn AAC / SoundCloud MP3), with multi-provider fallbacks + Cobalt + YTM
   if (resolvedYtmId) {
     const [fastAudio, cobaltStream, altSearch] = await Promise.all([
       searchTitle
@@ -695,7 +745,7 @@ async function resolvePlayableAudio(params: {
         : Promise.resolve({ orderedIds: [] as string[], durationById: {} as Record<string, number>, bestScore: 0 }),
     ]);
 
-    const altYtmIds = altSearch.orderedIds.filter((v) => v !== resolvedYtmId).slice(0, 2);
+    const altYtmIds = altSearch.orderedIds.filter((v) => v !== resolvedYtmId).slice(0, 3);
     const primaryDur =
       (params.duration && params.duration > 0 ? Math.round(params.duration) : undefined) ||
       fastAudio?.matchedDuration ||
@@ -706,6 +756,12 @@ async function resolvePlayableAudio(params: {
       : null;
 
     if (fastAudio?.streamUrl) {
+      const fallbacks = [
+        ...(fastAudio.fallbackStreams || []),
+        ...(cobaltFallbackUrl
+          ? [{ url: cobaltFallbackUrl, isHls: false, source: 'cobalt', matchedDuration: primaryDur }]
+          : []),
+      ];
       const out = {
         streamUrl: fastAudio.streamUrl,
         isHls: fastAudio.isHls,
@@ -713,9 +769,7 @@ async function resolvePlayableAudio(params: {
         source: fastAudio.source,
         ytmId: resolvedYtmId,
         altYtmIds,
-        fallbackStreams: cobaltFallbackUrl
-          ? [{ url: cobaltFallbackUrl, isHls: false, source: 'cobalt', matchedDuration: primaryDur }]
-          : [],
+        fallbackStreams: fallbacks,
         altDurations: altSearch.durationById,
         matchedDuration: primaryDur,
         bitrate: fastAudio.bitrate,
@@ -743,7 +797,6 @@ async function resolvePlayableAudio(params: {
       return out;
     }
 
-    const ytHintQs = `${searchTitle ? `&title=${encodeURIComponent(searchTitle)}` : ''}${firstArtist ? `&artist=${encodeURIComponent(firstArtist)}` : ''}`;
     const out = {
       streamUrl: `/api/yt-stream?v=${encodeURIComponent(resolvedYtmId)}&audio=1${ytHintQs}`,
       kind: 'ytm' as const,
@@ -759,7 +812,7 @@ async function resolvePlayableAudio(params: {
     return out;
   }
 
-  // Case 3: Title/artist metadata only -> prefer fast direct 320kbps AAC / SoundCloud first, then Cobalt / YTM
+  // Case 3: Title/artist metadata only -> prefer fast verified direct audio (Saavn / SoundCloud), then Cobalt / YTM
   if (!searchTitle) return null;
 
   const [scFallback, ytmHits] = await Promise.all([
@@ -784,6 +837,7 @@ async function resolvePlayableAudio(params: {
       source: scFallback.source,
       ytmId: primaryYtmId,
       altYtmIds: ytmHits.orderedIds.slice(1, 3),
+      fallbackStreams: scFallback.fallbackStreams || [],
       altDurations: ytmHits.durationById,
       matchedDuration:
         scFallback.matchedDuration ||
@@ -820,7 +874,6 @@ async function resolvePlayableAudio(params: {
   }
 
   if (primaryYtmId) {
-    const ytHintQs = `${searchTitle ? `&title=${encodeURIComponent(searchTitle)}` : ''}${firstArtist ? `&artist=${encodeURIComponent(firstArtist)}` : ''}`;
     const out = {
       streamUrl: `/api/yt-stream?v=${encodeURIComponent(primaryYtmId)}&audio=1${ytHintQs}`,
       kind: 'ytm' as const,
@@ -838,6 +891,68 @@ async function resolvePlayableAudio(params: {
     return out;
   }
 
+  // Case 4: Broad fallback search so music ALWAYS plays and never says "not found"
+  try {
+    const broadDirect = firstArtist
+      ? await resolveNonYoutubeFallbackAudio({ title: searchTitle, artist: '', duration: params.duration }).catch(() => null)
+      : null;
+    if (broadDirect?.streamUrl) {
+      const out = {
+        streamUrl: broadDirect.streamUrl,
+        isHls: broadDirect.isHls,
+        kind: 'direct' as const,
+        source: broadDirect.source,
+        fallbackStreams: broadDirect.fallbackStreams || [],
+        matchedDuration: broadDirect.matchedDuration || (params.duration && params.duration > 0 ? Math.round(params.duration) : undefined),
+        bitrate: broadDirect.bitrate,
+      };
+      resolvedAudioCache.set(cacheKey, out);
+      return out;
+    }
+
+    const broadQ = `${searchTitle} ${firstArtist}`.trim();
+    const [broadYtm, broadSc] = await Promise.all([
+      ytmSearchTracks(broadQ, 6, true).catch(() => []),
+      soundCloudSearchTracks(broadQ, 6).catch(() => []),
+    ]);
+    const cleanHit =
+      broadSc.find((t) => !/karaoke|slowed|reverb|8d audio|nightcore|cover/i.test(t.title)) ||
+      broadYtm.find((t) => !/karaoke|slowed|reverb|8d audio|nightcore|cover/i.test(t.title)) ||
+      broadSc[0] ||
+      broadYtm[0];
+    if (cleanHit) {
+      if (cleanHit.source === 'soundcloud' || cleanHit.scId) {
+        const exactSc = await resolveSoundCloudTrackById(cleanHit.scId || cleanHit.id).catch(() => null);
+        if (exactSc?.url) {
+          const out = {
+            streamUrl: `/api/music/stream?u=${encodeURIComponent(exactSc.url)}&ct=${encodeURIComponent(exactSc.contentType || 'audio/mp4')}`,
+            isHls: exactSc.isHls,
+            kind: 'direct' as const,
+            source: 'soundcloud',
+            scId: cleanHit.scId || String(cleanHit.id).replace(/^sc:/, ''),
+            matchedDuration: exactSc.matchedDuration || (cleanHit.duration > 0 ? cleanHit.duration : undefined),
+            bitrate: exactSc.isHls ? 'SoundCloud HLS' : 'SoundCloud MP3',
+          };
+          resolvedAudioCache.set(cacheKey, out);
+          return out;
+        }
+      }
+      const vid = cleanHit.ytmId || (cleanHit.id.startsWith('ytm:') ? cleanHit.id.slice(4) : '');
+      if (vid) {
+        const out = {
+          streamUrl: `/api/yt-stream?v=${encodeURIComponent(vid)}&audio=1${ytHintQs}`,
+          kind: 'ytm' as const,
+          source: 'ytm',
+          ytmId: vid,
+          matchedDuration: cleanHit.duration > 0 ? cleanHit.duration : undefined,
+          bitrate: 'YouTube Music',
+        };
+        resolvedAudioCache.set(cacheKey, out);
+        return out;
+      }
+    }
+  } catch {}
+
   return null;
 }
 
@@ -854,7 +969,8 @@ async function fetchLyrics(params: {
   romanize?: boolean;
 }): Promise<LyricsResponse> {
   const cleanTitle = cleanTrackTitleForSearch(params.title);
-  const firstArtist = params.artist.split(/[,&]|feat\.|ft\./i)[0].trim();
+  const rawArtist = params.artist.trim();
+  const firstArtist = rawArtist.split(/\s+(?:feat\.?|ft\.?|featuring|with)\s+/i)[0].trim() || rawArtist;
   const wantTranslation = Boolean(params.translate);
   const wantRomanization = Boolean(params.romanize);
   const actualAudioDuration =
@@ -882,9 +998,9 @@ async function fetchLyrics(params: {
   });
 
   if (result.found) {
-    lyricsCache.set(key, result);
+    lyricsCache.set(key, result, 60 * 60_000);
   } else {
-    lyricsCache.set(key, result, 5 * 60_000);
+    lyricsCache.set(key, result, 8_000);
   }
   return result;
 }
@@ -907,10 +1023,50 @@ async function buildBrowsePayload() {
     }),
   ]);
 
-  const shelves = [
+  let shelves = [
     ...playlistEntries,
     ...(scTrending.length > 0 ? [{ key: 'spotlight', title: 'Spotlight', tracks: scTrending }] : []),
   ].filter((s) => s.tracks.length > 0);
+
+  // Backfill browse shelves via SoundCloud + Saavn + iTunes if YTM returned sparse shelves
+  if (shelves.length < 2) {
+    const [scPop, scRap, saavnHits, itunesHits] = await Promise.all([
+      soundCloudSearchTracks('top pop hits', 16).catch(() => []),
+      soundCloudSearchTracks('hip hop rap hits', 16).catch(() => []),
+      searchSaavnTracks('top hits', 16).catch(() => []),
+      searchItunesTracks('top hits 2025', 16).catch(() => []),
+    ]);
+    const extraShelves: Array<{ key: string; title: string; tracks: ClientTrack[] }> = [];
+    if (scPop.length > 0) {
+      extraShelves.push({
+        key: 'sc-pop',
+        title: 'Pop & Charts',
+        tracks: scPop.map((tr) => ({ ...tr, id: tr.id, artists: [{ name: tr.artist }], explicit: false, source: 'soundcloud' as const, cover: proxiedArtUrl(tr.cover) })),
+      });
+    }
+    if (scRap.length > 0) {
+      extraShelves.push({
+        key: 'sc-hiphop',
+        title: 'Hip-Hop & Rap',
+        tracks: scRap.map((tr) => ({ ...tr, id: tr.id, artists: [{ name: tr.artist }], explicit: false, source: 'soundcloud' as const, cover: proxiedArtUrl(tr.cover) })),
+      });
+    }
+    if (saavnHits.length > 0) {
+      extraShelves.push({
+        key: 'global-top',
+        title: "Today's Top Hits",
+        tracks: saavnHits.map((t) => ({ ...t, cover: proxiedArtUrl(t.cover) })),
+      });
+    }
+    if (itunesHits.length > 0) {
+      extraShelves.push({
+        key: 'charts-now',
+        title: 'Trending Now',
+        tracks: itunesHits.map((t) => ({ ...t, cover: proxiedArtUrl(t.cover) })),
+      });
+    }
+    shelves = [...shelves, ...extraShelves];
+  }
 
   const payload = { shelves, albums: [] };
   if (payload.shelves.length > 0) {
@@ -924,7 +1080,7 @@ async function buildBrowsePayload() {
 export function initX8rrMusicEngine(app: express.Express): void {
   app.use('/api/music', (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type, Accept');
     res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
     if (req.method === 'OPTIONS') return res.sendStatus(200);
@@ -953,7 +1109,7 @@ export function initX8rrMusicEngine(app: express.Express): void {
     }
   });
 
-  // Unified search (no source filters)
+  // Unified search (never returns empty on valid queries thanks to YTM + SoundCloud + Saavn + iTunes fallback)
   app.get('/api/music/search', async (req, res) => {
     const q = String(req.query.q || '').trim().slice(0, 200);
     if (!q) return res.json({ tracks: [], albums: [], artists: [] });
@@ -982,14 +1138,47 @@ export function initX8rrMusicEngine(app: express.Express): void {
         return out;
       };
 
-      const tracks = dedupeById([...ytmSongs, ...ytmGeneral, ...scTracks])
+      let combined = dedupeById([...ytmSongs, ...ytmGeneral, ...scTracks]);
+
+      // Guarantee results via Saavn + iTunes metadata if primary sources returned few/none
+      if (combined.length < 6) {
+        const [saavnHits, itunesHits] = await Promise.all([
+          searchSaavnTracks(q, 14).catch(() => []),
+          searchItunesTracks(q, 14).catch(() => []),
+        ]);
+        const mappedFallbacks: ClientTrack[] = [...saavnHits, ...itunesHits].map((t) => ({
+          ...t,
+          cover: proxiedArtUrl(t.cover),
+        }));
+        combined = dedupeById([...combined, ...mappedFallbacks]);
+      }
+
+      // If still empty (e.g. strict long phrase / minor typo), broaden using significant keywords
+      if (combined.length === 0) {
+        const words = q.replace(/[^a-zA-Z0-9\s]/g, ' ').trim().split(/\s+/).filter((w) => w.length > 1);
+        const broadQ = words.slice(0, Math.min(3, words.length)).join(' ') || q;
+        const [bYtm, bSc, bItunes] = await Promise.all([
+          ytmSearchTracks(broadQ, 12, false).catch(() => []),
+          soundCloudSearchTracks(broadQ, 12).catch(() => []),
+          searchItunesTracks(broadQ, 12).catch(() => []),
+        ]);
+        combined = dedupeById([
+          ...bYtm,
+          ...bSc,
+          ...bItunes.map((t) => ({ ...t, cover: proxiedArtUrl(t.cover) })),
+        ]);
+      }
+
+      const tracks = combined
         .map((t) => ({ t, s: scoreSearchQueryRelevance(t, q) }))
         .sort((a, b) => b.s - a.s)
         .map((x) => x.t)
         .slice(0, limit);
 
       const result = { tracks, albums: [], artists: [] };
-      searchCache.set(cacheKey, result);
+      if (tracks.length > 0) {
+        searchCache.set(cacheKey, result);
+      }
       res.json(result);
     } catch (err: any) {
       res.status(502).json({ error: err?.message || 'Search failed', tracks: [], albums: [], artists: [] });
@@ -1239,7 +1428,8 @@ export function initX8rrMusicEngine(app: express.Express): void {
         redirect: 'follow',
         signal: abortCtrl.signal,
       });
-      if ((upstream.status === 416 || (isTunnel && upstream.status >= 400)) && headers['Range']) {
+      if ((upstream.status === 416 || upstream.status === 403 || upstream.status === 400 || (isTunnel && upstream.status >= 400)) && headers['Range']) {
+        try { await upstream.body?.cancel(); } catch {}
         upstream = await fetch(parsed.href, {
           headers: baseHeaders,
           redirect: 'follow',
@@ -1248,6 +1438,7 @@ export function initX8rrMusicEngine(app: express.Express): void {
       }
 
       if (!upstream.ok && upstream.status !== 206) {
+        try { await upstream.body?.cancel(); } catch {}
         return res.status(upstream.status).send(`Upstream HTTP ${upstream.status}`);
       }
 
@@ -1275,7 +1466,8 @@ export function initX8rrMusicEngine(app: express.Express): void {
       }
 
       const lowCt = ct.toLowerCase();
-      if (lowCt.includes('text/html') || lowCt.includes('application/json')) {
+      if (lowCt.includes('text/html') || lowCt.includes('application/json') || lowCt.includes('text/plain')) {
+        try { await upstream.body?.cancel(); } catch {}
         return res.status(502).send('Upstream returned non-audio content');
       }
 
@@ -1290,6 +1482,11 @@ export function initX8rrMusicEngine(app: express.Express): void {
       const cr = upstream.headers.get('content-range');
       if (cr) res.setHeader('Content-Range', cr);
       res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+
+      if (req.method === 'HEAD') {
+        try { await upstream.body?.cancel(); } catch {}
+        return res.end();
+      }
 
       if (!upstream.body) return res.end();
       const reader = upstream.body.getReader();
