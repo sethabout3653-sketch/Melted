@@ -137,54 +137,24 @@ async function resolveEdgeYoutubeStream(
 
   const edgeFetch: typeof fetch = (input, init) => fetch(input, init);
 
-  // Strategy 1: If we have a WebPO token, try Innertube + ANDROID_VR directly first (fast)
-  if (poContext?.poToken) {
-    const vr = await resolveVrDirect(videoId, audioOnly, poContext);
-    if (vr) {
-      edgeStreamCache.set(cacheKey, { ...vr, expiresAt: Date.now() + 15 * 60_000 });
-      return vr;
-    }
-    const yti = await resolveWithYoutubeiJs(videoId, edgeFetch, poContext, audioOnly);
-    if (yti?.streamUrl) {
-      const check = await verifyEdgeStream(yti.streamUrl);
+  // Race Invidious public extractors and multi-client Innertube concurrently
+  const [inv, yti] = await Promise.all([
+    resolveWithInvidious(videoId, edgeFetch, audioOnly).catch(() => null),
+    resolveWithYoutubeiJs(videoId, edgeFetch, poContext, audioOnly).catch(() => null),
+  ]);
+
+  for (const candidate of [yti, inv]) {
+    if (candidate?.streamUrl) {
+      const check = await verifyEdgeStream(candidate.streamUrl);
       if (check.ok) {
-        const out = { url: yti.streamUrl, contentType: check.contentType, contentLength: check.contentLength };
+        const out = {
+          url: candidate.streamUrl,
+          contentType: check.contentType,
+          contentLength: check.contentLength,
+        };
         edgeStreamCache.set(cacheKey, { ...out, expiresAt: Date.now() + 15 * 60_000 });
         return out;
       }
-    }
-  }
-
-  // Strategy 2: Invidious public extractors (skips YouTube datacenter bot-checks)
-  const inv = await resolveWithInvidious(videoId, edgeFetch, audioOnly);
-  if (inv?.streamUrl) {
-    const check = await verifyEdgeStream(inv.streamUrl);
-    if (check.ok) {
-      const out = { url: inv.streamUrl, contentType: check.contentType, contentLength: check.contentLength };
-      edgeStreamCache.set(cacheKey, { ...out, expiresAt: Date.now() + 15 * 60_000 });
-      return out;
-    }
-  }
-
-  // Strategy 3: ANDROID_VR direct without PO token
-  const vrFallback = await resolveVrDirect(videoId, audioOnly, poContext);
-  if (vrFallback) {
-    edgeStreamCache.set(cacheKey, { ...vrFallback, expiresAt: Date.now() + 15 * 60_000 });
-    return vrFallback;
-  }
-
-  // Strategy 4: youtubei.js multi-client direct formats (IOS / TV / MWEB)
-  const ytiFallback = await resolveWithYoutubeiJs(videoId, edgeFetch, poContext, audioOnly);
-  if (ytiFallback?.streamUrl) {
-    const check = await verifyEdgeStream(ytiFallback.streamUrl);
-    if (check.ok) {
-      const out = {
-        url: ytiFallback.streamUrl,
-        contentType: check.contentType,
-        contentLength: check.contentLength,
-      };
-      edgeStreamCache.set(cacheKey, { ...out, expiresAt: Date.now() + 15 * 60_000 });
-      return out;
     }
   }
 

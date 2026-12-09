@@ -1,22 +1,20 @@
-// Runtime-agnostic (Node 20+ & Cloudflare Workers) audio fallback resolver & M3U8 rewriter.
-// Resolves playable direct/HLS audio streams without YouTube embeds (HiFi mirrors, SoundCloud, Audius).
+// Runtime-agnostic (Node 20+ & Cloudflare Workers) SoundCloud & M3U8 audio resolver.
+// Strictly supports SoundCloud search/stream resolution and private Cobalt extraction (no Tidal, JioSaavn, or Audius).
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-export const HIFI_MIRROR_BASES = [
-  'https://hifi.geeked.wtf',
-  'https://eu-central.monochrome.tf',
-  'https://us-west.monochrome.tf',
-  'https://api.monochrome.tf',
-  'https://maus.qqdl.site',
-  'https://vogel.qqdl.site',
-  'https://katze.qqdl.site',
-  'https://hund.qqdl.site',
-  'https://monochrome-api.samidy.com',
-  'https://tidal.kinoplus.online',
-  'https://wolf.qqdl.site',
-];
+export interface SoundCloudSearchTrack {
+  scId: string;
+  id: string;
+  title: string;
+  artist: string;
+  uploader?: string;
+  duration: number;
+  cover: string | null;
+  permalinkUrl?: string;
+  playbackCount?: number;
+}
 
 function normText(s: string): string {
   return String(s || '')
@@ -45,26 +43,44 @@ export function scoreAudioCandidate(
   const wa = normText(wArtist);
   if (!ct || !wt) return 0;
 
-  let score = 0;
-  if (ct === wt) score += 60;
-  else if (ct.includes(wt) || wt.includes(ct)) score += 36;
+  // Handle common "Artist - Track Title" formatting on SoundCloud / YouTube uploads
+  let ctStripped = ct;
+  if (wa && ct.startsWith(`${wa} `)) {
+    ctStripped = ct.slice(wa.length).trim();
+  }
+
+  let titleScore = 0;
+  if (ct === wt || ctStripped === wt) titleScore = 60;
+  else if (ctStripped.includes(wt) || wt.includes(ctStripped) || ct.includes(wt) || wt.includes(ct)) titleScore = 44;
   else {
     const wWords = wt.split(' ').filter((w) => w.length > 1);
     const hits = wWords.filter((w) => ct.includes(w)).length;
-    if (wWords.length) score += Math.round((hits / wWords.length) * 30);
-  }
-
-  if (wa && ca) {
-    if (ca === wa || ca.includes(wa) || wa.includes(ca)) score += 35;
-    else {
-      const aWords = wa.split(' ').filter((w) => w.length > 1);
-      const hits = aWords.filter((w) => ca.includes(w)).length;
-      if (aWords.length) score += Math.round((hits / aWords.length) * 24);
+    if (wWords.length > 0 && hits > 0) {
+      titleScore = Math.round((hits / wWords.length) * 34);
     }
   }
 
-  const cLow = cTitle.toLowerCase();
-  const wLow = wTitle.toLowerCase();
+  // Never match an unrelated song just because the artist and duration match
+  if (titleScore < 20) return 0;
+
+  let score = titleScore;
+
+  if (wa && ca) {
+    if (ca === wa || ca.includes(wa) || wa.includes(ca) || ct.includes(wa)) {
+      score += 35;
+    } else {
+      const aWords = wa.split(' ').filter((w) => w.length > 1);
+      const hits = aWords.filter((w) => ca.includes(w) || ct.includes(w)).length;
+      if (aWords.length > 0 && hits > 0) {
+        score += Math.round((hits / aWords.length) * 24);
+      } else {
+        score -= 20;
+      }
+    }
+  }
+
+  const cLow = `${cTitle} ${cArtist}`.toLowerCase();
+  const wLow = `${wTitle} ${wArtist}`.toLowerCase();
   for (const tag of [
     'karaoke',
     'tribute',
@@ -73,19 +89,44 @@ export function scoreAudioCandidate(
     'slowed',
     'reverb',
     'sped up',
+    'sped-up',
+    'speed up',
     'nightcore',
     'instrumental',
     'ringtone',
     'remix',
     'mashup',
+    'bass boosted',
+    'acapella',
+    'a cappella',
+    'remake',
+    'bootleg',
+    'rework',
+    '1 hour',
+    '10 hours',
+    'type beat',
+    'reaction',
+    'parody',
   ]) {
-    if (cLow.includes(tag) && !wLow.includes(tag)) score -= 40;
+    if (cLow.includes(tag) && !wLow.includes(tag)) score -= 150;
+  }
+
+  // Reject DJ/extended/remake edits like "(Fideles Edit)" or "(James Hype Edit)" unless requested,
+  // while keeping official "Radio Edit" / "Clean Edit" / "Single Edit" / "Album Edit"
+  if (
+    !wLow.includes('edit') &&
+    !wLow.includes('extended') &&
+    (/\((?!\s*(?:radio|clean|album|single|explicit|original)\b)[^)]*\bedit\b[^)]*\)/i.test(cLow) ||
+      /\b(?:club|extended|dj|vip|hype|bootleg)\s+edit\b/i.test(cLow) ||
+      /\bextended\s+(?:mix|version)\b/i.test(cLow))
+  ) {
+    score -= 150;
   }
 
   for (const tag of ['official video', 'music video', 'lyric video', 'lyrics video', 'live at', 'concert']) {
     if (cLow.includes(tag) && !wLow.includes(tag)) score -= 24;
   }
-  if ((cLow.includes('official audio') || cArtist.toLowerCase().endsWith('- topic')) && score > 20) {
+  if ((cTitle.toLowerCase().includes('official audio') || cArtist.toLowerCase().endsWith('- topic')) && titleScore >= 34) {
     score += 14;
   }
 
@@ -93,76 +134,220 @@ export function scoreAudioCandidate(
     const diff = Math.abs(cDurSec - wDurSec);
     if (diff <= 4) score += 20;
     else if (diff <= 10) score += 10;
-    else if (diff > 60) score -= 30;
+    else if (diff <= 18) score += 2;
+    else if (diff > 35) score -= 45;
   }
   return score;
 }
 
-export async function resolveHifiMirrorStream(
-  tidalId: number,
-  customBases?: string[]
-): Promise<string | null> {
-  if (!Number.isFinite(tidalId) || tidalId <= 0) return null;
-  const bases = customBases && customBases.length > 0 ? customBases : HIFI_MIRROR_BASES;
-  const attempts = bases.slice(0, 6).map(async (base) => {
-    const resp = await fetch(`${base}/track/?id=${tidalId}&quality=HIGH`, {
-      headers: { Accept: 'application/json', 'User-Agent': UA },
-      signal: AbortSignal.timeout(2200),
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const body = (await resp.json()) as any;
-    const d = body?.data ?? body;
-    if (typeof d?.OriginalTrackUrl === 'string' && d.OriginalTrackUrl.startsWith('http')) {
-      return d.OriginalTrackUrl;
-    }
-    if (typeof d?.manifest === 'string' && d.manifestMimeType === 'application/vnd.tidal.bts') {
-      const rawJson = atob(d.manifest);
-      const m = JSON.parse(rawJson);
-      if (Array.isArray(m?.urls) && typeof m.urls[0] === 'string') return m.urls[0];
-    }
-    throw new Error('No direct URL in HiFi payload');
-  });
-  try {
-    return await Promise.any(attempts);
-  } catch {
-    return null;
-  }
-}
-
 let cachedScClientId: { id: string; expiresAt: number } | null = null;
+let scClientIdJob: Promise<string | null> | null = null;
 
-async function getSoundCloudClientId(): Promise<string | null> {
-  if (cachedScClientId && cachedScClientId.expiresAt > Date.now()) {
+export async function getSoundCloudClientId(forceRefresh = false): Promise<string | null> {
+  if (!forceRefresh && cachedScClientId && cachedScClientId.expiresAt > Date.now()) {
     return cachedScClientId.id;
   }
-  try {
-    const pageRes = await fetch('https://soundcloud.com/discover', {
-      headers: { 'User-Agent': UA },
-      signal: AbortSignal.timeout(4000),
-    });
-    if (!pageRes.ok) return null;
-    const html = await pageRes.text();
-    const assetUrls = Array.from(
-      html.matchAll(/https:\/\/a-v2\.sndcdn\.com\/assets\/[^"'\s>]+\.js/g),
-      (m) => m[0]
-    ).slice(-6);
+  if (forceRefresh) {
+    cachedScClientId = null;
+  }
+  if (scClientIdJob) return scClientIdJob;
 
-    for (const jsUrl of assetUrls.reverse()) {
+  scClientIdJob = (async () => {
+    for (const pageUrl of ['https://soundcloud.com/discover', 'https://soundcloud.com/']) {
       try {
-        const jsRes = await fetch(jsUrl, {
-          headers: { 'User-Agent': UA },
-          signal: AbortSignal.timeout(3500),
+        const pageRes = await fetch(pageUrl, {
+          headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml' },
+          signal: AbortSignal.timeout(4500),
         });
-        if (!jsRes.ok) continue;
-        const js = await jsRes.text();
-        const match = js.match(/client_id\s*:\s*["']([a-zA-Z0-9]{20,40})["']/);
-        if (match?.[1]) {
-          cachedScClientId = { id: match[1], expiresAt: Date.now() + 60 * 60_000 };
-          return match[1];
+        if (!pageRes.ok) continue;
+        const html = await pageRes.text();
+        const inlineMatch = html.match(/client_id\s*[:=]\s*["']([a-zA-Z0-9]{20,40})["']/);
+        if (inlineMatch?.[1]) {
+          cachedScClientId = { id: inlineMatch[1], expiresAt: Date.now() + 60 * 60_000 };
+          return inlineMatch[1];
+        }
+        const assetUrls = Array.from(
+          html.matchAll(/https:\/\/a-v2\.sndcdn\.com\/assets\/[^"'\s>]+\.js/g),
+          (m) => m[0]
+        ).slice(-8);
+
+        for (const jsUrl of assetUrls.reverse()) {
+          try {
+            const jsRes = await fetch(jsUrl, {
+              headers: { 'User-Agent': UA },
+              signal: AbortSignal.timeout(3500),
+            });
+            if (!jsRes.ok) continue;
+            const js = await jsRes.text();
+            const match = js.match(/client_id\s*[:=]\s*["']([a-zA-Z0-9]{20,40})["']/);
+            if (match?.[1]) {
+              cachedScClientId = { id: match[1], expiresAt: Date.now() + 60 * 60_000 };
+              return match[1];
+            }
+          } catch {}
         }
       } catch {}
     }
-  } catch {}
+    return null;
+  })().finally(() => {
+    scClientIdJob = null;
+  });
+
+  return scClientIdJob;
+}
+
+async function resolveTranscodings(
+  tr: any,
+  clientId: string
+): Promise<{ url: string; contentType: string; isHls: boolean; matchedDuration?: number } | null> {
+  const transcodings: any[] = Array.isArray(tr?.media?.transcodings) ? tr.media.transcodings : [];
+  if (transcodings.length === 0 || tr?.policy === 'BLOCK') return null;
+
+  const tDur = Number(tr.full_duration || tr.duration || 0) / 1000;
+  const matchedDuration = tDur > 0 ? Math.round(tDur) : undefined;
+
+  // Strongly prefer full non-snipped tracks; fall back to remaining non-encrypted only if needed
+  const nonSnippedProg = transcodings.filter(
+    (t) => t?.format?.protocol === 'progressive' && t?.url && !t?.snipped
+  );
+  const nonSnippedHls = transcodings.filter(
+    (t) =>
+      t?.format?.protocol === 'hls' &&
+      t?.url &&
+      !t?.snipped &&
+      !String(t?.preset || '').includes('cbc') &&
+      !String(t?.url || '').includes('cbc-encrypted')
+  );
+
+  const ordered = [...nonSnippedProg, ...nonSnippedHls];
+  for (const tc of ordered) {
+    try {
+      const resolveUrl = `${tc.url}${tc.url.includes('?') ? '&' : '?'}client_id=${encodeURIComponent(clientId)}`;
+      const resolveRes = await fetch(resolveUrl, {
+        headers: { 'User-Agent': UA, Accept: 'application/json', Referer: 'https://soundcloud.com/' },
+        signal: AbortSignal.timeout(3500),
+      });
+      if (!resolveRes.ok) continue;
+      const resolved = (await resolveRes.json()) as { url?: string };
+      if (!resolved?.url || !resolved.url.startsWith('http')) continue;
+
+      if (tc.format?.protocol === 'progressive') {
+        return { url: resolved.url, contentType: 'audio/mpeg', isHls: false, matchedDuration };
+      }
+
+      const m3u8Res = await fetch(resolved.url, {
+        headers: { 'User-Agent': UA, Referer: 'https://soundcloud.com/' },
+        signal: AbortSignal.timeout(3500),
+      });
+      if (!m3u8Res.ok) continue;
+      const body = await m3u8Res.text();
+      if (body.includes('SAMPLE-AES') || body.includes('skd://')) continue;
+      return { url: resolved.url, contentType: 'application/vnd.apple.mpegurl', isHls: true, matchedDuration };
+    } catch {}
+  }
+  return null;
+}
+
+export async function searchSoundCloudTracks(query: string, limit = 16): Promise<SoundCloudSearchTrack[]> {
+  const cleanQ = query.trim();
+  if (!cleanQ) return [];
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const clientId = await getSoundCloudClientId(attempt > 0);
+    if (!clientId) return [];
+    try {
+      const res = await fetch(
+        `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(cleanQ)}&client_id=${encodeURIComponent(clientId)}&limit=${Math.min(50, Math.max(25, limit * 3))}`,
+        {
+          headers: { 'User-Agent': UA, Accept: 'application/json', Referer: 'https://soundcloud.com/' },
+          signal: AbortSignal.timeout(4500),
+        }
+      );
+      if (res.status === 401 || res.status === 403) {
+        if (attempt === 0) continue;
+        return [];
+      }
+      if (!res.ok) return [];
+      const data = (await res.json()) as { collection?: any[] };
+      const items = Array.isArray(data?.collection) ? data.collection : [];
+
+      const mapped: SoundCloudSearchTrack[] = [];
+      for (const tr of items) {
+        if (!tr?.id || tr?.policy === 'BLOCK') continue;
+        const transcodings: any[] = Array.isArray(tr?.media?.transcodings) ? tr.media.transcodings : [];
+        const hasPlayableNonSnipped = transcodings.some(
+          (t) =>
+            t?.url &&
+            !t?.snipped &&
+            (t?.format?.protocol === 'progressive' ||
+              (t?.format?.protocol === 'hls' &&
+                !String(t?.preset || '').includes('cbc') &&
+                !String(t?.url || '').includes('cbc-encrypted')))
+        );
+        if (!hasPlayableNonSnipped) continue;
+
+        const durSec = Math.round(Number(tr.full_duration || tr.duration || 0) / 1000);
+        if (durSec > 0 && durSec < 35) continue;
+
+        const rawArt = typeof tr.artwork_url === 'string'
+          ? tr.artwork_url
+          : typeof tr.user?.avatar_url === 'string'
+            ? tr.user.avatar_url
+            : null;
+        const cover = rawArt ? rawArt.replace('-large.', '-t500x500.') : null;
+        const artist = String(
+          tr.publisher_metadata?.artist || tr.user?.username || 'SoundCloud Artist'
+        ).trim();
+
+        mapped.push({
+          scId: String(tr.id),
+          id: `sc:${tr.id}`,
+          title: String(tr.title || 'Untitled').trim(),
+          artist,
+          uploader: tr.user?.username ? String(tr.user.username) : undefined,
+          duration: durSec,
+          cover,
+          permalinkUrl: typeof tr.permalink_url === 'string' ? tr.permalink_url : undefined,
+          playbackCount: Number(tr.playback_count || 0),
+        });
+        if (mapped.length >= limit) break;
+      }
+      return mapped;
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+export async function resolveSoundCloudTrackById(
+  scId: string | number
+): Promise<{ url: string; contentType: string; isHls: boolean; matchedDuration?: number } | null> {
+  const cleanId = String(scId || '').replace(/^sc:/, '').trim();
+  if (!/^\d+$/.test(cleanId)) return null;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const clientId = await getSoundCloudClientId(attempt > 0);
+    if (!clientId) return null;
+    try {
+      const res = await fetch(
+        `https://api-v2.soundcloud.com/tracks/${cleanId}?client_id=${encodeURIComponent(clientId)}`,
+        {
+          headers: { 'User-Agent': UA, Accept: 'application/json', Referer: 'https://soundcloud.com/' },
+          signal: AbortSignal.timeout(4500),
+        }
+      );
+      if (res.status === 401 || res.status === 403) {
+        if (attempt === 0) continue;
+        return null;
+      }
+      if (!res.ok) return null;
+      const tr = (await res.json()) as any;
+      return await resolveTranscodings(tr, clientId);
+    } catch {
+      return null;
+    }
+  }
   return null;
 }
 
@@ -171,353 +356,105 @@ export async function resolveSoundCloudAudio(
   artist: string,
   durationSec?: number
 ): Promise<{ url: string; contentType: string; isHls: boolean; matchedDuration?: number } | null> {
-  // Try to get SoundCloud client ID, with retry logic
-  let clientId = await getSoundCloudClientId();
-  
-  // If no client ID from discover page, try a known public client ID as fallback
-  if (!clientId) {
-    // Try common SoundCloud client IDs that might work
-    const fallbackClientIds = [
-      '38f543e4',      // Common SC client ID
-      'c1395 Z',       // Another common variant
-    ];
-    for (const id of fallbackClientIds) {
-      try {
-        const testRes = await fetch(
-          `https://api-v2.soundcloud.com/tracks?q=${encodeURIComponent(title)}&client_id=${id}&limit=5`,
-          { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(3000) }
-        );
-        if (testRes.ok) {
-          clientId = id;
-          break;
-        }
-      } catch {}
-    }
-    if (!clientId) return null;
-  }
-
-  const firstArtist = artist.split(/[,&]|feat\.|ft\.| x /i)[0].trim();
-  const q = firstArtist ? `${title} ${firstArtist}` : title;
-  try {
-    const res = await fetch(
-      `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(q)}&client_id=${encodeURIComponent(clientId)}&limit=10`,
-      { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(4000) }
-    );
-    if (!res.ok) return null;
-    const data = (await res.json()) as { collection?: any[] };
-    const items = Array.isArray(data?.collection) ? data.collection : [];
-
-    if (items.length === 0) return null;
-
-    const ranked = items
-      .filter((tr) => tr?.media?.transcodings?.length && tr?.policy !== 'BLOCK' && !tr?.snipped)
-      .map((tr) => {
-        const tDur = Number(tr.full_duration || tr.duration || 0) / 1000;
-        const trArtist = String(tr?.user?.username || tr?.publisher_metadata?.artist || '');
-        const sc = scoreAudioCandidate(String(tr?.title || ''), trArtist, tDur, title, firstArtist, durationSec);
-        return { tr, sc, tDur };
-      })
-      .filter((x) => {
-        if (durationSec && durationSec > 60 && x.tDur > 0 && x.tDur < durationSec * 0.45) return false;
-        return x.sc >= 28;
-      })
-      .sort((a, b) => b.sc - a.sc);
-
-    for (const { tr, tDur } of ranked.slice(0, 4)) {
-      const transcodings: any[] = tr.media.transcodings;
-      // Prefer progressive MP3 first, then plain non-encrypted HLS
-      const ordered = [
-        ...transcodings.filter((t) => t?.format?.protocol === 'progressive' && t?.url && !t?.snipped),
-        ...transcodings.filter(
-          (t) =>
-            t?.format?.protocol === 'hls' &&
-            t?.url &&
-            !t?.snipped &&
-            !String(t?.preset || '').includes('cbc') &&
-            !String(t?.url || '').includes('cbc-encrypted')
-        ),
-      ];
-
-      for (const tc of ordered) {
-        try {
-          const resolveUrl = `${tc.url}${tc.url.includes('?') ? '&' : '?'}client_id=${encodeURIComponent(clientId)}`;
-          const resolveRes = await fetch(resolveUrl, {
-            headers: { 'User-Agent': UA, Accept: 'application/json' },
-            signal: AbortSignal.timeout(3000),
-          });
-          if (!resolveRes.ok) continue;
-          const resolved = (await resolveRes.json()) as { url?: string };
-          if (!resolved?.url || !resolved.url.startsWith('http')) continue;
-
-          const matchedDuration = tDur > 0 ? Math.round(tDur) : undefined;
-          if (tc.format?.protocol === 'progressive') {
-            return { url: resolved.url, contentType: 'audio/mpeg', isHls: false, matchedDuration };
-          }
-
-          // Verify HLS playlist is NOT SAMPLE-AES / skd:// DRM encrypted
-          const m3u8Res = await fetch(resolved.url, {
-            headers: { 'User-Agent': UA },
-            signal: AbortSignal.timeout(3000),
-          });
-          if (!m3u8Res.ok) continue;
-          const body = await m3u8Res.text();
-          if (body.includes('SAMPLE-AES') || body.includes('skd://')) continue;
-          return { url: resolved.url, contentType: 'application/vnd.apple.mpegurl', isHls: true, matchedDuration };
-        } catch {}
-      }
-    }
-  } catch {}
-  return null;
-}
-
-export async function resolveAudiusAudio(
-  title: string,
-  artist: string,
-  durationSec?: number
-): Promise<{ url: string; contentType: string; matchedDuration?: number } | null> {
-  const firstArtist = artist.split(/[,&]|feat\.|ft\.| x /i)[0].trim();
-  const q = firstArtist ? `${title} ${firstArtist}` : title;
-  
-  // Try primary Audius endpoint
-  let result: { url: string; contentType: string; matchedDuration?: number } | null = null;
-  
-  try {
-    const res = await fetch(
-      `https://discoveryprovider.audius.co/v1/tracks/search?query=${encodeURIComponent(q)}&app_name=FrostHub`,
-      { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(3500) }
-    );
-    if (res.ok) {
-      const data = (await res.json()) as { data?: any[] };
-      const items = Array.isArray(data?.data) ? data.data : [];
-      const ranked = items
-        .filter((tr) => tr?.id && tr?.is_streamable !== false)
-        .map((tr) => ({
-          tr,
-          sc: scoreAudioCandidate(
-            String(tr.title || ''),
-            String(tr.user?.name || tr.user?.handle || ''),
-            Number(tr.duration || 0),
-            title,
-            firstArtist,
-            durationSec
-          ),
-        }))
-        .filter((x) => x.sc >= 42)
-        .sort((a, b) => b.sc - a.sc);
-
-      if (ranked[0]?.tr?.id) {
-        const dur = Number(ranked[0].tr.duration || 0);
-        result = {
-          url: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(String(ranked[0].tr.id))}/stream?app_name=FrostHub`,
-          contentType: 'audio/mpeg',
-          matchedDuration: dur > 0 ? Math.round(dur) : undefined,
-        };
-      }
-    }
-  } catch {}
-
-  // If primary endpoint failed, try alternative Audius endpoints
-  if (!result) {
-    const alternativeEndpoints = [
-      `https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(q)}&app_name=FrostHub`,
-      `https://discovery.provider.audius.co/v1/tracks/search?query=${encodeURIComponent(q)}&app_name=FrostHub`,
-    ];
-
-    for (const endpoint of alternativeEndpoints) {
-      try {
-        const res = await fetch(endpoint, {
-          headers: { 'User-Agent': UA, Accept: 'application/json' },
-          signal: AbortSignal.timeout(3000),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { data?: any[] };
-          const items = Array.isArray(data?.data) ? data.data : [];
-          const ranked = items
-            .filter((tr) => tr?.id && tr?.is_streamable !== false)
-            .map((tr) => ({
-              tr,
-              sc: scoreAudioCandidate(
-                String(tr.title || ''),
-                String(tr.user?.name || tr.user?.handle || ''),
-                Number(tr.duration || 0),
-                title,
-                firstArtist,
-                durationSec
-              ),
-            }))
-            .filter((x) => x.sc >= 30) // slightly lower threshold for alt endpoints
-            .sort((a, b) => b.sc - a.sc);
-
-          if (ranked[0]?.tr?.id) {
-            const dur = Number(ranked[0].tr.duration || 0);
-            result = {
-              url: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(String(ranked[0].tr.id))}/stream?app_name=FrostHub`,
-              contentType: 'audio/mpeg',
-              matchedDuration: dur > 0 ? Math.round(dur) : undefined,
-            };
-            break;
-          }
-        }
-      } catch {}
-    }
-  }
-
-  return result;
-}
-
-function decodeBasicEntities(s: string): string {
-  return String(s || '')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#039;|&apos;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>');
-}
-
-export async function resolveJioSaavnAudio(
-  title: string,
-  artist: string,
-  durationSec?: number
-): Promise<{ url: string; contentType: string; bitrate: string; matchedDuration?: number } | null> {
   const firstArtist = artist.split(/[,&]|feat\.|ft\.| x /i)[0].trim();
   const q = firstArtist ? `${title} ${firstArtist}` : title;
   if (!q.trim()) return null;
 
-  const endpoints = [
-    `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${encodeURIComponent(q)}&limit=10`,
-    `https://jiosavan-api-with-playlist.vercel.app/api/search/songs?query=${encodeURIComponent(q)}&limit=10`,
-  ];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const clientId = await getSoundCloudClientId(attempt > 0);
+    if (!clientId) return null;
 
-  const fetchEndpoint = async (url: string) => {
-    const res = await fetch(url, {
-      headers: { 'User-Agent': UA, Accept: 'application/json' },
-      signal: AbortSignal.timeout(4000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as any;
-    const items: any[] = Array.isArray(data?.data?.results)
-      ? data.data.results
-      : Array.isArray(data?.results)
-        ? data.results
-        : [];
-    if (items.length === 0) throw new Error('No results');
-
-    const wantClean = /\bclean\b/i.test(title);
-    const ranked = items
-      .map((tr) => {
-        const cTitle = decodeBasicEntities(String(tr?.name || tr?.title || ''));
-        const primaryList = Array.isArray(tr?.artists?.primary)
-          ? tr.artists.primary.map((a: any) => a?.name).filter(Boolean).join(', ')
-          : '';
-        const cArtist = decodeBasicEntities(
-          String(primaryList || tr?.primaryArtists || tr?.artist || '')
-        );
-        const cDur = Number(tr?.duration || 0);
-        let sc = scoreAudioCandidate(cTitle, cArtist, cDur, title, firstArtist, durationSec);
-        const isExplicit = tr?.explicitContent === 1 || tr?.explicitContent === true;
-        if (!wantClean) {
-          sc += isExplicit ? 15 : 0;
-        } else {
-          sc += !isExplicit ? 15 : 0;
+    try {
+      const res = await fetch(
+        `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(q)}&client_id=${encodeURIComponent(clientId)}&limit=25`,
+        {
+          headers: { 'User-Agent': UA, Accept: 'application/json', Referer: 'https://soundcloud.com/' },
+          signal: AbortSignal.timeout(4500),
         }
-        return { tr, sc, cDur };
-      })
-      .filter((x) => {
-        if (durationSec && durationSec > 60 && x.cDur > 0 && x.cDur < durationSec * 0.45) return false;
-        return x.sc >= 42;
-      })
-      .sort((a, b) => b.sc - a.sc);
+      );
+      if (res.status === 401 || res.status === 403) {
+        if (attempt === 0) continue;
+        return null;
+      }
+      if (!res.ok) return null;
+      const data = (await res.json()) as { collection?: any[] };
+      const items = Array.isArray(data?.collection) ? data.collection : [];
+      if (items.length === 0) return null;
 
-    const best = ranked[0];
-    if (!best) throw new Error('No strong match');
+      const ranked = items
+        .filter((tr) => {
+          if (!tr?.media?.transcodings?.length || tr?.policy === 'BLOCK') return false;
+          return (tr.media.transcodings as any[]).some(
+            (t) =>
+              t?.url &&
+              !t?.snipped &&
+              (t?.format?.protocol === 'progressive' ||
+                (t?.format?.protocol === 'hls' &&
+                  !String(t?.preset || '').includes('cbc') &&
+                  !String(t?.url || '').includes('cbc-encrypted')))
+          );
+        })
+        .map((tr) => {
+          const tDur = Number(tr.full_duration || tr.duration || 0) / 1000;
+          const trArtist = String(tr?.publisher_metadata?.artist || tr?.user?.username || '');
+          const sc = scoreAudioCandidate(String(tr?.title || ''), trArtist, tDur, title, firstArtist, durationSec);
+          return { tr, sc, tDur };
+        })
+        .filter((x) => {
+          if (x.tDur > 0 && x.tDur < 35) return false;
+          if (durationSec && durationSec > 30 && x.tDur > 0 && Math.abs(x.tDur - durationSec) > Math.max(18, durationSec * 0.16)) {
+            return false;
+          }
+          return x.sc >= 55;
+        })
+        .sort((a, b) => b.sc - a.sc);
 
-    const downloads: any[] = Array.isArray(best.tr?.downloadUrl) ? best.tr.downloadUrl : [];
-    const pick =
-      downloads.find((d) => String(d?.quality || '').includes('320')) ||
-      downloads.find((d) => String(d?.quality || '').includes('160')) ||
-      downloads[downloads.length - 1];
-    const mediaUrl = pick?.link || pick?.url;
-    if (!mediaUrl || typeof mediaUrl !== 'string' || !mediaUrl.startsWith('http')) {
-      throw new Error('No downloadUrl');
+      for (const { tr } of ranked.slice(0, 3)) {
+        const resolved = await resolveTranscodings(tr, clientId);
+        if (resolved) return resolved;
+      }
+      return null;
+    } catch {
+      return null;
     }
-
-    return {
-      url: mediaUrl,
-      contentType: 'audio/mp4',
-      bitrate: pick?.quality ? `AAC ${pick.quality}` : 'AAC 320kbps',
-      matchedDuration: best.cDur > 0 ? Math.round(best.cDur) : undefined,
-    };
-  };
-
-  try {
-    return await Promise.any(endpoints.map(fetchEndpoint));
-  } catch {
-    return null;
   }
+  return null;
 }
 
 export async function resolveNonYoutubeFallbackAudio(params: {
-  tidalId?: number;
+  scId?: string;
   title: string;
   artist: string;
   duration?: number;
-  hifiBases?: string[];
 }): Promise<{
   streamUrl: string;
-  source: 'tidal' | 'jiosaavn' | 'soundcloud' | 'audius';
+  source: 'soundcloud';
   isHls: boolean;
   bitrate: string;
   matchedDuration?: number;
 } | null> {
-  // Step 1: Try Tidal HiFi mirror first (if tidalId provided)
-  if (params.tidalId) {
-    const hifiUrl = await resolveHifiMirrorStream(params.tidalId, params.hifiBases);
-    if (hifiUrl) {
+  if (params.scId) {
+    const exactSc = await resolveSoundCloudTrackById(params.scId);
+    if (exactSc?.url) {
       return {
-        streamUrl: `/api/music/stream?u=${encodeURIComponent(hifiUrl)}`,
-        source: 'tidal',
-        isHls: false,
-        bitrate: 'HiFi',
-        matchedDuration: params.duration && params.duration > 0 ? Math.round(params.duration) : undefined,
+        streamUrl: `/api/music/stream?u=${encodeURIComponent(exactSc.url)}`,
+        source: 'soundcloud',
+        isHls: exactSc.isHls,
+        bitrate: exactSc.isHls ? 'SoundCloud HLS' : 'SoundCloud MP3',
+        matchedDuration: exactSc.matchedDuration,
       };
     }
   }
 
-  // Step 2: Try JioSaavn (320kbps AAC/MP4, no DRM/no YouTube bot-gate), SoundCloud, and Audius concurrently
   if (params.title) {
-    const [saavnResult, scResult, audiusResult] = await Promise.allSettled([
-      resolveJioSaavnAudio(params.title, params.artist || '', params.duration),
-      params.artist ? resolveSoundCloudAudio(params.title, params.artist, params.duration) : Promise.resolve(null),
-      params.artist ? resolveAudiusAudio(params.title, params.artist, params.duration) : Promise.resolve(null),
-    ]);
-
-    if (saavnResult.status === 'fulfilled' && saavnResult.value?.url) {
+    const scResult = await resolveSoundCloudAudio(params.title, params.artist || '', params.duration);
+    if (scResult?.url) {
       return {
-        streamUrl: `/api/music/stream?u=${encodeURIComponent(saavnResult.value.url)}`,
-        source: 'jiosaavn',
-        isHls: false,
-        bitrate: saavnResult.value.bitrate,
-        matchedDuration: saavnResult.value.matchedDuration,
-      };
-    }
-
-    if (scResult.status === 'fulfilled' && scResult.value?.url) {
-      return {
-        streamUrl: `/api/music/stream?u=${encodeURIComponent(scResult.value.url)}`,
+        streamUrl: `/api/music/stream?u=${encodeURIComponent(scResult.url)}`,
         source: 'soundcloud',
-        isHls: scResult.value.isHls,
-        bitrate: scResult.value.isHls ? 'HLS Audio' : 'MP3',
-        matchedDuration: scResult.value.matchedDuration,
-      };
-    }
-
-    if (audiusResult.status === 'fulfilled' && audiusResult.value?.url) {
-      return {
-        streamUrl: `/api/music/stream?u=${encodeURIComponent(audiusResult.value.url)}`,
-        source: 'audius',
-        isHls: false,
-        bitrate: 'MP3',
-        matchedDuration: audiusResult.value.matchedDuration,
+        isHls: scResult.isHls,
+        bitrate: scResult.isHls ? 'SoundCloud HLS' : 'SoundCloud MP3',
+        matchedDuration: scResult.matchedDuration,
       };
     }
   }
@@ -550,29 +487,55 @@ export function rewriteAudioHlsPlaylist(m3u8Text: string, baseUrl: string): stri
     .join('\n');
 }
 
-function getPrivateCobaltInstances(): string[] {
-  if (typeof process === 'undefined' || !process.env?.COBALT_API_URL) {
-    return [];
-  }
-  return process.env.COBALT_API_URL.split(',')
+export interface CobaltEnv {
+  COBALT_API_URL?: string;
+  COBALT_API_KEY?: string;
+}
+
+function getPrivateCobaltInstances(env?: CobaltEnv): string[] {
+  const rawUrl = env?.COBALT_API_URL || (typeof process !== 'undefined' ? process.env?.COBALT_API_URL : undefined);
+  if (!rawUrl) return [];
+  return rawUrl
+    .split(',')
     .map((s) => s.trim().replace(/\/+$/, ''))
     .filter((s) => /^https?:\/\//i.test(s));
 }
 
-export function hasPrivateCobaltConfigured(): boolean {
-  return getPrivateCobaltInstances().length > 0;
+export function hasPrivateCobaltConfigured(env?: CobaltEnv): boolean {
+  return getPrivateCobaltInstances(env).length > 0;
+}
+
+async function verifyCobaltMediaUrl(streamUrl: string): Promise<boolean> {
+  try {
+    const res = await fetch(streamUrl, {
+      method: 'GET',
+      headers: { Range: 'bytes=0-63', 'User-Agent': UA, Accept: '*/*' },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(3000),
+    });
+    if (res.status !== 200 && res.status !== 206) return false;
+    const ct = String(res.headers.get('content-type') || '').toLowerCase();
+    try {
+      await res.body?.cancel();
+    } catch {}
+    if (ct.includes('text/html') || ct.includes('application/json')) return false;
+    return ct.startsWith('audio/') || ct.startsWith('video/') || ct === 'application/octet-stream' || ct === '';
+  } catch {
+    return false;
+  }
 }
 
 async function requestPrivateCobalt(
   targetUrl: string,
   v10Body: Record<string, any>,
   legacyBody: Record<string, any>,
-  defaultContentType: string
+  defaultContentType: string,
+  env?: CobaltEnv
 ): Promise<{ url: string; contentType: string; filename?: string } | null> {
-  const instances = getPrivateCobaltInstances();
+  const instances = getPrivateCobaltInstances(env);
   if (instances.length === 0) return null;
 
-  const apiKey = typeof process !== 'undefined' ? process.env?.COBALT_API_KEY?.trim() : undefined;
+  const apiKey = (env?.COBALT_API_KEY || (typeof process !== 'undefined' ? process.env?.COBALT_API_KEY : undefined))?.trim();
 
   const tryInstance = async (
     base: string
@@ -594,12 +557,18 @@ async function requestPrivateCobalt(
           method: 'POST',
           headers,
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(4500),
+          signal: AbortSignal.timeout(4000),
         });
         if (!resp.ok) continue;
         const data = (await resp.json()) as any;
+        if (data?.status === 'error') continue;
         const streamUrl = data?.url || data?.picker?.[0]?.url;
         if (streamUrl && typeof streamUrl === 'string' && /^https?:\/\//i.test(streamUrl)) {
+          // Only probe direct redirect/picker URLs; leave Cobalt 'tunnel'/'stream' URLs untouched so one-shot tunnels aren't consumed
+          if (data?.status === 'redirect' || (!data?.status && !streamUrl.includes('/tunnel'))) {
+            const playable = await verifyCobaltMediaUrl(streamUrl);
+            if (!playable) continue;
+          }
           return {
             url: streamUrl,
             contentType: defaultContentType,
@@ -619,7 +588,8 @@ async function requestPrivateCobalt(
 }
 
 export async function resolveCobaltAudio(
-  videoIdOrUrl: string
+  videoIdOrUrl: string,
+  env?: CobaltEnv
 ): Promise<{ url: string; contentType: string } | null> {
   const targetUrl = videoIdOrUrl.startsWith('http')
     ? videoIdOrUrl
@@ -629,7 +599,8 @@ export async function resolveCobaltAudio(
     targetUrl,
     { url: targetUrl, downloadMode: 'audio', audioFormat: 'mp3', audioBitrate: '320' },
     { url: targetUrl, isAudioOnly: true, audioFormat: 'mp3', downloadMode: 'auto' },
-    'audio/mpeg'
+    'audio/mpeg',
+    env
   );
   return res ? { url: res.url, contentType: res.contentType } : null;
 }
@@ -664,5 +635,3 @@ export async function resolveCobaltVideo(
     'video/mp4'
   );
 }
-
-

@@ -117,8 +117,12 @@ const routes: Array<{ pattern: RegExp; handler: Handler }> = [
   },
   {
     pattern: /^\/api\/music\/(.+)\/?$/,
-    handler: async ({ request, params }) =>
-      (await import('../functions/api/music/[[path]]')).onRequest({ request, params: { path: params.filename } }),
+    handler: async ({ request, env, params }) =>
+      (await import('../functions/api/music/[[path]]')).onRequest({
+        request,
+        env: env as unknown as Record<string, string | undefined>,
+        params: { path: params.filename },
+      }),
   },
   {
     pattern: /^\/api\/esrb\/image\/?$/,

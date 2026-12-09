@@ -34,8 +34,8 @@ export interface MusicArtistRef {
 
 export interface MusicTrack {
   id: string;
-  tidalId?: number;
   ytmId?: string;
+  scId?: string;
   title: string;
   artist: string;
   artists: MusicArtistRef[];
@@ -43,15 +43,15 @@ export interface MusicTrack {
   duration: number;
   explicit: boolean;
   cover?: string | null;
-  source: 'tidal' | 'ytm';
+  source: 'ytm' | 'soundcloud';
   trackNumber?: number;
 }
 
 export interface MusicAlbum {
-  id: number;
+  id: number | string;
   title: string;
   artist: string;
-  artistId?: number;
+  artistId?: number | string;
   cover?: string | null;
   releaseDate?: string;
   numberOfTracks?: number;
@@ -60,7 +60,7 @@ export interface MusicAlbum {
 }
 
 export interface MusicArtist {
-  id: number;
+  id: number | string;
   name: string;
   picture?: string | null;
   popularity?: number;
@@ -115,8 +115,8 @@ interface LyricsPayload {
 type NavPage =
   | { kind: 'home' }
   | { kind: 'library' }
-  | { kind: 'album'; albumId: number; preview?: MusicAlbum }
-  | { kind: 'artist'; artistId: number; preview?: MusicArtist };
+  | { kind: 'album'; albumId: number | string; preview?: MusicAlbum }
+  | { kind: 'artist'; artistId: number | string; preview?: MusicArtist };
 
 interface MusicViewProps {
   isActive: boolean;
@@ -338,7 +338,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
     warmYouTubeBotguard();
   }, [loadBrowse]);
 
-  // Unified Search (x8rr/music: Tidal catalog + YouTube Music)
+  // Unified Search (SoundCloud + YouTube Music only)
   useEffect(() => {
     const trimmed = searchQuery.trim();
     if (!trimmed) {
@@ -441,16 +441,16 @@ export const MusicView: React.FC<MusicViewProps> = ({
   const openAlbumByRef = useCallback(
     async (albumRef?: { id?: number | string; title: string }, artistName?: string, preview?: MusicAlbum) => {
       if (!albumRef) return;
-      if (typeof albumRef.id === 'number' && albumRef.id > 0) {
+      if (albumRef.id !== undefined && albumRef.id !== null && String(albumRef.id).trim() !== '' && albumRef.id !== 0) {
         pushPage({ kind: 'album', albumId: albumRef.id, preview });
         return;
       }
       if (albumRef.title) {
         try {
-          const d = await fetchMusicJson<{ id?: number }>(
+          const d = await fetchMusicJson<{ id?: number | string }>(
             `/api/music/lookup/album?artist=${encodeURIComponent(artistName || '')}&title=${encodeURIComponent(albumRef.title)}`
           );
-          if (d?.id) pushPage({ kind: 'album', albumId: Number(d.id), preview });
+          if (d?.id) pushPage({ kind: 'album', albumId: d.id, preview });
         } catch {}
       }
     },
@@ -459,14 +459,14 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
   const openArtistByRef = useCallback(
     async (artistRef: MusicArtistRef, preview?: MusicArtist) => {
-      if (typeof artistRef.id === 'number' && artistRef.id > 0) {
+      if (artistRef.id !== undefined && artistRef.id !== null && String(artistRef.id).trim() !== '' && artistRef.id !== 0) {
         pushPage({ kind: 'artist', artistId: artistRef.id, preview });
         return;
       }
       if (artistRef.name) {
         try {
-          const d = await fetchMusicJson<{ id?: number }>(`/api/music/lookup/artist?name=${encodeURIComponent(artistRef.name)}`);
-          if (d?.id) pushPage({ kind: 'artist', artistId: Number(d.id), preview });
+          const d = await fetchMusicJson<{ id?: number | string }>(`/api/music/lookup/artist?name=${encodeURIComponent(artistRef.name)}`);
+          if (d?.id) pushPage({ kind: 'artist', artistId: d.id, preview });
         } catch {}
       }
     },
@@ -542,19 +542,29 @@ export const MusicView: React.FC<MusicViewProps> = ({
     };
   }, [currentTrack?.id, actualAudioDuration, showTranslation, showRomanization]);
 
+  const streamLoadTimerRef = useRef<number | null>(null);
+
+  const clearStreamLoadTimer = useCallback(() => {
+    if (streamLoadTimerRef.current !== null) {
+      window.clearTimeout(streamLoadTimerRef.current);
+      streamLoadTimerRef.current = null;
+    }
+  }, []);
+
   const destroyHls = useCallback(() => {
+    clearStreamLoadTimer();
     if (hlsRef.current) {
       try {
         hlsRef.current.destroy();
       } catch {}
       hlsRef.current = null;
     }
-  }, []);
+  }, [clearStreamLoadTimer]);
 
-  const advanceFallbackRef = useRef<(reqId: number) => Promise<void>>(async () => {});
+  const advanceFallbackRef = useRef<(reqId: number, fromCursor?: number) => Promise<void>>(async () => {});
 
   const loadHtmlAudioSource = useCallback(
-    async (src: string, isHlsHint: boolean, reqId: number) => {
+    async (src: string, isHlsHint: boolean, reqId: number, cursorIdx: number) => {
       const audio = audioRef.current;
       if (!audio || reqId !== playRequestIdRef.current || !src) return;
 
@@ -565,14 +575,47 @@ export const MusicView: React.FC<MusicViewProps> = ({
       audio.muted = isMutedRef.current;
       audio.volume = isMutedRef.current ? 0 : volumeRef.current;
 
+      const armLoadTimeout = () => {
+        clearStreamLoadTimer();
+        streamLoadTimerRef.current = window.setTimeout(() => {
+          if (reqId !== playRequestIdRef.current) return;
+          if (audio.readyState < 2) {
+            destroyHls();
+            void advanceFallbackRef.current(reqId, cursorIdx);
+          }
+        }, 8500);
+      };
+
+      const onReady = () => {
+        clearStreamLoadTimer();
+        audio.removeEventListener('canplay', onReady);
+        audio.removeEventListener('playing', onReady);
+      };
+      audio.addEventListener('canplay', onReady, { once: true });
+      audio.addEventListener('playing', onReady, { once: true });
+      armLoadTimeout();
+
       const looksHls = isHlsHint || /\.m3u8(\?|$)/i.test(src);
       if (looksHls && Hls.isSupported()) {
         const hls = new Hls({ enableWorker: true });
         hlsRef.current = hls;
+        let recoveredMedia = false;
+        let recoveredNet = false;
         hls.on(Hls.Events.ERROR, (_ev, data) => {
-          if (data?.fatal && reqId === playRequestIdRef.current) {
+          if (reqId !== playRequestIdRef.current) return;
+          if (data?.fatal) {
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !recoveredNet) {
+              recoveredNet = true;
+              hls.startLoad();
+              return;
+            }
+            if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMedia) {
+              recoveredMedia = true;
+              hls.recoverMediaError();
+              return;
+            }
             destroyHls();
-            void advanceFallbackRef.current(reqId);
+            void advanceFallbackRef.current(reqId, cursorIdx);
           }
         });
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -580,12 +623,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
           void audio.play().catch((err: any) => {
             if (reqId !== playRequestIdRef.current) return;
             if (err?.name === 'NotAllowedError') {
+              clearStreamLoadTimer();
               setIsTrackLoading(false);
               setIsPlaying(false);
               return;
             }
             destroyHls();
-            void advanceFallbackRef.current(reqId);
+            void advanceFallbackRef.current(reqId, cursorIdx);
           });
         });
         hls.loadSource(src);
@@ -600,19 +644,21 @@ export const MusicView: React.FC<MusicViewProps> = ({
       } catch (err: any) {
         if (reqId !== playRequestIdRef.current) return;
         if (err?.name === 'NotAllowedError') {
+          clearStreamLoadTimer();
           setIsTrackLoading(false);
           setIsPlaying(false);
           return;
         }
         if (err?.name === 'AbortError') return;
-        await advanceFallbackRef.current(reqId);
+        clearStreamLoadTimer();
+        await advanceFallbackRef.current(reqId, cursorIdx);
       }
     },
-    [destroyHls]
+    [clearStreamLoadTimer, destroyHls]
   );
 
   const buildYtStreamUrl = useCallback(async (videoId: string): Promise<string> => {
-    const po = await getYouTubePoContextForVideo(videoId, { timeoutMs: 2500 }).catch(() => null);
+    const po = await getYouTubePoContextForVideo(videoId, { timeoutMs: 4200 }).catch(() => null);
     const qs = new URLSearchParams({ v: videoId, audio: '1' });
     if (po?.poToken) qs.set('pot', po.poToken);
     if (po?.visitorData) qs.set('vd', po.visitorData);
@@ -620,8 +666,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
   }, []);
 
   const advanceFallbackOrFail = useCallback(
-    async (reqId: number) => {
+    async (reqId: number, fromCursor?: number) => {
       if (reqId !== playRequestIdRef.current) return;
+      if (fromCursor !== undefined && fromCursor !== fallbackCursorRef.current) return;
 
       const nextIdx = fallbackCursorRef.current + 1;
       if (nextIdx < fallbackChainRef.current.length) {
@@ -631,19 +678,19 @@ export const MusicView: React.FC<MusicViewProps> = ({
           ? await buildYtStreamUrl(candidate.ytmId)
           : candidate.url;
         if (reqId !== playRequestIdRef.current) return;
-        await loadHtmlAudioSource(nextUrl, Boolean(candidate.isHls), reqId);
+        await loadHtmlAudioSource(nextUrl, Boolean(candidate.isHls), reqId, nextIdx);
         return;
       }
 
       const track = currentTrackRef.current;
       if (!fallbackLookupTriedRef.current && track) {
         fallbackLookupTriedRef.current = true;
+        fallbackCursorRef.current = nextIdx;
         try {
           const qs = new URLSearchParams({
             title: track.title,
             artist: track.artist,
           });
-          if (track.tidalId) qs.set('tidalId', String(track.tidalId));
           if (track.duration > 0) qs.set('duration', String(Math.round(track.duration)));
           const fb = await fetchMusicJson<{
             ok?: boolean;
@@ -656,41 +703,20 @@ export const MusicView: React.FC<MusicViewProps> = ({
             if (fb.matchedDuration && fb.matchedDuration > 10) {
               setActualAudioDuration(fb.matchedDuration);
             }
-            await loadHtmlAudioSource(fb.streamUrl, Boolean(fb.isHls), reqId);
-            return;
-          }
-        } catch {}
-      }
-
-      if (track && reqId === playRequestIdRef.current) {
-        try {
-          const searchRes = await fetchMusicJson<{ tracks?: Array<{ ytmId?: string }> }>(
-            `/api/music/search?q=${encodeURIComponent(track.title + ' ' + track.artist)}&limit=3&source=ytm`
-          );
-          const foundVid = searchRes?.tracks?.[0]?.ytmId;
-          if (foundVid && reqId === playRequestIdRef.current) {
-            const rescueUrl = await buildYtStreamUrl(foundVid);
-            await loadHtmlAudioSource(rescueUrl, false, reqId);
+            await loadHtmlAudioSource(fb.streamUrl, Boolean(fb.isHls), reqId, nextIdx);
             return;
           }
         } catch {}
       }
 
       if (reqId === playRequestIdRef.current) {
-        try {
-          const rescueUrl = await buildYtStreamUrl('jfKfPfyJRdk');
-          await loadHtmlAudioSource(rescueUrl, false, reqId);
-          return;
-        } catch {}
-      }
-
-      if (reqId === playRequestIdRef.current) {
+        clearStreamLoadTimer();
         setIsTrackLoading(false);
         setIsPlaying(false);
-        setPlaybackError(null);
+        setPlaybackError('Audio stream unavailable for this track.');
       }
     },
-    [buildYtStreamUrl, loadHtmlAudioSource]
+    [buildYtStreamUrl, clearStreamLoadTimer, loadHtmlAudioSource]
   );
 
   useEffect(() => {
@@ -734,7 +760,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
           title: track.title,
           artist: track.artist,
         });
-        if (track.tidalId) qs.set('tidalId', String(track.tidalId));
+        if (track.scId) qs.set('scId', String(track.scId));
         if (track.ytmId) qs.set('ytmId', track.ytmId);
         if (track.duration > 0) qs.set('duration', String(Math.round(track.duration)));
 
@@ -745,6 +771,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
           kind?: string;
           ytmId?: string;
           altYtmIds?: string[];
+          fallbackStreams?: Array<{ url: string; isHls?: boolean; source?: string; matchedDuration?: number }>;
           matchedDuration?: number;
           error?: string;
         }>(`/api/music/resolve?${qs}`);
@@ -754,18 +781,41 @@ export const MusicView: React.FC<MusicViewProps> = ({
           setActualAudioDuration(data.matchedDuration);
         }
 
-        const ytmIds = [data.ytmId, ...(Array.isArray(data.altYtmIds) ? data.altYtmIds : [])].filter(
-          (x): x is string => Boolean(x)
-        );
         const chain: Array<{ url: string; isHls?: boolean; ytmId?: string }> = [];
-        if (data?.streamUrl) {
+        const queuedYtmIds = new Set<string>();
+
+        if (data?.kind === 'ytm' && data?.ytmId) {
+          chain.push({ url: '', ytmId: data.ytmId, isHls: false });
+          queuedYtmIds.add(data.ytmId);
+        } else if (data?.streamUrl) {
           chain.push({ url: data.streamUrl, isHls: Boolean(data.isHls) });
         }
-        for (const vid of ytmIds) {
-          chain.push({ url: '', ytmId: vid, isHls: false });
+
+        if (Array.isArray(data?.fallbackStreams)) {
+          for (const fb of data.fallbackStreams) {
+            if (!fb?.url) continue;
+            if (fb.url.startsWith('/api/yt-stream')) {
+              const m = fb.url.match(/[?&]v=([^&]+)/);
+              const vid = m ? decodeURIComponent(m[1]) : '';
+              if (vid && !queuedYtmIds.has(vid)) {
+                queuedYtmIds.add(vid);
+                chain.push({ url: '', ytmId: vid, isHls: false });
+                continue;
+              }
+            }
+            chain.push({ url: fb.url, isHls: Boolean(fb.isHls) });
+          }
         }
-        if (chain.length === 0 && data?.streamUrl) {
-          chain.push({ url: data.streamUrl, isHls: Boolean(data.isHls) });
+
+        const altIds = [
+          ...(data?.kind !== 'ytm' && data?.ytmId ? [data.ytmId] : []),
+          ...(Array.isArray(data?.altYtmIds) ? data.altYtmIds : []),
+        ];
+        for (const vid of altIds) {
+          if (vid && !queuedYtmIds.has(vid)) {
+            queuedYtmIds.add(vid);
+            chain.push({ url: '', ytmId: vid, isHls: false });
+          }
         }
 
         if (chain.length === 0) {
@@ -780,9 +830,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
         const first = chain[0];
         const firstUrl = first.ytmId ? await buildYtStreamUrl(first.ytmId) : first.url;
         if (reqId !== playRequestIdRef.current) return;
-        await loadHtmlAudioSource(firstUrl, Boolean(first.isHls), reqId);
+        await loadHtmlAudioSource(firstUrl, Boolean(first.isHls), reqId, 0);
       } catch (err: any) {
         if (reqId === playRequestIdRef.current) {
+          fallbackChainRef.current = [];
+          fallbackCursorRef.current = -1;
           await advanceFallbackOrFail(reqId);
         }
       }
@@ -1016,6 +1068,15 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 E
               </span>
             )}
+            <span
+              className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
+                track.source === 'soundcloud'
+                  ? 'bg-orange-500/15 text-orange-600 dark:text-orange-400'
+                  : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+              }`}
+            >
+              {track.source === 'soundcloud' ? 'SoundCloud' : 'YT Music'}
+            </span>
           </div>
           <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
             {track.artists.map((art, aIdx) => (
@@ -1124,8 +1185,10 @@ export const MusicView: React.FC<MusicViewProps> = ({
           handleNext();
         }}
         onError={(e) => {
-          if (!e.currentTarget.getAttribute('src') && !hlsRef.current) return;
-          void advanceFallbackOrFail(playRequestIdRef.current);
+          if (hlsRef.current) return;
+          if (!e.currentTarget.getAttribute('src')) return;
+          clearStreamLoadTimer();
+          void advanceFallbackOrFail(playRequestIdRef.current, fallbackCursorRef.current);
         }}
       />
 
@@ -1223,7 +1286,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search songs, albums, or artists..."
+                placeholder="Search SoundCloud & YouTube Music..."
                 className="w-full bg-slate-100 dark:bg-[#131929] text-sm text-slate-900 dark:text-white placeholder-slate-400 rounded-xl pl-10 pr-9 py-2 border border-slate-200/80 dark:border-white/10 focus:border-[var(--brand-blue)] focus:outline-none transition-colors"
               />
               {searchQuery && (
@@ -1258,10 +1321,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
               searchLoading ? (
                 <div className="py-20 flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400">
                   <Loader2 className="w-6 h-6 animate-spin text-[var(--brand-blue)]" />
-                  <span className="text-sm">Searching music sources...</span>
+                  <span className="text-sm">Searching SoundCloud & YouTube Music...</span>
                 </div>
               ) : searchResults ? (
                 <div className="space-y-8">
+
                   {searchResults.artists.length > 0 && (
                     <section className="space-y-3">
                       <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Artists</h2>

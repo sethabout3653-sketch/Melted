@@ -2,6 +2,7 @@ import { handleMusicWorkerRequest } from '../../../src/server/x8rrMusicWorker';
 
 export async function onRequest(context: {
   request: Request;
+  env?: Record<string, string | undefined>;
   params?: { path?: string | string[] };
 }): Promise<Response> {
   const url = new URL(context.request.url);
@@ -10,5 +11,5 @@ export async function onRequest(context: {
       ? context.params.path.join('/')
       : context.params.path
     : url.pathname.replace(/^\/api\/music\/?/, '');
-  return handleMusicWorkerRequest(context.request, rawPath);
+  return handleMusicWorkerRequest(context.request, rawPath, context.env);
 }
