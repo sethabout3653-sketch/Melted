@@ -172,7 +172,7 @@ const routes: Array<{ pattern: RegExp; handler: Handler }> = [
   },
   {
     pattern: /^\/api\/yt-stream\/?$/,
-    handler: async ({ request }) => (await import('../functions/api/yt-stream')).onRequest({ request }),
+    handler: async ({ request, env }) => (await import('../functions/api/yt-stream')).onRequest({ request, env, params: {} }),
   },
   {
     pattern: /^\/api\/yt-bg-init\/?$/,

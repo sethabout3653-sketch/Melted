@@ -110,6 +110,7 @@ interface LyricsPayload {
   instrumental?: boolean;
   lines: LyricLine[];
   plainLyrics?: string;
+  adaptedToDuration?: boolean;
 }
 
 type NavPage =
@@ -297,6 +298,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
   const [manualLyricsScroll, setManualLyricsScroll] = useState(false);
   const [showRomanization, setShowRomanization] = useState(true);
   const [showTranslation, setShowTranslation] = useState(false);
+  const [syncOffsetMs, setSyncOffsetMs] = useState(0);
 
   const lyricsContainerRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLDivElement | null>(null);
@@ -487,12 +489,24 @@ export const MusicView: React.FC<MusicViewProps> = ({
     } catch {}
   }, [volume, isMuted]);
 
+  const prevLyricsTrackIdRef = useRef<string>('');
+
   // Fetch Lyrics using actual resolved audio duration first (+ catalogDuration for auto intro-offset shift)
   useEffect(() => {
     if (!currentTrack) {
+      prevLyricsTrackIdRef.current = '';
       setLyricsData(null);
       lastLyricsQueryKeyRef.current = '';
       return;
+    }
+
+    const isNewTrack = prevLyricsTrackIdRef.current !== currentTrack.id;
+    if (isNewTrack) {
+      prevLyricsTrackIdRef.current = currentTrack.id;
+      setLyricsData(null);
+      setLyricsLoading(true);
+      setManualLyricsScroll(false);
+      setSyncOffsetMs(0);
     }
 
     const effectiveDuration = Math.round(actualAudioDuration > 0 ? actualAudioDuration : currentTrack.duration || 0);
@@ -500,15 +514,10 @@ export const MusicView: React.FC<MusicViewProps> = ({
     const queryKey = `${currentTrack.id}::${effectiveDuration}::t${showTranslation ? 1 : 0}:r${showRomanization ? 1 : 0}`;
     if (queryKey === lastLyricsQueryKeyRef.current) return;
 
-    // Always fetch new lyrics when track changes. Only skip if the query key is identical
-    // (which means same track, same duration, same settings - handled by the equality check above)
-    // Removed the aggressive early-return that was causing old lyrics to persist across track changes
-
     lastLyricsQueryKeyRef.current = queryKey;
     let cancelled = false;
-    if (!lyricsData) {
+    if (isNewTrack) {
       setLyricsLoading(true);
-      setManualLyricsScroll(false);
     }
 
     const qs = new URLSearchParams({
@@ -975,24 +984,26 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
   const likedIdSet = useMemo(() => new Set(likedTracks.map((t) => t.id)), [likedTracks]);
 
-  // Determine active lyric line index with robust tolerance and intro anchoring
+  const syncMs = Math.max(0, preciseMs + syncOffsetMs);
+
+  // Determine active lyric line index cleanly on beat (never falsely highlights first line during long intros)
   const activeLineIndex = useMemo(() => {
     const lines = lyricsData?.lines || [];
     if (lines.length === 0) return -1;
     for (let i = lines.length - 1; i >= 0; i--) {
       const line = lines[i];
-      if (preciseMs >= line.startMs - 200) {
-        if (line.endMs > 0 && preciseMs > line.endMs + 2500) {
+      if (syncMs >= line.startMs - 80) {
+        if (line.endMs > 0 && syncMs > line.endMs + 2500) {
           const nextLine = lines[i + 1];
-          if (nextLine && preciseMs < nextLine.startMs - 200) {
+          if (nextLine && syncMs < nextLine.startMs - 80) {
             return -1;
           }
         }
         return i;
       }
     }
-    return preciseMs <= (lines[0]?.startMs || 0) + 15000 ? 0 : -1;
-  }, [lyricsData?.lines, preciseMs]);
+    return -1;
+  }, [lyricsData?.lines, syncMs]);
 
   // Smooth auto-scroll synced lyric stage unless user scrolled manually or music/lyrics are still loading
   useEffect(() => {
@@ -1068,15 +1079,6 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 E
               </span>
             )}
-            <span
-              className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
-                track.source === 'soundcloud'
-                  ? 'bg-orange-500/15 text-orange-600 dark:text-orange-400'
-                  : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-              }`}
-            >
-              {track.source === 'soundcloud' ? 'SoundCloud' : 'YT Music'}
-            </span>
           </div>
           <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
             {track.artists.map((art, aIdx) => (
@@ -1169,6 +1171,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
           setIsTrackLoading(false);
         }}
         onTimeUpdate={(e) => {
+          const el = e.currentTarget;
+          setCurrentTime(el.currentTime);
+          setPreciseMs(el.currentTime * 1000);
+        }}
+        onSeeked={(e) => {
           const el = e.currentTarget;
           setCurrentTime(el.currentTime);
           setPreciseMs(el.currentTime * 1000);
@@ -1286,7 +1293,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search SoundCloud & YouTube Music..."
+                placeholder="Search songs, artists, albums..."
                 className="w-full bg-slate-100 dark:bg-[#131929] text-sm text-slate-900 dark:text-white placeholder-slate-400 rounded-xl pl-10 pr-9 py-2 border border-slate-200/80 dark:border-white/10 focus:border-[var(--brand-blue)] focus:outline-none transition-colors"
               />
               {searchQuery && (
@@ -1321,7 +1328,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
               searchLoading ? (
                 <div className="py-20 flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400">
                   <Loader2 className="w-6 h-6 animate-spin text-[var(--brand-blue)]" />
-                  <span className="text-sm">Searching SoundCloud & YouTube Music...</span>
+                  <span className="text-sm">Searching music...</span>
                 </div>
               ) : searchResults ? (
                 <div className="space-y-8">
@@ -2091,6 +2098,34 @@ export const MusicView: React.FC<MusicViewProps> = ({
               )}
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              {!isLyricsScrollLocked && (lyricsData?.lines?.length || 0) > 0 && (
+                <div className="hidden sm:inline-flex items-center rounded-xl bg-white/10 text-xs text-white/80 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setSyncOffsetMs((v) => v - 500)}
+                    title="Delay lyrics (-0.5s)"
+                    className="px-2 py-1.5 hover:bg-white/15 cursor-pointer"
+                  >
+                    -0.5s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSyncOffsetMs(0)}
+                    title="Reset lyric sync offset"
+                    className="px-1.5 py-1.5 tabular-nums text-[11px] text-white/70 hover:text-white hover:bg-white/15 cursor-pointer border-x border-white/10"
+                  >
+                    {syncOffsetMs === 0 ? 'Sync' : `${syncOffsetMs > 0 ? '+' : ''}${(syncOffsetMs / 1000).toFixed(1)}s`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSyncOffsetMs((v) => v + 500)}
+                    title="Advance lyrics (+0.5s)"
+                    className="px-2 py-1.5 hover:bg-white/15 cursor-pointer"
+                  >
+                    +0.5s
+                  </button>
+                </div>
+              )}
               {(lyricsData?.hasRomanization || lyricsData?.lines?.some((l) => l.romanization)) && (
                 <button
                   type="button"
@@ -2301,11 +2336,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
                                         : Math.max(syl.startMs + 40, syl.endMs);
                                     const sSpan = Math.max(1, sEnd - syl.startMs);
                                     const sProg =
-                                      preciseMs <= syl.startMs
+                                      syncMs <= syl.startMs
                                         ? 0
-                                        : preciseMs >= sEnd
+                                        : syncMs >= sEnd
                                           ? 100
-                                          : ((preciseMs - syl.startMs) / sSpan) * 100;
+                                          : ((syncMs - syl.startMs) / sSpan) * 100;
                                     return (
                                       <span
                                         key={sIdx}
@@ -2331,11 +2366,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
                                 : Math.max(word.startMs + 80, word.endMs);
                             const span = Math.max(1, effectiveEnd - word.startMs);
                             const progress =
-                              preciseMs <= word.startMs
+                              syncMs <= word.startMs
                                 ? 0
-                                : preciseMs >= effectiveEnd
+                                : syncMs >= effectiveEnd
                                   ? 100
-                                  : ((preciseMs - word.startMs) / span) * 100;
+                                  : ((syncMs - word.startMs) / span) * 100;
 
                             return (
                               <span

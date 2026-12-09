@@ -66,15 +66,19 @@ export function scoreAudioCandidate(
   let score = titleScore;
 
   if (wa && ca) {
-    if (ca === wa || ca.includes(wa) || wa.includes(ca) || ct.includes(wa)) {
-      score += 35;
+    if (ca === wa || ca.includes(wa) || wa.includes(ca)) {
+      score += 40;
     } else {
       const aWords = wa.split(' ').filter((w) => w.length > 1);
-      const hits = aWords.filter((w) => ca.includes(w) || ct.includes(w)).length;
-      if (aWords.length > 0 && hits > 0) {
-        score += Math.round((hits / aWords.length) * 24);
+      const caHits = aWords.filter((w) => ca.includes(w)).length;
+      if (aWords.length > 0 && caHits > 0) {
+        score += Math.round((caHits / aWords.length) * 28);
+      } else if (ct.includes(wa)) {
+        // Reuploader put the artist in the track title under an unrelated uploader name
+        score += 10;
       } else {
-        score -= 20;
+        // Completely wrong artist — reject candidate outright
+        return 0;
       }
     }
   }
@@ -86,6 +90,7 @@ export function scoreAudioCandidate(
     'tribute',
     'cover',
     '8d audio',
+    '3d audio',
     'slowed',
     'reverb',
     'sped up',
@@ -96,7 +101,9 @@ export function scoreAudioCandidate(
     'ringtone',
     'remix',
     'mashup',
+    'megamix',
     'bass boosted',
+    'bassboost',
     'acapella',
     'a cappella',
     'remake',
@@ -107,12 +114,29 @@ export function scoreAudioCandidate(
     'type beat',
     'reaction',
     'parody',
+    'end credit',
+    'end credits',
+    'credits',
+    'pilot',
+    'lofi',
+    'lo-fi',
+    '8-bit',
+    '8bit',
+    'piano version',
+    'acoustic version',
+    'unplugged',
+    'orchestral',
+    'chipmunk',
+    'pitched',
+    'ai cover',
+    'fortnite',
+    'by mr.',
+    'mr. programmer',
   ]) {
-    if (cLow.includes(tag) && !wLow.includes(tag)) score -= 150;
+    if (cLow.includes(tag) && !wLow.includes(tag)) score -= 180;
   }
 
-  // Reject DJ/extended/remake edits like "(Fideles Edit)" or "(James Hype Edit)" unless requested,
-  // while keeping official "Radio Edit" / "Clean Edit" / "Single Edit" / "Album Edit"
+  // Reject DJ/extended/remake edits unless requested
   if (
     !wLow.includes('edit') &&
     !wLow.includes('extended') &&
@@ -120,22 +144,34 @@ export function scoreAudioCandidate(
       /\b(?:club|extended|dj|vip|hype|bootleg)\s+edit\b/i.test(cLow) ||
       /\bextended\s+(?:mix|version)\b/i.test(cLow))
   ) {
-    score -= 150;
+    score -= 180;
   }
 
-  for (const tag of ['official video', 'music video', 'lyric video', 'lyrics video', 'live at', 'concert']) {
-    if (cLow.includes(tag) && !wLow.includes(tag)) score -= 24;
+  for (const tag of ['official video', 'music video', 'lyric video', 'lyrics video', 'live at', 'concert', 'soundtrack']) {
+    if (cLow.includes(tag) && !wLow.includes(tag)) score -= 28;
   }
+
+  // Penalize extra unrequested words in candidate title (e.g., "Original Pilot", "Song Credits")
+  const wtWords = new Set(wt.split(' ').filter((w) => w.length > 1));
+  const waWords = new Set(wa.split(' ').filter((w) => w.length > 1));
+  const extraTitleWords = ct
+    .split(' ')
+    .filter((w) => w.length > 2 && !wtWords.has(w) && !waWords.has(w));
+  if (extraTitleWords.length > 0) {
+    score -= Math.min(45, extraTitleWords.length * 10);
+  }
+
   if ((cTitle.toLowerCase().includes('official audio') || cArtist.toLowerCase().endsWith('- topic')) && titleScore >= 34) {
-    score += 14;
+    score += 18;
   }
 
-  if (wDurSec && wDurSec > 20 && cDurSec > 20) {
+  if (wDurSec && wDurSec > 15 && cDurSec > 15) {
     const diff = Math.abs(cDurSec - wDurSec);
-    if (diff <= 4) score += 20;
-    else if (diff <= 10) score += 10;
-    else if (diff <= 18) score += 2;
-    else if (diff > 35) score -= 45;
+    const ratio = diff / Math.max(15, Math.min(wDurSec, cDurSec));
+    if (diff <= 3 && ratio <= 0.1) score += 24;
+    else if (diff <= 7 && ratio <= 0.16) score += 10;
+    else if (ratio > 0.25 || diff > 20) score -= 90;
+    else score -= 18;
   }
   return score;
 }
@@ -287,7 +323,7 @@ export async function searchSoundCloudTracks(query: string, limit = 16): Promise
         if (!hasPlayableNonSnipped) continue;
 
         const durSec = Math.round(Number(tr.full_duration || tr.duration || 0) / 1000);
-        if (durSec > 0 && durSec < 35) continue;
+        if (durSec > 0 && durSec < 22) continue;
 
         const rawArt = typeof tr.artwork_url === 'string'
           ? tr.artwork_url
@@ -401,11 +437,12 @@ export async function resolveSoundCloudAudio(
           return { tr, sc, tDur };
         })
         .filter((x) => {
-          if (x.tDur > 0 && x.tDur < 35) return false;
-          if (durationSec && durationSec > 30 && x.tDur > 0 && Math.abs(x.tDur - durationSec) > Math.max(18, durationSec * 0.16)) {
-            return false;
+          if (x.tDur > 0 && x.tDur < 22) return false;
+          if (durationSec && durationSec > 15 && x.tDur > 0) {
+            const diff = Math.abs(x.tDur - durationSec);
+            if (diff > Math.max(10, durationSec * 0.14)) return false;
           }
-          return x.sc >= 55;
+          return x.sc >= 72;
         })
         .sort((a, b) => b.sc - a.sc);
 
@@ -490,6 +527,7 @@ export function rewriteAudioHlsPlaylist(m3u8Text: string, baseUrl: string): stri
 export interface CobaltEnv {
   COBALT_API_URL?: string;
   COBALT_API_KEY?: string;
+  COBALT_ONLY?: string;
 }
 
 function getPrivateCobaltInstances(env?: CobaltEnv): string[] {
@@ -503,6 +541,11 @@ function getPrivateCobaltInstances(env?: CobaltEnv): string[] {
 
 export function hasPrivateCobaltConfigured(env?: CobaltEnv): boolean {
   return getPrivateCobaltInstances(env).length > 0;
+}
+
+export function isCobaltOnly(env?: CobaltEnv): boolean {
+  const raw = env?.COBALT_ONLY || (typeof process !== 'undefined' ? process.env?.COBALT_ONLY : undefined);
+  return /^(1|true|yes)$/i.test(String(raw || '').trim());
 }
 
 async function verifyCobaltMediaUrl(streamUrl: string): Promise<boolean> {
@@ -557,7 +600,7 @@ async function requestPrivateCobalt(
           method: 'POST',
           headers,
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(4000),
+          signal: AbortSignal.timeout(6500),
         });
         if (!resp.ok) continue;
         const data = (await resp.json()) as any;
@@ -607,7 +650,8 @@ export async function resolveCobaltAudio(
 
 export async function resolveCobaltVideo(
   videoIdOrUrl: string,
-  quality = '720'
+  quality = '720',
+  env?: CobaltEnv
 ): Promise<{ url: string; contentType: string; filename?: string } | null> {
   const targetUrl = videoIdOrUrl.startsWith('http')
     ? videoIdOrUrl
@@ -632,6 +676,7 @@ export async function resolveCobaltVideo(
       isAudioOnly: false,
       downloadMode: 'auto',
     },
-    'video/mp4'
+    'video/mp4',
+    env
   );
 }

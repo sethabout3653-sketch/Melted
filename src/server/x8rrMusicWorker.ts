@@ -2,6 +2,8 @@
 // Strictly implements SoundCloud + YouTube Music search & playback + multi-provider synced lyrics (NO Tidal).
 
 import {
+  hasPrivateCobaltConfigured,
+  isCobaltOnly,
   resolveCobaltAudio,
   resolveNonYoutubeFallbackAudio,
   resolveSoundCloudTrackById,
@@ -92,15 +94,15 @@ function scoreQueryRelevance(title: string, artist: string, source: 'ytm' | 'sou
   if (!qNorm) return 0;
 
   let score = 0;
-  if (tNorm === qNorm) score += 70;
-  else if (`${aNorm} ${tNorm}` === qNorm || `${tNorm} ${aNorm}` === qNorm) score += 75;
-  else if (tNorm.includes(qNorm) || qNorm.includes(tNorm)) score += 45;
+  if (tNorm === qNorm) score += 75;
+  else if (`${aNorm} ${tNorm}` === qNorm || `${tNorm} ${aNorm}` === qNorm) score += 88;
+  else if (tNorm.includes(qNorm) || qNorm.includes(tNorm)) score += 48;
 
   const qWords = qNorm.split(' ').filter((w) => w.length > 1);
   if (qWords.length > 0) {
     const combined = `${tNorm} ${aNorm}`;
     const matched = qWords.filter((w) => combined.includes(w)).length;
-    score += Math.round((matched / qWords.length) * 40);
+    score += Math.round((matched / qWords.length) * 44);
   }
 
   const cLow = `${title} ${artist}`.toLowerCase();
@@ -110,6 +112,7 @@ function scoreQueryRelevance(title: string, artist: string, source: 'ytm' | 'sou
     'tribute',
     'cover',
     '8d audio',
+    '3d audio',
     'slowed',
     'reverb',
     'sped up',
@@ -117,16 +120,26 @@ function scoreQueryRelevance(title: string, artist: string, source: 'ytm' | 'sou
     'nightcore',
     'instrumental',
     'ringtone',
+    'remix',
     'mashup',
     'remake',
     'bootleg',
     '1 hour',
     'type beat',
     'reaction',
+    'credits',
+    'end credit',
+    'pilot',
+    'live',
+    'concert',
+    'fortnite',
+    'lofi',
+    'lo-fi',
+    'parody',
   ]) {
-    if (cLow.includes(spam) && !qLow.includes(spam)) score -= 45;
+    if (cLow.includes(spam) && !qLow.includes(spam)) score -= 90;
   }
-  if (source === 'ytm') score += 4;
+  if (source === 'ytm') score += 12;
   return score;
 }
 
@@ -254,7 +267,7 @@ async function findStrictYtmCandidates(title: string, artist: string, duration?:
       duration: Number(h.duration || 0),
       score: scoreAudioCandidate(h.title, h.artist, h.duration, title, artist, duration),
     }))
-    .filter((x) => x.score >= 52)
+    .filter((x) => x.score >= 68)
     .sort((a, b) => b.score - a.score);
 
   const durById: Record<string, number> = {};
@@ -294,7 +307,7 @@ export async function handleMusicWorkerRequest(
       ]);
       const shelves = [
         ...ytmShelves,
-        ...(scSpotlight.length > 0 ? [{ key: 'soundcloud', title: 'SoundCloud Spotlight', tracks: scSpotlight }] : []),
+        ...(scSpotlight.length > 0 ? [{ key: 'spotlight', title: 'Spotlight', tracks: scSpotlight }] : []),
       ].filter((s) => s.tracks.length > 0);
       return jsonRes({ shelves, albums: [] });
     }
@@ -302,14 +315,12 @@ export async function handleMusicWorkerRequest(
     if (clean === 'search') {
       const q = (url.searchParams.get('q') || '').trim().slice(0, 200);
       if (!q) return jsonRes({ tracks: [], albums: [], artists: [] });
-      const rawSource = (url.searchParams.get('source') || 'all').toLowerCase();
-      const source = rawSource === 'ytm' ? 'ytm' : rawSource === 'soundcloud' || rawSource === 'sc' ? 'soundcloud' : 'all';
       const limit = Math.min(35, Math.max(5, Number(url.searchParams.get('limit')) || 24));
 
       const [ytmSongs, ytmGeneral, scList] = await Promise.all([
-        source !== 'soundcloud' ? searchYtm(q, limit, true) : Promise.resolve([]),
-        source !== 'soundcloud' ? searchYtm(q, 8, false) : Promise.resolve([]),
-        source !== 'ytm' ? searchSc(q, limit) : Promise.resolve([]),
+        searchYtm(q, limit, true),
+        searchYtm(q, 8, false),
+        searchSc(q, limit),
       ]);
 
       const dedupeById = (list: any[]) => {
@@ -324,31 +335,11 @@ export async function handleMusicWorkerRequest(
         return out;
       };
 
-      const cleanYtm = dedupeById([...ytmSongs, ...ytmGeneral]);
-      const cleanSc = dedupeById(scList);
-
-      let tracks: any[];
-      if (source === 'ytm') {
-        tracks = cleanYtm.slice(0, limit);
-      } else if (source === 'soundcloud') {
-        tracks = cleanSc.slice(0, limit);
-      } else {
-        const rankedYtm = cleanYtm
-          .map((t) => ({ t, s: scoreQueryRelevance(t.title, t.artist, 'ytm', q) }))
-          .sort((a, b) => b.s - a.s)
-          .map((x) => x.t);
-        const rankedSc = cleanSc
-          .map((t) => ({ t, s: scoreQueryRelevance(t.title, t.artist, 'soundcloud', q) }))
-          .sort((a, b) => b.s - a.s)
-          .map((x) => x.t);
-
-        tracks = [];
-        const maxLen = Math.max(rankedYtm.length, rankedSc.length);
-        for (let i = 0; i < maxLen && tracks.length < limit; i++) {
-          if (i < rankedYtm.length) tracks.push(rankedYtm[i]);
-          if (tracks.length < limit && i < rankedSc.length) tracks.push(rankedSc[i]);
-        }
-      }
+      const tracks = dedupeById([...ytmSongs, ...ytmGeneral, ...scList])
+        .map((t) => ({ t, s: scoreQueryRelevance(t.title, t.artist, t.source, q) }))
+        .sort((a, b) => b.s - a.s)
+        .map((x) => x.t)
+        .slice(0, limit);
 
       return jsonRes({ tracks, albums: [], artists: [] });
     }
@@ -435,7 +426,7 @@ export async function handleMusicWorkerRequest(
             bestScore: 0,
           })),
         ]);
-        const strictAlts = ytmBackup.bestScore >= 58 ? ytmBackup.ordered.slice(0, 3) : [];
+        const strictAlts = ytmBackup.bestScore >= 70 ? ytmBackup.ordered.slice(0, 3) : [];
         if (exactSc?.url) {
           return jsonRes({
             ok: true,
@@ -452,6 +443,21 @@ export async function handleMusicWorkerRequest(
         }
         if (strictAlts.length > 0) {
           const vid = strictAlts[0];
+          const cobaltAlt = await resolveCobaltAudio(vid, env).catch(() => null);
+          if (cobaltAlt?.url) {
+            return jsonRes({
+              ok: true,
+              ytmId: vid,
+              altYtmIds: strictAlts.slice(1),
+              altDurations: ytmBackup.durationById,
+              matchedDuration: ytmBackup.durationById[vid] || (duration && duration > 0 ? Math.round(duration) : undefined),
+              streamUrl: `/api/music/stream?u=${encodeURIComponent(cobaltAlt.url)}`,
+              isHls: false,
+              kind: 'direct',
+              source: 'cobalt',
+              bitrate: 'Cobalt MP3',
+            });
+          }
           return jsonRes({
             ok: true,
             ytmId: vid,
@@ -467,11 +473,12 @@ export async function handleMusicWorkerRequest(
         return jsonRes({ ok: false, error: 'Stream unavailable for this SoundCloud track' }, 404);
       }
 
-      // Case 2: Exact YouTube Music track -> race verified Cobalt + exact SoundCloud match + alt YTM!
+      // Case 2: Exact YouTube Music track -> always try Cobalt first!
       if (ytmId) {
+        const strictCobaltOnly = hasPrivateCobaltConfigured(env) && isCobaltOnly(env);
         const [cobaltStream, scFb, altSearch] = await Promise.all([
           resolveCobaltAudio(ytmId, env).catch(() => null),
-          title
+          !strictCobaltOnly && title
             ? resolveNonYoutubeFallbackAudio({ title, artist, duration }).catch(() => null)
             : Promise.resolve(null),
           title
@@ -494,7 +501,7 @@ export async function handleMusicWorkerRequest(
             ok: true,
             ytmId,
             altYtmIds: alts,
-            fallbackStreams: scFb?.streamUrl
+            fallbackStreams: !strictCobaltOnly && scFb?.streamUrl
               ? [{ url: scFb.streamUrl, isHls: scFb.isHls, source: 'soundcloud', matchedDuration: scFb.matchedDuration }]
               : [],
             altDurations: altSearch.durationById,
@@ -507,28 +514,34 @@ export async function handleMusicWorkerRequest(
           });
         }
 
-        if (scFb?.streamUrl) {
-          return jsonRes({
-            ok: true,
-            ytmId,
-            altYtmIds: alts,
-            fallbackStreams: [
-              { url: `/api/yt-stream?v=${encodeURIComponent(ytmId)}&audio=1`, isHls: false, source: 'ytm' },
-            ],
-            altDurations: altSearch.durationById,
-            matchedDuration: scFb.matchedDuration || primaryDur,
-            streamUrl: scFb.streamUrl,
-            isHls: scFb.isHls,
-            kind: 'direct',
-            source: 'soundcloud',
-            bitrate: scFb.bitrate,
-          });
+        if (strictCobaltOnly) {
+          for (const altId of alts) {
+            const altCobalt = await resolveCobaltAudio(altId, env).catch(() => null);
+            if (altCobalt?.url) {
+              return jsonRes({
+                ok: true,
+                ytmId: altId,
+                altYtmIds: [],
+                altDurations: altSearch.durationById,
+                matchedDuration: altSearch.durationById[altId] || primaryDur,
+                streamUrl: `/api/music/stream?u=${encodeURIComponent(altCobalt.url)}`,
+                isHls: false,
+                kind: 'direct',
+                source: 'cobalt',
+                bitrate: 'Cobalt MP3',
+              });
+            }
+          }
+          return jsonRes({ ok: false, error: 'Cobalt stream unavailable for this track' }, 502);
         }
 
         return jsonRes({
           ok: true,
           ytmId,
           altYtmIds: alts,
+          fallbackStreams: scFb?.streamUrl
+            ? [{ url: scFb.streamUrl, isHls: scFb.isHls, source: 'soundcloud', matchedDuration: scFb.matchedDuration }]
+            : [],
           altDurations: altSearch.durationById,
           matchedDuration: primaryDur,
           streamUrl: `/api/yt-stream?v=${encodeURIComponent(ytmId)}&audio=1`,
@@ -538,7 +551,7 @@ export async function handleMusicWorkerRequest(
         });
       }
 
-      // Case 3: Title/artist metadata only (strictly matched against SoundCloud & YTM)
+      // Case 3: Title/artist metadata only (strictly matched against SoundCloud & YTM + Cobalt first if configured)
       const [scFb, ytmHits] = await Promise.all([
         resolveNonYoutubeFallbackAudio({ title, artist, duration }).catch(() => null),
         findStrictYtmCandidates(title, artist, duration).catch(() => ({
@@ -548,10 +561,55 @@ export async function handleMusicWorkerRequest(
         })),
       ]);
 
+      const primaryYtmId = ytmHits.ordered[0];
+      if (primaryYtmId && hasPrivateCobaltConfigured(env)) {
+        const cobaltMeta = await resolveCobaltAudio(primaryYtmId, env).catch(() => null);
+        if (cobaltMeta?.url) {
+          return jsonRes({
+            ok: true,
+            ytmId: primaryYtmId,
+            altYtmIds: ytmHits.ordered.slice(1, 3),
+            fallbackStreams: scFb?.streamUrl
+              ? [{ url: scFb.streamUrl, isHls: scFb.isHls, source: 'soundcloud', matchedDuration: scFb.matchedDuration }]
+              : [],
+            altDurations: ytmHits.durationById,
+            streamUrl: `/api/music/stream?u=${encodeURIComponent(cobaltMeta.url)}`,
+            isHls: false,
+            kind: 'direct',
+            source: 'cobalt',
+            bitrate: 'Cobalt MP3',
+            matchedDuration:
+              ytmHits.durationById[primaryYtmId] ||
+              scFb?.matchedDuration ||
+              (duration && duration > 0 ? Math.round(duration) : undefined),
+          });
+        }
+      }
+
+      if (primaryYtmId) {
+        return jsonRes({
+          ok: true,
+          ytmId: primaryYtmId,
+          altYtmIds: ytmHits.ordered.slice(1, 3),
+          fallbackStreams: scFb?.streamUrl
+            ? [{ url: scFb.streamUrl, isHls: scFb.isHls, source: 'soundcloud', matchedDuration: scFb.matchedDuration }]
+            : [],
+          altDurations: ytmHits.durationById,
+          matchedDuration:
+            ytmHits.durationById[primaryYtmId] ||
+            scFb?.matchedDuration ||
+            (duration && duration > 0 ? Math.round(duration) : undefined),
+          streamUrl: `/api/yt-stream?v=${encodeURIComponent(primaryYtmId)}&audio=1`,
+          kind: 'ytm',
+          source: 'ytm',
+          bitrate: 'YouTube Music',
+        });
+      }
+
       if (scFb?.streamUrl) {
         return jsonRes({
           ok: true,
-          ytmId: ytmHits.ordered[0],
+          ytmId: primaryYtmId,
           altYtmIds: ytmHits.ordered.slice(1, 3),
           altDurations: ytmHits.durationById,
           streamUrl: scFb.streamUrl,
@@ -563,22 +621,7 @@ export async function handleMusicWorkerRequest(
         });
       }
 
-      if (ytmHits.ordered.length > 0) {
-        const vid = ytmHits.ordered[0];
-        return jsonRes({
-          ok: true,
-          ytmId: vid,
-          altYtmIds: ytmHits.ordered.slice(1, 3),
-          altDurations: ytmHits.durationById,
-          matchedDuration: ytmHits.durationById[vid] || (duration && duration > 0 ? Math.round(duration) : undefined),
-          streamUrl: `/api/yt-stream?v=${encodeURIComponent(vid)}&audio=1`,
-          kind: 'ytm',
-          source: 'ytm',
-          bitrate: 'YouTube Music',
-        });
-      }
-
-      return jsonRes({ ok: false, error: 'Track could not be matched on SoundCloud or YouTube Music' }, 404);
+      return jsonRes({ ok: false, error: 'Track could not be matched cleanly' }, 404);
     }
 
     if (clean === 'fallback') {

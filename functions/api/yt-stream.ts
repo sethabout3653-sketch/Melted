@@ -6,6 +6,13 @@ import {
   resolveWithYoutubeiJsEdge as resolveWithYoutubeiJs,
   type YoutubePoContext,
 } from '../utils/youtubeBoostEdge';
+import {
+  hasPrivateCobaltConfigured,
+  isCobaltOnly,
+  resolveCobaltAudio,
+  resolveCobaltVideo,
+  type CobaltEnv,
+} from '../../src/server/musicFallbackResolver';
 
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -123,7 +130,8 @@ async function resolveEdgeYoutubeStream(
   videoId: string,
   audioOnly: boolean,
   forceRefresh: boolean,
-  poContext?: YoutubePoContext
+  poContext?: YoutubePoContext,
+  env?: CobaltEnv
 ): Promise<ResolvedEdgeStream | null> {
   const cacheKey = `${videoId}:${audioOnly ? 'a' : 'v'}`;
   if (!forceRefresh) {
@@ -133,6 +141,25 @@ async function resolveEdgeYoutubeStream(
     }
   } else {
     edgeStreamCache.delete(cacheKey);
+  }
+
+  // Always try Cobalt first when configured (zero direct embeds)
+  if (hasPrivateCobaltConfigured(env)) {
+    const cobaltRes = audioOnly
+      ? await resolveCobaltAudio(videoId, env).catch(() => null)
+      : await resolveCobaltVideo(videoId, '720', env).catch(() => null);
+    if (cobaltRes?.url) {
+      const out: ResolvedEdgeStream = {
+        url: cobaltRes.url,
+        contentType: cobaltRes.contentType || (audioOnly ? 'audio/mpeg' : 'video/mp4'),
+      };
+      edgeStreamCache.set(cacheKey, { ...out, expiresAt: Date.now() + 10 * 60_000 });
+      return out;
+    }
+  }
+
+  if (isCobaltOnly(env)) {
+    return null;
   }
 
   const edgeFetch: typeof fetch = (input, init) => fetch(input, init);
@@ -161,8 +188,8 @@ async function resolveEdgeYoutubeStream(
   return null;
 }
 
-export async function onRequest(context: { request: Request; env: any; params: any }) {
-  const { request } = context;
+export async function onRequest(context: { request: Request; env?: any; params?: any }) {
+  const { request, env } = context;
 
   if (request.method === 'OPTIONS') {
     return new Response(null, {
@@ -197,7 +224,7 @@ export async function onRequest(context: { request: Request; env: any; params: a
   const poContext: YoutubePoContext | undefined = pot ? { poToken: pot, visitorData: vd || undefined } : undefined;
 
   try {
-    let resolved = await resolveEdgeYoutubeStream(videoId, audioOnly, forceRefresh, poContext);
+    let resolved = await resolveEdgeYoutubeStream(videoId, audioOnly, forceRefresh, poContext, env);
     if (!resolved) {
       return new Response(JSON.stringify({ error: 'Unable to resolve stream URL' }), {
         status: 502,
@@ -226,7 +253,7 @@ export async function onRequest(context: { request: Request; env: any; params: a
 
     let fetchRes = await fetch(resolved.url, { headers: reqHeaders });
     if ((fetchRes.status === 403 || fetchRes.status === 410) && !forceRefresh) {
-      resolved = await resolveEdgeYoutubeStream(videoId, audioOnly, true, poContext);
+      resolved = await resolveEdgeYoutubeStream(videoId, audioOnly, true, poContext, env);
       if (resolved) {
         fetchRes = await fetch(resolved.url, { headers: reqHeaders });
       }

@@ -38,6 +38,12 @@ import {
   resolveWithYoutubeiJs,
   type YoutubePoContext,
 } from './src/server/youtubeBoost';
+import {
+  hasPrivateCobaltConfigured,
+  isCobaltOnly,
+  resolveCobaltAudio,
+  resolveCobaltVideo,
+} from './src/server/musicFallbackResolver';
 import { processGameHtml, getScaffoldingBuffer } from './src/server/scaffoldingLoader';
 import {
   extractHuggingFaceKey,
@@ -1004,6 +1010,35 @@ async function resolvePlayableYoutubeStream(
   if (inflight) return inflight;
 
   const task = (async (): Promise<ResolvedYoutubeStream | null> => {
+    // Strategy 00: Always try Cobalt first when configured (zero direct embeds)
+    if (hasPrivateCobaltConfigured()) {
+      try {
+        const cobaltRes = audioOnly
+          ? await resolveCobaltAudio(videoId)
+          : await resolveCobaltVideo(videoId, '720');
+        if (cobaltRes?.url) {
+          const entry: ResolvedYoutubeStream = {
+            videoId,
+            url: cobaltRes.url,
+            proxyUrlStr: null,
+            contentType: cobaltRes.contentType || (audioOnly ? 'audio/mpeg' : 'video/mp4'),
+            playerResponse: {
+              playabilityStatus: { status: 'OK', playableInEmbed: false },
+              videoDetails: { videoId },
+              streamingData: { expiresInSeconds: '600', formats: [], adaptiveFormats: [] },
+            },
+            expiresAt: Date.now() + 10 * 60 * 1000,
+          };
+          setYtStreamCache(cacheKey, entry);
+          return entry;
+        }
+      } catch {}
+    }
+
+    if (isCobaltOnly()) {
+      return null;
+    }
+
     for (const proxyUrlStr of getYtStickyProxySlots()) {
       const tunnelFetch = createTunnelFetch(proxyUrlStr);
 
