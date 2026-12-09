@@ -463,7 +463,7 @@ export const watchHistoryService = {
   },
 
   // Schedule up-next suggestions to be shown after finishing content
-  private scheduleUpNextSuggestions(mediaId: string, mediaType: 'movie' | 'tv') {
+  scheduleUpNextSuggestions(mediaId: string, mediaType: 'movie' | 'tv') {
     // Use setTimeout to delay suggestions so current playback can complete
     setTimeout(() => {
       // This will be consumed by the UI component that reads continueWatchingList
