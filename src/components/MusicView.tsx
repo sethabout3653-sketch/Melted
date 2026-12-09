@@ -592,7 +592,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
             destroyHls();
             void advanceFallbackRef.current(reqId, cursorIdx);
           }
-        }, 8500);
+        }, 12000);
       };
 
       const onReady = () => {

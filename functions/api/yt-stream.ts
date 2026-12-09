@@ -9,6 +9,7 @@ import {
 import {
   hasPrivateCobaltConfigured,
   isCobaltOnly,
+  isCobaltTunnelUrl,
   resolveCobaltAudio,
   resolveCobaltVideo,
   type CobaltEnv,
@@ -153,7 +154,10 @@ async function resolveEdgeYoutubeStream(
         url: cobaltRes.url,
         contentType: cobaltRes.contentType || (audioOnly ? 'audio/mpeg' : 'video/mp4'),
       };
-      edgeStreamCache.set(cacheKey, { ...out, expiresAt: Date.now() + 10 * 60_000 });
+      // Never cache one-shot Cobalt /tunnel URLs across requests
+      if (!isCobaltTunnelUrl(cobaltRes.url)) {
+        edgeStreamCache.set(cacheKey, { ...out, expiresAt: Date.now() + 5 * 60_000 });
+      }
       return out;
     }
   }
@@ -232,30 +236,36 @@ export async function onRequest(context: { request: Request; env?: any; params?:
       });
     }
 
+    const isTunnel = isCobaltTunnelUrl(resolved.url);
+
     if (request.method === 'HEAD') {
       const h: Record<string, string> = {
         'Content-Type': resolved.contentType,
-        'Accept-Ranges': 'bytes',
+        'Accept-Ranges': isTunnel ? 'none' : 'bytes',
         'Access-Control-Allow-Origin': '*',
         'Cross-Origin-Resource-Policy': 'cross-origin',
       };
-      if (resolved.contentLength) h['Content-Length'] = String(resolved.contentLength);
+      if (!isTunnel && resolved.contentLength) h['Content-Length'] = String(resolved.contentLength);
       return new Response(null, { status: 200, headers: h });
     }
 
-    const reqHeaders: Record<string, string> = {
+    const baseHeaders: Record<string, string> = {
       'User-Agent': USER_AGENT,
       Referer: 'https://www.youtube.com/',
       Accept: '*/*',
     };
     const range = request.headers.get('range');
-    if (range) reqHeaders['Range'] = range;
+    const reqHeaders: Record<string, string> =
+      range && !isTunnel ? { ...baseHeaders, Range: range } : baseHeaders;
 
-    let fetchRes = await fetch(resolved.url, { headers: reqHeaders });
-    if ((fetchRes.status === 403 || fetchRes.status === 410) && !forceRefresh) {
+    let fetchRes = await fetch(resolved.url, { headers: reqHeaders, redirect: 'follow' });
+    if ([400, 403, 404, 410, 416, 500, 502].includes(fetchRes.status) && !forceRefresh) {
+      edgeStreamCache.delete(`${videoId}:${audioOnly ? 'a' : 'v'}`);
       resolved = await resolveEdgeYoutubeStream(videoId, audioOnly, true, poContext, env);
       if (resolved) {
-        fetchRes = await fetch(resolved.url, { headers: reqHeaders });
+        const retryTunnel = isCobaltTunnelUrl(resolved.url);
+        const retryHeaders = range && !retryTunnel ? { ...baseHeaders, Range: range } : baseHeaders;
+        fetchRes = await fetch(resolved.url, { headers: retryHeaders, redirect: 'follow' });
       }
     }
 
@@ -269,9 +279,21 @@ export async function onRequest(context: { request: Request; env?: any; params?:
       );
     }
 
+    const rawCt = String(fetchRes.headers.get('content-type') || '').trim();
+    const effectiveCt =
+      !rawCt || rawCt.toLowerCase().startsWith('application/octet-stream')
+        ? resolved?.contentType || (audioOnly ? 'audio/mpeg' : 'video/mp4')
+        : rawCt;
+    const isResolvedTunnel = resolved ? isCobaltTunnelUrl(resolved.url) : isTunnel;
+
     const outHeaders = new Headers({
-      'Content-Type': fetchRes.headers.get('content-type') || resolved?.contentType || (audioOnly ? 'audio/mp4' : 'video/mp4'),
-      'Accept-Ranges': fetchRes.headers.get('accept-ranges') || 'bytes',
+      'Content-Type': effectiveCt,
+      'Accept-Ranges':
+        fetchRes.status === 206
+          ? 'bytes'
+          : isResolvedTunnel
+            ? 'none'
+            : fetchRes.headers.get('accept-ranges') || 'bytes',
       'Access-Control-Allow-Origin': '*',
       'Cache-Control': 'no-transform, no-store',
       'Cross-Origin-Resource-Policy': 'cross-origin',

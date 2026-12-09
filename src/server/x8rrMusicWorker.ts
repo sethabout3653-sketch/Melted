@@ -4,6 +4,7 @@
 import {
   hasPrivateCobaltConfigured,
   isCobaltOnly,
+  isCobaltTunnelUrl,
   resolveCobaltAudio,
   resolveNonYoutubeFallbackAudio,
   resolveSoundCloudTrackById,
@@ -451,7 +452,7 @@ export async function handleMusicWorkerRequest(
               altYtmIds: strictAlts.slice(1),
               altDurations: ytmBackup.durationById,
               matchedDuration: ytmBackup.durationById[vid] || (duration && duration > 0 ? Math.round(duration) : undefined),
-              streamUrl: `/api/music/stream?u=${encodeURIComponent(cobaltAlt.url)}`,
+              streamUrl: `/api/music/stream?u=${encodeURIComponent(cobaltAlt.url)}&ct=${encodeURIComponent(cobaltAlt.contentType || 'audio/mpeg')}`,
               isHls: false,
               kind: 'direct',
               source: 'cobalt',
@@ -506,7 +507,7 @@ export async function handleMusicWorkerRequest(
               : [],
             altDurations: altSearch.durationById,
             matchedDuration: primaryDur,
-            streamUrl: `/api/music/stream?u=${encodeURIComponent(cobaltStream.url)}`,
+            streamUrl: `/api/music/stream?u=${encodeURIComponent(cobaltStream.url)}&ct=${encodeURIComponent(cobaltStream.contentType || 'audio/mpeg')}`,
             isHls: false,
             kind: 'direct',
             source: 'cobalt',
@@ -524,7 +525,7 @@ export async function handleMusicWorkerRequest(
                 altYtmIds: [],
                 altDurations: altSearch.durationById,
                 matchedDuration: altSearch.durationById[altId] || primaryDur,
-                streamUrl: `/api/music/stream?u=${encodeURIComponent(altCobalt.url)}`,
+                streamUrl: `/api/music/stream?u=${encodeURIComponent(altCobalt.url)}&ct=${encodeURIComponent(altCobalt.contentType || 'audio/mpeg')}`,
                 isHls: false,
                 kind: 'direct',
                 source: 'cobalt',
@@ -573,7 +574,7 @@ export async function handleMusicWorkerRequest(
               ? [{ url: scFb.streamUrl, isHls: scFb.isHls, source: 'soundcloud', matchedDuration: scFb.matchedDuration }]
               : [],
             altDurations: ytmHits.durationById,
-            streamUrl: `/api/music/stream?u=${encodeURIComponent(cobaltMeta.url)}`,
+            streamUrl: `/api/music/stream?u=${encodeURIComponent(cobaltMeta.url)}&ct=${encodeURIComponent(cobaltMeta.contentType || 'audio/mpeg')}`,
             isHls: false,
             kind: 'direct',
             source: 'cobalt',
@@ -637,25 +638,48 @@ export async function handleMusicWorkerRequest(
 
     if (clean === 'stream') {
       const rawTarget = (url.searchParams.get('u') || '').trim();
+      const ctHint = (url.searchParams.get('ct') || '').trim();
       if (rawTarget.startsWith('/api/')) {
         return Response.redirect(`${url.origin}${rawTarget}`, 302);
       }
       if (!rawTarget) return new Response('Missing target URL', { status: 400 });
       const parsed = assertSafeUrl(rawTarget);
-      const reqHeaders: Record<string, string> = { 'User-Agent': UA, Accept: '*/*' };
+      const isTunnel = isCobaltTunnelUrl(parsed.href);
+
+      if (request.method === 'HEAD' && isTunnel) {
+        return new Response(null, {
+          status: 200,
+          headers: {
+            'Content-Type': ctHint || 'audio/mpeg',
+            'Accept-Ranges': 'none',
+            'Access-Control-Allow-Origin': '*',
+            'Cross-Origin-Resource-Policy': 'cross-origin',
+          },
+        });
+      }
+
+      const baseHeaders: Record<string, string> = { 'User-Agent': UA, Accept: '*/*' };
       if (parsed.hostname.endsWith('sndcdn.com') || parsed.hostname.endsWith('soundcloud.com')) {
-        reqHeaders['Referer'] = 'https://soundcloud.com/';
-        reqHeaders['Origin'] = 'https://soundcloud.com';
+        baseHeaders['Referer'] = 'https://soundcloud.com/';
+        baseHeaders['Origin'] = 'https://soundcloud.com';
       }
       const range = request.headers.get('range');
-      if (range) reqHeaders['Range'] = range;
+      const reqHeaders: Record<string, string> =
+        range && !isTunnel ? { ...baseHeaders, Range: range } : { ...baseHeaders };
 
-      const upstream = await fetch(parsed.href, { headers: reqHeaders, redirect: 'follow' });
+      let upstream = await fetch(parsed.href, { headers: reqHeaders, redirect: 'follow' });
+      if ((upstream.status === 416 || (isTunnel && upstream.status >= 400)) && reqHeaders['Range']) {
+        upstream = await fetch(parsed.href, { headers: baseHeaders, redirect: 'follow' });
+      }
       if (!upstream.ok && upstream.status !== 206) {
         return new Response(`Upstream HTTP ${upstream.status}`, { status: upstream.status });
       }
 
-      const ct = upstream.headers.get('content-type') || 'audio/mp4';
+      const rawCt = String(upstream.headers.get('content-type') || '').trim();
+      const ct =
+        !rawCt || rawCt.toLowerCase().startsWith('application/octet-stream')
+          ? ctHint || (isTunnel ? 'audio/mpeg' : 'audio/mp4')
+          : rawCt;
       const isPlaylist =
         /mpegurl/i.test(ct) ||
         parsed.pathname.toLowerCase().endsWith('.m3u8') ||
@@ -685,8 +709,14 @@ export async function handleMusicWorkerRequest(
 
       const outHeaders = new Headers({
         'Content-Type': ct,
-        'Accept-Ranges': upstream.headers.get('accept-ranges') || 'bytes',
+        'Accept-Ranges':
+          upstream.status === 206
+            ? 'bytes'
+            : isTunnel
+              ? 'none'
+              : upstream.headers.get('accept-ranges') || 'bytes',
         'Access-Control-Allow-Origin': '*',
+        'Cache-Control': 'no-transform, no-store',
         'Cross-Origin-Resource-Policy': 'cross-origin',
       });
       const cl = upstream.headers.get('content-length');

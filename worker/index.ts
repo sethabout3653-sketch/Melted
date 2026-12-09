@@ -24,6 +24,9 @@ interface Env {
   VITE_TURN_USERNAME?: string;
   TURN_CREDENTIAL?: string;
   VITE_TURN_CREDENTIAL?: string;
+  COBALT_API_URL?: string;
+  COBALT_API_KEY?: string;
+  COBALT_ONLY?: string;
 }
 
 type HandlerContext = { request: Request; env: Env; params: Record<string, string> };

@@ -4,6 +4,7 @@ import net from 'net';
 import {
   hasPrivateCobaltConfigured,
   isCobaltOnly,
+  isCobaltTunnelUrl,
   resolveNonYoutubeFallbackAudio,
   resolveSoundCloudTrackById,
   rewriteAudioHlsPlaylist,
@@ -637,7 +638,7 @@ async function resolvePlayableAudio(params: {
       const cobaltAlt = await resolveCobaltAudio(vid).catch(() => null);
       if (cobaltAlt?.url) {
         const out = {
-          streamUrl: `/api/music/stream?u=${encodeURIComponent(cobaltAlt.url)}`,
+          streamUrl: `/api/music/stream?u=${encodeURIComponent(cobaltAlt.url)}&ct=${encodeURIComponent(cobaltAlt.contentType || 'audio/mpeg')}`,
           isHls: false,
           kind: 'direct' as const,
           source: 'cobalt',
@@ -649,7 +650,9 @@ async function resolvePlayableAudio(params: {
             (params.duration && params.duration > 0 ? Math.round(params.duration) : undefined),
           bitrate: 'Cobalt MP3',
         };
-        resolvedAudioCache.set(cacheKey, out);
+        if (!isCobaltTunnelUrl(cobaltAlt.url)) {
+          resolvedAudioCache.set(cacheKey, out);
+        }
         return out;
       }
       const out = {
@@ -699,7 +702,7 @@ async function resolvePlayableAudio(params: {
 
     if (cobaltStream?.url) {
       const out = {
-        streamUrl: `/api/music/stream?u=${encodeURIComponent(cobaltStream.url)}`,
+        streamUrl: `/api/music/stream?u=${encodeURIComponent(cobaltStream.url)}&ct=${encodeURIComponent(cobaltStream.contentType || 'audio/mpeg')}`,
         isHls: false,
         kind: 'direct' as const,
         source: 'cobalt',
@@ -712,7 +715,9 @@ async function resolvePlayableAudio(params: {
         matchedDuration: primaryDur,
         bitrate: 'Cobalt MP3',
       };
-      resolvedAudioCache.set(cacheKey, out);
+      if (!isCobaltTunnelUrl(cobaltStream.url)) {
+        resolvedAudioCache.set(cacheKey, out);
+      }
       return out;
     }
 
@@ -721,7 +726,7 @@ async function resolvePlayableAudio(params: {
         const altCobalt = await resolveCobaltAudio(altId).catch(() => null);
         if (altCobalt?.url) {
           const out = {
-            streamUrl: `/api/music/stream?u=${encodeURIComponent(altCobalt.url)}`,
+            streamUrl: `/api/music/stream?u=${encodeURIComponent(altCobalt.url)}&ct=${encodeURIComponent(altCobalt.contentType || 'audio/mpeg')}`,
             isHls: false,
             kind: 'direct' as const,
             source: 'cobalt',
@@ -731,7 +736,9 @@ async function resolvePlayableAudio(params: {
             matchedDuration: altSearch.durationById[altId] || primaryDur,
             bitrate: 'Cobalt MP3',
           };
-          resolvedAudioCache.set(cacheKey, out);
+          if (!isCobaltTunnelUrl(altCobalt.url)) {
+            resolvedAudioCache.set(cacheKey, out);
+          }
           return out;
         }
       }
@@ -776,7 +783,7 @@ async function resolvePlayableAudio(params: {
     const cobaltMeta = await resolveCobaltAudio(primaryYtmId).catch(() => null);
     if (cobaltMeta?.url) {
       const out = {
-        streamUrl: `/api/music/stream?u=${encodeURIComponent(cobaltMeta.url)}`,
+        streamUrl: `/api/music/stream?u=${encodeURIComponent(cobaltMeta.url)}&ct=${encodeURIComponent(cobaltMeta.contentType || 'audio/mpeg')}`,
         isHls: false,
         kind: 'direct' as const,
         source: 'cobalt',
@@ -792,7 +799,9 @@ async function resolvePlayableAudio(params: {
           (params.duration && params.duration > 0 ? Math.round(params.duration) : undefined),
         bitrate: 'Cobalt MP3',
       };
-      resolvedAudioCache.set(cacheKey, out);
+      if (!isCobaltTunnelUrl(cobaltMeta.url)) {
+        resolvedAudioCache.set(cacheKey, out);
+      }
       return out;
     }
   }
@@ -1215,30 +1224,45 @@ export function initX8rrMusicEngine(app: express.Express): void {
 
     try {
       const parsed = await assertSafePublicHttpUrl(targetUrl);
-      const headers: Record<string, string> = { 'User-Agent': UA, Accept: '*/*' };
+      const ctHint = typeof req.query.ct === 'string' ? req.query.ct.trim() : '';
+      const isTunnel = isCobaltTunnelUrl(parsed.href);
+      const baseHeaders: Record<string, string> = { 'User-Agent': UA, Accept: '*/*' };
       if (parsed.hostname.endsWith('sndcdn.com') || parsed.hostname.endsWith('soundcloud.com')) {
-        headers['Referer'] = 'https://soundcloud.com/';
-        headers['Origin'] = 'https://soundcloud.com';
+        baseHeaders['Referer'] = 'https://soundcloud.com/';
+        baseHeaders['Origin'] = 'https://soundcloud.com';
       }
-      if (typeof req.headers.range === 'string') {
-        headers['Range'] = req.headers.range;
-      }
+      const headers: Record<string, string> =
+        typeof req.headers.range === 'string' && !isTunnel
+          ? { ...baseHeaders, Range: req.headers.range }
+          : { ...baseHeaders };
+
       const abortCtrl = new AbortController();
       res.on('close', () => {
         if (!res.writableEnded) abortCtrl.abort();
       });
 
-      const upstream = await fetch(parsed.href, {
+      let upstream = await fetch(parsed.href, {
         headers,
         redirect: 'follow',
         signal: abortCtrl.signal,
       });
+      if ((upstream.status === 416 || (isTunnel && upstream.status >= 400)) && headers['Range']) {
+        upstream = await fetch(parsed.href, {
+          headers: baseHeaders,
+          redirect: 'follow',
+          signal: abortCtrl.signal,
+        });
+      }
 
       if (!upstream.ok && upstream.status !== 206) {
         return res.status(upstream.status).send(`Upstream HTTP ${upstream.status}`);
       }
 
-      const ct = upstream.headers.get('content-type') || 'audio/mp4';
+      const rawCt = String(upstream.headers.get('content-type') || '').trim();
+      const ct =
+        !rawCt || rawCt.toLowerCase().startsWith('application/octet-stream')
+          ? ctHint || (isTunnel ? 'audio/mpeg' : 'audio/mp4')
+          : rawCt;
       const isPlaylist =
         /mpegurl/i.test(ct) ||
         parsed.pathname.toLowerCase().endsWith('.m3u8') ||
@@ -1264,7 +1288,10 @@ export function initX8rrMusicEngine(app: express.Express): void {
 
       res.status(upstream.status);
       res.setHeader('Content-Type', ct);
-      res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+      res.setHeader(
+        'Accept-Ranges',
+        upstream.status === 206 ? 'bytes' : isTunnel ? 'none' : upstream.headers.get('accept-ranges') || 'bytes'
+      );
       const cl = upstream.headers.get('content-length');
       if (cl) res.setHeader('Content-Length', cl);
       const cr = upstream.headers.get('content-range');

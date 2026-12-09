@@ -530,12 +530,21 @@ export interface CobaltEnv {
   COBALT_ONLY?: string;
 }
 
+export function isCobaltTunnelUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    return /\/tunnel\/?$/i.test(u.pathname) || /\/tunnel\//i.test(u.pathname);
+  } catch {
+    return /\/tunnel(?:\?|$)/i.test(String(rawUrl || ''));
+  }
+}
+
 function getPrivateCobaltInstances(env?: CobaltEnv): string[] {
   const rawUrl = env?.COBALT_API_URL || (typeof process !== 'undefined' ? process.env?.COBALT_API_URL : undefined);
   if (!rawUrl) return [];
   return rawUrl
     .split(',')
-    .map((s) => s.trim().replace(/\/+$/, ''))
+    .map((s) => s.trim().replace(/\/+(?:api\/json)?\/?$/i, ''))
     .filter((s) => /^https?:\/\//i.test(s));
 }
 
@@ -554,7 +563,7 @@ async function verifyCobaltMediaUrl(streamUrl: string): Promise<boolean> {
       method: 'GET',
       headers: { Range: 'bytes=0-63', 'User-Agent': UA, Accept: '*/*' },
       redirect: 'follow',
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(4000),
     });
     if (res.status !== 200 && res.status !== 206) return false;
     const ct = String(res.headers.get('content-type') || '').toLowerCase();
@@ -568,9 +577,40 @@ async function verifyCobaltMediaUrl(streamUrl: string): Promise<boolean> {
   }
 }
 
+function buildCobaltAuthHeader(rawKey?: string): string | undefined {
+  const key = (rawKey || '').trim();
+  if (!key) return undefined;
+  if (/^(?:Api-Key|Bearer)\s+/i.test(key)) return key;
+  return `Api-Key ${key}`;
+}
+
+function extractCobaltStreamUrl(data: any): { url: string; contentType?: string } | null {
+  if (!data || typeof data !== 'object') return null;
+  if (data.status === 'error') return null;
+
+  if (data.status === 'local-processing') {
+    const tunnelList = Array.isArray(data.tunnel) ? data.tunnel : [];
+    const usable =
+      (data.type === 'audio' || data.type === 'proxy' || data.type === 'remux' || tunnelList.length === 1) &&
+      typeof tunnelList[0] === 'string' &&
+      /^https?:\/\//i.test(tunnelList[0])
+        ? tunnelList[0]
+        : null;
+    if (!usable) return null;
+    const mime = typeof data?.output?.type === 'string' && data.output.type ? data.output.type : undefined;
+    return { url: usable, contentType: mime };
+  }
+
+  const streamUrl = data?.url || data?.picker?.[0]?.url;
+  if (streamUrl && typeof streamUrl === 'string' && /^https?:\/\//i.test(streamUrl)) {
+    return { url: streamUrl };
+  }
+  return null;
+}
+
 async function requestPrivateCobalt(
-  targetUrl: string,
-  v10Body: Record<string, any>,
+  _targetUrl: string,
+  v10Bodies: Array<Record<string, any>>,
   legacyBody: Record<string, any>,
   defaultContentType: string,
   env?: CobaltEnv
@@ -578,7 +618,9 @@ async function requestPrivateCobalt(
   const instances = getPrivateCobaltInstances(env);
   if (instances.length === 0) return null;
 
-  const apiKey = (env?.COBALT_API_KEY || (typeof process !== 'undefined' ? process.env?.COBALT_API_KEY : undefined))?.trim();
+  const authHeader = buildCobaltAuthHeader(
+    env?.COBALT_API_KEY || (typeof process !== 'undefined' ? process.env?.COBALT_API_KEY : undefined)
+  );
 
   const tryInstance = async (
     base: string
@@ -588,33 +630,43 @@ async function requestPrivateCobalt(
       Accept: 'application/json',
       'Content-Type': 'application/json',
       'User-Agent': UA,
-      ...(apiKey ? { Authorization: `Api-Key ${apiKey}` } : {}),
+      ...(authHeader ? { Authorization: authHeader } : {}),
     };
 
-    for (const [endpoint, body] of [
-      [`${cleanBase}/`, v10Body],
+    const attempts: Array<[string, Record<string, any>]> = [
+      ...v10Bodies.map((body): [string, Record<string, any>] => [`${cleanBase}/`, body]),
       [`${cleanBase}/api/json`, legacyBody],
-    ] as const) {
+    ];
+
+    for (const [endpoint, body] of attempts) {
       try {
         const resp = await fetch(endpoint, {
           method: 'POST',
           headers,
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(6500),
+          signal: AbortSignal.timeout(12000),
         });
-        if (!resp.ok) continue;
-        const data = (await resp.json()) as any;
-        if (data?.status === 'error') continue;
-        const streamUrl = data?.url || data?.picker?.[0]?.url;
-        if (streamUrl && typeof streamUrl === 'string' && /^https?:\/\//i.test(streamUrl)) {
-          // Only probe direct redirect/picker URLs; leave Cobalt 'tunnel'/'stream' URLs untouched so one-shot tunnels aren't consumed
-          if (data?.status === 'redirect' || (!data?.status && !streamUrl.includes('/tunnel'))) {
-            const playable = await verifyCobaltMediaUrl(streamUrl);
+        const data = (await resp.json().catch(() => null)) as any;
+        if (resp.status === 401 || resp.status === 403) {
+          break;
+        }
+        const errCode = String(data?.error?.code || '');
+        if (errCode.includes('turnstile') || errCode.includes('youtube.login') || errCode.includes('auth')) {
+          break;
+        }
+        if (!resp.ok || data?.status === 'error') continue;
+
+        const extracted = extractCobaltStreamUrl(data);
+        if (extracted?.url) {
+          const isTunnel = data?.status === 'tunnel' || data?.status === 'local-processing' || isCobaltTunnelUrl(extracted.url);
+          // Only probe direct external redirects; leave Cobalt tunnels untouched so single-use tunnels aren't consumed
+          if (!isTunnel) {
+            const playable = await verifyCobaltMediaUrl(extracted.url);
             if (!playable) continue;
           }
           return {
-            url: streamUrl,
-            contentType: defaultContentType,
+            url: extracted.url,
+            contentType: extracted.contentType || defaultContentType,
             filename: typeof data?.filename === 'string' ? data.filename : undefined,
           };
         }
@@ -640,8 +692,13 @@ export async function resolveCobaltAudio(
 
   const res = await requestPrivateCobalt(
     targetUrl,
-    { url: targetUrl, downloadMode: 'audio', audioFormat: 'mp3', audioBitrate: '320' },
-    { url: targetUrl, isAudioOnly: true, audioFormat: 'mp3', downloadMode: 'auto' },
+    [
+      // Prefer alwaysProxy so Cloudflare Workers / server proxy receives a Cobalt tunnel instead of IP-locked googlevideo URLs
+      { url: targetUrl, downloadMode: 'audio', audioFormat: 'mp3', audioBitrate: '320', alwaysProxy: true },
+      { url: targetUrl, downloadMode: 'audio', audioFormat: 'best', alwaysProxy: true },
+      { url: targetUrl, downloadMode: 'audio', audioFormat: 'mp3', audioBitrate: '128' },
+    ],
+    { url: targetUrl, isAudioOnly: true, audioFormat: 'mp3', downloadMode: 'auto', alwaysProxy: true },
     'audio/mpeg',
     env
   );
@@ -662,19 +719,30 @@ export async function resolveCobaltVideo(
 
   return requestPrivateCobalt(
     targetUrl,
-    {
-      url: targetUrl,
-      downloadMode: 'auto',
-      videoQuality: cleanQuality,
-      youtubeVideoCodec: 'h264',
-      filenameStyle: 'basic',
-    },
+    [
+      {
+        url: targetUrl,
+        downloadMode: 'auto',
+        videoQuality: cleanQuality,
+        youtubeVideoCodec: 'h264',
+        filenameStyle: 'basic',
+        alwaysProxy: true,
+      },
+      {
+        url: targetUrl,
+        downloadMode: 'auto',
+        videoQuality: cleanQuality,
+        youtubeVideoCodec: 'h264',
+        filenameStyle: 'basic',
+      },
+    ],
     {
       url: targetUrl,
       vQuality: cleanQuality,
       vCodec: 'h264',
       isAudioOnly: false,
       downloadMode: 'auto',
+      alwaysProxy: true,
     },
     'video/mp4',
     env

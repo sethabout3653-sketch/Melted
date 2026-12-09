@@ -1027,9 +1027,11 @@ async function resolvePlayableYoutubeStream(
               videoDetails: { videoId },
               streamingData: { expiresInSeconds: '600', formats: [], adaptiveFormats: [] },
             },
-            expiresAt: Date.now() + 10 * 60 * 1000,
+            expiresAt: Date.now() + 5 * 60 * 1000,
           };
-          setYtStreamCache(cacheKey, entry);
+          if (!cobaltRes.url.includes('/tunnel')) {
+            setYtStreamCache(cacheKey, entry);
+          }
           return entry;
         }
       } catch {}
@@ -2191,6 +2193,17 @@ async function streamYoutubeVideoById(
       });
     }
 
+    const isTunnel = /\/tunnel(?:\?|$)/i.test(resolved.url);
+    if (req.method === 'HEAD' && isTunnel) {
+      res.status(200);
+      res.setHeader('Content-Type', resolved.contentType || (audioOnly ? 'audio/mpeg' : 'video/mp4'));
+      res.setHeader('Accept-Ranges', 'none');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.setHeader('Cache-Control', 'no-transform, no-store');
+      res.end();
+      return true;
+    }
+
     const reqHeaders: Record<string, string> = {
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
@@ -2199,10 +2212,12 @@ async function streamYoutubeVideoById(
     };
     const rangeHeader = req.headers.range;
     const rangeQuery = typeof req.query.range === 'string' ? req.query.range.trim() : '';
-    if (rangeHeader) {
-      reqHeaders['Range'] = String(rangeHeader);
-    } else if (rangeQuery && /^\d+-\d*$/.test(rangeQuery)) {
-      reqHeaders['Range'] = `bytes=${rangeQuery}`;
+    if (!isTunnel) {
+      if (rangeHeader) {
+        reqHeaders['Range'] = String(rangeHeader);
+      } else if (rangeQuery && /^\d+-\d*$/.test(rangeQuery)) {
+        reqHeaders['Range'] = `bytes=${rangeQuery}`;
+      }
     }
 
     const upstream = await openProxyHttpStream(
@@ -2215,15 +2230,24 @@ async function streamYoutubeVideoById(
       5
     );
 
-    if ((upstream.status === 403 || upstream.status === 410) && !forceRefresh) {
+    if ([400, 403, 404, 410, 416, 500, 502].includes(upstream.status) && !forceRefresh) {
       upstream.stream.resume();
       upstream.cleanup();
       return false;
     }
 
+    const rawCt = String(upstream.headers['content-type'] || '').trim();
+    const effectiveCt =
+      !rawCt || rawCt.toLowerCase().startsWith('application/octet-stream')
+        ? resolved.contentType || (audioOnly ? 'audio/mpeg' : 'video/mp4')
+        : rawCt;
+
     res.status(upstream.status);
-    res.setHeader('Content-Type', String(upstream.headers['content-type'] || resolved.contentType || 'video/mp4'));
-    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Type', effectiveCt);
+    res.setHeader(
+      'Accept-Ranges',
+      upstream.status === 206 ? 'bytes' : isTunnel ? 'none' : String(upstream.headers['accept-ranges'] || 'bytes')
+    );
     res.setHeader('X-Accel-Buffering', 'no');
     res.setHeader('Cache-Control', 'no-transform, no-store');
     if (upstream.headers['content-length']) {
