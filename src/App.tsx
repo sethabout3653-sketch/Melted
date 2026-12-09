@@ -34,6 +34,8 @@ import { AIAssistantView } from './components/AIAssistantView';
 import { MovieView } from './components/MovieView';
 import { MusicView } from './components/MusicView';
 import { LiveTVView } from './components/LiveTVView';
+import { VideosView } from './components/VideosView';
+import { ShortsView } from './components/ShortsView';
 import { ThemeSelectorModal } from './components/ThemeSelectorModal';
 import { PersistentVoiceDock } from './components/PersistentVoiceDock';
 
@@ -134,6 +136,11 @@ export default function App() {
     };
 
     const cancelSw = scheduleIdle(() => {
+      import('./services/ytBotguardService')
+        .then(({ warmYouTubeBotguard }) => {
+          warmYouTubeBotguard();
+        })
+        .catch(() => {});
       import('./services/scramjetProxyService')
         .then(({ registerScramjetServiceWorker, warmScramjet }) => {
           registerScramjetServiceWorker().catch(() => {});
@@ -660,6 +667,7 @@ export default function App() {
               <LiveTVView />
             </Suspense>
           </motion.div>
+
         ) : currentTab === 'music' ? (
           <motion.div
             key="music-tab-view"

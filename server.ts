@@ -33,6 +33,19 @@ import {
 } from './src/utils/safeSearchOff';
 import { Ytdl, Client as YtdlClient } from '@distube/ytdl-core';
 import {
+  browseYouTubeHome,
+  extractYouTubeStreamsFastDetailed,
+  getYouTubeShortsFeed,
+  getYouTubeWatchData,
+  parseYouTubeOAuthHeader,
+  pollYouTubeTvOAuth,
+  proxyYouTubeCaptionVtt,
+  proxyYouTubeMediaWeb,
+  searchYouTubeVideos,
+  startYouTubeTvOAuth,
+  type ExtractedYouTubeStreamResponse,
+} from './src/server/youtubeInnertubeEngine';
+import {
   createYoutubeBotguardChallenge,
   resolveWithInvidious,
   resolveWithYoutubeiJs,
@@ -2426,6 +2439,381 @@ app.all('/api/yt-stream', async (req, res) => {
   const videoId = String(req.query.v || '').trim();
   const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
   await streamYoutubeVideoById(req, res, videoId, forceRefresh);
+});
+
+// Pure Innertube Videos & Shorts API endpoints (Zero Cobalt, Zero Invidious, Zero Restricted Mode)
+function getEffectiveInnertubePo(req: express.Request): YoutubePoContext | undefined {
+  const pot = typeof req.query.pot === 'string' ? req.query.pot.trim() : '';
+  const vd = typeof req.query.vd === 'string' ? req.query.vd.trim() : '';
+  if (pot) {
+    return {
+      poToken: pot,
+      visitorData: vd || cachedBrowserPoContext?.visitorData,
+    };
+  }
+  if (cachedBrowserPoContext && cachedBrowserPoContext.expiresAt > Date.now()) {
+    return {
+      poToken: cachedBrowserPoContext.sessionPoToken,
+      visitorData: cachedBrowserPoContext.visitorData,
+    };
+  }
+  return vd ? { visitorData: vd } : undefined;
+}
+
+app.get('/api/yt-innertube/home', async (req, res) => {
+  try {
+    const category = String(req.query.category || 'all');
+    const continuation = typeof req.query.continuation === 'string' ? req.query.continuation : null;
+    const vd = getEffectiveInnertubePo(req)?.visitorData;
+    const data = await browseYouTubeHome(category, continuation, vd);
+    res.json(data);
+  } catch (err: any) {
+    res.status(502).json({ error: String(err?.message || 'Innertube browse failed') });
+  }
+});
+
+app.get('/api/yt-innertube/search', async (req, res) => {
+  try {
+    const q = String(req.query.q || '');
+    const filter = String(req.query.filter || 'videos') as 'all' | 'videos' | 'shorts' | 'live';
+    const continuation = typeof req.query.continuation === 'string' ? req.query.continuation : null;
+    const vd = getEffectiveInnertubePo(req)?.visitorData;
+    const data = await searchYouTubeVideos(q, filter, continuation, vd);
+    res.json(data);
+  } catch (err: any) {
+    res.status(502).json({ error: String(err?.message || 'Innertube search failed') });
+  }
+});
+
+app.get('/api/yt-innertube/shorts', async (req, res) => {
+  try {
+    const topic = String(req.query.topic || '');
+    const continuation = typeof req.query.continuation === 'string' ? req.query.continuation : null;
+    const vd = getEffectiveInnertubePo(req)?.visitorData;
+    const data = await getYouTubeShortsFeed(topic, continuation, vd);
+    res.json(data);
+  } catch (err: any) {
+    res.status(502).json({ error: String(err?.message || 'Innertube shorts failed') });
+  }
+});
+
+app.get('/api/yt-innertube/watch', async (req, res) => {
+  try {
+    const videoId = String(req.query.v || '').trim();
+    if (!/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
+      return res.status(400).json({ error: 'Invalid videoId' });
+    }
+    const continuation = typeof req.query.continuation === 'string' ? req.query.continuation : null;
+    const vd = getEffectiveInnertubePo(req)?.visitorData;
+    const data = await getYouTubeWatchData(videoId, continuation, vd);
+    res.json(data);
+  } catch (err: any) {
+    res.status(502).json({ error: String(err?.message || 'Innertube watch lookup failed') });
+  }
+});
+
+app.post('/api/yt-innertube/auth/start', async (_req, res) => {
+  try {
+    const slot = getYtStickyProxySlots()[0] || null;
+    const tFetch = createTunnelFetch(slot);
+    const data = await startYouTubeTvOAuth(tFetch);
+    res.json(data);
+  } catch (err: any) {
+    res.status(502).json({ error: String(err?.message || 'Failed to start YouTube TV sign-in') });
+  }
+});
+
+app.post('/api/yt-innertube/auth/poll', async (req, res) => {
+  try {
+    const clientId = String(req.body?.clientId || '').trim();
+    const clientSecret = String(req.body?.clientSecret || '').trim();
+    const deviceCode = String(req.body?.deviceCode || '').trim();
+    if (!clientId || !clientSecret || !deviceCode) {
+      return res.status(400).json({ status: 'error', error: 'Missing OAuth poll parameters' });
+    }
+    const slot = getYtStickyProxySlots()[0] || null;
+    const tFetch = createTunnelFetch(slot);
+    const data = await pollYouTubeTvOAuth({ clientId, clientSecret, deviceCode }, tFetch);
+    res.json(data);
+  } catch (err: any) {
+    res.status(502).json({ status: 'error', error: String(err?.message || 'OAuth poll failed') });
+  }
+});
+
+app.get('/api/yt-innertube/extract', async (req, res) => {
+  try {
+    const videoId = String(req.query.v || '').trim();
+    if (!/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
+      return res.status(400).json({ error: 'Invalid videoId' });
+    }
+    const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    const po = getEffectiveInnertubePo(req);
+    const oauthCreds = parseYouTubeOAuthHeader(
+      typeof req.headers['x-yt-oauth'] === 'string' ? req.headers['x-yt-oauth'] : undefined
+    );
+    const slot = getYtStickyProxySlots()[0] || null;
+    const tFetch = createTunnelFetch(slot);
+
+    const nodeDecipherFallback = async (
+      id: string,
+      poCtx?: YoutubePoContext,
+      authFetch?: typeof fetch
+    ): Promise<ExtractedYouTubeStreamResponse | null> => {
+      const useFetch = authFetch || tFetch;
+      const boost = await resolveWithYoutubeiJs(
+        id,
+        oauthCreds?.accessToken ? `${slot || 'direct'}::auth` : slot || 'direct',
+        useFetch,
+        poCtx,
+        false
+      );
+      if (!boost?.streamUrl) return null;
+      const attachPot = (u: string) => {
+        if (!poCtx?.poToken) return u;
+        try {
+          const parsed = new URL(u);
+          if (parsed.hostname.endsWith('.googlevideo.com') && !parsed.searchParams.has('pot')) {
+            parsed.searchParams.set('pot', poCtx.poToken);
+            return parsed.href;
+          }
+        } catch {}
+        return u;
+      };
+      const vUrl = attachPot(boost.streamUrl);
+      const aUrl = boost.audioUrl ? attachPot(boost.audioUrl) : undefined;
+      const hlsRaw = boost.hlsUrl ? attachPot(boost.hlsUrl) : null;
+      const proxiedHls = hlsRaw ? `/api/yt-innertube/proxy?url=${encodeURIComponent(hlsRaw)}&c=mweb` : undefined;
+      const isHlsOnly = Boolean(proxiedHls && vUrl === hlsRaw);
+      const proxied = aUrl
+        ? `/api/yt-innertube/mux?vurl=${encodeURIComponent(vUrl)}&aurl=${encodeURIComponent(aUrl)}`
+        : `/api/yt-innertube/proxy?url=${encodeURIComponent(vUrl)}&c=mweb`;
+
+      return {
+        success: true,
+        videoId: id,
+        clientUsed: boost.clientUsed ? `YOUTUBEI_${boost.clientUsed}` : 'YOUTUBEI_DECIPHER',
+        hlsUrl: proxiedHls,
+        muxedStreams: isHlsOnly
+          ? []
+          : [
+              {
+                url: vUrl,
+                proxiedUrl: proxied,
+                qualityLabel: boost.qualityLabel || '720p',
+                height: boost.height || 720,
+                width: boost.width || 1280,
+                fps: 30,
+                mimeType: boost.mimeType || 'video/mp4',
+                bitrate: 0,
+                itag: boost.itag || 22,
+                hasAudio: true,
+                client: 'mweb',
+              },
+            ],
+        adaptiveVideoStreams: aUrl
+          ? [
+              {
+                url: vUrl,
+                proxiedUrl: `/api/yt-innertube/proxy?url=${encodeURIComponent(vUrl)}&c=mweb`,
+                qualityLabel: boost.qualityLabel || '720p',
+                height: boost.height || 720,
+                width: boost.width || 1280,
+                fps: 30,
+                mimeType: boost.mimeType || 'video/mp4',
+                bitrate: 0,
+                itag: boost.itag || 136,
+                hasAudio: false,
+                client: 'mweb',
+              },
+            ]
+          : [],
+        bestAudioStream: aUrl
+          ? {
+              url: aUrl,
+              proxiedUrl: `/api/yt-innertube/proxy?url=${encodeURIComponent(aUrl)}&c=mweb`,
+              qualityLabel: 'audio',
+              height: 0,
+              width: 0,
+              fps: 0,
+              mimeType: 'audio/mp4',
+              bitrate: 128000,
+              itag: 140,
+              hasAudio: true,
+              client: 'mweb',
+            }
+          : null,
+        captions: [],
+        videoDetails: {
+          title: boost.title || 'YouTube Video',
+          author: boost.author || '',
+          channelId: '',
+          lengthSeconds: Number(boost.lengthSeconds || 0),
+          viewCount: '0',
+          isLive: boost.isLive,
+          thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+          description: '',
+        },
+      };
+    };
+
+    const result = await extractYouTubeStreamsFastDetailed(
+      videoId,
+      po,
+      refresh,
+      nodeDecipherFallback,
+      tFetch,
+      oauthCreds
+    );
+    if (!result.stream) {
+      return res.status(502).json({
+        error: result.reason || 'Unable to extract playable streams',
+      });
+    }
+    res.json({
+      ...result.stream,
+      ...(result.updatedCredentials ? { updatedCredentials: result.updatedCredentials } : {}),
+    });
+  } catch (err: any) {
+    res.status(502).json({ error: String(err?.message || 'Innertube extraction failed') });
+  }
+});
+
+app.get('/api/yt-innertube/mux', (req, res) => {
+  const vurl = String(req.query.vurl || '').trim();
+  const aurl = String(req.query.aurl || '').trim();
+  const allowed = (raw: string) => {
+    try {
+      const u = new URL(raw);
+      return (
+        u.protocol === 'https:' &&
+        (u.hostname.endsWith('.googlevideo.com') ||
+          u.hostname.endsWith('.youtube.com') ||
+          u.hostname.includes('piped') ||
+          u.hostname.endsWith('.odycdn.com'))
+      );
+    } catch {
+      return false;
+    }
+  };
+  if (!allowed(vurl) || !allowed(aurl)) {
+    return res.status(400).json({ error: 'Invalid mux stream URL' });
+  }
+  const ffHeaders =
+    'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36\r\nReferer: https://www.youtube.com/\r\n';
+  const ff = spawn(
+    'ffmpeg',
+    [
+      '-y',
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-reconnect',
+      '1',
+      '-reconnect_streamed',
+      '1',
+      '-reconnect_delay_max',
+      '3',
+      '-headers',
+      ffHeaders,
+      '-i',
+      vurl,
+      '-headers',
+      ffHeaders,
+      '-i',
+      aurl,
+      '-c:v',
+      'copy',
+      '-c:a',
+      'aac',
+      '-f',
+      'mp4',
+      '-movflags',
+      'frag_keyframe+empty_moov+default_base_moof',
+      'pipe:1',
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+  let wrote = false;
+  ff.stdout.once('data', (chunk: Buffer) => {
+    wrote = true;
+    if (!res.headersSent) {
+      res.status(200);
+      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.setHeader('Cache-Control', 'no-transform, no-store');
+    }
+    res.write(chunk);
+  });
+  ff.stdout.on('data', (chunk: Buffer) => {
+    if (wrote && !res.writableEnded) res.write(chunk);
+  });
+  ff.stdout.on('end', () => {
+    if (wrote && !res.writableEnded) res.end();
+  });
+  const killFf = () => {
+    try {
+      if (!ff.killed) ff.kill('SIGKILL');
+    } catch {}
+  };
+  res.on('close', killFf);
+  ff.once('error', () => {
+    killFf();
+    if (!res.headersSent) res.status(502).json({ error: 'Mux stream failed' });
+    else res.end();
+  });
+  ff.once('close', () => {
+    if (!res.headersSent) res.status(502).json({ error: 'Mux stream ended early' });
+    else if (!res.writableEnded) res.end();
+  });
+});
+
+app.all('/api/yt-innertube/proxy', async (req, res) => {
+  try {
+    const proto = req.protocol || 'http';
+    const host = req.get('host') || 'localhost:3000';
+    const fullUrl = `${proto}://${host}${req.originalUrl}`;
+    const headers = new Headers();
+    if (req.headers.range) headers.set('range', String(req.headers.range));
+    const webRes = await proxyYouTubeMediaWeb(new Request(fullUrl, { method: req.method, headers }));
+    res.status(webRes.status);
+    webRes.headers.forEach((v: string, k: string) => {
+      if (k.toLowerCase() !== 'transfer-encoding') {
+        res.setHeader(k, v);
+      }
+    });
+    if (req.method === 'HEAD' || !webRes.body) {
+      return res.end();
+    }
+    const nodeStream = Readable.fromWeb(webRes.body as any);
+    nodeStream.on('error', () => {
+      if (!res.writableEnded) res.end();
+    });
+    res.on('close', () => {
+      try {
+        nodeStream.destroy();
+      } catch {}
+    });
+    nodeStream.pipe(res);
+  } catch (err: any) {
+    if (!res.headersSent) {
+      res.status(502).json({ error: String(err?.message || 'Media proxy failed') });
+    } else {
+      res.end();
+    }
+  }
+});
+
+app.get('/api/yt-innertube/caption', async (req, res) => {
+  try {
+    const rawUrl = String(req.query.url || '');
+    if (!rawUrl) return res.status(400).json({ error: 'Missing caption url' });
+    const vtt = await proxyYouTubeCaptionVtt(rawUrl);
+    res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(vtt);
+  } catch (err: any) {
+    res.status(502).json({ error: String(err?.message || 'Caption fetch failed') });
+  }
 });
 
 

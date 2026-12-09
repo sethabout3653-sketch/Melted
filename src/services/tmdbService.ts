@@ -69,6 +69,7 @@ export const getBackdropUrl = (path: string | null, size: 'w780' | 'w1280' | 'or
 
 const imdbToTmdbCache = new Map<string, number>();
 const contentRatingCache = new Map<string, string | null>();
+const tvSeasonCache = new Map<string, { at: number; episodes: TMDBEpisode[] }>();
 
 export async function resolveTmdbId(id: string | number, mediaType: 'movie' | 'tv'): Promise<number | null> {
   const strId = String(id).trim();
@@ -364,24 +365,32 @@ export const tmdbService = {
     try {
       const numericId = await resolveTmdbId(tvId, 'tv');
       if (!numericId) return { episodes: [] };
+      const cacheKey = `tv_season:${numericId}:${seasonNumber}`;
+      const cached = tvSeasonCache.get(cacheKey);
+      if (cached && Date.now() - cached.at < 15 * 60 * 1000) {
+        return { episodes: cached.episodes };
+      }
       const resp = await fetch(`${TMDB_BASE_URL}/tv/${numericId}/season/${Math.max(0, seasonNumber)}?api_key=${TMDB_DEFAULT_KEY}`);
       if (resp.ok) {
         const data = await resp.json();
-        return {
-          episodes: (data.episodes || [])
-            .map((e: any) => ({
-              id: e.id,
-              name: e.name || `Episode ${e.episode_number}`,
-              overview: e.overview || '',
-              episode_number: Number(e.episode_number),
-              season_number: Number(e.season_number ?? seasonNumber),
-              still_path: e.still_path || null,
-              air_date: e.air_date || '',
-              runtime: e.runtime || undefined,
-              vote_average: e.vote_average || undefined,
-            }))
-            .sort((a: TMDBEpisode, b: TMDBEpisode) => a.episode_number - b.episode_number),
-        };
+        const eps: TMDBEpisode[] = (data.episodes || [])
+          .filter((e: any) => e && typeof e.episode_number === 'number' && e.episode_number > 0)
+          .map((e: any) => ({
+            id: e.id,
+            name: e.name || `Episode ${e.episode_number}`,
+            overview: e.overview || '',
+            episode_number: Number(e.episode_number),
+            season_number: Number(e.season_number ?? seasonNumber),
+            still_path: e.still_path || null,
+            air_date: e.air_date || '',
+            runtime: e.runtime || undefined,
+            vote_average: e.vote_average || undefined,
+          }))
+          // Strictly sort by canonical TMDB episode number ascending (overriding any broadcast/streaming air schedules like Disney+ or Hulu)
+          .sort((a: TMDBEpisode, b: TMDBEpisode) => a.episode_number - b.episode_number);
+
+        tvSeasonCache.set(cacheKey, { at: Date.now(), episodes: eps });
+        return { episodes: eps };
       }
     } catch {}
     return { episodes: [] };

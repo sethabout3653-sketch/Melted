@@ -303,6 +303,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
     }
   });
   const [isMuted, setIsMuted] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = playbackRate;
+    }
+  }, [playbackRate]);
 
   // Panels: Queue drawer & Real-Time Synced Lyrics Theater
   const [isQueueOpen, setIsQueueOpen] = useState(false);
@@ -328,10 +335,27 @@ export const MusicView: React.FC<MusicViewProps> = ({
     setLyricsRetryNonce((n) => n + 1);
   }, []);
 
+  const stopPlayback = useCallback(() => {
+    const audio = audioRef.current;
+    shouldBePlayingRef.current = false;
+    destroyHls();
+    if (audio) {
+      try {
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+      } catch {}
+    }
+    setQueue([]);
+    setQueueIndex(-1);
+    setIsPlaying(false);
+    setIsTrackLoading(false);
+    setPlaybackError(null);
+    setIsLyricsOpen(false);
+    setIsQueueOpen(false);
+  }, []);
+
   const currentTrack = queueIndex >= 0 && queueIndex < queue.length ? queue[queueIndex] : null;
-  const isMusicAudioLoading = Boolean(currentTrack && isTrackLoading);
-  const isMusicViewLoading = browseLoading || detailLoading || (Boolean(searchQuery.trim()) && searchLoading);
-  const isMusicScrollLocked = isMusicViewLoading;
   // Lyrics waiting indicator only applies when lyrics data is actively loading for the first time
   const isLyricsWaitingForData = !currentTrack || (lyricsLoading && (!lyricsData || !lyricsData.lines?.length));
   const isLyricsScrollLocked = !currentTrack || (!lyricsData?.lines?.length && !lyricsData?.plainLyrics);
@@ -812,7 +836,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
   );
 
   const buildYtStreamUrl = useCallback(async (videoId: string): Promise<string> => {
-    const po = await getYouTubePoContextForVideo(videoId, { timeoutMs: 1200 }).catch(() => null);
+    const po = await getYouTubePoContextForVideo(videoId).catch(() => null);
     const qs = new URLSearchParams({ v: videoId, audio: '1' });
     const active = currentTrackRef.current;
     if (active?.title) qs.set('title', active.title);
@@ -1304,7 +1328,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
       <div
         key={track.id}
         onClick={() => playTrackFromList(track, list)}
-        className={`group flex items-center gap-3 px-3 py-2 rounded-xl cursor-pointer transition-colors ${
+        className={`group flex items-center gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2 min-h-[56px] rounded-xl cursor-pointer transition-colors ${
           active
             ? 'bg-[var(--brand-blue)]/10 text-[var(--brand-blue)] dark:bg-white/[0.08] dark:text-white'
             : 'hover:bg-slate-100/80 dark:hover:bg-white/[0.05]'
@@ -1325,7 +1349,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
           )}
         </div>
 
-        <CoverImage src={track.cover || track.album?.cover} alt={track.title} className="w-10 h-10" />
+        <CoverImage src={track.cover || track.album?.cover} alt={track.title} className="w-11 h-11" />
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -1377,15 +1401,15 @@ export const MusicView: React.FC<MusicViewProps> = ({
           </button>
         )}
 
-        <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
           <button
             type="button"
             onClick={() => toggleLikeTrack(track)}
             aria-label={liked ? 'Remove from liked songs' : 'Like song'}
-            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+            className={`min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
               liked
                 ? 'text-rose-500'
-                : 'text-slate-400 opacity-60 group-hover:opacity-100 hover:text-rose-500'
+                : 'text-slate-400 opacity-75 sm:opacity-60 group-hover:opacity-100 hover:text-rose-500'
             }`}
           >
             <Heart className={`w-4 h-4 ${liked ? 'fill-current' : ''}`} />
@@ -1395,11 +1419,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
             onClick={() => addToQueue(track)}
             title="Add to queue"
             aria-label="Add to queue"
-            className="p-1.5 rounded-lg text-slate-400 opacity-0 group-hover:opacity-100 hover:text-slate-800 dark:hover:text-white transition-all cursor-pointer"
+            className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-slate-400 sm:opacity-0 sm:group-hover:opacity-100 hover:text-slate-800 dark:hover:text-white transition-all cursor-pointer"
           >
             <Plus className="w-4 h-4" />
           </button>
-          <span className="w-11 text-right text-xs text-slate-400 tabular-nums">
+          <span className="hidden xs:inline sm:inline w-10 text-right text-xs text-slate-400 tabular-nums">
             {track.duration > 0 ? formatTime(track.duration) : '—'}
           </span>
         </div>
@@ -1485,7 +1509,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
           const el = e.currentTarget;
           const src = el.getAttribute('src') || '';
           if (ignoreAudioEventsRef.current || !src || src.startsWith('data:')) return;
-          el.playbackRate = 1;
+          el.playbackRate = playbackRate;
           const d = el.duration;
           if (Number.isFinite(d) && d > 0) {
             setDuration(d);
@@ -1530,7 +1554,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
       {/* Slim Docked Mini-Player when User Switches to Another Frosted Tab While Music Plays */}
       {!isActive && currentTrack && (
-        <div className="fixed bottom-4 right-4 z-[90] flex items-center gap-3 max-w-xs sm:max-w-sm px-3 py-2 rounded-2xl bg-white/95 dark:bg-[#111625]/95 border border-slate-200/80 dark:border-white/10 shadow-xl backdrop-blur-md">
+        <div className="fixed bottom-4 right-4 left-4 sm:left-auto z-[90] flex items-center gap-2.5 sm:max-w-sm px-3 py-2 rounded-2xl bg-white/95 dark:bg-[#111625]/95 border border-slate-200/80 dark:border-white/10 shadow-xl backdrop-blur-md">
           <button
             type="button"
             onClick={() => onReturnToMusic?.()}
@@ -1550,7 +1574,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
             type="button"
             onClick={togglePlayPause}
             aria-label={isPlaying ? 'Pause' : 'Play'}
-            className="w-8 h-8 rounded-full bg-[var(--brand-blue)] text-white flex items-center justify-center shrink-0 cursor-pointer hover:opacity-90"
+            className="w-9 h-9 rounded-full bg-[var(--brand-blue)] text-white flex items-center justify-center shrink-0 cursor-pointer hover:opacity-90"
           >
             {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
           </button>
@@ -1558,9 +1582,18 @@ export const MusicView: React.FC<MusicViewProps> = ({
             type="button"
             onClick={handleNext}
             aria-label="Next track"
-            className="p-1.5 text-slate-500 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white cursor-pointer"
+            className="p-2 text-slate-500 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white cursor-pointer"
           >
             <SkipForward className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={stopPlayback}
+            aria-label="Stop music"
+            title="Stop music"
+            className="p-1.5 text-slate-400 hover:text-rose-500 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
           </button>
         </div>
       )}
@@ -1568,52 +1601,65 @@ export const MusicView: React.FC<MusicViewProps> = ({
       {/* Main Music Workspace */}
       <div className={`${isActive ? 'flex' : 'hidden'} flex-1 flex-col min-h-0 h-full w-full overflow-hidden`}>
         {/* Sticky Top Header & Search Bar */}
-        <header className="shrink-0 px-4 sm:px-6 lg:px-8 pt-4 pb-3 border-b border-slate-200/70 dark:border-white/10 bg-white/80 dark:bg-[#090d16]/80 backdrop-blur-md">
-          <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center gap-3">
-            <div className="flex items-center gap-2">
-              {navStack.length > 1 && !searchQuery && (
+        <header className="shrink-0 px-3 sm:px-6 lg:px-8 pt-3 pb-3 border-b border-slate-200/70 dark:border-white/10 bg-white/85 dark:bg-[#090d16]/85 backdrop-blur-md space-y-2.5">
+          <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3">
+            <div className="flex items-center justify-between sm:justify-start gap-2">
+              <div className="flex items-center gap-1.5">
+                {navStack.length > 1 && !searchQuery && (
+                  <button
+                    type="button"
+                    onClick={goBack}
+                    aria-label="Go back"
+                    className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                  >
+                    <ChevronLeft className="w-5 h-5" />
+                  </button>
+                )}
+
+                <nav className="flex items-center gap-1" aria-label="Music navigation">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setNavStack([{ kind: 'home' }]);
+                    }}
+                    className={`flex items-center gap-2 min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                      !searchQuery && currentPage.kind === 'home'
+                        ? 'bg-[var(--brand-blue)] text-white shadow-sm'
+                        : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10'
+                    }`}
+                  >
+                    <Home className="w-4 h-4 shrink-0" />
+                    <span>Listen</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setNavStack([{ kind: 'library' }]);
+                    }}
+                    className={`flex items-center gap-2 min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                      !searchQuery && currentPage.kind === 'library'
+                        ? 'bg-[var(--brand-blue)] text-white shadow-sm'
+                        : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10'
+                    }`}
+                  >
+                    <Library className="w-4 h-4 shrink-0" />
+                    <span>Library</span>
+                  </button>
+                </nav>
+              </div>
+
+              {currentTrack && (
                 <button
                   type="button"
-                  onClick={goBack}
-                  aria-label="Go back"
-                  className="p-2 rounded-xl text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                  onClick={() => setIsLyricsOpen(true)}
+                  className="sm:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-white/10 text-xs font-semibold text-slate-700 dark:text-white cursor-pointer"
                 >
-                  <ChevronLeft className="w-5 h-5" />
+                  <Mic2 className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
+                  <span>Lyrics</span>
                 </button>
               )}
-
-              <nav className="flex items-center gap-1" aria-label="Music navigation">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setNavStack([{ kind: 'home' }]);
-                  }}
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
-                    !searchQuery && currentPage.kind === 'home'
-                      ? 'bg-[var(--brand-blue)] text-white'
-                      : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10'
-                  }`}
-                >
-                  <Home className="w-4 h-4" />
-                  <span>Listen</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setNavStack([{ kind: 'library' }]);
-                  }}
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
-                    !searchQuery && currentPage.kind === 'library'
-                      ? 'bg-[var(--brand-blue)] text-white'
-                      : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10'
-                  }`}
-                >
-                  <Library className="w-4 h-4" />
-                  <span>Library</span>
-                </button>
-              </nav>
             </div>
 
             <div className="relative flex-1 max-w-xl sm:ml-auto">
@@ -1623,41 +1669,50 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search songs, artists, albums..."
-                className="w-full bg-slate-100 dark:bg-[#131929] text-sm text-slate-900 dark:text-white placeholder-slate-400 rounded-xl pl-10 pr-9 py-2 border border-slate-200/80 dark:border-white/10 focus:border-[var(--brand-blue)] focus:outline-none transition-colors"
+                className="w-full bg-slate-100 dark:bg-[#131929] text-sm text-slate-900 dark:text-white placeholder-slate-400 rounded-xl pl-10 pr-10 py-2.5 border border-slate-200/80 dark:border-white/10 focus:border-[var(--brand-blue)] focus:outline-none transition-colors"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
                   aria-label="Clear music search"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               )}
             </div>
           </div>
+
+          {/* Quick Mood / Genre Shortcuts */}
+          {currentPage.kind === 'home' && !searchQuery && (
+            <div className="max-w-7xl mx-auto flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+              {['Top Hits', 'Hip-Hop', 'R&B', 'Pop', 'Lo-Fi Beats', 'Electronic', 'Rock', 'Late Night Chill'].map(
+                (mood) => (
+                  <button
+                    key={mood}
+                    type="button"
+                    onClick={() => setSearchQuery(mood)}
+                    className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.06] dark:hover:bg-white/[0.12] text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                  >
+                    {mood}
+                  </button>
+                )
+              )}
+            </div>
+          )}
         </header>
 
-        {/* Scrollable Content Region (locked until music/view finishes loading) */}
-        <div
-          onWheel={(e) => {
-            if (isMusicScrollLocked) e.preventDefault();
-          }}
-          onTouchMove={(e) => {
-            if (isMusicScrollLocked) e.preventDefault();
-          }}
-          className={`flex-1 min-h-0 px-4 sm:px-6 lg:px-8 py-6 ${
-            isMusicScrollLocked ? 'overflow-hidden select-none' : 'overflow-y-auto'
-          }`}
-        >
-          <div className="max-w-7xl mx-auto space-y-10 pb-8">
+        {/* Scrollable Content Region (always freely scrollable) */}
+        <div className="flex-1 min-h-0 px-3 sm:px-6 lg:px-8 py-5 overflow-y-auto">
+          <div className="max-w-7xl mx-auto space-y-8 sm:space-y-10 pb-8">
             {/* Search Results */}
             {searchQuery.trim() ? (
               searchLoading ? (
-                <div className="py-20 flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400">
-                  <Loader2 className="w-6 h-6 animate-spin text-[var(--brand-blue)]" />
-                  <span className="text-sm">Searching music...</span>
+                <div className="space-y-3 animate-pulse">
+                  {Array.from({ length: 7 }).map((_, i) => (
+                    <div key={i} className="h-14 rounded-xl bg-slate-200/80 dark:bg-white/[0.06]" />
+                  ))}
                 </div>
               ) : searchError ? (
                 <div className="py-16 text-center space-y-3">
@@ -1994,10 +2049,17 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 </div>
               ) : null
             ) : browseLoading ? (
-              /* Browse Home Loading */
-              <div className="py-24 flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400">
-                <Loader2 className="w-7 h-7 animate-spin text-[var(--brand-blue)]" />
-                <span className="text-sm">Loading music catalog...</span>
+              /* Responsive Browse Skeleton */
+              <div className="space-y-8 animate-pulse">
+                <div className="h-52 rounded-3xl bg-slate-200/80 dark:bg-white/[0.06]" />
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4">
+                  {Array.from({ length: 5 }).map((_, i) => (
+                    <div key={i} className="space-y-2">
+                      <div className="aspect-square rounded-2xl bg-slate-200/80 dark:bg-white/[0.06]" />
+                      <div className="h-3.5 w-3/4 rounded bg-slate-200/80 dark:bg-white/[0.06]" />
+                    </div>
+                  ))}
+                </div>
               </div>
             ) : browseError ? (
               <div className="py-16 text-center space-y-3">
@@ -2012,9 +2074,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
               </div>
             ) : (
               /* Browse Home Shelves */
-              <div className="space-y-10">
+              <div className="space-y-8 sm:space-y-10">
                 {spotlightTrack && (
-                  <section className="relative overflow-hidden rounded-3xl border border-slate-200/70 dark:border-white/10 bg-slate-900 text-white p-6 sm:p-8 flex flex-col sm:flex-row items-center gap-6">
+                  <section className="relative overflow-hidden rounded-3xl border border-slate-200/70 dark:border-white/10 bg-slate-900 text-white p-5 sm:p-8 flex flex-col sm:flex-row items-center gap-5 sm:gap-6">
                     {spotlightTrack.cover && (
                       <img
                         src={spotlightTrack.cover}
@@ -2026,22 +2088,22 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     <CoverImage
                       src={spotlightTrack.cover}
                       alt={spotlightTrack.title}
-                      className="relative z-10 w-36 h-36 sm:w-44 sm:h-44 shadow-2xl"
+                      className="relative z-10 w-32 h-32 sm:w-44 sm:h-44 shadow-2xl"
                       rounded="rounded-2xl"
                     />
-                    <div className="relative z-10 flex-1 text-center sm:text-left space-y-2.5 min-w-0">
-                      <div className="text-xs font-medium uppercase tracking-widest text-white/70">
+                    <div className="relative z-10 flex-1 text-center sm:text-left space-y-2 min-w-0">
+                      <div className="text-[11px] font-semibold uppercase tracking-widest text-white/70">
                         Featured Now
                       </div>
-                      <h1 className="text-2xl sm:text-4xl font-bold tracking-tight truncate">
+                      <h1 className="text-xl sm:text-4xl font-bold tracking-tight line-clamp-2 sm:truncate">
                         {spotlightTrack.title}
                       </h1>
                       <p className="text-sm sm:text-base text-white/80 truncate">{spotlightTrack.artist}</p>
-                      <div className="pt-2 flex flex-wrap items-center justify-center sm:justify-start gap-3">
+                      <div className="pt-2 flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
                         <button
                           type="button"
                           onClick={() => playTrackFromList(spotlightTrack, shelves[0]?.tracks)}
-                          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white text-slate-950 text-sm font-semibold hover:bg-white/90 transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-2 min-h-[42px] px-5 py-2 rounded-xl bg-white text-slate-950 text-sm font-semibold hover:bg-white/90 transition-colors cursor-pointer"
                         >
                           <Play className="w-4 h-4 fill-current" />
                           <span>Play</span>
@@ -2053,7 +2115,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                               playTrackFromList(spotlightTrack, shelves[0].tracks);
                               setIsLyricsOpen(true);
                             }}
-                            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-sm font-medium transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-sm font-medium transition-colors cursor-pointer"
                           >
                             <Mic2 className="w-4 h-4" />
                             <span>Synced Lyrics</span>
@@ -2067,28 +2129,24 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 {newAlbums.length > 0 && (
                   <section className="space-y-3">
                     <h2 className="text-lg font-semibold text-slate-900 dark:text-white">New Releases</h2>
-                    <div
-                      className={`flex gap-4 pb-2 scrollbar-thin ${
-                        isMusicScrollLocked ? 'overflow-x-hidden' : 'overflow-x-auto'
-                      }`}
-                    >
-                      {newAlbums.slice(0, 15).map((album) => (
+                    <div className="flex gap-3 sm:gap-4 pb-2 overflow-x-auto snap-x snap-mandatory scrollbar-none">
+                      {newAlbums.slice(0, 16).map((album) => (
                         <button
                           key={album.id}
                           type="button"
                           onClick={() => pushPage({ kind: 'album', albumId: album.id, preview: album })}
-                          className="group w-36 sm:w-44 shrink-0 text-left cursor-pointer"
+                          className="group w-32 sm:w-44 shrink-0 snap-start text-left cursor-pointer"
                         >
                           <CoverImage
                             src={album.cover}
                             alt={album.title}
-                            className="w-36 h-36 sm:w-44 sm:h-44 shadow-sm group-hover:scale-[1.02] transition-transform"
+                            className="w-32 h-32 sm:w-44 sm:h-44 shadow-sm group-hover:scale-[1.02] transition-transform"
                             rounded="rounded-2xl"
                           />
-                          <div className="mt-2 text-sm font-medium text-slate-900 dark:text-white truncate">
+                          <div className="mt-2 text-xs sm:text-sm font-medium text-slate-900 dark:text-white truncate">
                             {album.title}
                           </div>
-                          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                          <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
                             {album.artist}
                           </div>
                         </button>
@@ -2099,31 +2157,36 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
                 {shelves.map((shelf) => (
                   <section key={shelf.key} className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{shelf.title}</h2>
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-lg font-semibold text-slate-900 dark:text-white truncate">{shelf.title}</h2>
+                      {shelf.tracks.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => playTrackFromList(shelf.tracks[0], shelf.tracks)}
+                          className="text-xs font-semibold text-[var(--brand-blue)] hover:underline shrink-0 cursor-pointer"
+                        >
+                          Play All
+                        </button>
+                      )}
                     </div>
-                    <div
-                      className={`flex gap-4 pb-2 scrollbar-thin ${
-                        isMusicScrollLocked ? 'overflow-x-hidden' : 'overflow-x-auto'
-                      }`}
-                    >
+                    <div className="flex gap-3 sm:gap-4 pb-2 overflow-x-auto snap-x snap-mandatory scrollbar-none">
                       {shelf.tracks.slice(0, 18).map((track) => {
                         const playingThis = currentTrack?.id === track.id;
                         return (
                           <div
                             key={`${shelf.key}-${track.id}`}
                             onClick={() => playTrackFromList(track, shelf.tracks)}
-                            className="group w-36 sm:w-44 shrink-0 cursor-pointer"
+                            className="group w-32 sm:w-44 shrink-0 snap-start cursor-pointer"
                           >
                             <div className="relative">
                               <CoverImage
                                 src={track.cover}
                                 alt={track.title}
-                                className="w-36 h-36 sm:w-44 sm:h-44 shadow-sm"
+                                className="w-32 h-32 sm:w-44 sm:h-44 shadow-sm"
                                 rounded="rounded-2xl"
                               />
                               <div
-                                className={`absolute right-2.5 bottom-2.5 w-10 h-10 rounded-full bg-[var(--brand-blue)] text-white flex items-center justify-center shadow-lg transition-all ${
+                                className={`absolute right-2 bottom-2 w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[var(--brand-blue)] text-white flex items-center justify-center shadow-lg transition-all ${
                                   playingThis
                                     ? 'opacity-100 translate-y-0'
                                     : 'opacity-0 translate-y-1.5 group-hover:opacity-100 group-hover:translate-y-0'
@@ -2138,7 +2201,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                             </div>
                             <div className="mt-2 flex items-center gap-1 min-w-0">
                               <span
-                                className={`text-sm font-medium truncate ${
+                                className={`text-xs sm:text-sm font-medium truncate ${
                                   playingThis ? 'text-[var(--brand-blue)]' : 'text-slate-900 dark:text-white'
                                 }`}
                               >
@@ -2150,7 +2213,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                                 </span>
                               )}
                             </div>
-                            <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                            <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
                               {track.artist}
                             </div>
                           </div>
@@ -2164,17 +2227,35 @@ export const MusicView: React.FC<MusicViewProps> = ({
           </div>
         </div>
 
-        {/* Bottom Docked Now Playing Bar */}
+        {/* Responsive Bottom Docked Now Playing Bar */}
         {currentTrack && (
-          <footer className="shrink-0 border-t border-slate-200/80 dark:border-white/10 bg-white/95 dark:bg-[#0d121f]/95 backdrop-blur-md px-3 sm:px-6 py-2.5">
+          <footer className="shrink-0 border-t border-slate-200/80 dark:border-white/10 bg-white/95 dark:bg-[#0d121f]/95 backdrop-blur-md">
+            {/* Mobile top thin interactive progress bar */}
+            <div className="sm:hidden px-3 pt-2 flex items-center gap-2">
+              <span className="text-[10px] text-slate-400 tabular-nums">{formatTime(currentTime)}</span>
+              <input
+                type="range"
+                min={0}
+                max={Math.max(1, duration)}
+                step={0.1}
+                disabled={!currentTrack || isTrackLoading}
+                value={Math.min(currentTime, Math.max(1, duration))}
+                onChange={(e) => seekToMs(Number(e.target.value) * 1000)}
+                aria-label="Seek track"
+                className="flex-1 h-1 accent-[var(--brand-blue)] cursor-pointer"
+              />
+              <span className="text-[10px] text-slate-400 tabular-nums">{formatTime(duration)}</span>
+            </div>
+
             {playbackError && (
-              <div className="max-w-7xl mx-auto mb-1.5 text-xs text-rose-500 text-center">
+              <div className="max-w-7xl mx-auto px-3 pt-1 text-xs text-rose-500 text-center">
                 {playbackError}
               </div>
             )}
-            <div className="max-w-7xl mx-auto flex items-center gap-3 sm:gap-6">
+
+            <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2 sm:py-2.5 flex sm:grid sm:grid-cols-[minmax(200px,1fr)_minmax(280px,1.5fr)_minmax(180px,1fr)] items-center justify-between gap-2.5 sm:gap-4">
               {/* Left: Track Info */}
-              <div className="flex items-center gap-3 min-w-0 w-44 sm:w-64 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1 sm:flex-none">
                 <button
                   type="button"
                   onClick={() => setIsLyricsOpen(true)}
@@ -2184,7 +2265,10 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   <CoverImage src={currentTrack.cover} alt={currentTrack.title} className="w-11 h-11 shadow" />
                 </button>
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                  <div
+                    onClick={() => setIsLyricsOpen(true)}
+                    className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate cursor-pointer"
+                  >
                     {currentTrack.title}
                   </div>
                   <button
@@ -2192,7 +2276,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     onClick={() => {
                       if (currentTrack.artists[0]) void openArtistByRef(currentTrack.artists[0]);
                     }}
-                    className="text-xs text-slate-500 dark:text-slate-400 hover:underline truncate block max-w-full cursor-pointer"
+                    className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 hover:underline truncate block max-w-full cursor-pointer"
                   >
                     {currentTrack.artist}
                   </button>
@@ -2201,7 +2285,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   type="button"
                   onClick={() => toggleLikeTrack(currentTrack)}
                   aria-label="Toggle favorite"
-                  className={`p-1.5 rounded-lg cursor-pointer shrink-0 ${
+                  className={`hidden sm:flex min-w-[36px] min-h-[36px] items-center justify-center rounded-lg cursor-pointer shrink-0 ${
                     likedIdSet.has(currentTrack.id)
                       ? 'text-rose-500'
                       : 'text-slate-400 hover:text-rose-500'
@@ -2211,14 +2295,14 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 </button>
               </div>
 
-              {/* Center: Controls & Scrubber */}
-              <div className="flex-1 flex flex-col items-center gap-1 min-w-0">
-                <div className="flex items-center gap-2 sm:gap-4">
+              {/* Center: Controls & Desktop Scrubber */}
+              <div className="flex flex-col items-center gap-1 min-w-0">
+                <div className="flex items-center gap-1.5 sm:gap-3.5">
                   <button
                     type="button"
                     onClick={() => setShuffleOn((s) => !s)}
                     aria-label="Shuffle"
-                    className={`hidden sm:inline-flex p-1.5 rounded-lg cursor-pointer transition-colors ${
+                    className={`hidden sm:inline-flex min-w-[34px] min-h-[34px] items-center justify-center rounded-lg cursor-pointer transition-colors ${
                       shuffleOn ? 'text-[var(--brand-blue)]' : 'text-slate-400 hover:text-slate-800 dark:hover:text-white'
                     }`}
                   >
@@ -2228,7 +2312,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     type="button"
                     onClick={handlePrev}
                     aria-label="Previous track"
-                    className="p-1.5 text-slate-700 dark:text-slate-200 hover:text-[var(--brand-blue)] cursor-pointer"
+                    className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-700 dark:text-slate-200 hover:text-[var(--brand-blue)] cursor-pointer"
                   >
                     <SkipBack className="w-4 h-4 fill-current" />
                   </button>
@@ -2236,7 +2320,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     type="button"
                     onClick={togglePlayPause}
                     aria-label={isPlaying ? 'Pause' : 'Play'}
-                    className="w-9 h-9 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 flex items-center justify-center hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+                    className="w-10 h-10 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 flex items-center justify-center hover:scale-105 active:scale-95 transition-transform cursor-pointer shrink-0"
                   >
                     {isTrackLoading ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -2250,7 +2334,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     type="button"
                     onClick={handleNext}
                     aria-label="Next track"
-                    className="p-1.5 text-slate-700 dark:text-slate-200 hover:text-[var(--brand-blue)] cursor-pointer"
+                    className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-700 dark:text-slate-200 hover:text-[var(--brand-blue)] cursor-pointer"
                   >
                     <SkipForward className="w-4 h-4 fill-current" />
                   </button>
@@ -2260,7 +2344,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       setRepeatMode((m) => (m === 'off' ? 'all' : m === 'all' ? 'one' : 'off'))
                     }
                     aria-label="Repeat mode"
-                    className={`hidden sm:inline-flex p-1.5 rounded-lg cursor-pointer transition-colors ${
+                    className={`hidden sm:inline-flex min-w-[34px] min-h-[34px] items-center justify-center rounded-lg cursor-pointer transition-colors ${
                       repeatMode !== 'off'
                         ? 'text-[var(--brand-blue)]'
                         : 'text-slate-400 hover:text-slate-800 dark:hover:text-white'
@@ -2270,7 +2354,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   </button>
                 </div>
 
-                <div className="w-full max-w-md flex items-center gap-2">
+                <div className="hidden sm:flex w-full max-w-md items-center gap-2">
                   <span className="text-[11px] text-slate-400 tabular-nums w-9 text-right">
                     {formatTime(currentTime)}
                   </span>
@@ -2294,13 +2378,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
               </div>
 
               {/* Right: Lyrics, Queue, Volume */}
-              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <div className="flex items-center justify-end gap-1 sm:gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setIsLyricsOpen((v) => !v)}
                   title="Real-time synced lyrics"
                   aria-label="Lyrics"
-                  className={`p-2 rounded-xl transition-colors cursor-pointer ${
+                  className={`min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl transition-colors cursor-pointer ${
                     isLyricsOpen
                       ? 'bg-[var(--brand-blue)] text-white'
                       : 'text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10'
@@ -2313,7 +2397,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   onClick={() => setIsQueueOpen((v) => !v)}
                   title="Play queue"
                   aria-label="Queue"
-                  className={`p-2 rounded-xl transition-colors cursor-pointer ${
+                  className={`min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl transition-colors cursor-pointer ${
                     isQueueOpen
                       ? 'bg-[var(--brand-blue)] text-white'
                       : 'text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10'
@@ -2321,7 +2405,23 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 >
                   <ListMusic className="w-4 h-4" />
                 </button>
-                <div className="hidden md:flex items-center gap-1.5 pl-1">
+                <div className="hidden sm:flex items-center px-1">
+                  <select
+                    value={playbackRate}
+                    onChange={(e) => setPlaybackRate(Number(e.target.value))}
+                    aria-label="Playback speed"
+                    title="Playback speed"
+                    className="bg-slate-100 dark:bg-white/10 text-xs font-extrabold text-slate-700 dark:text-slate-200 px-2 py-1.5 rounded-xl outline-none cursor-pointer border border-slate-200 dark:border-white/10 hover:bg-slate-200 dark:hover:bg-white/15 transition-colors"
+                  >
+                    <option value="0.5" className="bg-white dark:bg-slate-900 text-black dark:text-white">0.5x</option>
+                    <option value="0.75" className="bg-white dark:bg-slate-900 text-black dark:text-white">0.75x</option>
+                    <option value="1" className="bg-white dark:bg-slate-900 text-black dark:text-white">1.0x</option>
+                    <option value="1.25" className="bg-white dark:bg-slate-900 text-black dark:text-white">1.25x</option>
+                    <option value="1.5" className="bg-white dark:bg-slate-900 text-black dark:text-white">1.5x</option>
+                    <option value="2" className="bg-white dark:bg-slate-900 text-black dark:text-white">2.0x</option>
+                  </select>
+                </div>
+                <div className="hidden lg:flex items-center gap-1.5 pl-1">
                   <button
                     type="button"
                     onClick={() => setIsMuted((m) => !m)}
@@ -2351,68 +2451,67 @@ export const MusicView: React.FC<MusicViewProps> = ({
         )}
       </div>
 
-      {/* Queue Slide-Over Drawer */}
+      {/* Queue Slide-Over Drawer with Backdrop */}
       {isQueueOpen && (
-        <div className="fixed inset-y-0 right-0 z-[140] w-80 max-w-[90vw] bg-white dark:bg-[#0e1320] border-l border-slate-200 dark:border-white/10 shadow-2xl flex flex-col">
-          <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/10 flex items-center justify-between">
-            <div className="flex items-center gap-2 font-semibold text-sm text-slate-900 dark:text-white">
-              <ListMusic className="w-4 h-4 text-[var(--brand-blue)]" />
-              <span>Up Next</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setIsQueueOpen(false)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+        <div className="fixed inset-0 z-[140] flex justify-end">
           <div
-            onWheel={(e) => {
-              if (isMusicAudioLoading) e.preventDefault();
-            }}
-            onTouchMove={(e) => {
-              if (isMusicAudioLoading) e.preventDefault();
-            }}
-            className={`flex-1 p-2 space-y-1 ${isMusicAudioLoading ? 'overflow-hidden' : 'overflow-y-auto'}`}
-          >
-            {queue.length === 0 ? (
-              <div className="py-12 text-center text-xs text-slate-400">Queue is empty</div>
-            ) : (
-              queue.map((item, idx) => {
-                const isCur = idx === queueIndex;
-                return (
-                  <button
-                    key={`${item.id}-${idx}`}
-                    type="button"
-                    onClick={() => {
-                      unlockAudioElement();
-                      shouldBePlayingRef.current = true;
-                      setQueueIndex(idx);
-                    }}
-                    className={`w-full flex items-center gap-2.5 p-2 rounded-xl text-left transition-colors cursor-pointer ${
-                      isCur
-                        ? 'bg-[var(--brand-blue)]/15 text-[var(--brand-blue)] dark:text-white'
-                        : 'hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-800 dark:text-slate-200'
-                    }`}
-                  >
-                    <CoverImage src={item.cover} alt={item.title} className="w-9 h-9" />
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-medium truncate">{item.title}</div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{item.artist}</div>
-                    </div>
-                  </button>
-                );
-              })
-            )}
+            aria-hidden="true"
+            onClick={() => setIsQueueOpen(false)}
+            className="absolute inset-0 bg-black/45 backdrop-blur-[2px]"
+          />
+          <div className="relative z-10 w-80 max-w-[90vw] h-full bg-white dark:bg-[#0e1320] border-l border-slate-200 dark:border-white/10 shadow-2xl flex flex-col">
+            <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/10 flex items-center justify-between">
+              <div className="flex items-center gap-2 font-semibold text-sm text-slate-900 dark:text-white">
+                <ListMusic className="w-4 h-4 text-[var(--brand-blue)]" />
+                <span>Up Next ({queue.length})</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsQueueOpen(false)}
+                aria-label="Close queue"
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 p-2 space-y-1 overflow-y-auto">
+              {queue.length === 0 ? (
+                <div className="py-12 text-center text-xs text-slate-400">Queue is empty</div>
+              ) : (
+                queue.map((item, idx) => {
+                  const isCur = idx === queueIndex;
+                  return (
+                    <button
+                      key={`${item.id}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        unlockAudioElement();
+                        shouldBePlayingRef.current = true;
+                        setQueueIndex(idx);
+                      }}
+                      className={`w-full flex items-center gap-2.5 p-2 rounded-xl text-left transition-colors cursor-pointer ${
+                        isCur
+                          ? 'bg-[var(--brand-blue)]/15 text-[var(--brand-blue)] dark:text-white'
+                          : 'hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      <CoverImage src={item.cover} alt={item.title} className="w-10 h-10" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-medium truncate">{item.title}</div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{item.artist}</div>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* Original Editorial Real-Time Word-Synced Lyrics Stage */}
+      {/* Responsive Real-Time Word-Synced Lyrics Stage */}
       {isLyricsOpen && currentTrack && (
         <div className="fixed inset-0 z-[150] bg-[#070b14] text-white flex flex-col overflow-hidden">
-          {/* Ambient Blurred Artwork Glow */}
           {currentTrack.cover && (
             <img
               src={currentTrack.cover}
@@ -2427,21 +2526,21 @@ export const MusicView: React.FC<MusicViewProps> = ({
           />
 
           {/* Top Bar */}
-          <div className="relative z-10 px-4 sm:px-8 h-16 flex items-center justify-between border-b border-white/10 shrink-0 gap-3">
+          <div className="relative z-10 px-4 sm:px-8 h-14 sm:h-16 flex items-center justify-between border-b border-white/10 shrink-0 gap-3">
             <div className="flex items-center gap-2.5 text-sm font-medium text-white/80 min-w-0">
               <Mic2 className="w-4 h-4 text-[var(--brand-blue)] shrink-0" />
               <span>Lyrics</span>
               {lyricsData?.syncType === 'syllable' && (
-                <span className="text-[11px] text-white/55">Syllable Sync</span>
+                <span className="hidden xs:inline text-[11px] text-white/55">Syllable Sync</span>
               )}
               {lyricsData?.syncType === 'word' && (
-                <span className="text-[11px] text-white/55">Word Sync</span>
+                <span className="hidden xs:inline text-[11px] text-white/55">Word Sync</span>
               )}
               {lyricsData?.syncType === 'line' && (
-                <span className="text-[11px] text-white/55">Line Sync</span>
+                <span className="hidden xs:inline text-[11px] text-white/55">Line Sync</span>
               )}
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               {!isLyricsScrollLocked && (lyricsData?.lines?.length || 0) > 0 && (
                 <div className="hidden sm:inline-flex items-center rounded-xl bg-white/10 text-xs text-white/80 overflow-hidden">
                   <button
@@ -2499,7 +2598,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 }`}
               >
                 <Languages className="w-3.5 h-3.5" />
-                <span>Translate</span>
+                <span className="hidden sm:inline">Translate</span>
               </button>
               <button
                 type="button"
@@ -2513,11 +2612,50 @@ export const MusicView: React.FC<MusicViewProps> = ({
             </div>
           </div>
 
-          {/* Two-Column Architectural Split Layout */}
-          <div className="relative z-10 flex-1 min-h-0 max-w-6xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 px-4 sm:px-8 py-6 overflow-hidden">
-            {/* Left Stage Column: Album Showcase & Transport */}
-            <div className="lg:col-span-5 flex flex-col justify-center items-center lg:items-start gap-5 shrink-0">
-              <div className="relative w-44 h-44 sm:w-64 sm:h-64 lg:w-72 lg:h-72 rounded-3xl overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.6)] ring-1 ring-white/15">
+          {/* Mobile Compact Header inside Lyrics Stage (so lyrics stay 70%+ of height) */}
+          <div className="lg:hidden relative z-10 px-4 py-3 border-b border-white/10 flex items-center gap-3 shrink-0 bg-black/20">
+            <CoverImage src={currentTrack.cover} alt={currentTrack.title} className="w-12 h-12" />
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-bold truncate">{currentTrack.title}</div>
+              <div className="text-xs text-white/65 truncate">{currentTrack.artist}</div>
+            </div>
+            <button
+              type="button"
+              onClick={handlePrev}
+              className="p-2 text-white/75 hover:text-white cursor-pointer"
+              aria-label="Previous"
+            >
+              <SkipBack className="w-4 h-4 fill-current" />
+            </button>
+            <button
+              type="button"
+              onClick={togglePlayPause}
+              aria-label={isPlaying ? 'Pause' : 'Play'}
+              className="w-10 h-10 rounded-full bg-white text-slate-950 flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              {isTrackLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : isPlaying ? (
+                <Pause className="w-4 h-4 fill-current" />
+              ) : (
+                <Play className="w-4 h-4 fill-current ml-0.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={handleNext}
+              className="p-2 text-white/75 hover:text-white cursor-pointer"
+              aria-label="Next"
+            >
+              <SkipForward className="w-4 h-4 fill-current" />
+            </button>
+          </div>
+
+          {/* Two-Column Desktop Split Layout / Full Scrollable Lyrics on Mobile */}
+          <div className="relative z-10 flex-1 min-h-0 max-w-6xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 px-4 sm:px-8 py-4 lg:py-6 overflow-hidden">
+            {/* Desktop Left Stage Column: Album Showcase & Transport */}
+            <div className="hidden lg:flex lg:col-span-5 flex-col justify-center items-start gap-5 shrink-0">
+              <div className="relative w-72 h-72 rounded-3xl overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.6)] ring-1 ring-white/15">
                 {currentTrack.cover ? (
                   <img src={currentTrack.cover} alt={currentTrack.title} className="w-full h-full object-cover" />
                 ) : (
@@ -2527,15 +2665,14 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 )}
               </div>
 
-              <div className="w-full max-w-xs text-center lg:text-left space-y-1">
-                <h2 className="text-xl sm:text-2xl font-bold tracking-tight truncate">{currentTrack.title}</h2>
+              <div className="w-full max-w-xs text-left space-y-1">
+                <h2 className="text-2xl font-bold tracking-tight truncate">{currentTrack.title}</h2>
                 <p className="text-sm text-white/70 truncate">{currentTrack.artist}</p>
                 {currentTrack.album?.title && (
                   <p className="text-xs text-white/45 truncate">{currentTrack.album.title}</p>
                 )}
               </div>
 
-              {/* Direct Stage Scrubber & Transport */}
               <div className="w-full max-w-xs space-y-3">
                 <div className="space-y-1">
                   <input
@@ -2557,7 +2694,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-center lg:justify-start gap-5">
+                <div className="flex items-center justify-start gap-5">
                   <button
                     type="button"
                     onClick={handlePrev}
@@ -2662,7 +2799,18 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
                             if (!isActiveLine) {
                               return (
-                                <span key={wIdx} className={trailingSpace}>
+                                <span
+                                  key={wIdx}
+                                  role="button"
+                                  tabIndex={0}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setManualLyricsScroll(false);
+                                    seekToMs(word.startMs);
+                                  }}
+                                  className={`${trailingSpace} cursor-pointer hover:text-white transition-colors`}
+                                  title="Jump to this word"
+                                >
                                   {word.text}
                                 </span>
                               );
@@ -2688,12 +2836,21 @@ export const MusicView: React.FC<MusicViewProps> = ({
                                     return (
                                       <span
                                         key={sIdx}
+                                        role="button"
+                                        tabIndex={0}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setManualLyricsScroll(false);
+                                          seekToMs(syl.startMs);
+                                        }}
                                         style={{
                                           backgroundImage: `linear-gradient(90deg, #ffffff ${sProg.toFixed(1)}%, rgba(255,255,255,0.34) ${sProg.toFixed(1)}%)`,
                                           WebkitBackgroundClip: 'text',
                                           backgroundClip: 'text',
                                           color: 'transparent',
+                                          cursor: 'pointer',
                                         }}
+                                        title="Jump to this syllable"
                                       >
                                         {syl.text}
                                       </span>
@@ -2719,13 +2876,22 @@ export const MusicView: React.FC<MusicViewProps> = ({
                             return (
                               <span
                                 key={wIdx}
+                                role="button"
+                                tabIndex={0}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setManualLyricsScroll(false);
+                                  seekToMs(word.startMs);
+                                }}
                                 style={{
                                   backgroundImage: `linear-gradient(90deg, #ffffff ${progress.toFixed(1)}%, rgba(255,255,255,0.34) ${progress.toFixed(1)}%)`,
                                   WebkitBackgroundClip: 'text',
                                   backgroundClip: 'text',
                                   color: 'transparent',
+                                  cursor: 'pointer',
                                 }}
-                                className={trailingSpace}
+                                className={`${trailingSpace} hover:opacity-100 transition-opacity`}
+                                title="Jump to this word"
                               >
                                 {word.text}
                               </span>

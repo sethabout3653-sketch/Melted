@@ -179,11 +179,19 @@ const routes: Array<{ pattern: RegExp; handler: Handler }> = [
   },
   {
     pattern: /^\/api\/yt-bg-init\/?$/,
-    handler: async () => (await import('../functions/api/yt-bg-init')).onRequest(),
+    handler: async ({ request }) => (await import('../functions/api/yt-bg-init')).onRequest({ request }),
   },
   {
     pattern: /^\/api\/yt-bg-token\/?$/,
     handler: async ({ request }) => (await import('../functions/api/yt-bg-token')).onRequest({ request }),
+  },
+  {
+    pattern: /^\/api\/yt-innertube\/(.+)\/?$/,
+    handler: async ({ request, params }) =>
+      (await import('../functions/api/yt-innertube/[[path]]')).onRequest({
+        request,
+        params: { path: params.filename },
+      }),
   },
   {
     pattern: /^\/api\/yt-po-cache\/?$/,

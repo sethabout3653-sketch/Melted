@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
-import { Check, Copy, ExternalLink, Film, Gamepad2, Heart, LogOut, LucideIcon, MessageSquare, Moon, Music, Palette, Shuffle, Sparkles, Sun, Tv, X } from 'lucide-react';
+import { Check, Copy, ExternalLink, Film, Gamepad2, Heart, LogOut, LucideIcon, MessageSquare, Moon, Music, Palette, PlaySquare, Shuffle, Smartphone, Sparkles, Sun, Tv, X } from 'lucide-react';
 import { FrostHubLogo } from './FrostHubLogo';
 import { FIREBASE_AUTHORIZED_DOMAINS_URL, type FrostHubGoogleProfile } from '../services/firebase';
 
-export type AppTab = 'games' | 'chat' | 'ai' | 'movies' | 'tv' | 'music';
+export type AppTab = 'games' | 'chat' | 'ai' | 'movies' | 'tv' | 'music' | 'videos' | 'shorts';
 
 export interface NavigationProps {
   currentTab: AppTab;

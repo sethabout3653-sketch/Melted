@@ -1367,9 +1367,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     setHoverTime(pos * duration);
   };
 
-  const currentEpisodeStill = isTV
-    ? activeSeasonEpisodes.find((ep) => ep.episode_number === episode)?.still_path
+  const currentEpMeta = isTV
+    ? activeSeasonEpisodes.find((ep) => ep.episode_number === episode)
     : null;
+  const currentEpisodeStill = currentEpMeta?.still_path || null;
   const previewBackdropUrl = currentEpisodeStill
     ? `${IMAGE_BASE_URL}/w300${currentEpisodeStill}`
     : media.backdrop_path
@@ -1557,8 +1558,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           <div className="min-w-0">
             <h1 className="text-sm sm:text-base font-bold text-white truncate drop-shadow">{title}</h1>
             {isTV && (
-              <p className="text-xs text-[var(--brand-blue)] font-semibold tabular-nums">
+              <p className="text-xs text-[var(--brand-blue)] font-semibold tabular-nums truncate max-w-[200px] sm:max-w-md">
                 Season {season} · Episode {episode}
+                {currentEpMeta?.name ? ` · ${currentEpMeta.name}` : ''}
               </p>
             )}
           </div>
@@ -1580,7 +1582,20 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
               <button
                 type="button"
-                onClick={onPrevEpisode}
+                onClick={() => {
+                  if (activeSeasonEpisodes.length > 0) {
+                    const currentIdx = activeSeasonEpisodes.findIndex((e) => e.episode_number === episode);
+                    if (currentIdx > 0) {
+                      onSelectSeasonEpisode?.(season, activeSeasonEpisodes[currentIdx - 1].episode_number);
+                      return;
+                    }
+                  }
+                  if (onPrevEpisode) {
+                    onPrevEpisode();
+                  } else if (episode > 1) {
+                    onSelectSeasonEpisode?.(season, episode - 1);
+                  }
+                }}
                 disabled={season === (resolvedSeasons[0]?.season_number || 1) && episode === 1}
                 className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 text-xs font-semibold text-white flex items-center gap-1 cursor-pointer transition-all"
               >
@@ -1603,18 +1618,37 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               <select
                 value={episode}
                 onChange={(e) => onSelectSeasonEpisode?.(season, Number(e.target.value))}
-                className="bg-black/80 text-[var(--brand-blue)] border border-white/20 rounded-lg px-2 py-1.5 text-xs font-bold focus:outline-none"
+                className="bg-black/80 text-[var(--brand-blue)] border border-white/20 rounded-lg px-2 py-1.5 text-xs font-bold focus:outline-none max-w-[140px] sm:max-w-[200px]"
               >
-                {Array.from({ length: Math.max(1, resolvedEpisodeCount) }, (_, i) => (
-                  <option key={i + 1} value={i + 1}>
-                    E{i + 1}
-                  </option>
-                ))}
+                {activeSeasonEpisodes.length > 0
+                  ? activeSeasonEpisodes.map((ep) => (
+                      <option key={ep.id || ep.episode_number} value={ep.episode_number}>
+                        E{ep.episode_number}: {ep.name}
+                      </option>
+                    ))
+                  : Array.from({ length: Math.max(1, resolvedEpisodeCount) }, (_, i) => (
+                      <option key={i + 1} value={i + 1}>
+                        E{i + 1}
+                      </option>
+                    ))}
               </select>
 
               <button
                 type="button"
-                onClick={onNextEpisode}
+                onClick={() => {
+                  if (activeSeasonEpisodes.length > 0) {
+                    const currentIdx = activeSeasonEpisodes.findIndex((e) => e.episode_number === episode);
+                    if (currentIdx >= 0 && currentIdx + 1 < activeSeasonEpisodes.length) {
+                      onSelectSeasonEpisode?.(season, activeSeasonEpisodes[currentIdx + 1].episode_number);
+                      return;
+                    }
+                  }
+                  if (onNextEpisode) {
+                    onNextEpisode();
+                  } else if (episode < resolvedEpisodeCount) {
+                    onSelectSeasonEpisode?.(season, episode + 1);
+                  }
+                }}
                 disabled={season === resolvedTotalSeasons && episode >= resolvedEpisodeCount}
                 className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 text-xs font-semibold text-white flex items-center gap-1 cursor-pointer transition-all"
               >
