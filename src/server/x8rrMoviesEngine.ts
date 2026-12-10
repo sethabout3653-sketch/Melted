@@ -65,49 +65,93 @@ export interface TmdbMediaDetails {
 }
 
 const NON_ENGLISH_CODES = new Set([
-  'es', 'spa', 'fr', 'fra', 'fre', 'de', 'deu', 'ger', 'it', 'ita',
-  'pt', 'por', 'pob', 'ru', 'rus', 'ar', 'ara', 'zh', 'zho', 'chi', 'hi', 'hin',
-  'ja', 'jpn', 'ko', 'kor', 'nl', 'nld', 'dut', 'pl', 'pol', 'tr', 'tur',
-  'vi', 'vie', 'sv', 'swe', 'no', 'nor', 'da', 'dan', 'fi', 'fin',
-  'el', 'ell', 'gre', 'he', 'heb', 'th', 'tha', 'id', 'ind', 'uk', 'ukr',
-  'ro', 'ron', 'rum', 'cs', 'ces', 'cze', 'hu', 'hun', 'ta', 'tam',
+  'es', 'spa', 'sp', 'lat', 'cas', 'mx', 'fr', 'fra', 'fre', 'de', 'deu', 'ger', 'it', 'ita',
+  'pt', 'por', 'pob', 'br', 'ru', 'rus', 'ar', 'ara', 'zh', 'zho', 'chi', 'cn', 'tw', 'hk', 'cmn', 'yue',
+  'hi', 'hin', 'in', 'ja', 'jpn', 'jp', 'ko', 'kor', 'kr', 'nl', 'nld', 'dut', 'pl', 'pol', 'tr', 'tur',
+  'vi', 'vie', 'vn', 'sv', 'swe', 'no', 'nor', 'nob', 'da', 'dan', 'fi', 'fin',
+  'el', 'ell', 'gre', 'gr', 'he', 'heb', 'th', 'tha', 'id', 'ind', 'uk', 'ukr', 'ua',
+  'ro', 'ron', 'rum', 'cs', 'ces', 'cze', 'cz', 'hu', 'hun', 'ta', 'tam',
   'te', 'tel', 'ml', 'mal', 'kn', 'kan', 'bn', 'ben', 'mr', 'mar',
-  'pa', 'pan', 'ur', 'urd', 'fa', 'fas', 'per', 'tl', 'fil', 'ms', 'msa',
-  'hr', 'hrv', 'bg', 'bul', 'sr', 'srp', 'sl', 'slv', 'et', 'est',
+  'pa', 'pan', 'ur', 'urd', 'fa', 'fas', 'per', 'ir', 'tl', 'fil', 'ph', 'ms', 'msa', 'may',
+  'hr', 'hrv', 'bg', 'bul', 'sr', 'srp', 'scc', 'scr', 'sl', 'slv', 'sk', 'slk', 'slo', 'et', 'est',
+  'ka', 'geo', 'kat', 'hy', 'arm', 'hye', 'az', 'aze', 'kk', 'kaz', 'is', 'ice', 'isl',
+  'sq', 'alb', 'sqi', 'ca', 'cat', 'eu', 'baq', 'eus', 'gl', 'glg', 'gu', 'guj', 'or', 'ori', 'ne', 'nep', 'si', 'sin',
+]);
+
+const NON_ENGLISH_FLAG_CODES = new Set([
+  ...NON_ENGLISH_CODES,
+  'sa', 'eg', 'ae', 'pk', 'bd', 'lk', 'il', 'se', 'dk', 'rs', 'at', 'ch', 'be', 'cl', 'co', 'pe', 've', 'ec', 'gt',
 ]);
 
 const NON_ENGLISH_NAME_REGEX =
-  /\b(hindi|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|urdu|gujarati|bhojpuri|spanish|español|espanol|castellano|latino|french|français|francais|vf|vostfr|german|deutsch|italian|italiano|portuguese|português|portugues|brazilian|russian|arabic|chinese|mandarin|cantonese|japanese|korean|dutch|polish|turkish|vietnamese|ukrainian|indonesian|thai|persian|farsi|tagalog|filipino|romanian|czech|hungarian|greek|swedish|norwegian|danish|finnish|hebrew|dublado|croatian|serbian|bulgarian|zh|zho|chi|cn|pinyin|taiwanese)\b/i;
+  /\b(hindi|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|urdu|gujarati|bhojpuri|odia|assamese|nepali|sinhala|spanish|español|espanol|castellano|latino|latam|french|français|francais|vf|vff|vfq|vostfr|german|deutsch|italian|italiano|portuguese|português|portugues|brazilian|dublado|legendado|russian|arabic|chinese|mandarin|cantonese|japanese|korean|dutch|polish|turkish|vietnamese|ukrainian|indonesian|thai|persian|farsi|tagalog|filipino|malay|romanian|czech|hungarian|greek|swedish|norwegian|danish|finnish|hebrew|croatian|serbian|bulgarian|slovak|slovenian|georgian|armenian|kazakh|albanian|catalan|basque|galician|dual\s*audio|rus|spa|esp|cas|fre|fra|ger|deu|ita|por|bra|hin|tam|tel|mal|kan|ben|mar|pan|urd|ara|jpn|jap|kor|zho|chi|cn|tur|pol|ukr|vie|ind|tha|fil|nld|dut|hun|ces|cze|ron|rum|ell|gre|heb|fas|per|msa|swe|nor|dan|fin|pinyin|taiwanese|hdrezka|lostfilm|alexfilm|tugaflix|wecima)\b/i;
+
+const NON_ENGLISH_SCRIPT_REGEX =
+  /[\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0900-\u097F\u0980-\u09FF\u0B80-\u0BFF\u0C00-\u0C7F\u0E00-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/;
+
+export function isEnglishFlagTag(flag?: string | null): boolean {
+  if (!flag || !flag.trim()) return true;
+  const clean = flag.trim().toLowerCase().replace(/[^a-z-]/g, '');
+  if (!clean) return true;
+  if (/^(en|eng|us|usa|uk|gb|ca|au|nz|ie)$/i.test(clean)) return true;
+  const base = clean.split('-')[0];
+  if (NON_ENGLISH_FLAG_CODES.has(clean) || NON_ENGLISH_FLAG_CODES.has(base)) return false;
+  return true;
+}
 
 export function isEnglishLanguageTag(lang?: string | null): boolean {
   if (!lang || !lang.trim()) return true;
   const clean = lang.trim().toLowerCase();
+  if (NON_ENGLISH_SCRIPT_REGEX.test(clean)) return false;
   if (NON_ENGLISH_NAME_REGEX.test(clean)) return false;
-  if (/^(en|eng|english|original|multi|dual|auto|default|unknown|und|none|n\/a|server|hq|hd|fhd|sd|4k|gs-25)(\b|[-_\s])/i.test(clean)) {
+  if (/^dual(?:\s*audio)?$/i.test(clean)) return false;
+  if (/^(en|eng|english|original|multi|auto|default|unknown|und|none|n\/a|server|hq|hd|fhd|sd|4k|gs-25)(\b|[-_\s])/i.test(clean)) {
     return true;
+  }
+  const tokens = clean.split(/[^a-z0-9]+/).filter(Boolean);
+  for (const tok of tokens) {
+    if (NON_ENGLISH_CODES.has(tok) && tok !== 'in' && tok !== 'no' && tok !== 'is' && tok !== 'or' && tok !== 'id') {
+      return false;
+    }
   }
   const base = clean.split(/[-_\s]/)[0];
   if (NON_ENGLISH_CODES.has(clean) || NON_ENGLISH_CODES.has(base)) return false;
   return true;
 }
 
-function isNonEnglishAudioLine(trimmedLine: string): boolean {
+export function isNonEnglishAudioLine(trimmedLine: string): boolean {
   if (!trimmedLine.startsWith('#EXT-X-MEDIA:') || !trimmedLine.includes('TYPE=AUDIO')) return false;
   const langMatch = trimmedLine.match(/LANGUAGE="([^"]+)"/i);
   const nameMatch = trimmedLine.match(/NAME="([^"]+)"/i);
+  const uriMatch = trimmedLine.match(/URI="([^"]+)"/i);
   const lang = (langMatch ? langMatch[1] : '').toLowerCase().trim();
-  const name = (nameMatch ? nameMatch[1] : '').toLowerCase().trim();
+  const name = (nameMatch ? nameMatch[1] : '').trim();
+  const uri = (uriMatch ? uriMatch[1] : '').toLowerCase();
+
+  if (name) {
+    if (NON_ENGLISH_SCRIPT_REGEX.test(name) || NON_ENGLISH_NAME_REGEX.test(name)) return true;
+    const nameTokens = name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    for (const tok of nameTokens) {
+      if (NON_ENGLISH_CODES.has(tok) && tok !== 'in' && tok !== 'no' && tok !== 'is' && tok !== 'or' && tok !== 'id' && tok !== 'la' && tok !== 'de') {
+        return true;
+      }
+    }
+  }
+  if (uri && /\/(hindi|russian|spanish|latino|castellano|french|german|italian|portuguese|arabic|tamil|telugu|malayalam|kannada|bengali|japanese|korean|chinese|turkish|polish|ukrainian|indonesian|thai|vietnamese)(?:\/|[-_.])/i.test(uri)) {
+    return true;
+  }
   if (lang) {
     const baseLang = lang.split(/[-_]/)[0];
     if (baseLang === 'en' || baseLang === 'eng') return false;
     if (NON_ENGLISH_CODES.has(lang) || NON_ENGLISH_CODES.has(baseLang)) return true;
+    if (NON_ENGLISH_NAME_REGEX.test(lang)) return true;
   }
-  if (name && NON_ENGLISH_NAME_REGEX.test(name)) return true;
   return false;
 }
 
 function isExplicitEnglishAudioLine(trimmedLine: string): boolean {
   if (!trimmedLine.startsWith('#EXT-X-MEDIA:') || !trimmedLine.includes('TYPE=AUDIO')) return false;
+  if (isNonEnglishAudioLine(trimmedLine)) return false;
   const langMatch = trimmedLine.match(/LANGUAGE="([^"]+)"/i);
   const nameMatch = trimmedLine.match(/NAME="([^"]+)"/i);
   const lang = (langMatch ? langMatch[1] : '').toLowerCase().trim();
@@ -643,13 +687,14 @@ async function vidsparkExtract(
     const data = await resp.json().catch(() => null);
     if (!data?.result) return [];
     return (data.sources || [])
-      .filter((s: any) => isValidMediaUrl(s?.url))
+      .filter((s: any) => isValidMediaUrl(s?.url) && isEnglishLanguageTag(s?.language || s?.lang || s?.label || s?.name))
       .map((s: any) => ({
         url: String(s.url).trim(),
         type: String(s.url).includes('.m3u8') ? 'hls' : 'file',
         provider: 'vidspark',
         providerName: 'VidSpark',
         headers: { Referer: BASE + '/', Origin: BASE },
+        ...(/^(en|eng|english)$/i.test(String(s?.language || s?.lang || '').trim()) ? { englishVerified: true } : {}),
       }));
   } catch {
     return [];
@@ -662,7 +707,8 @@ async function vixsrcExtract(
   type: 'movie' | 'tv',
   tmdbId: string,
   season?: number | string,
-  episode?: number | string
+  episode?: number | string,
+  mediaMeta?: TmdbMediaDetails | null
 ): Promise<MovieStream[]> {
   const BASE = 'https://vixsrc.to';
   try {
@@ -688,6 +734,34 @@ async function vixsrcExtract(
     u.searchParams.set('lang', 'en');
     const finalUrl = u.toString();
     if (!isValidMediaUrl(finalUrl)) return [];
+
+    let englishVerified: boolean | undefined;
+    try {
+      const plResp = await fetch(finalUrl, {
+        headers: { 'User-Agent': UA, Referer: BASE + '/', Origin: BASE },
+        signal: AbortSignal.timeout(4500),
+      });
+      if (plResp.ok) {
+        const plText = await plResp.text();
+        const audioLines = plText
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => l.startsWith('#EXT-X-MEDIA:') && l.includes('TYPE=AUDIO'));
+        if (audioLines.length > 0) {
+          const surviving = audioLines.filter((l) => !isNonEnglishAudioLine(l));
+          if (surviving.length === 0) return [];
+          englishVerified = surviving.some(isExplicitEnglishAudioLine);
+        } else if (mediaMeta?.originalLanguage && !/^en/i.test(mediaMeta.originalLanguage)) {
+          // VixSrc defaults to Italian/original when no English audio track exists
+          return [];
+        }
+      }
+    } catch {}
+
+    if (mediaMeta?.originalLanguage && !/^en/i.test(mediaMeta.originalLanguage) && !englishVerified) {
+      return [];
+    }
+
     return [
       {
         url: finalUrl,
@@ -696,6 +770,7 @@ async function vixsrcExtract(
         provider: 'vixsrc',
         providerName: 'VixSrc',
         headers: { Referer: BASE + '/', Origin: BASE },
+        ...(englishVerified !== undefined ? { englishVerified } : {}),
       },
     ];
   } catch {
@@ -766,7 +841,8 @@ async function vidzeeExtract(
   type: 'movie' | 'tv',
   tmdbId: string,
   season?: number | string,
-  episode?: number | string
+  episode?: number | string,
+  mediaMeta?: TmdbMediaDetails | null
 ): Promise<MovieStream[]> {
   const PLAYER = 'https://player.vidzee.wtf';
   const CORE = 'https://core.vidzee.wtf';
@@ -783,13 +859,18 @@ async function vidzeeExtract(
       .catch(() => [] as string[]);
 
     const englishLangs = langs.filter((l) => /^(en|eng|english)$/i.test(String(l).trim()));
+    const isNonEnglishOriginal = Boolean(mediaMeta?.originalLanguage && !/^en/i.test(mediaMeta.originalLanguage));
+    const hasConfirmedEnglish = englishLangs.length > 0;
+
+    // On non-English titles where VidZee didn't list English in /languages,
+    // VidZee Auto/hscow servers frequently serve the un-dubbed foreign original.
     const servers = [
-      { id: 'v6:English', label: 'English' },
+      ...(hasConfirmedEnglish || !isNonEnglishOriginal ? [{ id: 'v6:English', label: 'English' }] : []),
       ...englishLangs.map((l) => ({ id: 'v4:' + l, label: 'Acme ' + l })),
-      ...(isTV ? [] : [{ id: 'peak', label: 'Peak' }]),
-      { id: 'dcloud', label: 'Dcloud' },
-      { id: 'tik', label: 'TCloud' },
+      ...(!isTV && (hasConfirmedEnglish || !isNonEnglishOriginal) ? [{ id: 'peak', label: 'Peak' }] : []),
+      ...(!isNonEnglishOriginal ? [{ id: 'dcloud', label: 'Dcloud' }, { id: 'tik', label: 'TCloud' }] : []),
     ];
+    if (!servers.length) return [];
 
     const results = await Promise.all(
       servers.map(async (server): Promise<MovieStream | null> => {
@@ -804,16 +885,20 @@ async function vidzeeExtract(
             data = await decryptVidzeeCipher(data.c);
           }
           if (!isValidMediaUrl(data?.url)) return null;
-          if (!isEnglishLanguageTag(data.language || data.lang)) return null;
+          const rawLang = String(data.language || data.lang || '').trim();
+          if (!isEnglishLanguageTag(rawLang)) return null;
           const headers =
             data.headers && Object.keys(data.headers).length ? data.headers : { Referer: PLAYER + '/', Origin: PLAYER };
+          const explicitEn =
+            /^(en|eng|english)$/i.test(rawLang) ||
+            (server.id.startsWith('v6:English') && (!isNonEnglishOriginal || hasConfirmedEnglish));
           return {
             url: String(data.url).trim(),
             type: /\.(mp4|mkv|webm)(\?|$)/i.test(data.url) ? 'file' : 'hls',
             provider: 'vidzee',
             providerName: 'VidZee ' + server.label,
             headers,
-            englishVerified: /english/i.test(server.label) || /^(en|eng|english)$/i.test(String(data.language || data.lang || '').trim()),
+            englishVerified: explicitEn,
           };
         } catch {
           return null;
@@ -869,7 +954,7 @@ async function vidrockExtract(
     const lists = await Promise.all(
       Object.entries(data || {}).map(async ([name, src]): Promise<MovieStream[]> => {
         if (!src?.url) return [];
-        if (!isEnglishLanguageTag(src.language)) return [];
+        if (!isEnglishLanguageTag(src.language) || !isEnglishFlagTag(src.flag)) return [];
         let url: string;
         try {
           url = await VIDROCK_KEY.use((k) => decryptVidrockUrl(src.url, k));
@@ -954,7 +1039,7 @@ async function twoembedExtract(
     const servers: Array<{ name: string; ref: string }> = q.ssr?.servers || [];
     if (!q.t || !servers.length) return [];
 
-    const englishOnlyServers = servers.filter((s) => !NON_ENGLISH_NAME_REGEX.test(String(s.name || '')));
+    const englishOnlyServers = servers.filter((s) => isEnglishLanguageTag(s.name));
     const ordered = [
       ...englishOnlyServers.filter((s) => /\benglish\b/i.test(s.name) && !/XPM/i.test(s.name)),
       ...englishOnlyServers.filter((s) => !/\benglish\b/i.test(s.name) && !/XPM/i.test(s.name)),
@@ -1103,8 +1188,13 @@ function makeVidnestStream(
 
 const VIDNEST_HANDLERS: Record<string, (d: any) => MovieStream[]> = {
   catflix: (d) =>
-    isValidMediaUrl(d?.url) ? [makeVidnestStream('catflix', d.url, { headers: pickVidnestHeaders(d.headers) })] : [],
-  filxer: (d) => (isValidMediaUrl(d?.url) ? [makeVidnestStream('filxer', d.url)] : []),
+    isValidMediaUrl(d?.url) && isEnglishLanguageTag(d?.language || d?.lang)
+      ? [makeVidnestStream('catflix', d.url, { headers: pickVidnestHeaders(d.headers) })]
+      : [],
+  filxer: (d) =>
+    isValidMediaUrl(d?.url) && isEnglishLanguageTag(d?.language || d?.lang)
+      ? [makeVidnestStream('filxer', d.url)]
+      : [],
   gama: (d) =>
     (d?.streams || [])
       .filter((s: any) => isValidMediaUrl(s?.url) && isEnglishLanguageTag(s.language || s.lang))
@@ -1128,13 +1218,17 @@ const VIDNEST_HANDLERS: Record<string, (d: any) => MovieStream[]> = {
             (s: any) =>
               typeof s?.url === 'string' &&
               s.url.trim() &&
-              ['original', 'multi', 'english', 'en', 'eng'].includes(String(s.language || '').toLowerCase())
+              ['original', 'english', 'en', 'eng'].includes(String(s.language || '').toLowerCase())
           )
           .map((s: any, i: number) =>
             makeVidnestStream(
               'alfa',
               /^https?:\/\//.test(s.url) ? s.url : ALFA_HOSTS[i % ALFA_HOSTS.length] + s.url,
-              { type: s.type, q: s.quality }
+              {
+                type: s.type,
+                q: s.quality,
+                englishVerified: ['english', 'en', 'eng'].includes(String(s.language || '').toLowerCase()),
+              }
             )
           )
           .filter((s: MovieStream) => isValidMediaUrl(s.url))
@@ -1237,13 +1331,15 @@ async function vidoraBaseExtract(
   type: 'movie' | 'tv',
   tmdbId: string,
   season?: number | string,
-  episode?: number | string
+  episode?: number | string,
+  mediaMeta?: TmdbMediaDetails | null
 ): Promise<MovieStream[]> {
   const PLAYER_KEY = 'f3b72e73c80c9a996574379798703796a1936efa3516a7105cb0e43048b46b5a';
   const isTV = type !== 'movie';
   const path = isTV ? `/v1/tv/${tmdbId}/${season}/${episode}` : `/v1/movie/${tmdbId}`;
   const page = isTV ? `${base}/tv/${tmdbId}/${season}/${episode}` : `${base}/movie/${tmdbId}`;
   const qs = sourceKey ? `?source=${encodeURIComponent(sourceKey)}` : '';
+  const isNonEnglishOriginal = Boolean(mediaMeta?.originalLanguage && !/^en/i.test(mediaMeta.originalLanguage));
   try {
     const r = await fetch(`${base}/api/vidora${path}${qs}`, {
       headers: { 'User-Agent': UA, Referer: page, 'x-player-key': PLAYER_KEY },
@@ -1252,22 +1348,39 @@ async function vidoraBaseExtract(
     if (!r.ok) return [];
     const data = await r.json().catch(() => null);
     if (!data?.result) return [];
-    const rawList: string[] = [];
+    if (!isEnglishLanguageTag(data?.language || data?.lang)) return [];
+
+    const rawEntries: Array<{ url: string; englishVerified?: boolean }> = [];
     if (Array.isArray(data.sources)) {
       for (const s of data.sources) {
-        if (s?.url) rawList.push(String(s.url));
+        if (!s?.url) continue;
+        const langStr = String(s.language || s.lang || s.label || s.name || '').trim();
+        if (!isEnglishLanguageTag(langStr)) continue;
+        rawEntries.push({
+          url: String(s.url),
+          englishVerified: /^(en|eng|english)$/i.test(langStr) ? true : undefined,
+        });
       }
     }
-    if (data.source?.url) rawList.push(String(data.source.url));
-    if (typeof data.url === 'string') rawList.push(data.url);
-    return rawList
-      .filter((u) => isValidMediaUrl(u) && !/dash-mpd|\.mpd(\?|$)/i.test(u))
-      .map((url) => ({
+    if (data.source?.url && isEnglishLanguageTag(data.source.language || data.source.lang || data.source.label)) {
+      rawEntries.push({ url: String(data.source.url) });
+    }
+    if (typeof data.url === 'string') rawEntries.push({ url: data.url });
+
+    return rawEntries
+      .filter(({ url, englishVerified }) => {
+        if (!isValidMediaUrl(url) || /dash-mpd|\.mpd(\?|$)/i.test(url)) return false;
+        // On non-English titles, hscow/fcxmb mirrors without explicit English label serve original foreign audio
+        if (isNonEnglishOriginal && !englishVerified && /img\d*\.(?:hscow|fcxmb)\.com/i.test(url)) return false;
+        return true;
+      })
+      .map(({ url, englishVerified }) => ({
         url: url.trim(),
         type: /\.(mp4|mkv|webm)(\?|$)/i.test(url) ? 'file' : 'hls',
         provider: providerId,
         providerName,
         headers: { Referer: base + '/', Origin: base },
+        ...(englishVerified ? { englishVerified } : {}),
       }));
   } catch {
     return [];
@@ -1278,7 +1391,8 @@ async function vidprimeExtract(
   type: 'movie' | 'tv',
   tmdbId: string,
   season?: number | string,
-  episode?: number | string
+  episode?: number | string,
+  mediaMeta?: TmdbMediaDetails | null
 ): Promise<MovieStream[]> {
   const SERVERS: [string, string][] = [
     ['x9pv', 'Helix'],
@@ -1287,7 +1401,7 @@ async function vidprimeExtract(
   ];
   const res = await Promise.all(
     SERVERS.map(([key, label]) =>
-      vidoraBaseExtract('https://vidprime.top', 'vidprime', `VidPrime ${label}`, key, type, tmdbId, season, episode)
+      vidoraBaseExtract('https://vidprime.top', 'vidprime', `VidPrime ${label}`, key, type, tmdbId, season, episode, mediaMeta)
     )
   );
   return res.flat();
@@ -1443,7 +1557,9 @@ function extractStreamsFromPstreamOutput(
   for (let i = 0; i < out.stream.length; i++) {
     const s = out.stream[i];
     if (!s) continue;
-    if (/latino|castellano|spanish|hindi|arabic/i.test(String(s.id || ''))) continue;
+    const sid = String(s.id || '').trim();
+    if (sid && !isEnglishLanguageTag(sid)) continue;
+    const explicitEn = /\b(en|eng|english|dub)\b/i.test(sid) || /\b(english)\b/i.test(providerName);
 
     const captions = mapPstreamCaptions(s.captions, providerId);
     const mergedHeaders =
@@ -1459,6 +1575,7 @@ function extractStreamsFromPstreamOutput(
         providerName: out.stream.length > 1 ? `${providerName} ${i + 1}` : providerName,
         ...(mergedHeaders ? { headers: mergedHeaders } : {}),
         ...(captions.length ? { captions } : {}),
+        ...(explicitEn ? { englishVerified: true } : {}),
       });
     } else if (s.type === 'file' && s.qualities && typeof s.qualities === 'object') {
       const entries = Object.entries(s.qualities)
@@ -1475,6 +1592,7 @@ function extractStreamsFromPstreamOutput(
           ...(qLabel ? { quality: qLabel } : {}),
           ...(mergedHeaders ? { headers: mergedHeaders } : {}),
           ...(captions.length ? { captions } : {}),
+          ...(explicitEn ? { englishVerified: true } : {}),
         });
       }
     }
@@ -1567,7 +1685,7 @@ function pstreamRegistrySourceTask(source: any, runtime: PstreamRuntime): Provid
             return false;
           }
           const embedMeta = availableEmbedIds.get(embedId);
-          if (!isEnglishLanguageTag(embedMeta?.name || embedId) || /latino|spanish|castellano|hindi|japanese/i.test(embedId)) {
+          if (!isEnglishLanguageTag(embedMeta?.name) || !isEnglishLanguageTag(embedId)) {
             return false;
           }
           seenEmbedRequests.add(key);
@@ -1613,6 +1731,9 @@ function pstreamRegistrySourceTask(source: any, runtime: PstreamRuntime): Provid
   };
 }
 
+// Foreign-language regional P-Stream sources that serve Russian/Portuguese/Arabic dubs without metadata
+const NON_ENGLISH_PSTREAM_SOURCES = new Set(['hdrezka', 'tugaflix', 'wecima']);
+
 async function getPstreamProviderTasks(): Promise<ProviderTask[]> {
   if (!pstreamProviderTasksPromise) {
     pstreamProviderTasksPromise = (async () => {
@@ -1622,7 +1743,8 @@ async function getPstreamProviderTasks(): Promise<ProviderTask[]> {
       const seen = new Set<string>();
       return runtime.sources
         .filter((source: any) => source && typeof source.id === 'string' && source.id.trim())
-        .filter((source: any) => isEnglishLanguageTag(source?.name))
+        .filter((source: any) => !NON_ENGLISH_PSTREAM_SOURCES.has(safeProviderId(source.id)))
+        .filter((source: any) => isEnglishLanguageTag(source?.name) && isEnglishLanguageTag(source?.id))
         .filter((source: any) => {
           const id = safeProviderId(source.id);
           if (!id || seen.has(id)) return false;
@@ -1821,7 +1943,7 @@ const isEdgeWorkerRuntime = (): boolean =>
 
 async function isAlive(stream: MovieStream): Promise<'live' | 'unverified' | 'dead'> {
   if (!isValidMediaUrl(stream.url)) return 'dead';
-  if (NON_ENGLISH_NAME_REGEX.test(stream.providerName)) return 'dead';
+  if (!isEnglishLanguageTag(stream.providerName)) return 'dead';
 
   const edge = isEdgeWorkerRuntime();
   const get = (url: string, extra: Record<string, string> = {}) =>
@@ -1870,8 +1992,20 @@ async function isAlive(stream: MovieStream): Promise<'live' | 'unverified' | 'de
 
       const lines = playlistText.split(/\r?\n/).map((line) => line.trim());
       const audioLines = lines.filter((line) => line.startsWith('#EXT-X-MEDIA:') && line.includes('TYPE=AUDIO'));
+      const strippedGroups = new Set<string>();
+      const survivingGroups = new Set<string>();
+
       if (audioLines.length > 0) {
-        const survivingAudio = audioLines.filter((line) => !isNonEnglishAudioLine(line));
+        const survivingAudio: string[] = [];
+        for (const line of audioLines) {
+          const gid = line.match(/GROUP-ID="([^"]+)"/i)?.[1];
+          if (isNonEnglishAudioLine(line)) {
+            if (gid) strippedGroups.add(gid);
+          } else {
+            survivingAudio.push(line);
+            if (gid) survivingGroups.add(gid);
+          }
+        }
         if (survivingAudio.length === 0) return 'dead';
         if (survivingAudio.some(isExplicitEnglishAudioLine)) stream.englishVerified = true;
       }
@@ -1881,6 +2015,15 @@ async function isAlive(stream: MovieStream): Promise<'live' | 'unverified' | 'de
       if (isMasterPlaylist) {
         for (let i = 0; i < lines.length; i++) {
           if (!lines[i].startsWith('#EXT-X-STREAM-INF:')) continue;
+          const audioGroup = lines[i].match(/AUDIO="([^"]+)"/i)?.[1];
+          if (audioGroup && strippedGroups.has(audioGroup) && !survivingGroups.has(audioGroup)) {
+            continue;
+          }
+          const infLang = lines[i].match(/LANGUAGE="([^"]+)"/i)?.[1];
+          const infName = lines[i].match(/NAME="([^"]+)"/i)?.[1];
+          if ((infLang && !isEnglishLanguageTag(infLang)) || (infName && !isEnglishLanguageTag(infName))) {
+            continue;
+          }
           for (let j = i + 1; j < lines.length; j++) {
             if (lines[j] && !lines[j].startsWith('#')) {
               reference = lines[j];
@@ -1888,6 +2031,9 @@ async function isAlive(stream: MovieStream): Promise<'live' | 'unverified' | 'de
             }
           }
           if (reference) break;
+        }
+        if (!reference && strippedGroups.size > 0 && survivingGroups.size === 0) {
+          return 'dead';
         }
       } else {
         reference = lines.find((line) => line && !line.startsWith('#')) || '';
@@ -2068,12 +2214,16 @@ export async function scrapeMovieStreams(
     const isHevc = (stream: MovieStream) =>
       /\(HEVC\)|h265|hevc/i.test(stream.providerName + ' ' + stream.url);
     const isPrimaryPstream = (stream: MovieStream) => stream.provider.startsWith('pstream-');
+    const enTier = (stream: MovieStream) =>
+      stream.englishVerified === true ? 0 : stream.englishVerified === false ? 2 : 1;
 
-    return [
-      ...unique.filter((stream) => !isHevc(stream) && isPrimaryPstream(stream)),
-      ...unique.filter((stream) => !isHevc(stream) && !isPrimaryPstream(stream)),
-      ...unique.filter(isHevc),
-    ];
+    return [...unique].sort((a, b) => {
+      const hevcDiff = Number(isHevc(a)) - Number(isHevc(b));
+      if (hevcDiff !== 0) return hevcDiff;
+      const enDiff = enTier(a) - enTier(b);
+      if (enDiff !== 0) return enDiff;
+      return Number(!isPrimaryPstream(a)) - Number(!isPrimaryPstream(b));
+    });
   };
 
   const collect = (): MovieStream[] => {
@@ -2443,46 +2593,123 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
       const wrap = (ref: string) =>
         `/api/movie-server/proxy?url=${encodeURIComponent(childUrl(ref, resolvedBase, hostToken))}${hq}`;
 
-      let firstEnglishAudioAssigned = false;
-      const text = rawText
-        .split(/\r?\n/)
-        .filter((line) => !isNonEnglishAudioLine(line.trim()))
-        .map((line) => {
-          const trimmed = line.trim();
-          if (!trimmed) return line;
+      const rawLines = rawText.split(/\r?\n/);
+      const strippedAudioGroups = new Set<string>();
+      const survivingAudioGroups = new Set<string>();
+      const survivingAudioLines: string[] = [];
 
-          if (trimmed.startsWith('#EXT-X-MEDIA:') && trimmed.includes('TYPE=AUDIO')) {
-            let updated = line;
-            if (!firstEnglishAudioAssigned) {
-              firstEnglishAudioAssigned = true;
-              updated = updated.includes('DEFAULT=')
-                ? updated.replace(/DEFAULT=(?:YES|NO)/g, 'DEFAULT=YES')
-                : updated + ',DEFAULT=YES';
-              updated = updated.includes('AUTOSELECT=')
-                ? updated.replace(/AUTOSELECT=(?:YES|NO)/g, 'AUTOSELECT=YES')
-                : updated + ',AUTOSELECT=YES';
-            } else {
-              updated = updated.replace(/DEFAULT=YES/g, 'DEFAULT=NO');
-              if (updated.includes('AUTOSELECT=NO')) {
-                updated = updated.replace('AUTOSELECT=NO', 'AUTOSELECT=YES');
-              }
-            }
-            line = updated;
+      for (const rawLine of rawLines) {
+        const t = rawLine.trim();
+        if (t.startsWith('#EXT-X-MEDIA:') && t.includes('TYPE=AUDIO')) {
+          const gid = t.match(/GROUP-ID="([^"]+)"/i)?.[1];
+          if (isNonEnglishAudioLine(t)) {
+            if (gid) strippedAudioGroups.add(gid);
+          } else {
+            survivingAudioLines.push(t);
+            if (gid) survivingAudioGroups.add(gid);
           }
+        }
+      }
 
-          if (trimmed.startsWith('#')) {
-            return line.replace(/URI="([^"]+)"/g, (_m, ref) => {
+      // Prefer an explicit stereo/AAC English track as DEFAULT=YES when available
+      let preferredAudioIndex = survivingAudioLines.findIndex(
+        (l) => isExplicitEnglishAudioLine(l) && !/CHANNELS="6"/i.test(l) && !/ec-3|ac-3/i.test(l)
+      );
+      if (preferredAudioIndex < 0) {
+        preferredAudioIndex = survivingAudioLines.findIndex(isExplicitEnglishAudioLine);
+      }
+      if (preferredAudioIndex < 0) preferredAudioIndex = 0;
+
+      // Check how many #EXT-X-STREAM-INF lines survive after filtering orphaned audio groups
+      let totalStreamInf = 0;
+      let survivingStreamInf = 0;
+      for (const rawLine of rawLines) {
+        const t = rawLine.trim();
+        if (t.startsWith('#EXT-X-STREAM-INF:')) {
+          totalStreamInf++;
+          const gid = t.match(/AUDIO="([^"]+)"/i)?.[1];
+          if (!gid || !strippedAudioGroups.has(gid) || survivingAudioGroups.has(gid)) {
+            survivingStreamInf++;
+          }
+        }
+      }
+      const dropOrphanStreamInf = totalStreamInf > 1 && survivingStreamInf > 0;
+      const fallbackSurvivingGroup = [...survivingAudioGroups][0] || '';
+
+      let survivingAudioSeen = 0;
+      let skipNextUriLine = false;
+      const outputLines: string[] = [];
+
+      for (const line of rawLines) {
+        const trimmed = line.trim();
+        if (skipNextUriLine) {
+          if (!trimmed || !trimmed.startsWith('#')) {
+            skipNextUriLine = false;
+            continue;
+          }
+          skipNextUriLine = false;
+        }
+
+        if (!trimmed) {
+          outputLines.push(line);
+          continue;
+        }
+
+        if (trimmed.startsWith('#EXT-X-MEDIA:') && trimmed.includes('TYPE=AUDIO')) {
+          if (isNonEnglishAudioLine(trimmed)) continue;
+          const isPreferred = survivingAudioSeen === preferredAudioIndex;
+          survivingAudioSeen++;
+          let updated = line;
+          if (isPreferred) {
+            updated = updated.includes('DEFAULT=')
+              ? updated.replace(/DEFAULT=(?:YES|NO)/g, 'DEFAULT=YES')
+              : updated + ',DEFAULT=YES';
+            updated = updated.includes('AUTOSELECT=')
+              ? updated.replace(/AUTOSELECT=(?:YES|NO)/g, 'AUTOSELECT=YES')
+              : updated + ',AUTOSELECT=YES';
+          } else {
+            updated = updated.replace(/DEFAULT=YES/g, 'DEFAULT=NO');
+            if (updated.includes('AUTOSELECT=NO')) {
+              updated = updated.replace('AUTOSELECT=NO', 'AUTOSELECT=YES');
+            }
+          }
+          outputLines.push(
+            updated.replace(/URI="([^"]+)"/g, (_m, ref) => `URI="${wrap(ref)}"`)
+          );
+          continue;
+        }
+
+        if (trimmed.startsWith('#EXT-X-STREAM-INF:')) {
+          const gid = trimmed.match(/AUDIO="([^"]+)"/i)?.[1];
+          if (gid && strippedAudioGroups.has(gid) && !survivingAudioGroups.has(gid)) {
+            if (dropOrphanStreamInf) {
+              skipNextUriLine = true;
+              continue;
+            }
+            if (fallbackSurvivingGroup) {
+              outputLines.push(line.replace(/AUDIO="[^"]+"/i, `AUDIO="${fallbackSurvivingGroup}"`));
+              continue;
+            }
+          }
+        }
+
+        if (trimmed.startsWith('#')) {
+          outputLines.push(
+            line.replace(/URI="([^"]+)"/g, (_m, ref) => {
               const resolved = childUrl(ref, resolvedBase, hostToken);
               if (trimmed.includes('TYPE=SUBTITLES') && /\.srt(\?|$)/i.test(resolved)) {
                 return `URI="/api/movie-server/caption?url=${encodeURIComponent(resolved)}"`;
               }
               return `URI="${wrap(ref)}"`;
-            });
-          }
+            })
+          );
+          continue;
+        }
 
-          return wrap(trimmed);
-        })
-        .join('\n');
+        outputLines.push(wrap(trimmed));
+      }
+
+      const text = outputLines.join('\n');
 
       return new Response(text, {
         status: 200,

@@ -2,23 +2,65 @@
   "u_1ijwjb": {
     "items": [
       {
+        "id": "tv-2190",
+        "tmdbId": "2190",
+        "mediaType": "tv",
+        "title": "South Park",
+        "posterPath": "/k7n2EVge7G77eMr3brztRGG1fFU.jpg",
+        "backdropPath": "/3UviYOlhn8EgXMBuiT6MnUuo1w9.jpg",
+        "season": 1,
+        "episode": 1,
+        "currentTime": 1032,
+        "duration": 1327,
+        "progress": 78,
+        "updatedAt": 1796942617381
+      },
+      {
+        "id": "tv-63401",
+        "tmdbId": "63401",
+        "mediaType": "tv",
+        "title": "We Bare Bears",
+        "posterPath": "/3xWzlLZ0kAD6SkVZTekFM9lxZyP.jpg",
+        "backdropPath": "/cl5FVcBEgddaC7dUL8HDMH6m2tp.jpg",
+        "season": 2,
+        "episode": 1,
+        "currentTime": 111,
+        "duration": 690,
+        "progress": 16,
+        "updatedAt": 1796942463136
+      },
+      {
+        "id": "tv-117030",
+        "tmdbId": "117030",
+        "mediaType": "tv",
+        "title": "We Baby Bears",
+        "posterPath": "/cXJ1m6f8KORhoIcrPSOYap56aAe.jpg",
+        "backdropPath": "/A1g8X7atNe7sjIEDJIyGbmaDfJn.jpg",
+        "season": 1,
+        "episode": 1,
+        "currentTime": 15,
+        "duration": 684,
+        "progress": 2,
+        "updatedAt": 1796942263256
+      },
+      {
         "id": "movie-677638",
         "tmdbId": "677638",
         "mediaType": "movie",
         "title": "We Bare Bears: The Movie",
         "posterPath": "/khtIr0Gxtz52T10RRQZ42o1a5Ry.jpg",
         "backdropPath": "/pO1SnM5a1fEsYrFaVZW78Wb0zRJ.jpg",
-        "currentTime": 2850,
+        "currentTime": 313,
         "duration": 4138,
-        "progress": 69,
-        "updatedAt": 1796767089178
+        "progress": 8,
+        "updatedAt": 1796942237740
       }
     ],
     "removedIds": {
       "movie-1368337": 1796766756810,
-      "movie-1400940": 1796766757607
+      "movie-1400940": 1796942224368
     },
-    "updatedAt": 1796767089178
+    "updatedAt": 1796942617381
   },
   "u_y43vhp": {
     "items": [

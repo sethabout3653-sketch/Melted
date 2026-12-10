@@ -4,12 +4,6 @@ import { useWebRTC } from '../services/useWebRTC';
 import {
   auth,
   db,
-  consumeFrostHubRedirectSignIn,
-  extractGoogleProfile,
-  FrostHubAuthError,
-  signInToFrostHubWithGoogle,
-  signOutFromFrostHub,
-  type FrostHubGoogleProfile,
 } from '../services/firebase';
 import { signInAnonymously, onAuthStateChanged } from 'firebase/auth';
 import { doc, getDocFromServer } from 'firebase/firestore';
@@ -109,144 +103,18 @@ export function useGlobalChat({
   }, [firebaseUserId]);
 
   const hasAttemptedAnonAuth = useRef(false);
-  const manualSignedOutRef = useRef(false);
-  const [googleUser, setGoogleUser] = useState<FrostHubGoogleProfile | null>(() =>
-    extractGoogleProfile(auth.currentUser)
-  );
-  const [isSigningInWithGoogle, setIsSigningInWithGoogle] = useState(false);
-  const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
-  const [googleAuthUnauthorizedDomain, setGoogleAuthUnauthorizedDomain] = useState<string | null>(null);
-
-  const clearGoogleAuthError = useCallback(() => {
-    setGoogleAuthError(null);
-    setGoogleAuthUnauthorizedDomain(null);
-  }, []);
-
-  const applyGoogleProfile = useCallback((profile: FrostHubGoogleProfile) => {
-    setGoogleUser(profile);
-    setGoogleAuthError(null);
-    setGoogleAuthUnauthorizedDomain(null);
-    setCurrentUser((prev) => {
-      const nextName = profile.displayName || prev.username;
-      const nextAvatar = profile.photoURL || prev.avatar_url;
-      try {
-        localStorage.setItem('frosthub_chat_user_id', profile.uid);
-        localStorage.setItem('frosthub_chat_username', nextName);
-        if (nextAvatar) localStorage.setItem('frosthub_chat_avatar_url', nextAvatar);
-        localStorage.setItem('frosthub_google_linked_uid', profile.uid);
-      } catch {}
-      return {
-        ...prev,
-        id: profile.uid,
-        username: nextName,
-        avatar_url: nextAvatar,
-      };
-    });
-  }, []);
-
-  const signInWithGoogle = useCallback(async (options?: { forceBridge?: boolean }) => {
-    setGoogleAuthError(null);
-    setGoogleAuthUnauthorizedDomain(null);
-    setIsSigningInWithGoogle(true);
-    try {
-      manualSignedOutRef.current = false;
-      const profile = await signInToFrostHubWithGoogle(options);
-      applyGoogleProfile(profile);
-      return profile;
-    } catch (err: any) {
-      setGoogleAuthError(err?.message || 'Could not sign in with Google.');
-      if (err instanceof FrostHubAuthError && err.unauthorizedDomain) {
-        setGoogleAuthUnauthorizedDomain(err.unauthorizedDomain);
-      } else if (typeof err?.message === 'string' && err.message.includes('Authorized Domains')) {
-        setGoogleAuthUnauthorizedDomain(typeof window !== 'undefined' ? window.location.hostname : null);
-      }
-      return null;
-    } finally {
-      setIsSigningInWithGoogle(false);
-    }
-  }, [applyGoogleProfile]);
-
-  const signOutGoogle = useCallback(async () => {
-    setGoogleAuthError(null);
-    setGoogleAuthUnauthorizedDomain(null);
-    manualSignedOutRef.current = true;
-    try {
-      await signOutFromFrostHub();
-    } catch {}
-    setGoogleUser(null);
-    const fallbackGuestId = 'u_' + Math.random().toString(36).slice(2, 8);
-    try {
-      localStorage.removeItem('frosthub_google_linked_uid');
-      localStorage.setItem('frosthub_chat_user_id', fallbackGuestId);
-    } catch {}
-    setCurrentUser((prev) => ({
-      ...prev,
-      id: fallbackGuestId,
-    }));
-  }, []);
-
-  // Complete any pending redirect-based Google Sign-In result on page load
-  useEffect(() => {
-    let active = true;
-    consumeFrostHubRedirectSignIn()
-      .then((profile) => {
-        if (active && profile) {
-          manualSignedOutRef.current = false;
-          applyGoogleProfile(profile);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [applyGoogleProfile]);
 
   // Firebase Auth & Connection Guard
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
-      if (user && !user.isAnonymous) {
-        const profile = extractGoogleProfile(user);
-        setGoogleUser(profile);
-        if (profile) {
-          setCurrentUser((prev) => {
-            const linkedUid = (() => {
-              try {
-                return localStorage.getItem('frosthub_google_linked_uid');
-              } catch {
-                return null;
-              }
-            })();
-            const isFreshLink = linkedUid !== profile.uid;
-            const nextName = isFreshLink && profile.displayName ? profile.displayName : prev.username;
-            const nextAvatar = isFreshLink && profile.photoURL ? profile.photoURL : prev.avatar_url;
-            try {
-              localStorage.setItem('frosthub_chat_user_id', profile.uid);
-              localStorage.setItem('frosthub_chat_username', nextName);
-              if (nextAvatar) localStorage.setItem('frosthub_chat_avatar_url', nextAvatar);
-              localStorage.setItem('frosthub_google_linked_uid', profile.uid);
-            } catch {}
-            return {
-              ...prev,
-              id: profile.uid,
-              username: nextName,
-              avatar_url: nextAvatar,
-            };
-          });
-        }
-      } else {
-        setGoogleUser(null);
-      }
-
-      if (!user && !hasAttemptedAnonAuth.current && !manualSignedOutRef.current) {
+      if (!user && !hasAttemptedAnonAuth.current) {
         hasAttemptedAnonAuth.current = true;
         try {
           await signInAnonymously(auth);
         } catch {
-          // If anonymous auth is not enabled in Firebase project, log gracefully without repeating
           console.info('[Firebase] Anonymous sign-in skipped or disabled (auth/admin-restricted-operation). App is fully operational via WebSocket/local mode.');
         }
       } else if (user) {
-        // Test connection as required by security skill
         try {
           await getDocFromServer(doc(db, 'test', 'connection'));
         } catch (error: any) {
@@ -266,8 +134,7 @@ export function useGlobalChat({
         e.key !== 'frosthub_chat_user_id' &&
         e.key !== 'frosthub_chat_username' &&
         e.key !== 'frosthub_chat_avatar_url' &&
-        e.key !== 'frosthub_chat_usercolor' &&
-        e.key !== 'frosthub_google_linked_uid'
+        e.key !== 'frosthub_chat_usercolor'
       ) {
         return;
       }
@@ -283,15 +150,37 @@ export function useGlobalChat({
           avatar_color: nextColor || prev.avatar_color,
           avatar_url: nextAvatar,
         }));
-        if (!localStorage.getItem('frosthub_google_linked_uid')) {
-          setGoogleUser(null);
-        } else if (auth.currentUser && !auth.currentUser.isAnonymous) {
-          setGoogleUser(extractGoogleProfile(auth.currentUser));
-        }
       } catch {}
     };
+    const handleAccountUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      const session = detail?.session;
+      if (session?.uid && session?.username) {
+        setCurrentUser((prev) => ({
+          ...prev,
+          id: session.uid,
+          username: session.username,
+          avatar_color: session.avatarColor || prev.avatar_color,
+        }));
+      } else {
+        const fallbackId = (() => {
+          try {
+            return localStorage.getItem('frosthub_chat_user_id');
+          } catch {
+            return null;
+          }
+        })();
+        if (fallbackId) {
+          setCurrentUser((prev) => ({ ...prev, id: fallbackId }));
+        }
+      }
+    };
     window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
+    window.addEventListener('frosthub:account_updated', handleAccountUpdated);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('frosthub:account_updated', handleAccountUpdated);
+    };
   }, []);
 
   const chat = useWebSocketDatabase(currentUser);
@@ -1039,16 +928,6 @@ export function useGlobalChat({
       activeChannel,
       setActiveChannel,
 
-      // Frosted Google Account Auth
-      googleUser,
-      isGoogleSignedIn: Boolean(googleUser),
-      isSigningInWithGoogle,
-      googleAuthError,
-      googleAuthUnauthorizedDomain,
-      clearGoogleAuthError,
-      signInWithGoogle,
-      signOutGoogle,
-
       ...chat,
     }),
     [
@@ -1076,13 +955,6 @@ export function useGlobalChat({
       toggleCamera,
       toggleScreenShare,
       activeChannel,
-      googleUser,
-      isSigningInWithGoogle,
-      googleAuthError,
-      googleAuthUnauthorizedDomain,
-      clearGoogleAuthError,
-      signInWithGoogle,
-      signOutGoogle,
       chat,
     ]
   );

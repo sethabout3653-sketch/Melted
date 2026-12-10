@@ -36,37 +36,13 @@ import {
   Maximize2,
   Minimize2,
   User,
-  LogOut,
-  Copy,
-  ExternalLink
+  LogOut
 } from 'lucide-react';
 
 import { UserAvatar } from './UserAvatar';
 import { processAvatarImage, persistAvatarUrl } from '../utils/avatarUtils';
 import { FontSettingsSection } from './FontSettingsSection';
 import { FrostHubLogo } from './FrostHubLogo';
-import { FIREBASE_AUTHORIZED_DOMAINS_URL } from '../services/firebase';
-
-const GoogleLogoIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
-  <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
-    <path
-      fill="#4285F4"
-      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-    />
-    <path
-      fill="#34A853"
-      d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.1.74-2.51 1.18-4.22 1.18-3.25 0-6.01-2.19-6.99-5.14H1.01v3.14C3.05 21.22 7.21 24 12 24Z"
-    />
-    <path
-      fill="#FBBC05"
-      d="M5.01 14.03c-.25-.74-.39-1.54-.39-2.36 0-.82.14-1.62.39-2.36V6.17H1.01A11.96 11.96 0 0 0 0 11.67c0 1.94.46 3.77 1.01 5.5l4-3.14Z"
-    />
-    <path
-      fill="#EA4335"
-      d="M12 4.75c1.8 0 3.41.62 4.68 1.84l3.51-3.51C18.07 1.19 15.3 0 12 0 7.21 0 3.05 2.78 1.01 6.84l4 3.14C5.99 7.03 8.75 4.75 12 4.75Z"
-    />
-  </svg>
-);
 
 interface ChatViewProps {
   globalChat: any;
@@ -1352,17 +1328,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
     setScreenShareError,
     toggleCamera,
     toggleScreenShare,
-    googleUser,
-    isGoogleSignedIn,
-    isSigningInWithGoogle,
-    googleAuthError,
-    googleAuthUnauthorizedDomain,
-    clearGoogleAuthError,
-    signInWithGoogle,
-    signOutGoogle,
   } = globalChat;
-
-  const [copiedAuthDomain, setCopiedAuthDomain] = useState(false);
 
   const toggleMute = () => setIsMuted(!isMuted);
 
@@ -2198,20 +2164,8 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
           </div>
         </div>
 
-        {/* CURRENT USER FOOTER + GOOGLE ACCOUNT */}
-        <div className="p-3 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 shrink-0 space-y-2">
-          {!isGoogleSignedIn && (
-            <button
-              type="button"
-              disabled={isSigningInWithGoogle}
-              onClick={() => void signInWithGoogle?.()}
-              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700/80 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
-              title="Sign in to Frosted with any Google account (including @bcpss.org)"
-            >
-              <GoogleLogoIcon className="w-4 h-4 shrink-0" />
-              <span className="truncate">{isSigningInWithGoogle ? 'Signing in...' : 'Sign in with Google'}</span>
-            </button>
-          )}
+        {/* CURRENT USER FOOTER */}
+        <div className="p-3 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 shrink-0">
           <div className="flex items-center justify-between">
             <motion.div
               whileHover={{ scale: 1.01 }}
@@ -2228,7 +2182,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                   {currentUser.username}
                 </div>
                 <div className="text-[10px] text-slate-400 dark:text-slate-500 font-bold truncate">
-                  {isGoogleSignedIn && googleUser?.email ? googleUser.email : 'ACTIVE NOW'}
+                  ACTIVE NOW
                 </div>
               </div>
             </motion.div>
@@ -2297,32 +2251,6 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                 </div>
 
                 <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-                  {/* Frosted Google Sign-In / Signed-in Pill */}
-                  {isGoogleSignedIn ? (
-                    <button
-                      type="button"
-                      onClick={() => setIsProfileModalOpen(true)}
-                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-600 dark:text-emerald-300 text-xs font-bold transition-colors cursor-pointer max-w-[160px]"
-                      title={`Signed in to Frosted as ${googleUser?.email || currentUser.username}`}
-                    >
-                      <GoogleLogoIcon className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate hidden sm:inline">{googleUser?.email || currentUser.username}</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={isSigningInWithGoogle}
-                      onClick={() => void signInWithGoogle?.()}
-                      className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white text-xs font-bold shadow-sm transition-colors cursor-pointer disabled:opacity-50"
-                      title="Sign in to Frosted with any Google account (including @bcpss.org)"
-                    >
-                      <GoogleLogoIcon className="w-3.5 h-3.5 shrink-0" />
-                      <span className="hidden xs:inline sm:inline">
-                        {isSigningInWithGoogle ? 'Signing in...' : 'Sign in with Google'}
-                      </span>
-                    </button>
-                  )}
-
                   {/* Mobile Search Toggle */}
                   <button
                     type="button"
@@ -3611,18 +3539,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
               </div>
 
               {/* Mobile User Footer */}
-              <div className="mt-auto pt-4 border-t border-slate-200 dark:border-slate-800 shrink-0 space-y-2">
-                {!isGoogleSignedIn && (
-                  <button
-                    type="button"
-                    disabled={isSigningInWithGoogle}
-                    onClick={() => void signInWithGoogle?.()}
-                    className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    <GoogleLogoIcon className="w-4 h-4 shrink-0" />
-                    <span>{isSigningInWithGoogle ? 'Signing in...' : 'Sign in with Google'}</span>
-                  </button>
-                )}
+              <div className="mt-auto pt-4 border-t border-slate-200 dark:border-slate-800 shrink-0">
                 <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
@@ -3636,7 +3553,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                     <div className="min-w-0">
                       <div className="font-black text-slate-900 dark:text-white text-xs truncate">{currentUser.username}</div>
                       <div className="text-[9px] text-slate-400 dark:text-slate-500 font-bold truncate">
-                        {isGoogleSignedIn && googleUser?.email ? googleUser.email : 'EDIT PROFILE'}
+                        EDIT PROFILE
                       </div>
                     </div>
                   </button>
@@ -3669,106 +3586,6 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
               >
                 <X className="w-5 h-5" />
               </button>
-            </div>
-
-            {/* Frosted Google Account Sign-In Section (supports any domain including @bcpss.org) */}
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h4 className="text-xs font-black uppercase tracking-widest text-slate-700 dark:text-slate-200">
-                    Frosted Google Account
-                  </h4>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Works with any Google account, including Gmail &amp; @bcpss.org.
-                  </p>
-                </div>
-                {isGoogleSignedIn && (
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold shrink-0">
-                    Connected
-                  </span>
-                )}
-              </div>
-
-              {isGoogleSignedIn && googleUser ? (
-                <div className="flex items-center justify-between gap-3 pt-1">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    {renderAvatar({ username: googleUser.displayName, avatar_url: googleUser.photoURL }, 'w-9 h-9 text-xs')}
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{googleUser.displayName}</div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{googleUser.email}</div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void signOutGoogle?.()}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-bold transition-colors cursor-pointer shrink-0"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>Sign Out</span>
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={isSigningInWithGoogle}
-                  onClick={() => void signInWithGoogle?.()}
-                  className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold shadow-sm transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  <GoogleLogoIcon className="w-4 h-4 shrink-0" />
-                  <span>{isSigningInWithGoogle ? 'Connecting Google Account...' : 'Sign in to Frosted with Google'}</span>
-                </button>
-              )}
-
-              {googleAuthError && (
-                <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-[11px] font-semibold space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <span>{googleAuthError}</span>
-                    <button
-                      type="button"
-                      onClick={() => clearGoogleAuthError?.()}
-                      className="p-0.5 hover:opacity-75 cursor-pointer shrink-0"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  {(googleAuthUnauthorizedDomain || googleAuthError.includes('Authorized Domains')) && (
-                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                      <button
-                        type="button"
-                        onClick={() => void signInWithGoogle?.({ forceBridge: true })}
-                        className="px-2.5 py-1 rounded-lg bg-[var(--brand-blue)] text-white text-[10px] font-bold hover:opacity-90 cursor-pointer"
-                      >
-                        Retry via Auth Bridge
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const domain =
-                            googleAuthUnauthorizedDomain ||
-                            (typeof window !== 'undefined' ? window.location.hostname : '');
-                          if (!domain) return;
-                          navigator.clipboard?.writeText(domain).catch(() => {});
-                          setCopiedAuthDomain(true);
-                          window.setTimeout(() => setCopiedAuthDomain(false), 1800);
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold hover:opacity-90 cursor-pointer"
-                      >
-                        {copiedAuthDomain ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
-                        <span>{copiedAuthDomain ? 'Domain Copied' : 'Copy Domain'}</span>
-                      </button>
-                      <a
-                        href={FIREBASE_AUTHORIZED_DOMAINS_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold hover:opacity-90"
-                      >
-                        <ExternalLink className="w-3 h-3" />
-                        <span>Firebase Authorized Domains</span>
-                      </a>
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
 
             {/* Avatar Preview & Upload */}

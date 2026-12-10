@@ -7,6 +7,14 @@ import { GameCard } from './components/GameCard';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FrostHubLogo } from './components/FrostHubLogo';
 import { FrostHubLoadingScreen } from './components/FrostHubLoadingScreen';
+import { FrostedWelcomeOverlay } from './components/FrostedWelcomeOverlay';
+import { FrostedAuthModal } from './components/FrostedAuthModal';
+import {
+  clearLocalAccountSession,
+  getStoredFrostedAccount,
+  hasCompletedOnboarding,
+  type FrostedAccountSession,
+} from './services/frostedAuthService';
 import { InAppNotificationToast } from './components/InAppNotificationToast';
 import { VoiceAudioEngine } from './components/VoiceAudioEngine';
 import { getAllGames, getUGSGames, getCKVGames, mergeUgsGames, deduplicateAcrossLibraries } from './services/gameService';
@@ -213,6 +221,34 @@ export default function App() {
   }, []);
 
   const [hasOpenedThemeModal, setHasOpenedThemeModal] = useState(false);
+  const [frostedAccount, setFrostedAccount] = useState<FrostedAccountSession | null>(() => getStoredFrostedAccount());
+  const [showWelcomeOnboarding, setShowWelcomeOnboarding] = useState<boolean>(() => !hasCompletedOnboarding());
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<'login' | 'signup'>('login');
+
+  useEffect(() => {
+    const onAccountUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail && 'session' in detail) {
+        setFrostedAccount(detail.session ?? null);
+      } else {
+        setFrostedAccount(getStoredFrostedAccount());
+      }
+    };
+    window.addEventListener('frosthub:account_updated', onAccountUpdated);
+    return () => window.removeEventListener('frosthub:account_updated', onAccountUpdated);
+  }, []);
+
+  const handleOpenAuthModal = useCallback((mode: 'login' | 'signup' = 'login') => {
+    setAuthModalMode(mode);
+    setIsAuthModalOpen(true);
+  }, []);
+
+  const handleFrostedSignOut = useCallback(() => {
+    clearLocalAccountSession();
+    setFrostedAccount(null);
+  }, []);
+
   const [activeGame, setActiveGame] = useState<GameItem | null>(null);
   const [activeMedia, setActiveMedia] = useState<{ title: string; mediaType: 'movie' | 'tv'; season?: number; episode?: number } | null>(null);
 
@@ -567,19 +603,21 @@ export default function App() {
     theme,
     onToggleTheme: toggleTheme,
     onOpenThemeSelector: handleOpenThemeSelector,
-    googleUser: globalChat.googleUser,
-    isGoogleSignedIn: globalChat.isGoogleSignedIn,
-    isSigningInWithGoogle: globalChat.isSigningInWithGoogle,
-    googleAuthError: globalChat.googleAuthError,
-    googleAuthUnauthorizedDomain: globalChat.googleAuthUnauthorizedDomain,
-    onGoogleSignIn: globalChat.signInWithGoogle,
-    onGoogleSignOut: globalChat.signOutGoogle,
-    onClearGoogleAuthError: globalChat.clearGoogleAuthError,
+    frostedAccount,
+    onOpenAuthModal: handleOpenAuthModal,
+    onFrostedSignOut: handleFrostedSignOut,
   };
 
   return (
     <>
       <FrostHubLoadingScreen />
+      <FrostedWelcomeOverlay
+        visible={showWelcomeOnboarding}
+        onComplete={(session) => {
+          if (session) setFrostedAccount(session);
+          setShowWelcomeOnboarding(false);
+        }}
+      />
       <AppCanvasBackground themeConfig={themeConfig} isDark={theme === 'dark'} />
       <div 
         className={`relative z-10 text-slate-900 dark:text-slate-100 flex font-sans selection:bg-[var(--brand-blue)] selection:text-white dark:border-slate-900 transition-colors overflow-hidden ${
@@ -985,6 +1023,14 @@ export default function App() {
           />
         </Suspense>
       )}
+
+      {/* Login & Account Menu Modal */}
+      <FrostedAuthModal
+        isOpen={isAuthModalOpen}
+        initialMode={authModalMode}
+        onClose={() => setIsAuthModalOpen(false)}
+        frostedAccount={frostedAccount}
+      />
 
       </div>
     </>

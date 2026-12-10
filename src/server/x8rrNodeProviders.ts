@@ -5,6 +5,7 @@ import {
   type MovieCaption,
   type MovieStream,
   type ProviderTask,
+  type TmdbMediaDetails,
 } from './x8rrMoviesEngine';
 
 const UA =
@@ -387,19 +388,22 @@ export async function hexaExtract(
     const results = await Promise.all(
       servers.map(async (server): Promise<MovieStream | null> => {
         try {
+          if (!isEnglishLanguageTag(server)) return null;
           const data = await call({ 'X-Only-Sources': '1', 'X-Server': server });
           const src = Array.isArray(data?.sources)
             ? data.sources.find((s: any) => s?.server === server) || data.sources[0]
             : data?.sources;
           const url = src?.url || src?.file;
           if (typeof url !== 'string' || !/^https?:\/\//.test(url)) return null;
-          if (!isEnglishLanguageTag(src?.language || src?.lang)) return null;
+          const rawLang = String(src?.language || src?.lang || src?.label || '').trim();
+          if (!isEnglishLanguageTag(rawLang)) return null;
           return {
             url,
             type: /\.mp4(\?|$)/i.test(url) ? 'file' : 'hls',
             provider: 'hexa',
             providerName: 'Hexa ' + server[0].toUpperCase() + server.slice(1),
             headers: { Referer: HEXA_SITE + '/', Origin: HEXA_SITE },
+            ...(/^(en|eng|english)$/i.test(rawLang) ? { englishVerified: true } : {}),
           };
         } catch {
           return null;
@@ -552,7 +556,8 @@ export async function vidlinkExtract(
   type: 'movie' | 'tv',
   tmdbId: string,
   season?: number | string,
-  episode?: number | string
+  episode?: number | string,
+  mediaMeta?: TmdbMediaDetails | null
 ): Promise<MovieStream[]> {
   try {
     const getAdv = await getVidlinkEncoder();
@@ -570,6 +575,11 @@ export async function vidlinkExtract(
     if (!r.ok) return [];
     const stream = ((await r.json()) as any)?.stream;
     if (!stream) return [];
+
+    const streamLang = String(stream.language || stream.lang || stream.label || '').trim();
+    if (!isEnglishLanguageTag(streamLang)) return [];
+    const isNonEnglishOriginal = Boolean(mediaMeta?.originalLanguage && !/^en/i.test(mediaMeta.originalLanguage));
+    const streamExplicitEn = /^(en|eng|english)$/i.test(streamLang);
 
     const captions: MovieCaption[] = Array.isArray(stream.captions)
       ? stream.captions
@@ -600,6 +610,7 @@ export async function vidlinkExtract(
           providerName: 'VidLink',
           url: stream.playlist,
           type: 'hls',
+          ...(streamExplicitEn ? { englishVerified: true } : isNonEnglishOriginal ? { englishVerified: false } : {}),
           ...(captions.length ? { captions } : {}),
           ...withHeaders(stream.playlist, stream.headers),
         },
@@ -608,7 +619,7 @@ export async function vidlinkExtract(
 
     if (stream.type === 'file' && stream.qualities) {
       return Object.entries(stream.qualities)
-        .filter(([, q]: [string, any]) => isPlayableVidlinkUrl(q?.url))
+        .filter(([, q]: [string, any]) => isPlayableVidlinkUrl(q?.url) && isEnglishLanguageTag(q?.language || q?.lang))
         .sort(([a], [b]) => (parseInt(b, 10) || 0) - (parseInt(a, 10) || 0))
         .map(([q, v]: [string, any]) => ({
           provider: 'vidlink',
@@ -616,6 +627,11 @@ export async function vidlinkExtract(
           url: v.url,
           type: 'file' as const,
           quality: /^\d+$/.test(q) ? `${q}p` : q,
+          ...(streamExplicitEn || /^(en|eng|english)$/i.test(String(v?.language || v?.lang || '').trim())
+            ? { englishVerified: true }
+            : isNonEnglishOriginal
+              ? { englishVerified: false }
+              : {}),
           ...(captions.length ? { captions } : {}),
           ...withHeaders(v.url, { ...(stream.headers || {}), ...(v.headers || {}) }, v.codecName),
         }));
@@ -1193,6 +1209,10 @@ async function vidfastFamilyExtract(
     for (const item of found) {
       if (!item) continue;
       const { name: server, description, obj } = item;
+      const objLang = String(obj?.language || obj?.lang || '').trim();
+      if (!isEnglishLanguageTag(server) || !isEnglishLanguageTag(description) || !isEnglishLanguageTag(objLang)) {
+        continue;
+      }
       if (seen.has(obj.url)) continue;
       seen.add(obj.url);
       const isFile = obj.mp4 === true || /\.mp4(\?|$)/i.test(obj.url);
@@ -1208,11 +1228,14 @@ async function vidfastFamilyExtract(
             }))
         : [];
 
+      const explicitEn =
+        /\b(en|eng|english)\b/i.test(`${server || ''} ${description || ''} ${objLang}`);
       const s: MovieStream = {
         url: obj.url,
         type: isFile ? 'file' : 'hls',
         provider: opts.id,
         providerName: `${opts.name} ${server}`,
+        ...(explicitEn ? { englishVerified: true } : {}),
         ...(captions.length ? { captions } : {}),
       };
       if (/4k/i.test(description || '')) s.quality = '2160p';
@@ -1839,7 +1862,13 @@ export async function cinesrcExtract(
     if (!Array.isArray(providers) || !providers.length) return [];
 
     const top = providers
-      .filter((p: any) => (p.rank == null || p.rank >= 0) && isEnglishLanguageTag(p.language || p.lang))
+      .filter(
+        (p: any) =>
+          (p.rank == null || p.rank >= 0) &&
+          isEnglishLanguageTag(p.language || p.lang) &&
+          isEnglishLanguageTag(p.name) &&
+          isEnglishLanguageTag(p.description)
+      )
       .sort((a: any, b: any) => (b.rank || 0) - (a.rank || 0))
       .slice(0, 3);
 
@@ -1882,6 +1911,7 @@ export async function cinesrcExtract(
             data = decrypt ? await decrypt(raw) : JSON.parse(raw);
           } catch {}
           if (!data?.url) return results;
+          if (!isEnglishLanguageTag(data?.language || data?.lang)) return results;
 
           const captions: MovieCaption[] = Array.isArray(data.subtitles)
             ? data.subtitles
@@ -1897,6 +1927,7 @@ export async function cinesrcExtract(
 
           const urls = Array.isArray(data.url) ? data.url : [data.url];
           for (const u of urls) {
+            if (u && typeof u === 'object' && !isEnglishLanguageTag(u.language || u.lang)) continue;
             let streamUrl = typeof u === 'string' ? u : u?.url;
             if (!streamUrl && u?.hash && config.streamUrlActionId) {
               const r = await cineCallAction(config.streamUrlActionId, [u.hash], fullPath, {}, cookies).catch(() => null);
@@ -1905,6 +1936,9 @@ export async function cinesrcExtract(
             if (!streamUrl) continue;
             if (streamUrl.startsWith('/')) streamUrl = CINE_BASE + streamUrl;
             const hls = u?.format === 'hls' || /m3u8/i.test(streamUrl);
+            const explicitEn = /\b(en|eng|english)\b/i.test(
+              `${prov.language || prov.lang || ''} ${data.language || data.lang || ''} ${u?.language || u?.lang || ''}`
+            );
             results.push({
               url: streamUrl,
               type: hls ? 'hls' : 'file',
@@ -1912,6 +1946,7 @@ export async function cinesrcExtract(
               provider: 'cinesrc',
               providerName: 'CineSrc ' + String(prov.name || prov.id || '').replace(/[^\w\s]/g, '').trim(),
               headers: { Referer: CINE_BASE + '/', Origin: CINE_BASE },
+              ...(explicitEn ? { englishVerified: true } : {}),
               ...(captions.length ? { captions } : {}),
             });
           }

@@ -53,6 +53,23 @@
         "updatedAt": { "type": "number" }
       },
       "required": ["userId"]
+    },
+    "FrostedAccount": {
+      "title": "FrostedAccount",
+      "description": "User account profile with salted password hash saved in Firestore",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "usernameKey": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[a-z0-9_\\-]+$" },
+        "passwordSalt": { "type": "string", "maxLength": 128 },
+        "passwordHash": { "type": "string", "maxLength": 256 },
+        "avatarColor": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "lastLoginAt": { "type": "number" }
+      },
+      "required": ["uid", "username", "usernameKey", "passwordSalt", "passwordHash", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -71,6 +88,10 @@
     "/user_watch_history/{userId}": {
       "schema": { "$ref": "#/entities/UserWatchHistory" },
       "description": "Persistent user Continue Watching progress across refreshes"
+    },
+    "/frosted_accounts/{usernameKey}": {
+      "schema": { "$ref": "#/entities/FrostedAccount" },
+      "description": "Frosted username and salted-hash password accounts saved in Firebase"
     }
   }
 }

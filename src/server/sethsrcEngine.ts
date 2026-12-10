@@ -14,6 +14,7 @@ import {
   renderX8rrEmbedHtml,
   listMovieProviders,
   listMovieProvidersAsync,
+  isNonEnglishAudioLine,
   type ScrapeProgressEvent,
 } from './x8rrMoviesEngine';
 import { NODE_EXTRA_MOVIE_PROVIDERS } from './x8rrNodeProviders';
@@ -52,34 +53,6 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
 
   // Short-TTL redirect target cache to eliminate extra redirect hops on every live manifest poll
   const redirectCache = new Map<string, { resolvedUrl: string; expiresAt: number }>();
-
-  const NON_ENGLISH_CODES = new Set([
-    'es', 'spa', 'fr', 'fra', 'fre', 'de', 'deu', 'ger', 'it', 'ita',
-    'pt', 'por', 'ru', 'rus', 'ar', 'ara', 'zh', 'zho', 'chi', 'hi', 'hin',
-    'ja', 'jpn', 'ko', 'kor', 'nl', 'nld', 'dut', 'pl', 'pol', 'tr', 'tur',
-    'vi', 'vie', 'sv', 'swe', 'no', 'nor', 'da', 'dan', 'fi', 'fin',
-    'el', 'ell', 'gre', 'he', 'heb', 'th', 'tha', 'id', 'ind', 'uk', 'ukr',
-    'ro', 'ron', 'rum', 'cs', 'ces', 'cze', 'hu', 'hun'
-  ]);
-  const NON_ENGLISH_NAME_REGEX =
-    /\b(spanish|español|espanol|castellano|french|français|francais|german|deutsch|italian|italiano|portuguese|português|portugues|russian|arabic|chinese|mandarin|cantonese|hindi|japanese|korean|dutch|polish|turkish|vietnamese|ukrainian)\b/i;
-
-  const isNonEnglishAudio = (line: string) => {
-    if (!line.startsWith('#EXT-X-MEDIA:') || !line.includes('TYPE=AUDIO')) return false;
-    const langMatch = line.match(/LANGUAGE="([^"]+)"/i);
-    const nameMatch = line.match(/NAME="([^"]+)"/i);
-    const lang = (langMatch ? langMatch[1] : '').toLowerCase().trim();
-    const name = (nameMatch ? nameMatch[1] : '').toLowerCase().trim();
-    if (lang) {
-      const baseLang = lang.split(/[-_]/)[0];
-      if (baseLang === 'en' || baseLang === 'eng') return false;
-      if (NON_ENGLISH_CODES.has(lang) || NON_ENGLISH_CODES.has(baseLang)) return true;
-    }
-    if (name && NON_ENGLISH_NAME_REGEX.test(name)) {
-      return true;
-    }
-    return false;
-  };
 
   // 2. Stream Router / Reverse Proxy (/api/proxy-stream)
   app.options('/api/proxy-stream', (_req, res) => {
@@ -249,9 +222,71 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
 
           const refSuffix = explicitReferer ? `&referer=${encodeURIComponent(explicitReferer)}` : '';
-          const rewritten = text
-            .split(/\r?\n/)
-            .filter((line) => !isNonEnglishAudio(line.trim()))
+          const rawLines = text.split(/\r?\n/);
+          const strippedAudioGroups = new Set<string>();
+          const survivingAudioGroups = new Set<string>();
+          for (const rawLine of rawLines) {
+            const trimmed = rawLine.trim();
+            if (trimmed.startsWith('#EXT-X-MEDIA:') && trimmed.includes('TYPE=AUDIO')) {
+              const gidMatch = trimmed.match(/GROUP-ID="([^"]+)"/i);
+              const gid = gidMatch ? gidMatch[1] : '';
+              if (isNonEnglishAudioLine(trimmed)) {
+                if (gid) strippedAudioGroups.add(gid);
+              } else if (gid) {
+                survivingAudioGroups.add(gid);
+              }
+            }
+          }
+          for (const gid of survivingAudioGroups) {
+            strippedAudioGroups.delete(gid);
+          }
+
+          let totalStreamInf = 0;
+          let survivingStreamInf = 0;
+          for (const rawLine of rawLines) {
+            const trimmed = rawLine.trim();
+            if (trimmed.startsWith('#EXT-X-STREAM-INF:')) {
+              totalStreamInf++;
+              const gid = trimmed.match(/AUDIO="([^"]+)"/i)?.[1];
+              if (!gid || !strippedAudioGroups.has(gid)) {
+                survivingStreamInf++;
+              }
+            }
+          }
+          const dropOrphanStreamInf = totalStreamInf > 1 && survivingStreamInf > 0;
+          const fallbackSurvivingGroup = [...survivingAudioGroups][0] || '';
+
+          const cleanedLines: string[] = [];
+          let skipNextUriLine = false;
+          for (const line of rawLines) {
+            const trimmed = line.trim();
+            if (skipNextUriLine) {
+              if (!trimmed || !trimmed.startsWith('#')) {
+                skipNextUriLine = false;
+                continue;
+              }
+              skipNextUriLine = false;
+            }
+            if (isNonEnglishAudioLine(trimmed)) {
+              continue;
+            }
+            if (trimmed.startsWith('#EXT-X-STREAM-INF:') && strippedAudioGroups.size > 0) {
+              const audioGrpMatch = trimmed.match(/AUDIO="([^"]+)"/i);
+              if (audioGrpMatch && strippedAudioGroups.has(audioGrpMatch[1])) {
+                if (dropOrphanStreamInf) {
+                  skipNextUriLine = true;
+                  continue;
+                }
+                if (fallbackSurvivingGroup) {
+                  cleanedLines.push(line.replace(/AUDIO="[^"]+"/i, `AUDIO="${fallbackSurvivingGroup}"`));
+                  continue;
+                }
+              }
+            }
+            cleanedLines.push(line);
+          }
+
+          const rewritten = cleanedLines
             .map((line) => {
               const trimmed = line.trim();
               if (!trimmed) return line;

@@ -1137,17 +1137,40 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
         hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_ev, data) => {
           if (cancelled || !Array.isArray(data.audioTracks) || data.audioTracks.length <= 1) return;
-          const isBadLang = (lang?: string, name?: string) =>
-            /^(zh|zho|chi|cmn|yue|es|spa|fr|fra|fre|de|deu|ger|hi|hin|ja|jpn|ko|kor|ru|rus|pt|por|ar|ara|it|ita|tr|tur|vi|vie)/i.test((lang || '').trim()) ||
-            /\b(chinese|mandarin|cantonese|pinyin|taiwanese|spanish|french|german|hindi|japanese|korean|russian|portuguese|arabic|italian)\b/i.test((name || '').trim());
+          const isBadLang = (lang?: string, name?: string) => {
+            const cleanLang = (lang || '').trim().toLowerCase();
+            const baseLang = cleanLang.split(/[-_]/)[0];
+            const cleanName = (name || '').trim();
+            if (
+              /[\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0900-\u097F\u0980-\u09FF\u0B80-\u0BFF\u0C00-\u0C7F\u0E00-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/.test(
+                cleanName
+              ) ||
+              /\b(chinese|mandarin|cantonese|pinyin|taiwanese|spanish|español|espanol|castellano|latino|french|français|francais|vostfr|german|deutsch|hindi|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|urdu|japanese|korean|russian|portuguese|português|dublado|arabic|italian|italiano|turkish|polish|ukrainian|indonesian|thai|vietnamese|dutch|czech|hungarian|romanian|greek|hebrew|persian|farsi|tagalog|filipino|rus|spa|esp|fre|fra|ger|deu|ita|por|bra|hin|tam|tel|ara|jpn|kor|zho|chi|tur|pol|ukr|vie)\b/i.test(
+                cleanName
+              )
+            ) {
+              return true;
+            }
+            if (!baseLang || baseLang === 'en' || baseLang === 'eng') return false;
+            return /^(zh|zho|chi|cmn|yue|cn|es|spa|lat|fr|fra|fre|de|deu|ger|hi|hin|ta|tam|te|tel|ml|mal|kn|kan|bn|ben|mr|mar|pa|pan|ur|urd|ja|jpn|jp|ko|kor|kr|ru|rus|pt|por|pob|ar|ara|it|ita|tr|tur|vi|vie|nl|nld|dut|pl|pol|uk|ukr|ua|ro|ron|rum|cs|ces|cze|hu|hun|el|ell|gre|he|heb|th|tha|id|ind|fa|fas|per|tl|fil|ms|msa|sv|swe|no|nor|da|dan|fi|fin)$/i.test(
+              baseLang
+            );
+          };
           const enIdx = data.audioTracks.findIndex(
-            (t) => /^(en|eng|english)$/i.test((t.lang || '').trim()) || /\b(english|original)\b/i.test(t.name || '')
+            (t) =>
+              !isBadLang(t.lang, t.name) &&
+              (/^(en|eng|english)(?:[-_\s]|$)/i.test((t.lang || '').trim()) ||
+                /\b(english|eng|original)\b/i.test(t.name || ''))
           );
           if (enIdx >= 0 && hls.audioTrack !== enIdx) {
             hls.audioTrack = enIdx;
           } else {
             const safeIdx = data.audioTracks.findIndex((t) => !isBadLang(t.lang, t.name));
-            if (safeIdx >= 0 && hls.audioTrack !== safeIdx && isBadLang(data.audioTracks[hls.audioTrack]?.lang, data.audioTracks[hls.audioTrack]?.name)) {
+            if (
+              safeIdx >= 0 &&
+              hls.audioTrack !== safeIdx &&
+              isBadLang(data.audioTracks[hls.audioTrack]?.lang, data.audioTracks[hls.audioTrack]?.name)
+            ) {
               hls.audioTrack = safeIdx;
             }
           }
