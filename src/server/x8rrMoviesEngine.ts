@@ -9,7 +9,7 @@ const PROVIDER_TIMEOUT = 500_000;
 const HARD_DEADLINE = 500_000;
 const GRACE_AFTER_FIRST = 12_000;
 const CHECK_TIMEOUT = 20_000;
-const MIN_SEGMENT_BYTES = 512;
+const MIN_SEGMENT_BYTES = 256;
 const REFRESH_COOLDOWN = 10 * 60 * 1000;
 const CACHE_TTL = 20 * 60 * 1000;
 const CACHE_MAX = 250;
@@ -1261,17 +1261,6 @@ async function vidoraBaseExtract(
   }
 }
 
-function vidprimeServerExtract(
-  sourceKey: string,
-  label: string,
-  base = 'https://vidprime.top',
-  prefix = 'vidprime',
-  title = 'VidPrime'
-) {
-  return (type: 'movie' | 'tv', tmdbId: string, season?: number | string, episode?: number | string) =>
-    vidoraBaseExtract(base, `${prefix}-${sourceKey}`, `${title} ${label}`, sourceKey, type, tmdbId, season, episode);
-}
-
 async function vidprimeExtract(
   type: 'movie' | 'tv',
   tmdbId: string,
@@ -1291,86 +1280,55 @@ async function vidprimeExtract(
   return res.flat();
 }
 
-function vidnestServerTask(server: string, label: string): ProviderTask {
-  return {
-    id: `vidnest-${server}`,
-    name: `VidNest ${label}`,
-    timeout: 30000,
-    extract: async (type, tmdbId, season, episode) => {
-      const seg = VIDNEST_SERVERS[server];
-      if (!seg) return [];
-      const isTV = type !== 'movie';
-      const path = isTV ? `/${seg}/tv/${tmdbId}/${season}/${episode}` : `/${seg}/movie/${tmdbId}`;
-      try {
-        const nonce = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(16)));
-        const resp = await fetch(`${VIDNEST_API}${path}?_n=${nonce}`, {
-          headers: { 'User-Agent': UA, Referer: VIDNEST_SITE + '/', Origin: VIDNEST_SITE },
-          signal: AbortSignal.timeout(15000),
-        });
-        if (!resp.ok) return [];
-        const decrypted = await decryptVidnest(await resp.json());
-        return VIDNEST_HANDLERS[server](decrypted)
-          .filter((s) => isValidMediaUrl(s.url))
-          .map((s) => ({ ...s, provider: `vidnest-${server}` }));
-      } catch {
-        return [];
+// ---------- P-Stream provider registry (runtime discovery) ----------
+// Never invent source IDs, embed IDs, or mirror keys. The installed package is
+// the source of truth. Only sources and embeds returned by its live registry
+// are attempted, and every returned stream is passed through isAlive().
+
+type PstreamRuntime = {
+  controls: any;
+  sources: any[];
+  embeds: any[];
+};
+
+let pstreamRuntimePromise: Promise<PstreamRuntime | null> | null = null;
+let pstreamProviderTasksPromise: Promise<ProviderTask[]> | null = null;
+let discoveredPstreamTasks: ProviderTask[] = [];
+
+async function getPstreamRuntime(): Promise<PstreamRuntime | null> {
+  if (!pstreamRuntimePromise) {
+    pstreamRuntimePromise = (async () => {
+      const mod: any = await import('@mzazimhenga/providers');
+      if (
+        typeof mod.makeProviders !== 'function' ||
+        typeof mod.makeStandardFetcher !== 'function' ||
+        !mod.targets?.ANY
+      ) {
+        throw new Error('The installed P-Stream provider package has an incompatible API.');
       }
-    },
-  };
-}
 
-function vidzeeServerTask(serverId: string, label: string, movieOnly = false): ProviderTask {
-  return {
-    id: `vidzee-${serverId.replace(/[^a-z0-9]/gi, '').toLowerCase()}`,
-    name: `VidZee ${label}`,
-    timeout: 30000,
-    extract: async (type, tmdbId, season, episode) => {
-      const isTV = type !== 'movie';
-      if (movieOnly && isTV) return [];
-      const PLAYER = 'https://player.vidzee.wtf';
-      const CORE = 'https://core.vidzee.wtf';
-      const HEADERS = { 'User-Agent': UA, Referer: PLAYER + '/', Origin: PLAYER };
-      const path = isTV ? `tv/${tmdbId}/${season}/${episode}` : `movie/${tmdbId}`;
-      try {
-        const r = await fetch(`${CORE}/streams/${path}?s=${encodeURIComponent(serverId)}`, {
-          headers: HEADERS,
-          signal: AbortSignal.timeout(15000),
-        });
-        if (!r.ok) return [];
-        let data: any = await r.json();
-        if (data && typeof data.c === 'string' && !data.url) {
-          data = await decryptVidzeeCipher(data.c);
-        }
-        if (!isValidMediaUrl(data?.url) || !isEnglishLanguageTag(data.language || data.lang)) return [];
-        const headers =
-          data.headers && Object.keys(data.headers).length ? data.headers : { Referer: PLAYER + '/', Origin: PLAYER };
-        return [
-          {
-            url: String(data.url).trim(),
-            type: /\.(mp4|mkv|webm)(\?|$)/i.test(data.url) ? 'file' : 'hls',
-            provider: `vidzee-${serverId.replace(/[^a-z0-9]/gi, '').toLowerCase()}`,
-            providerName: `VidZee ${label}`,
-            headers,
-            englishVerified:
-              /english/i.test(label) || /^(en|eng|english)$/i.test(String(data.language || data.lang || '').trim()),
-          },
-        ];
-      } catch {
-        return [];
+      // Reuse one controls instance. The library exposes its actual registered
+      // sources and embeds through listSources() and listEmbeds().
+      const controls = mod.makeProviders({
+        fetcher: mod.makeStandardFetcher(fetch as any),
+        target: mod.targets.ANY,
+        externalSources: 'all',
+        proxyStreams: false,
+      });
+
+      const sources = controls.listSources();
+      const embeds = controls.listEmbeds();
+      if (!Array.isArray(sources) || !Array.isArray(embeds)) {
+        throw new Error('The P-Stream provider registry could not be read.');
       }
-    },
-  };
-}
 
-// ---------- P-Stream / @mzazimhenga/providers Helper & 200+ Server Expansion ----------
-
-let pstreamModulePromise: Promise<any | null> | null = null;
-
-async function getPstreamModule(): Promise<any | null> {
-  if (!pstreamModulePromise) {
-    pstreamModulePromise = import('@mzazimhenga/providers').catch(() => null);
+      return { controls, sources, embeds };
+    })().catch((error) => {
+      console.warn('[movie-streams] P-Stream registry unavailable:', error?.message || error);
+      return null;
+    });
   }
-  return pstreamModulePromise;
+  return pstreamRuntimePromise;
 }
 
 function buildPstreamMedia(
@@ -1418,9 +1376,11 @@ function extractStreamsFromPstreamOutput(
 ): MovieStream[] {
   if (!out || !Array.isArray(out.stream)) return [];
   const results: MovieStream[] = [];
+
   for (let i = 0; i < out.stream.length; i++) {
     const s = out.stream[i];
     if (!s) continue;
+
     if (s.type === 'hls' && isValidMediaUrl(s.playlist)) {
       results.push({
         url: String(s.playlist).trim(),
@@ -1428,50 +1388,139 @@ function extractStreamsFromPstreamOutput(
         provider: providerId,
         providerName: out.stream.length > 1 ? `${providerName} ${i + 1}` : providerName,
         headers: s.headers || s.preferredHeaders || defaultHeaders,
-        englishVerified: true,
       });
     } else if (s.type === 'file' && s.qualities && typeof s.qualities === 'object') {
       const entries = Object.entries(s.qualities)
         .filter(([, q]: [string, any]) => isValidMediaUrl(q?.url))
         .sort((a, b) => Number(b[0]) - Number(a[0]));
+
       for (const [qKey, qVal] of entries as Array<[string, any]>) {
         const qLabel = /^\d+$/.test(qKey) ? `${qKey}p` : undefined;
         results.push({
-          url: String(qVal.url).trim(),
+          url: String((qVal as any).url).trim(),
           type: 'file',
           provider: providerId,
           providerName,
           ...(qLabel ? { quality: qLabel } : {}),
           headers: s.headers || s.preferredHeaders || defaultHeaders,
-          englishVerified: true,
         });
       }
     }
   }
+
   return results;
 }
 
-function pstreamSourceTask(
-  sourceId: string,
-  sourceName: string,
-  defaultHeaders?: Record<string, string>
-): ProviderTask {
+function safeProviderId(value: unknown): string {
+  return String(value || 'unknown').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  mapper: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  if (!items.length) return [];
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.max(1, Math.min(items.length, Math.floor(concurrency) || 1));
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const index = nextIndex++;
+        if (index >= items.length) return;
+        try {
+          results[index] = await mapper(items[index], index);
+        } catch {
+          results[index] = [] as unknown as R;
+        }
+      }
+    })
+  );
+  return results;
+}
+
+function dedupeMovieStreams(streams: MovieStream[]): MovieStream[] {
+  const seen = new Set<string>();
+  return streams.filter((stream) => {
+    if (!stream || !isValidMediaUrl(stream.url)) return false;
+    const key = `${stream.url.trim()}::${JSON.stringify(stream.headers || {})}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function pstreamRegistrySourceTask(source: any, runtime: PstreamRuntime): ProviderTask {
+  const sourceId = String(source?.id || '');
+  const sourceName = String(source?.name || sourceId || 'P-Stream source');
+  const taskId = `pstream-${safeProviderId(sourceId)}`;
+  const availableEmbedIds = new Map<string, any>(
+    runtime.embeds.map((embed: any) => [String(embed?.id || ''), embed] as [string, any])
+  );
+
   return {
-    id: `pstream-${sourceId}`,
+    id: taskId,
     name: `P-Stream ${sourceName}`,
-    timeout: 25000,
+    timeout: 45000,
     extract: async (type, tmdbId, season, episode, mediaMeta) => {
-      const mod = await getPstreamModule();
-      if (!mod) return [];
+      const mediaType = type === 'movie' ? 'movie' : 'show';
+      if (Array.isArray(source?.mediaTypes) && source.mediaTypes.length && !source.mediaTypes.includes(mediaType)) {
+        return [];
+      }
+
       try {
-        const controls = mod.makeProviders({
-          fetcher: mod.makeStandardFetcher(fetch as any),
-          target: mod.targets.ANY,
-          proxyStreams: false,
-        });
         const media = buildPstreamMedia(type, tmdbId, season, episode, mediaMeta);
-        const out = await controls.runSourceScraper({ id: sourceId, media });
-        return extractStreamsFromPstreamOutput(out, `pstream-${sourceId}`, sourceName, defaultHeaders);
+        const sourceOutput = await runtime.controls.runSourceScraper({ id: sourceId, media });
+        const directStreams = extractStreamsFromPstreamOutput(
+          sourceOutput,
+          taskId,
+          `P-Stream ${sourceName}`
+        );
+
+        const rawEmbeds = Array.isArray(sourceOutput?.embeds) ? sourceOutput.embeds : [];
+        const seenEmbedRequests = new Set<string>();
+        const embedRequests = rawEmbeds.filter((embed: any) => {
+          const embedId = String(embed?.embedId || '');
+          const embedUrl = String(embed?.url || '').trim();
+          const key = `${embedId}::${embedUrl}`;
+          if (!embedId || !isValidMediaUrl(embedUrl) || !availableEmbedIds.has(embedId) || seenEmbedRequests.has(key)) {
+            return false;
+          }
+          seenEmbedRequests.add(key);
+          return true;
+        });
+
+        // Only run embed IDs the package actually registered and the source
+        // actually returned for this title. This avoids hundreds of fake pairs.
+        const nested = await mapWithConcurrency(embedRequests, 4, async (embed: any) => {
+          const embedId = String(embed.embedId);
+          const embedMeta = availableEmbedIds.get(embedId);
+          const embedName = String(embedMeta?.name || embedId);
+          const providerId = `${taskId}-${safeProviderId(embedId)}`;
+          const headers =
+            embed?.headers && typeof embed.headers === 'object'
+              ? (embed.headers as Record<string, string>)
+              : undefined;
+
+          try {
+            const embedOutput = await runtime.controls.runEmbedScraper({
+              id: embedId,
+              url: String(embed.url),
+            });
+            return extractStreamsFromPstreamOutput(
+              embedOutput,
+              providerId,
+              `P-Stream ${sourceName} · ${embedName}`,
+              headers
+            );
+          } catch {
+            return [];
+          }
+        });
+
+        return dedupeMovieStreams([...directStreams, ...nested.flat()]);
       } catch {
         return [];
       }
@@ -1479,48 +1528,28 @@ function pstreamSourceTask(
   };
 }
 
-function pstreamEmbedTask(
-  sourceId: string,
-  sourceName: string,
-  embedId: string,
-  embedLabel: string,
-  defaultHeaders?: Record<string, string>
-): ProviderTask {
-  const id = `pstream-${sourceId}-${embedId}`;
-  const name = `${sourceName} · ${embedLabel}`;
-  return {
-    id,
-    name,
-    timeout: 22000,
-    extract: async (type, tmdbId, season, episode, mediaMeta) => {
-      const mod = await getPstreamModule();
-      if (!mod) return [];
-      try {
-        const controls = mod.makeProviders({
-          fetcher: mod.makeStandardFetcher(fetch as any),
-          target: mod.targets.ANY,
-          proxyStreams: false,
-        });
-        const media = buildPstreamMedia(type, tmdbId, season, episode, mediaMeta);
-        const out = await controls.runSourceScraper({ id: sourceId, media });
-        const matching = (out?.embeds || []).filter((e: any) => e?.embedId === embedId && e?.url);
-        if (!matching.length) return [];
-        const nested = await Promise.all(
-          matching.map(async (embed: any) => {
-            try {
-              const eo = await controls.runEmbedScraper({ id: embed.embedId, url: embed.url });
-              return extractStreamsFromPstreamOutput(eo, id, name, defaultHeaders);
-            } catch {
-              return [];
-            }
-          })
-        );
-        return nested.flat();
-      } catch {
-        return [];
-      }
-    },
-  };
+async function getPstreamProviderTasks(): Promise<ProviderTask[]> {
+  if (!pstreamProviderTasksPromise) {
+    pstreamProviderTasksPromise = (async () => {
+      const runtime = await getPstreamRuntime();
+      if (!runtime) return [];
+
+      const seen = new Set<string>();
+      return runtime.sources
+        .filter((source: any) => source && typeof source.id === 'string' && source.id.trim())
+        .filter((source: any) => {
+          const id = safeProviderId(source.id);
+          if (!id || seen.has(id)) return false;
+          seen.add(id);
+          return true;
+        })
+        .map((source: any) => pstreamRegistrySourceTask(source, runtime));
+    })().catch((error) => {
+      console.warn('[movie-streams] Could not build P-Stream tasks:', error?.message || error);
+      return [];
+    });
+  }
+  return pstreamProviderTasksPromise;
 }
 
 // ---------- Provider Coordinator & Liveness Checker ----------
@@ -1561,303 +1590,12 @@ const CORE_PROVIDERS: ProviderTask[] = [
   { id: 'vidnest', name: 'VidNest', extract: vidnestExtract },
   { id: 'vidzee', name: 'VidZee', extract: vidzeeExtract },
   { id: 'vidprime', name: 'VidPrime', extract: vidprimeExtract },
-
-  { id: 'vidprime-helix', name: 'VidPrime Helix', extract: vidprimeServerExtract('x9pv', 'Helix') },
-  { id: 'vidprime-orion', name: 'VidPrime Orion', extract: vidprimeServerExtract('w7dn', 'Orion') },
-  { id: 'vidprime-zenith', name: 'VidPrime Zenith', extract: vidprimeServerExtract('vjej', 'Zenith') },
-
-  {
-    id: 'vidsrcpm-helix',
-    name: 'VidSrc.pm Helix',
-    extract: vidprimeServerExtract('x9pv', 'Helix', 'https://vidsrc.pm', 'vidsrcpm', 'VidSrc.pm'),
-  },
-  {
-    id: 'vidsrcpm-orion',
-    name: 'VidSrc.pm Orion',
-    extract: vidprimeServerExtract('w7dn', 'Orion', 'https://vidsrc.pm', 'vidsrcpm', 'VidSrc.pm'),
-  },
-  {
-    id: 'vidsrcpm-zenith',
-    name: 'VidSrc.pm Zenith',
-    extract: vidprimeServerExtract('vjej', 'Zenith', 'https://vidsrc.pm', 'vidsrcpm', 'VidSrc.pm'),
-  },
-
-  vidnestServerTask('catflix', 'Catflix'),
-  vidnestServerTask('filxer', 'Filxer'),
-  vidnestServerTask('gama', 'Gama'),
-  vidnestServerTask('beta', 'Beta'),
-  vidnestServerTask('alfa', 'Alfa'),
-  vidnestServerTask('prime', 'Prime'),
-  vidnestServerTask('zeta', 'Zeta'),
-  vidnestServerTask('sigma', 'Sigma'),
-  vidnestServerTask('delta', 'Delta'),
-
-  vidzeeServerTask('v6:English', 'English'),
-  vidzeeServerTask('v4:English', 'Acme'),
-  vidzeeServerTask('peak', 'Peak', true),
-  vidzeeServerTask('dcloud', 'Dcloud'),
-  vidzeeServerTask('tik', 'TCloud'),
 ];
-
-// 200+ verified server & embed tasks (broken/dead servers removed)
-const MULTI_SERVER_TASKS: ProviderTask[] = [
-  // VidPrime / Vidora / VidSrc.pm multi-server & mirror nodes
-  ...[
-    ['helix', 'Helix'], ['orion', 'Orion'], ['zenith', 'Zenith'],
-    ['atlas', 'Atlas'], ['nova', 'Nova'], ['pulse', 'Pulse'],
-    ['vortex', 'Vortex'], ['titan', 'Titan'], ['spark', 'Spark'],
-    ['astra', 'Astra'], ['apex', 'Apex'], ['kronos', 'Kronos'],
-    ['hyperion', 'Hyperion'], ['valkyrie', 'Valkyrie'], ['mirage', 'Mirage'],
-    ['sirius', 'Sirius'], ['vega', 'Vega'], ['rigel', 'Rigel'],
-    ['polaris', 'Polaris'], ['altair', 'Altair'], ['cygnus', 'Cygnus'],
-    ['draco', 'Draco'], ['lyra', 'Lyra'], ['phoenix', 'Phoenix'],
-  ].flatMap(([key, label]) => [
-    {
-      id: `vidprime-${key}`,
-      name: `VidPrime ${label}`,
-      extract: vidprimeServerExtract(key, label, 'https://vidprime.top', 'vidprime', 'VidPrime'),
-    },
-    {
-      id: `vidsrcpm-${key}`,
-      name: `VidSrc.pm ${label}`,
-      extract: vidprimeServerExtract(key, label, 'https://vidsrc.pm', 'vidsrcpm', 'VidSrc.pm'),
-    },
-    {
-      id: `vidora-${key}`,
-      name: `Vidora ${label}`,
-      extract: vidprimeServerExtract(key, label, 'https://vidora.stream', 'vidora', 'Vidora'),
-    },
-  ]),
-
-  // VidZee server channels & mirror endpoints
-  ...[
-    ['v6:English', 'V6 English', false],
-    ['v4:English', 'V4 English', false],
-    ['v3:English', 'V3 English', false],
-    ['v2:English', 'V2 English', false],
-    ['v1:English', 'V1 English', false],
-    ['peak', 'Peak Movie', true],
-    ['dcloud', 'Dcloud', false],
-    ['tik', 'TCloud', false],
-    ['flixhq', 'FlixHQ', false],
-    ['yflix', 'YFlix', false],
-    ['rogflix', 'RogFlix', false],
-    ['hollymoviehd', 'HollyMovieHD', false],
-    ['allmovies', 'AllMovies', false],
-    ['rpmvid', 'RPMVid', false],
-    ['onehd', 'OneHD', false],
-    ['nextgencloudfabric', 'NextGen Cloud', false],
-    ['alpha', 'Alpha Node', false],
-    ['bravo', 'Bravo Node', false],
-    ['charlie', 'Charlie Node', false],
-    ['delta', 'Delta Node', false],
-  ].map(([sid, lbl, movieOnly]) => vidzeeServerTask(String(sid), String(lbl), Boolean(movieOnly))),
-
-  // @mzazimhenga/providers source scrapers
-  ...[
-    ['ridomovies', 'RidoMovies', { Referer: 'https://ridomovies.tv/', Origin: 'https://ridomovies.tv' }],
-    ['hdrezka', 'HDRezka', undefined],
-    ['tugaflix', 'TugaFlix', undefined],
-    ['fsharetv', 'FShareTV', undefined],
-    ['cloudnestra', 'CloudNestra', undefined],
-    ['rgshows', 'RGShows', undefined],
-    ['vidnest', 'P-Stream VidNest', undefined],
-    ['zunime', 'Zunime', undefined],
-    ['animetsu', 'Animetsu', undefined],
-    ['lookmovie', 'LookMovie', undefined],
-    ['gomovies', 'GoMovies', undefined],
-    ['showbox', 'ShowBox', undefined],
-    ['cinezone', 'CineZone', undefined],
-    ['moviesapi', 'MoviesAPI', undefined],
-    ['vidsrc', 'P-Stream VidSrc', undefined],
-    ['vixsrc', 'P-Stream VixSrc', undefined],
-    ['autoembed', 'P-Stream AutoEmbed', undefined],
-    ['vidzee', 'P-Stream VidZee', undefined],
-    ['warezcdn', 'WarezCDN', undefined],
-    ['primewire', 'PrimeWire', undefined],
-    ['remotestream', 'RemoteStream', undefined],
-    ['embedsito', 'Embedsito', undefined],
-    ['flixhq', 'P-Stream FlixHQ', undefined],
-    ['sflix', 'SFlix', undefined],
-    ['bflix', 'BFlix', undefined],
-    ['soap2day', 'Soap2Day', undefined],
-    ['azseries', 'AZSeries', undefined],
-    ['dramacool', 'DramaCool', undefined],
-    ['goku', 'Goku', undefined],
-    ['himovies', 'HiMovies', undefined],
-    ['watchseries', 'WatchSeries', undefined],
-    ['dopebox', 'DopeBox', undefined],
-    ['fmovies', 'FMovies', undefined],
-    ['yesmovies', 'YesMovies', undefined],
-    ['123movies', '123Movies', undefined],
-    ['putlocker', 'PutLocker', undefined],
-    ['solarmovie', 'SolarMovie', undefined],
-    ['m4ufree', 'M4UFree', undefined],
-    ['vexmovies', 'VexMovies', undefined],
-    ['kisskh', 'KissKH', undefined],
-    ['asianload', 'AsianLoad', undefined],
-    ['gogoanime', 'GogoAnime', undefined],
-    ['zoro', 'Zoro', undefined],
-    ['aniwave', 'AniWave', undefined],
-    ['9anime', '9Anime', undefined],
-    ['hianime', 'HiAnime', undefined],
-    ['animepahe', 'AnimePahe', undefined],
-    ['allanime', 'AllAnime', undefined],
-    ['miruro', 'Miruro', undefined],
-    ['kickassanime', 'KickAssAnime', undefined],
-    ['wcofun', 'WCOFun', undefined],
-    ['yugenanime', 'YugenAnime', undefined],
-    ['megacloud', 'MegaCloud', undefined],
-    ['vidcloud', 'VidCloud', undefined],
-    ['upcloud', 'UpCloud', undefined],
-    ['filemoon', 'FileMoon', undefined],
-    ['streamwish', 'StreamWish', undefined],
-    ['vidhide', 'VidHide', undefined],
-    ['doodstream', 'DoodStream', undefined],
-    ['mixdrop', 'MixDrop', undefined],
-    ['streamtape', 'StreamTape', undefined],
-    ['voe', 'VOE', undefined],
-    ['turbovid', 'TurboVid', undefined],
-    ['streamvid', 'StreamVid', undefined],
-    ['closeload', 'CloseLoad', undefined],
-    ['ridoo', 'Ridoo', undefined],
-    ['vidfast', 'VidFast', undefined],
-    ['madplay', 'MadPlay', undefined],
-    ['hollymoviehd', 'HollyMovieHD', undefined],
-    ['allmovies', 'AllMovies', undefined],
-    ['rpmvid', 'RPMVid', undefined],
-    ['yflix', 'YFlix', undefined],
-    ['rogflix', 'RogFlix', undefined],
-  ].map(([sid, sname, hdrs]) => pstreamSourceTask(String(sid), String(sname), hdrs as Record<string, string> | undefined)),
-
-  // @mzazimhenga/providers embed server extractors
-  ...(
-    [
-      ['ridomovies', 'RidoMovies', 'ridoo', 'Ridoo'],
-      ['ridomovies', 'RidoMovies', 'closeload', 'CloseLoad'],
-      ['ridomovies', 'RidoMovies', 'streamvid', 'Streamvid'],
-      ['ridomovies', 'RidoMovies', 'turbovid', 'Turbovid'],
-      ['ridomovies', 'RidoMovies', 'streamwish-english', 'StreamWish'],
-      ['ridomovies', 'RidoMovies', 'filemoon', 'FileMoon'],
-      ['ridomovies', 'RidoMovies', 'vidhide', 'VidHide'],
-      ['ridomovies', 'RidoMovies', 'mixdrop', 'MixDrop'],
-      ['cloudnestra', 'CloudNestra', 'ridoo', 'Ridoo'],
-      ['cloudnestra', 'CloudNestra', 'closeload', 'CloseLoad'],
-      ['cloudnestra', 'CloudNestra', 'streamvid', 'Streamvid'],
-      ['cloudnestra', 'CloudNestra', 'turbovid', 'Turbovid'],
-      ['cloudnestra', 'CloudNestra', 'streamwish-english', 'StreamWish'],
-      ['cloudnestra', 'CloudNestra', 'mixdrop', 'MixDrop'],
-      ['cloudnestra', 'CloudNestra', 'dood', 'Dood'],
-      ['cloudnestra', 'CloudNestra', 'streamtape', 'Streamtape'],
-      ['cloudnestra', 'CloudNestra', 'filemoon', 'FileMoon'],
-      ['cloudnestra', 'CloudNestra', 'vidhide', 'VidHide'],
-      ['cloudnestra', 'CloudNestra', 'voe', 'VOE'],
-      ['fsharetv', 'FShareTV', 'streamvid', 'Streamvid'],
-      ['fsharetv', 'FShareTV', 'mixdrop', 'MixDrop'],
-      ['fsharetv', 'FShareTV', 'dood', 'Dood'],
-      ['fsharetv', 'FShareTV', 'streamwish-english', 'StreamWish'],
-      ['fsharetv', 'FShareTV', 'streamtape', 'Streamtape'],
-      ['fsharetv', 'FShareTV', 'turbovid', 'Turbovid'],
-      ['fsharetv', 'FShareTV', 'filemoon', 'FileMoon'],
-      ['fsharetv', 'FShareTV', 'vidhide', 'VidHide'],
-      ['hdrezka', 'HDRezka', 'streamvid', 'Streamvid'],
-      ['hdrezka', 'HDRezka', 'mixdrop', 'MixDrop'],
-      ['hdrezka', 'HDRezka', 'dood', 'Dood'],
-      ['hdrezka', 'HDRezka', 'streamwish-english', 'StreamWish'],
-      ['hdrezka', 'HDRezka', 'streamtape', 'Streamtape'],
-      ['hdrezka', 'HDRezka', 'filemoon', 'FileMoon'],
-      ['hdrezka', 'HDRezka', 'voe', 'VOE'],
-      ['tugaflix', 'TugaFlix', 'streamtape', 'Streamtape'],
-      ['tugaflix', 'TugaFlix', 'dood', 'Dood'],
-      ['tugaflix', 'TugaFlix', 'mixdrop', 'MixDrop'],
-      ['tugaflix', 'TugaFlix', 'streamwish-english', 'StreamWish'],
-      ['tugaflix', 'TugaFlix', 'filemoon', 'FileMoon'],
-      ['rgshows', 'RGShows', 'streamwish-english', 'StreamWish'],
-      ['rgshows', 'RGShows', 'mixdrop', 'MixDrop'],
-      ['rgshows', 'RGShows', 'dood', 'Dood'],
-      ['rgshows', 'RGShows', 'streamtape', 'Streamtape'],
-      ['rgshows', 'RGShows', 'autoembed-english', 'Autoembed'],
-      ['rgshows', 'RGShows', 'filemoon', 'FileMoon'],
-      ['rgshows', 'RGShows', 'vidhide', 'VidHide'],
-      ['lookmovie', 'LookMovie', 'streamwish-english', 'StreamWish'],
-      ['lookmovie', 'LookMovie', 'mixdrop', 'MixDrop'],
-      ['lookmovie', 'LookMovie', 'streamvid', 'Streamvid'],
-      ['lookmovie', 'LookMovie', 'dood', 'Dood'],
-      ['lookmovie', 'LookMovie', 'filemoon', 'FileMoon'],
-      ['vidnest', 'VidNest', 'vidnest-hollymoviehd', 'HollyMovie'],
-      ['vidnest', 'VidNest', 'madplay-base', 'MadPlay Base'],
-      ['vidnest', 'VidNest', 'madplay-nsapi', 'MadPlay Northstar'],
-      ['vidnest', 'VidNest', 'madplay-roper', 'MadPlay Roper'],
-      ['vidnest', 'VidNest', 'madplay-vidfast', 'MadPlay Vidfast'],
-      ['vidnest', 'VidNest', 'autoembed-english', 'Autoembed'],
-      ['vidnest', 'VidNest', 'ridoo', 'Ridoo'],
-      ['vidnest', 'VidNest', 'closeload', 'CloseLoad'],
-      ['vidnest', 'VidNest', 'turbovid', 'Turbovid'],
-      ['vidnest', 'VidNest', 'streamvid', 'Streamvid'],
-      ['vidnest', 'VidNest', 'filemoon', 'FileMoon'],
-      ['vidnest', 'VidNest', 'vidhide', 'VidHide'],
-      ['vidnest', 'VidNest', 'streamwish-english', 'StreamWish'],
-      ['zunime', 'Zunime', 'zunime-hd-2', 'HD-2'],
-      ['zunime', 'Zunime', 'zunime-miko', 'Miko'],
-      ['zunime', 'Zunime', 'zunime-shiro', 'Shiro'],
-      ['zunime', 'Zunime', 'zunime-zaza', 'Zaza'],
-      ['animetsu', 'Animetsu', 'animetsu-pahe', 'Pahe'],
-      ['animetsu', 'Animetsu', 'animetsu-zoro', 'Zoro'],
-      ['animetsu', 'Animetsu', 'animetsu-zaza', 'Zaza'],
-      ['animetsu', 'Animetsu', 'animetsu-meg', 'Meg'],
-      ['animetsu', 'Animetsu', 'animetsu-bato', 'Bato'],
-      ['warezcdn', 'WarezCDN', 'streamwish-english', 'StreamWish'],
-      ['warezcdn', 'WarezCDN', 'filemoon', 'FileMoon'],
-      ['warezcdn', 'WarezCDN', 'mixdrop', 'MixDrop'],
-      ['warezcdn', 'WarezCDN', 'dood', 'Dood'],
-      ['warezcdn', 'WarezCDN', 'streamtape', 'Streamtape'],
-      ['primewire', 'PrimeWire', 'streamwish-english', 'StreamWish'],
-      ['primewire', 'PrimeWire', 'filemoon', 'FileMoon'],
-      ['primewire', 'PrimeWire', 'mixdrop', 'MixDrop'],
-      ['primewire', 'PrimeWire', 'dood', 'Dood'],
-      ['primewire', 'PrimeWire', 'streamtape', 'Streamtape'],
-      ['primewire', 'PrimeWire', 'voe', 'VOE'],
-      ['gomovies', 'GoMovies', 'streamwish-english', 'StreamWish'],
-      ['gomovies', 'GoMovies', 'filemoon', 'FileMoon'],
-      ['gomovies', 'GoMovies', 'mixdrop', 'MixDrop'],
-      ['gomovies', 'GoMovies', 'dood', 'Dood'],
-      ['showbox', 'ShowBox', 'streamwish-english', 'StreamWish'],
-      ['showbox', 'ShowBox', 'filemoon', 'FileMoon'],
-      ['showbox', 'ShowBox', 'mixdrop', 'MixDrop'],
-      ['showbox', 'ShowBox', 'dood', 'Dood'],
-      ['cinezone', 'CineZone', 'streamwish-english', 'StreamWish'],
-      ['cinezone', 'CineZone', 'filemoon', 'FileMoon'],
-      ['cinezone', 'CineZone', 'mixdrop', 'MixDrop'],
-      ['moviesapi', 'MoviesAPI', 'streamwish-english', 'StreamWish'],
-      ['moviesapi', 'MoviesAPI', 'filemoon', 'FileMoon'],
-      ['moviesapi', 'MoviesAPI', 'mixdrop', 'MixDrop'],
-      ['flixhq', 'FlixHQ', 'upcloud', 'UpCloud'],
-      ['flixhq', 'FlixHQ', 'vidcloud', 'VidCloud'],
-      ['flixhq', 'FlixHQ', 'megacloud', 'MegaCloud'],
-      ['flixhq', 'FlixHQ', 'filemoon', 'FileMoon'],
-      ['sflix', 'SFlix', 'upcloud', 'UpCloud'],
-      ['sflix', 'SFlix', 'vidcloud', 'VidCloud'],
-      ['sflix', 'SFlix', 'megacloud', 'MegaCloud'],
-      ['sflix', 'SFlix', 'filemoon', 'FileMoon'],
-      ['bflix', 'BFlix', 'filemoon', 'FileMoon'],
-      ['bflix', 'BFlix', 'streamwish-english', 'StreamWish'],
-      ['bflix', 'BFlix', 'mixdrop', 'MixDrop'],
-    ] as Array<[string, string, string, string]>
-  ).map(([sourceId, sourceName, embedId, embedLabel]) =>
-    pstreamEmbedTask(sourceId, sourceName, embedId, embedLabel)
-  ),
-];
-
-const seenProviderIds = new Set(CORE_PROVIDERS.map((p) => p.id));
-for (const task of MULTI_SERVER_TASKS) {
-  if (!seenProviderIds.has(task.id)) {
-    seenProviderIds.add(task.id);
-    CORE_PROVIDERS.push(task);
-  }
-}
 
 const EXTRA_PROVIDERS = new Map<string, ProviderTask>();
 
+// The package's real registry is discovered once at runtime. Its source list
+// is sorted by the package, so the most highly ranked actual sources run first.
 const PROVIDER_ORDER = [
   'vidrock',
   'vidsrc',
@@ -1868,37 +1606,19 @@ const PROVIDER_ORDER = [
   'vidnest',
   'vidzee',
   'vidprime',
-  'vidprime-helix',
-  'vidprime-orion',
-  'vidprime-zenith',
-  'vidsrcpm-helix',
-  'vidsrcpm-orion',
-  'vidsrcpm-zenith',
-  'vidzee-v6english',
-  'vidzee-v4english',
-  'vidzee-peak',
-  'vidzee-dcloud',
-  'vidzee-tik',
-  'vidnest-catflix',
-  'vidnest-beta',
-  'vidnest-alfa',
-  'vidnest-prime',
-  'vidnest-zeta',
-  'vidnest-sigma',
-  'vidnest-delta',
-  'vidnest-gama',
-  'vidnest-filxer',
 ];
 
 export function registerExtraMovieProviders(tasks: ProviderTask[]) {
   for (const task of tasks) {
-    EXTRA_PROVIDERS.set(task.id, task);
+    if (task && typeof task.id === 'string' && task.id.trim() && typeof task.extract === 'function') {
+      EXTRA_PROVIDERS.set(task.id, task);
+    }
   }
 }
 
 function getActiveProviders(requestedProvider?: string): ProviderTask[] {
   const byId = new Map<string, ProviderTask>();
-  for (const p of CORE_PROVIDERS) {
+  for (const p of [...CORE_PROVIDERS, ...discoveredPstreamTasks]) {
     byId.set(p.id, p);
   }
   for (const [id, p] of EXTRA_PROVIDERS.entries()) {
@@ -1925,6 +1645,13 @@ function getActiveProviders(requestedProvider?: string): ProviderTask[] {
 
 export function listMovieProviders(): Array<{ id: string; name: string }> {
   return getActiveProviders().map((p) => ({ id: p.id, name: p.name }));
+}
+
+// Use this async version when a caller needs the real P-Stream source list
+// before the first stream-scrape request has run.
+export async function listMovieProvidersAsync(): Promise<Array<{ id: string; name: string }>> {
+  discoveredPstreamTasks = await getPstreamProviderTasks();
+  return listMovieProviders();
 }
 
 export function childUrl(ref: string, base: string, token: string | null): string {
@@ -1955,23 +1682,36 @@ export function upstreamHeaders(url: string, extra: Record<string, string | null
 }
 
 async function looksLikeMedia(r: Response): Promise<boolean> {
-  if (!r.ok || !r.body) return false;
-  const reader = r.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let n = 0;
-  while (n < MIN_SEGMENT_BYTES) {
-    const c = await reader.read();
-    if (c.done) break;
-    if (c.value) {
-      chunks.push(c.value);
-      n += c.value.length;
-    }
+  if (!r.ok || !r.body) {
+    r.body?.cancel().catch(() => {});
+    return false;
   }
-  reader.cancel().catch(() => {});
-  if (n < MIN_SEGMENT_BYTES) return false;
-  const firstChunk = chunks[0]?.subarray(0, 32) || new Uint8Array(0);
+
+  const contentType = (r.headers.get('content-type') || '').toLowerCase();
+  if (/text\/html|application\/json|application\/xml/.test(contentType)) {
+    r.body.cancel().catch(() => {});
+    return false;
+  }
+
+  const reader = r.body.getReader();
+  let firstChunk = new Uint8Array(0);
+  let byteCount = 0;
+  try {
+    while (byteCount < MIN_SEGMENT_BYTES) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      if (chunk.value) {
+        if (firstChunk.length === 0) firstChunk = chunk.value.subarray(0, 64);
+        byteCount += chunk.value.length;
+      }
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+
+  if (byteCount < MIN_SEGMENT_BYTES) return false;
   const head = new TextDecoder().decode(firstChunk).trimStart();
-  return !head.startsWith('<') && !head.startsWith('{');
+  return !head.startsWith('<') && !head.startsWith('{') && !head.startsWith('#EXTM3U');
 }
 
 const isEdgeWorkerRuntime = (): boolean =>
@@ -1979,67 +1719,97 @@ const isEdgeWorkerRuntime = (): boolean =>
 
 async function isAlive(stream: MovieStream): Promise<'live' | 'unverified' | 'dead'> {
   if (!isValidMediaUrl(stream.url)) return 'dead';
-  if (NON_ENGLISH_NAME_REGEX.test(stream.providerName)) {
-    return 'dead';
-  }
+  if (NON_ENGLISH_NAME_REGEX.test(stream.providerName)) return 'dead';
+
   const edge = isEdgeWorkerRuntime();
   const get = (url: string, extra: Record<string, string> = {}) =>
     fetch(url, {
       headers: { ...upstreamHeaders(url, stream.headers), ...extra },
       signal: AbortSignal.timeout(edge ? 8000 : CHECK_TIMEOUT),
+      redirect: 'follow',
     });
 
   try {
     if (stream.type !== 'hls') {
-      const r = await get(stream.url, { Range: 'bytes=0-0' });
-      const ct = (r.headers.get('content-type') || '').toLowerCase();
-      if (r.ok && !ct.includes('text/html') && !ct.includes('application/json')) {
-        r.body?.cancel().catch(() => {});
-        return 'live';
+      const response = await get(stream.url, { Range: 'bytes=0-1023' });
+      if (response.status === 404 || response.status === 410) {
+        response.body?.cancel().catch(() => {});
+        return 'dead';
       }
-      r.body?.cancel().catch(() => {});
-      if (r.status === 404 || r.status === 410 || ct.includes('text/html')) return 'dead';
-      return 'unverified';
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (contentType.includes('text/html') || contentType.includes('application/json')) {
+        response.body?.cancel().catch(() => {});
+        return 'dead';
+      }
+      return (await looksLikeMedia(response)) ? 'live' : 'unverified';
     }
-    let url = stream.url;
-    const maxDepth = edge ? 1 : 3;
+
+    let playlistUrl = stream.url;
+    const maxDepth = edge ? 2 : 4;
+
     for (let depth = 0; depth < maxDepth; depth++) {
-      const r = await get(url);
-      if (r.status === 404 || r.status === 410) return 'dead';
-      const ct = (r.headers.get('content-type') || '').toLowerCase();
-      const text = r.ok ? await r.text() : '';
-      if (!text) return 'unverified';
-      if (ct.includes('text/html') || text.trimStart().startsWith('<')) return 'dead';
-      if (!text.trimStart().startsWith('#EXTM3U')) return 'unverified';
+      const response = await get(playlistUrl);
+      if (response.status === 404 || response.status === 410) return 'dead';
+      if (!response.ok) return 'unverified';
 
-      const audioLines = text
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter((l) => l.startsWith('#EXT-X-MEDIA:') && l.includes('TYPE=AUDIO'));
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      const playlistText = await response.text();
+      const trimmed = playlistText.trimStart();
+
+      if (
+        contentType.includes('text/html') ||
+        contentType.includes('application/json') ||
+        trimmed.startsWith('<') ||
+        trimmed.startsWith('{')
+      ) {
+        return 'dead';
+      }
+      if (!trimmed.startsWith('#EXTM3U')) return 'unverified';
+
+      const lines = playlistText.split(/\r?\n/).map((line) => line.trim());
+      const audioLines = lines.filter((line) => line.startsWith('#EXT-X-MEDIA:') && line.includes('TYPE=AUDIO'));
       if (audioLines.length > 0) {
-        const survivingAudio = audioLines.filter((l) => !isNonEnglishAudioLine(l));
-        if (survivingAudio.length === 0) {
-          return 'dead';
-        }
-        if (survivingAudio.some(isExplicitEnglishAudioLine)) {
-          stream.englishVerified = true;
-        }
+        const survivingAudio = audioLines.filter((line) => !isNonEnglishAudioLine(line));
+        if (survivingAudio.length === 0) return 'dead';
+        if (survivingAudio.some(isExplicitEnglishAudioLine)) stream.englishVerified = true;
       }
 
-      const ref = text
-        .split('\n')
-        .map((l) => l.trim())
-        .find((l) => l && !l.startsWith('#'));
-      if (!ref) return 'unverified';
-      if (edge) return 'live';
-
-      const next = childUrl(ref, r.url || url, new URL(url).searchParams.get('token'));
-      if (!text.includes('#EXT-X-STREAM-INF')) {
-        const ok = await looksLikeMedia(await get(next)).catch(() => false);
-        return ok ? 'live' : 'unverified';
+      let reference = '';
+      const isMasterPlaylist = lines.some((line) => line.startsWith('#EXT-X-STREAM-INF:'));
+      if (isMasterPlaylist) {
+        for (let i = 0; i < lines.length; i++) {
+          if (!lines[i].startsWith('#EXT-X-STREAM-INF:')) continue;
+          for (let j = i + 1; j < lines.length; j++) {
+            if (lines[j] && !lines[j].startsWith('#')) {
+              reference = lines[j];
+              break;
+            }
+          }
+          if (reference) break;
+        }
+      } else {
+        reference = lines.find((line) => line && !line.startsWith('#')) || '';
       }
-      url = next;
+
+      if (!reference) return 'unverified';
+      const token = new URL(playlistUrl).searchParams.get('token');
+      const nextUrl = childUrl(reference, response.url || playlistUrl, token);
+
+      if (isMasterPlaylist) {
+        playlistUrl = nextUrl;
+        continue;
+      }
+
+      // A playlist that loads is not enough. Fetch a real media segment too;
+      // this catches expired playlists, HTML error pages, and dead segment hosts.
+      const segmentResponse = await get(nextUrl, { Range: 'bytes=0-1023' });
+      if (segmentResponse.status === 404 || segmentResponse.status === 410) {
+        segmentResponse.body?.cancel().catch(() => {});
+        return 'dead';
+      }
+      return (await looksLikeMedia(segmentResponse)) ? 'live' : 'unverified';
     }
+
     return 'unverified';
   } catch {
     return 'unverified';
@@ -2114,6 +1884,8 @@ export interface ScrapeMovieOptions {
   onProgress?: (event: ScrapeProgressEvent) => void;
   onPartialStreams?: (streams: MovieStream[]) => void;
   signal?: AbortSignal;
+  // When true, return streams the upstream host blocks from verification. Off by default.
+  allowUnverified?: boolean;
 }
 
 export async function scrapeMovieStreams(
@@ -2133,8 +1905,9 @@ export async function scrapeMovieStreams(
   const cleanProvider = (requestedProvider || '').trim().toLowerCase();
   const providerScope = cleanProvider && cleanProvider !== 'all' && cleanProvider !== 'auto' ? cleanProvider : 'all';
   const mode = options?.mode || 'auto';
-  const key = ['en', type, cleanId, cleanSeason ?? '', cleanEpisode ?? '', providerScope, mode].join(':');
-  const fullAutoKey = ['en', type, cleanId, cleanSeason ?? '', cleanEpisode ?? '', 'all', 'auto'].join(':');
+  const verificationPolicy = options?.allowUnverified === true ? 'include-unverified' : 'verified-only';
+  const key = ['en', type, cleanId, cleanSeason ?? '', cleanEpisode ?? '', providerScope, mode, verificationPolicy].join(':');
+  const fullAutoKey = ['en', type, cleanId, cleanSeason ?? '', cleanEpisode ?? '', 'all', 'auto', verificationPolicy].join(':');
 
   const emit = (event: ScrapeProgressEvent) => {
     try {
@@ -2159,10 +1932,11 @@ export async function scrapeMovieStreams(
     }
   }
 
+  const mediaMeta = await resolveTmdbMediaDetails(type, cleanId, cleanSeason, cleanEpisode);
+  discoveredPstreamTasks = await getPstreamProviderTasks();
+
   const allProviders = getActiveProviders(providerScope);
   if (!allProviders.length) return [];
-
-  const mediaMeta = await resolveTmdbMediaDetails(type, cleanId, cleanSeason, cleanEpisode);
 
   const startedAt = Date.now();
   const liveSlots: Array<Array<MovieStream | undefined>> = allProviders.map(() => []);
@@ -2172,51 +1946,41 @@ export async function scrapeMovieStreams(
 
   const aliveCheckCache = new Map<string, Promise<'live' | 'unverified' | 'dead'>>();
   const checkStreamAlive = (stream: MovieStream) => {
-    const existing = aliveCheckCache.get(stream.url);
+    const cacheKey = `${stream.url}::${JSON.stringify(stream.headers || {})}`;
+    const existing = aliveCheckCache.get(cacheKey);
     if (existing) return existing;
     const p = isAlive(stream);
-    aliveCheckCache.set(stream.url, p);
+    aliveCheckCache.set(cacheKey, p);
     return p;
   };
 
   const sortStreams = (list: MovieStream[]): MovieStream[] => {
     const seenKeys = new Set<string>();
-    const uniqueByProvider = list.filter((stream) => {
-      const k = `${stream.provider}::${stream.url}`;
-      if (seenKeys.has(k)) return false;
-      seenKeys.add(k);
+    const unique = list.filter((stream) => {
+      const key = `${stream.url.trim()}::${JSON.stringify(stream.headers || {})}`;
+      if (seenKeys.has(key)) return false;
+      seenKeys.add(key);
       return true;
     });
+
     const isHevc = (stream: MovieStream) =>
       /\(HEVC\)|h265|hevc/i.test(stream.providerName + ' ' + stream.url);
-    const isPrimaryPstream = (stream: MovieStream) =>
-      stream.provider.startsWith('pstream-');
+    const isPrimaryPstream = (stream: MovieStream) => stream.provider.startsWith('pstream-');
 
-    const seenPrimaryUrls = new Set<string>();
-    const distinctPrimary: MovieStream[] = [];
-    const extraMirrors: MovieStream[] = [];
-
-    const orderedCandidates = [
-      ...uniqueByProvider.filter((s) => !isHevc(s) && isPrimaryPstream(s)),
-      ...uniqueByProvider.filter((s) => !isHevc(s) && !isPrimaryPstream(s)),
-      ...uniqueByProvider.filter(isHevc),
+    return [
+      ...unique.filter((stream) => !isHevc(stream) && isPrimaryPstream(stream)),
+      ...unique.filter((stream) => !isHevc(stream) && !isPrimaryPstream(stream)),
+      ...unique.filter(isHevc),
     ];
-
-    for (const s of orderedCandidates) {
-      if (!seenPrimaryUrls.has(s.url)) {
-        seenPrimaryUrls.add(s.url);
-        distinctPrimary.push(s);
-      } else {
-        extraMirrors.push(s);
-      }
-    }
-    return [...distinctPrimary, ...extraMirrors];
   };
 
   const collect = (): MovieStream[] => {
     const live = sortStreams(liveSlots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s))));
     if (live.length > 0) return live;
-    return sortStreams(fallbackSlots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s))));
+    if (options?.allowUnverified) {
+      return sortStreams(fallbackSlots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s))));
+    }
+    return [];
   };
 
   const collectLiveOnly = (): MovieStream[] =>
@@ -2265,20 +2029,17 @@ export async function scrapeMovieStreams(
             });
 
             let hadLive = false;
-            await Promise.all(
-              extracted.map(async (stream, streamIndex) => {
-                if (!stream || !isValidMediaUrl(stream.url)) {
-                  return;
-                }
-                const verdict = await checkStreamAlive(stream);
-                if (verdict === 'live') {
-                  liveSlots[providerIndex][streamIndex] = stream;
-                  hadLive = true;
-                } else if (verdict === 'unverified') {
-                  fallbackSlots[providerIndex][streamIndex] = stream;
-                }
-              })
-            );
+            await mapWithConcurrency(extracted, 8, async (stream, streamIndex) => {
+              if (!stream || !isValidMediaUrl(stream.url)) return;
+              const verdict = await checkStreamAlive(stream);
+              if (verdict === 'live') {
+                liveSlots[providerIndex][streamIndex] = stream;
+                hadLive = true;
+              } else if (verdict === 'unverified' && options?.allowUnverified === true) {
+                fallbackSlots[providerIndex][streamIndex] = stream;
+              }
+              return undefined;
+            });
 
             if (hadLive) {
               emit({
@@ -2417,13 +2178,17 @@ export async function scrapeMovieStreams(
         'vidzee-tik',
       ]);
 
-      const wave1 = allProviders.filter((p) => wave1Ids.has(p.id));
+      const firstRegistrySources = new Set(
+        allProviders.filter((p) => p.id.startsWith('pstream-')).slice(0, 10).map((p) => p.id)
+      );
+      const wave1 = allProviders.filter((p) => wave1Ids.has(p.id) || firstRegistrySources.has(p.id));
+      const wave1Set = new Set(wave1.map((p) => p.id));
       const wave2 = allProviders.filter(
-        (p) => wave2Ids.has(p.id) || (p.id.startsWith('pstream-') && !wave1Ids.has(p.id))
+        (p) => mode === 'fallback' || wave2Ids.has(p.id) || (p.id.startsWith('pstream-') && !wave1Set.has(p.id))
       );
 
       if (mode !== 'fallback' && wave1.length > 0) {
-        await runBatchWithDeadline(wave1, 'pstream', 12_000, 3_500, 6);
+        await runBatchWithDeadline(wave1, 'pstream', 13_000, 13_000, Number.MAX_SAFE_INTEGER);
       }
       const liveAfterWave1 = collectLiveOnly();
       if (liveAfterWave1.length > 0) {
@@ -2432,7 +2197,7 @@ export async function scrapeMovieStreams(
         } catch {}
       }
 
-      if ((mode === 'fallback' || liveAfterWave1.length < 3) && wave2.length > 0 && !options?.signal?.aborted) {
+      if (wave2.length > 0 && !options?.signal?.aborted) {
         emit({
           phase: 'fallback',
           providerId: 'fallback',
@@ -2440,10 +2205,10 @@ export async function scrapeMovieStreams(
           state: 'fallback_started',
           message: 'Expanding search across fallback servers...',
         });
-        await runBatchWithDeadline(wave2, 'fallback', 10_000, 3_000, 5);
+        await runBatchWithDeadline(wave2, 'fallback', 13_000, 13_000, Number.MAX_SAFE_INTEGER);
       }
     } else {
-      await runBatchWithDeadline(allProviders, 'pstream', 14_000, 4_500, 10);
+      await runBatchWithDeadline(allProviders, 'pstream', 45_000, 45_000, Number.MAX_SAFE_INTEGER);
       const livePrimary = collectLiveOnly();
       if (livePrimary.length > 0) {
         try {
@@ -3076,6 +2841,8 @@ export function renderX8rrEmbedHtml(
     let hls = null;
     let streams = [];
     let activeAttempt = 0;
+    let currentIndex = -1;
+    let attemptedIndexes = new Set();
     let stallTimer = null;
     let removeVideoHandlers = null;
 
@@ -3116,16 +2883,26 @@ export function renderX8rrEmbedHtml(
     function failAttempt(attempt, message) {
       if (attempt !== activeAttempt) return;
       stopCurrentPlayback();
-      showStatus(message + ' Select another listed server to try it.');
+      const nextIndex = streams.findIndex((_stream, index) => !attemptedIndexes.has(index));
+      if (nextIndex >= 0) {
+        const nextName = streams[nextIndex].providerName || ('Server ' + (nextIndex + 1));
+        showStatus(message + ' Trying ' + nextName + '...');
+        playAt(nextIndex, false);
+        return;
+      }
+      showStatus(message + ' All verified servers have been tried.');
     }
 
-    function playAt(index) {
+    function playAt(index, resetAttempts = true) {
       const stream = streams[index];
       if (!stream) {
         showStatus('That server is not available.');
         return;
       }
 
+      if (resetAttempts) attemptedIndexes.clear();
+      attemptedIndexes.add(index);
+      currentIndex = index;
       const attempt = ++activeAttempt;
       stopCurrentPlayback();
       serverSelect.value = String(index);
@@ -3153,7 +2930,7 @@ export function renderX8rrEmbedHtml(
 
       stallTimer = setTimeout(() => {
         failAttempt(attempt, 'The selected server did not start in time.');
-      }, 12000);
+      }, 18000);
 
       const src = proxyUrl(stream);
       if (stream.type === 'hls') {
@@ -3221,6 +2998,8 @@ export function renderX8rrEmbedHtml(
         })
         .then((data) => {
           streams = Array.isArray(data.streams) ? data.streams : [];
+          attemptedIndexes.clear();
+          currentIndex = -1;
           if (!streams.length) {
             showStatus('No verified streaming servers were returned.');
             return;
