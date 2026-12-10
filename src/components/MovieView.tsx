@@ -69,7 +69,7 @@ function HeroSection({ featuredItem, onSelect }: { featuredItem: TMDBMedia | nul
           src={posterUrl}
           alt={title}
           className="w-full h-full object-cover transition-opacity duration-300 dark:hover:bg-white/5"
-          onError={(e) => { e.target.src = '/placeholder-poster.svg'; }}
+          onError={(e) => { (e.target as HTMLImageElement).src = '/placeholder-poster.svg'; }}
         />
       )}
       {isTV ? (
@@ -90,7 +90,7 @@ function HeroSection({ featuredItem, onSelect }: { featuredItem: TMDBMedia | nul
 // Movie card component
 function MovieCard({ item, onSelect }: { item: TMDBMedia; onSelect: (media: TMDBMedia) => void }) {
   const isTV = item.media_type === 'tv' || !!item.first_air_date;
-  const posterUrl = item.poster_path ? getPosterUrl(item.poster_path, 'w154') : null;
+  const posterUrl = item.poster_path ? getPosterUrl(item.poster_path, 'w185') : null;
   const date = isTV ? item.first_air_date : item.release_date;
   const name = isTV ? (item.name || 'Untitled') : (item.title || 'Untitled');
 
@@ -99,7 +99,7 @@ function MovieCard({ item, onSelect }: { item: TMDBMedia; onSelect: (media: TMDB
       key={item.id}
       className="group relative rounded-lg overflow-hidden hover:shadow-xl hover:bg-white/5 dark:hover:bg-white/5/20 transition-all duration-300 cursor-pointer"
       animate={{ opacity: [0, 1], y: [20, 0] }}
-      transition={{ delay: item.id % 0.1, duration: 0.3 }}
+      transition={{ delay: (Number(item.id) % 10) * 0.05, duration: 0.3 }}
       onClick={() => onSelect(item)}
     >
       {posterUrl && (
@@ -107,7 +107,7 @@ function MovieCard({ item, onSelect }: { item: TMDBMedia; onSelect: (media: TMDB
           src={posterUrl}
           alt={name}
           className="w-full h-48 object-cover transition-opacity duration-300 group-hover:opacity-90 dark:hover:bg-white/5/20"
-          onError={(e) => { e.target.src = '/placeholder-poster.svg'; }}
+          onError={(e) => { (e.target as HTMLImageElement).src = '/placeholder-poster.svg'; }}
         />
       )}
       {!posterUrl && (
@@ -247,7 +247,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
     if (page === 1) setSearchLoading(true);
     else setIsMoreLoading(true);
     // ... search logic preserved
-  }, [query, searchRetryNonce]);
+  }, [query]);
 
   return (
     <div
@@ -332,7 +332,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
 
       {/* Hero/Banner Section */}
       {featuredItem && (
-        <HeroSection featuredItem={featuredItem} onSelect={(item) => onSelect?.(item)} />
+        <HeroSection featuredItem={featuredItem} onSelect={(media) => setSelectedMedia(media)} />
       )}
 
       {/* Main Content Area */}
@@ -342,13 +342,26 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
           <div className="mb-6">
             <h2 className="text-sm font-medium text-slate-500 uppercase tracking-wider mb-2">Continue Watching</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {continueWatchingList.slice(0, 6).map((item) => (
-                <MovieCard
-                  key={item.id}
-                  item={item.media}
-                  onSelect={(media) => onSelect?.(media)}
-                />
-              ))}
+              {continueWatchingList.slice(0, 6).map((item) => {
+                const mediaObj: TMDBMedia = {
+                  id: String(item.tmdbId),
+                  media_type: item.mediaType,
+                  title: item.mediaType === 'movie' ? item.title : undefined,
+                  name: item.mediaType === 'tv' ? item.title : undefined,
+                  poster_path: item.posterPath,
+                  backdrop_path: item.backdropPath,
+                  overview: '',
+                  vote_average: 0,
+                  vote_count: 0,
+                };
+                return (
+                  <MovieCard
+                    key={item.id}
+                    item={mediaObj}
+                    onSelect={(media) => setSelectedMedia(media)}
+                  />
+                );
+              })}
             </div>
           </div>
         )}
@@ -356,7 +369,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
         {/* Catalog Items */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {items.map((item) => (
-            <MovieCard key={item.id} item={item} onSelect={(media) => onSelect?.(media)} />
+            <MovieCard key={item.id} item={item} onSelect={(media) => setSelectedMedia(media)} />
           ))}
         </div>
 

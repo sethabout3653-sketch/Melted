@@ -270,6 +270,12 @@ function mergeRemoteEnvelope(remoteRaw: any) {
   }
 }
 
+function scheduleUpNextSuggestions(mediaId: string | number, mediaType: 'movie' | 'tv') {
+  setTimeout(() => {
+    window.dispatchEvent(new CustomEvent('up-next-suggestions', { detail: { mediaId, mediaType } }));
+  }, 3000);
+}
+
 function saveStore(items: WatchProgressItem[], removedIds = readRemovedIds(), immediateRemote = false) {
   const now = Date.now();
   writeLocalEnvelope(items, removedIds, now);
@@ -470,7 +476,7 @@ export const watchHistoryService = {
       // The UI can check for upNextSuggestions flag or reload continue watching
       window.dispatchEvent(new CustomEvent('up-next-suggestions', { detail: { mediaId, mediaType } }));
     }, 3000);
-  }
+  },
 
   remove(id: string) {
     const removed = { ...readRemovedIds(), [id]: Date.now() };
