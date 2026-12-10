@@ -1280,10 +1280,14 @@ async function vidprimeExtract(
   return res.flat();
 }
 
-// ---------- P-Stream provider registry (runtime discovery) ----------
-// Never invent source IDs, embed IDs, or mirror keys. The installed package is
-// the source of truth. Only sources and embeds returned by its live registry
-// are attempted, and every returned stream is passed through isAlive().
+// ---------- P-Stream provider registry (complete runtime discovery) ----------
+// The installed @mzazimhenga/providers package is the source of truth.
+// We enumerate every source (including external sources) and every registered
+// embed at runtime. No P-Stream source IDs, embed IDs, or provider names are
+// maintained in this application. An embed is invoked only with a URL emitted
+// by one of the discovered source scrapers, because embeds cannot produce a
+// title-specific stream without a source URL. Every resulting stream is then
+// checked by isAlive() before it is returned as verified.
 
 type PstreamRuntime = {
   controls: any;
@@ -1316,13 +1320,31 @@ async function getPstreamRuntime(): Promise<PstreamRuntime | null> {
         proxyStreams: false,
       });
 
-      const sources = controls.listSources();
-      const embeds = controls.listEmbeds();
+      // listSources() and listEmbeds() are the package's complete active
+      // registry after externalSources: 'all' has been enabled above.
+      const [sources, embeds] = await Promise.all([
+        Promise.resolve(controls.listSources()),
+        Promise.resolve(controls.listEmbeds()),
+      ]);
       if (!Array.isArray(sources) || !Array.isArray(embeds)) {
         throw new Error('The P-Stream provider registry could not be read.');
       }
 
-      return { controls, sources, embeds };
+      const uniqueById = (items: any[]) => {
+        const seen = new Set<string>();
+        return items.filter((item) => {
+          const id = String(item?.id || '').trim();
+          if (!id || seen.has(id)) return false;
+          seen.add(id);
+          return true;
+        });
+      };
+
+      return {
+        controls,
+        sources: uniqueById(sources),
+        embeds: uniqueById(embeds),
+      };
     })().catch((error) => {
       console.warn('[movie-streams] P-Stream registry unavailable:', error?.message || error);
       return null;
@@ -1596,7 +1618,9 @@ const EXTRA_PROVIDERS = new Map<string, ProviderTask>();
 
 // The package's real registry is discovered once at runtime. Its source list
 // is sorted by the package, so the most highly ranked actual sources run first.
-const PROVIDER_ORDER = [
+// This ordering applies only to the app's independent fallback scrapers.
+// P-Stream providers retain the live order returned by the P-Stream registry.
+const FALLBACK_PROVIDER_ORDER = [
   'vidrock',
   'vidsrc',
   'autoembed',
@@ -1626,7 +1650,7 @@ function getActiveProviders(requestedProvider?: string): ProviderTask[] {
   }
 
   const ordered: ProviderTask[] = [];
-  for (const id of PROVIDER_ORDER) {
+  for (const id of FALLBACK_PROVIDER_ORDER) {
     const found = byId.get(id);
     if (found) {
       ordered.push(found);
@@ -2149,38 +2173,20 @@ export async function scrapeMovieStreams(
 
   if (allProviders.length > 0) {
     if (edge && providerScope === 'all') {
+      // Pick the first batch from the live P-Stream registry order, not a
+      // manually maintained list of provider IDs. Every remaining discovered
+      // P-Stream source is automatically placed in wave two.
       const wave1Ids = new Set([
-        'pstream-ridomovies',
-        'pstream-hdrezka',
-        'pstream-tugaflix',
-        'pstream-fsharetv',
-        'pstream-cloudnestra',
-        'pstream-rgshows',
-        'pstream-vidnest',
-        'pstream-lookmovie',
-        'pstream-zunime',
-        'pstream-animetsu',
         'vidrock',
         'vidsrc',
         'autoembed',
         'vixsrc',
         'vidnest',
-        'vidzee',
       ]);
-      const wave2Ids = new Set([
-        'vidspark',
-        'twoembed',
-        'vidprime',
-        'vidprime-helix',
-        'vidnest-alfa',
-        'vidzee-v6english',
-        'vidzee-dcloud',
-        'vidzee-tik',
-      ]);
+      const wave2Ids = new Set(['vidspark', 'twoembed', 'vidprime']);
 
-      const firstRegistrySources = new Set(
-        allProviders.filter((p) => p.id.startsWith('pstream-')).slice(0, 10).map((p) => p.id)
-      );
+      const discoveredSources = allProviders.filter((p) => p.id.startsWith('pstream-'));
+      const firstRegistrySources = new Set(discoveredSources.slice(0, 10).map((p) => p.id));
       const wave1 = allProviders.filter((p) => wave1Ids.has(p.id) || firstRegistrySources.has(p.id));
       const wave1Set = new Set(wave1.map((p) => p.id));
       const wave2 = allProviders.filter(
