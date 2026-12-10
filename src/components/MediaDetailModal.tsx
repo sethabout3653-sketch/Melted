@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Play, Star, Clock, Calendar } from 'lucide-react';
 import { tmdbService, TMDBMedia, TMDBEpisode, getBackdropUrl, getPosterUrl } from '../services/tmdbService';
+import { watchHistoryService } from '../services/watchHistoryService';
 
 interface MediaDetailModalProps {
   media: TMDBMedia;
@@ -16,8 +17,14 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
   const [contentRating, setContentRating] = useState<string | null>(media.content_rating || null);
   const [recommendations, setRecommendations] = useState<TMDBMedia[]>([]);
   const [seasonEpisodes, setSeasonEpisodes] = useState<TMDBEpisode[]>([]);
-  const [selectedSeason, setSelectedSeason] = useState<number>(1);
-  const [selectedEpisode, setSelectedEpisode] = useState<number>(1);
+  const [selectedSeason, setSelectedSeason] = useState<number>(() => {
+    const saved = watchHistoryService.getLatest(media.id, 'tv');
+    return saved?.season || 1;
+  });
+  const [selectedEpisode, setSelectedEpisode] = useState<number>(() => {
+    const saved = watchHistoryService.getLatest(media.id, 'tv');
+    return saved?.episode || 1;
+  });
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
   const isTV =
@@ -30,8 +37,9 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
     setCast([]);
     setRecommendations([]);
     setSeasonEpisodes([]);
-    setSelectedSeason(1);
-    setSelectedEpisode(1);
+    const saved = watchHistoryService.getLatest(media.id, 'tv');
+    setSelectedSeason(saved?.season || 1);
+    setSelectedEpisode(saved?.episode || 1);
   }, [media]);
 
   useEffect(() => {

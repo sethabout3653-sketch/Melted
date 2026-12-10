@@ -242,6 +242,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const initialResumeHandled = useRef(false);
   const resumeTargetRef = useRef<number | null>(null);
   const pendingSeekTimeRef = useRef<number | null>(null);
+  const prevEpisodeKeyRef = useRef<string>(activeEpisodeKey);
+  const latestSnapshotRef = useRef<{
+    episodeKey: string;
+    currentTime: number;
+    duration: number;
+    season: number;
+    episode: number;
+  } | null>(null);
   const hasStartedPlayingRef = useRef(false);
   const lastSavedTime = useRef(0);
 
@@ -477,35 +485,54 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   }, [media.id, isTV, season, episode]);
 
   // ---------- Flush Watch Progress on Refresh / Tab Hide / Close ----------
-  useEffect(() => {
-    const flushCurrentProgress = () => {
-      const video = videoRef.current;
-      if (!video || !initialResumeHandled.current || !hasStartedPlayingRef.current) return;
-      if (playingEpisodeKeyRef.current !== activeEpisodeKey) return;
-      if (video.duration && isFinite(video.duration) && video.currentTime > 5) {
-        watchHistoryService.saveProgress(media, video.currentTime, video.duration, isTV, season, episode, {
-          forceImmediate: true,
-        });
-      }
-    };
+  const flushLatestProgressNow = useCallback(() => {
+    const video = videoRef.current;
+    if (
+      video &&
+      initialResumeHandled.current &&
+      hasStartedPlayingRef.current &&
+      playingEpisodeKeyRef.current === activeEpisodeKey &&
+      video.duration &&
+      isFinite(video.duration) &&
+      video.currentTime >= 1
+    ) {
+      watchHistoryService.saveProgress(media, video.currentTime, video.duration, isTV, season, episode, {
+        forceImmediate: true,
+      });
+      return;
+    }
+    const snap = latestSnapshotRef.current;
+    if (
+      snap &&
+      snap.episodeKey === activeEpisodeKey &&
+      initialResumeHandled.current &&
+      snap.duration > 0 &&
+      snap.currentTime >= 1
+    ) {
+      watchHistoryService.saveProgress(media, snap.currentTime, snap.duration, isTV, snap.season, snap.episode, {
+        forceImmediate: true,
+      });
+    }
+  }, [media, isTV, season, episode, activeEpisodeKey]);
 
+  useEffect(() => {
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        flushCurrentProgress();
+        flushLatestProgressNow();
       }
     };
 
-    window.addEventListener('pagehide', flushCurrentProgress);
-    window.addEventListener('beforeunload', flushCurrentProgress);
+    window.addEventListener('pagehide', flushLatestProgressNow);
+    window.addEventListener('beforeunload', flushLatestProgressNow);
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
-      flushCurrentProgress();
-      window.removeEventListener('pagehide', flushCurrentProgress);
-      window.removeEventListener('beforeunload', flushCurrentProgress);
+      flushLatestProgressNow();
+      window.removeEventListener('pagehide', flushLatestProgressNow);
+      window.removeEventListener('beforeunload', flushLatestProgressNow);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [media, isTV, season, episode, activeEpisodeKey]);
+  }, [flushLatestProgressNow]);
 
   const streamsRef = useRef<ResolvedMovieStream[]>([]);
   useEffect(() => {
@@ -515,10 +542,20 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   // ---------- Stream Resolver & Automatic P-Stream First + Fallback Selection ----------
   useEffect(() => {
     let cancelled = false;
+    const isEpisodeChanged = prevEpisodeKeyRef.current !== activeEpisodeKey;
+    prevEpisodeKeyRef.current = activeEpisodeKey;
+
+    const currentVideo = videoRef.current;
+    if (!isEpisodeChanged && currentVideo && currentVideo.currentTime > 5 && isFinite(currentVideo.currentTime)) {
+      pendingSeekTimeRef.current = currentVideo.currentTime;
+    } else if (isEpisodeChanged) {
+      pendingSeekTimeRef.current = null;
+      latestSnapshotRef.current = null;
+    }
+
     // Immediately stop any prior video playback and clear old episode state
     stopCurrentPlayback();
     hasStartedPlayingRef.current = false;
-    pendingSeekTimeRef.current = null;
     setCurrentTime(0);
     setDuration(0);
     setBufferedTime(0);
@@ -536,7 +573,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         ? saved.currentTime
         : null;
 
-    if (retryCount === 0 && scanMode === 'auto') {
+    if (pendingSeekTimeRef.current && pendingSeekTimeRef.current > 5) {
+      resumeTargetRef.current = pendingSeekTimeRef.current;
+      initialResumeHandled.current = false;
+    } else if (retryCount === 0 && scanMode === 'auto') {
       resumeTargetRef.current = savedTime;
       initialResumeHandled.current = savedTime === null;
       lastSavedTime.current = savedTime || 0;
@@ -888,23 +928,48 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         initialResumeHandled.current = true;
         return;
       }
-      if (!video.duration || !isFinite(video.duration) || target >= video.duration - 5) {
+      if (!video.duration || !isFinite(video.duration) || video.duration <= 0) {
+        // Duration not loaded yet — keep resume target intact until metadata/duration arrives
+        return;
+      }
+      if (target >= video.duration - 5) {
         initialResumeHandled.current = true;
         pendingSeekTimeRef.current = null;
         return;
       }
-      if (Math.abs(video.currentTime - target) > 3) {
+      if (Math.abs(video.currentTime - target) > 4) {
         try {
           video.currentTime = target;
         } catch {}
       }
-      if (Math.abs(video.currentTime - target) <= 4) {
+      if (Math.abs(video.currentTime - target) <= 5) {
         initialResumeHandled.current = true;
         pendingSeekTimeRef.current = null;
+        lastSavedTime.current = video.currentTime;
         if (isFromSavedHistory) {
           setResumeToast({ time: target });
           window.setTimeout(() => setResumeToast(null), 5000);
         }
+      }
+    };
+
+    const ensureInitialContinueWatchingEntry = () => {
+      if (cancelled || !initialResumeHandled.current) return;
+      if (!video.duration || !isFinite(video.duration) || video.duration <= 0) return;
+      const existing = watchHistoryService.get(media.id, isTV ? 'tv' : 'movie', season, episode);
+      if (!existing) {
+        const startPos = Math.max(1, Math.floor(video.currentTime || 1));
+        lastSavedTime.current = startPos;
+        latestSnapshotRef.current = {
+          episodeKey: activeEpisodeKey,
+          currentTime: startPos,
+          duration: video.duration,
+          season,
+          episode,
+        };
+        watchHistoryService.saveProgress(media, startPos, video.duration, isTV, season, episode, {
+          forceImmediate: true,
+        });
       }
     };
 
@@ -927,6 +992,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         setDetectedHeight(video.videoHeight);
       }
       tryApplyDesiredSeek();
+      ensureInitialContinueWatchingEntry();
     };
 
     const onCanPlay = () => {
@@ -934,6 +1000,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       setSwitchingServerLabel(null);
       setStatus('playing');
       tryApplyDesiredSeek();
+      if (hasStartedPlayingRef.current) {
+        ensureInitialContinueWatchingEntry();
+      }
     };
 
     const onNativeError = () => {
@@ -1148,9 +1217,24 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     // Never overwrite saved Continue Watching progress while still seeking to resume point or mid-scrub
     if (!initialResumeHandled.current || isScrubbingRef.current) return;
 
-    if (video.duration && isFinite(video.duration) && Math.abs(cur - lastSavedTime.current) > 2) {
-      lastSavedTime.current = cur;
-      watchHistoryService.saveProgress(media, cur, video.duration, isTV, season, episode);
+    if (video.duration && isFinite(video.duration) && video.duration > 0) {
+      latestSnapshotRef.current = {
+        episodeKey: activeEpisodeKey,
+        currentTime: cur,
+        duration: video.duration,
+        season,
+        episode,
+      };
+      const existing = watchHistoryService.get(media.id, isTV ? 'tv' : 'movie', season, episode);
+      if (!existing && cur >= 1) {
+        lastSavedTime.current = cur;
+        watchHistoryService.saveProgress(media, cur, video.duration, isTV, season, episode, {
+          forceImmediate: true,
+        });
+      } else if (Math.abs(cur - lastSavedTime.current) > 2) {
+        lastSavedTime.current = cur;
+        watchHistoryService.saveProgress(media, cur, video.duration, isTV, season, episode);
+      }
     }
   };
 
@@ -1172,10 +1256,19 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     if (isFinite(video.duration) && video.duration > 0) {
       setDuration(video.duration);
       const target = pendingSeekTimeRef.current ?? (!initialResumeHandled.current ? resumeTargetRef.current : null);
-      if (target && target > 5 && target < video.duration - 5 && Math.abs(video.currentTime - target) > 3) {
+      if (target && target > 5 && target < video.duration - 5 && Math.abs(video.currentTime - target) > 4) {
         try {
           video.currentTime = target;
         } catch {}
+      } else if (hasStartedPlayingRef.current && initialResumeHandled.current) {
+        const existing = watchHistoryService.get(media.id, isTV ? 'tv' : 'movie', season, episode);
+        if (!existing) {
+          const startPos = Math.max(1, Math.floor(video.currentTime || 1));
+          lastSavedTime.current = startPos;
+          watchHistoryService.saveProgress(media, startPos, video.duration, isTV, season, episode, {
+            forceImmediate: true,
+          });
+        }
       }
     }
   };
@@ -1184,7 +1277,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const handlePause = () => {
     setIsPlaying(false);
     const video = videoRef.current;
-    if (video && initialResumeHandled.current && !isScrubbingRef.current && video.duration && isFinite(video.duration)) {
+    if (video && initialResumeHandled.current && !isScrubbingRef.current && video.duration && isFinite(video.duration) && video.currentTime >= 1) {
+      latestSnapshotRef.current = {
+        episodeKey: activeEpisodeKey,
+        currentTime: video.currentTime,
+        duration: video.duration,
+        season,
+        episode,
+      };
       watchHistoryService.saveProgress(media, video.currentTime, video.duration, isTV, season, episode, {
         forceImmediate: true,
       });
@@ -1206,7 +1306,21 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const skip = (delta: number) => {
     const video = videoRef.current;
     if (!video) return;
-    video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + delta));
+    const nextPos = Math.max(0, Math.min(video.duration || 0, video.currentTime + delta));
+    video.currentTime = nextPos;
+    if (initialResumeHandled.current && video.duration && isFinite(video.duration) && nextPos >= 5) {
+      lastSavedTime.current = nextPos;
+      latestSnapshotRef.current = {
+        episodeKey: activeEpisodeKey,
+        currentTime: nextPos,
+        duration: video.duration,
+        season,
+        episode,
+      };
+      watchHistoryService.saveProgress(media, nextPos, video.duration, isTV, season, episode, {
+        forceImmediate: true,
+      });
+    }
   };
 
   const setVolumeLevel = (nextRaw: number) => {
@@ -1550,7 +1664,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              flushLatestProgressNow();
+              onClose();
+            }}
             aria-label="Back to browse"
             className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-white flex items-center justify-center transition-all cursor-pointer shrink-0"
           >
@@ -1680,14 +1797,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           onEnded={() => {
             setIsPlaying(false);
             const v = videoRef.current;
-            if (v && v.duration && isFinite(v.duration)) {
+            if (v && v.duration && isFinite(v.duration) && v.duration > 180 && v.currentTime >= v.duration - 15) {
               watchHistoryService.saveProgress(media, v.duration, v.duration, isTV, season, episode, {
                 forceImmediate: true,
                 isEnded: true,
               });
-            }
-            if (isTV && onNextEpisode) {
-              onNextEpisode();
+              if (isTV && onNextEpisode) {
+                onNextEpisode();
+              }
             }
           }}
           className="w-full h-full object-contain pointer-events-none"

@@ -395,9 +395,23 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
         {/* Continue Watching Section */}
         {continueWatchingList.length > 0 && !query && (
           <div className="mb-6 sm:mb-8">
-            <h2 className="text-xs sm:text-sm font-semibold text-slate-500 dark:text-white/60 uppercase tracking-wider mb-3">Continue Watching</h2>
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-xs sm:text-sm font-semibold text-slate-500 dark:text-white/60 uppercase tracking-wider flex items-center gap-2">
+                <Clock className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
+                Continue Watching
+              </h2>
+              {continueWatchingList.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => watchHistoryService.clear()}
+                  className="text-xs font-semibold text-slate-500 hover:text-rose-500 dark:text-white/50 dark:hover:text-rose-400 transition-colors cursor-pointer"
+                >
+                  Clear All
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 sm:gap-4">
-              {continueWatchingList.slice(0, 6).map((item) => {
+              {continueWatchingList.slice(0, 12).map((item) => {
                 const mediaObj: TMDBMedia = {
                   id: String(item.tmdbId),
                   media_type: item.mediaType,
@@ -409,12 +423,102 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
                   vote_average: 0,
                   vote_count: 0,
                 };
+                const posterUrl = item.posterPath ? getPosterUrl(item.posterPath, 'w500') : null;
+                const remaining = formatRemainingTime(item.currentTime, item.duration);
+                const pct = Math.min(100, Math.max(2, item.progress || 2));
+
                 return (
-                  <MovieCard
+                  <div
                     key={`cw-${item.id}`}
-                    item={mediaObj}
-                    onSelect={(media) => setSelectedMedia(media)}
-                  />
+                    onClick={() =>
+                      setPlayingInfo({
+                        media: mediaObj,
+                        season: item.mediaType === 'tv' ? item.season || 1 : undefined,
+                        episode: item.mediaType === 'tv' ? item.episode || 1 : undefined,
+                      })
+                    }
+                    className="group relative rounded-xl overflow-hidden bg-white dark:bg-[#12141a] border border-slate-200 dark:border-white/10 hover:shadow-xl hover:border-slate-300 dark:hover:border-white/25 transition-all duration-200 cursor-pointer flex flex-col"
+                  >
+                    <div className="relative aspect-[2/3] w-full bg-slate-950 overflow-hidden flex items-center justify-center">
+                      {posterUrl ? (
+                        <img
+                          src={posterUrl}
+                          alt={item.title}
+                          loading="lazy"
+                          className="w-full h-full object-contain transition-transform duration-300 group-hover:scale-[1.03]"
+                          onError={(e) => { (e.target as HTMLImageElement).src = '/placeholder-poster.svg'; }}
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-slate-200 dark:bg-white/10 flex items-center justify-center text-slate-500 text-xs">
+                          No Poster
+                        </div>
+                      )}
+
+                      {/* Top Action Buttons: Info & Delete */}
+                      <div className="absolute top-2 right-2 flex items-center gap-1.5 z-10">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedMedia(mediaObj);
+                          }}
+                          aria-label={`Details for ${item.title}`}
+                          title="Details & Episodes"
+                          className="w-7 h-7 rounded-full bg-black/75 hover:bg-black text-white/85 hover:text-white flex items-center justify-center backdrop-blur-sm border border-white/15 transition-colors cursor-pointer"
+                        >
+                          <Info className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            watchHistoryService.remove(item.id);
+                          }}
+                          aria-label={`Remove ${item.title} from Continue Watching`}
+                          title="Remove from Continue Watching"
+                          className="w-7 h-7 rounded-full bg-black/75 hover:bg-rose-600 text-white/85 hover:text-white flex items-center justify-center backdrop-blur-sm border border-white/15 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      {/* Episode or Resume Play Overlay Badge */}
+                      {item.mediaType === 'tv' && (
+                        <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded-md bg-black/80 backdrop-blur-sm text-[10px] font-bold text-white border border-white/10 tabular-nums">
+                          S{item.season || 1} E{item.episode || 1}
+                        </span>
+                      )}
+
+                      {/* Play hover indicator */}
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
+                        <div className="w-11 h-11 rounded-full bg-[var(--brand-blue)] text-white flex items-center justify-center shadow-lg">
+                          <Play className="w-5 h-5 fill-current translate-x-0.5" />
+                        </div>
+                      </div>
+
+                      {/* Bottom Progress Bar */}
+                      <div className="absolute inset-x-0 bottom-0 h-1.5 bg-white/25">
+                        <div
+                          className="h-full bg-[var(--brand-blue)] transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 sm:p-3 flex flex-col justify-between flex-1">
+                      <h4 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white line-clamp-1 group-hover:text-[var(--brand-blue)] transition-colors">
+                        {item.title}
+                      </h4>
+                      <div className="flex items-center justify-between mt-1 gap-1">
+                        <p className="text-[11px] text-slate-500 dark:text-white/60 truncate tabular-nums">
+                          {remaining || formatDurationTime(item.currentTime)}
+                        </p>
+                        <span className="text-[10px] uppercase font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-white/70 shrink-0">
+                          {item.mediaType === 'tv' ? 'TV' : 'Movie'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
                 );
               })}
             </div>

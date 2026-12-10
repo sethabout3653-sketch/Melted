@@ -164,7 +164,7 @@ async function pushRemoteEnvelope(envelope: WatchHistoryEnvelope): Promise<void>
 
   try {
     const histDoc = doc(db, 'user_watch_history', userId);
-    await setDoc(histDoc, payload, { merge: true });
+    await setDoc(histDoc, payload);
   } catch {
     // Firestore offline or unauthenticated fallback stays silent
   }
@@ -287,6 +287,11 @@ export const watchHistoryService = {
     return [...getStore()].sort((a, b) => b.updatedAt - a.updatedAt);
   },
 
+  getLatest(tmdbId: string | number, mediaType: 'movie' | 'tv'): WatchProgressItem | null {
+    const id = mediaType === 'tv' ? `tv-${tmdbId}` : `movie-${tmdbId}`;
+    return getStore().find((item) => item.id === id) || null;
+  },
+
   get(tmdbId: string | number, mediaType: 'movie' | 'tv', season = 1, episode = 1): WatchProgressItem | null {
     const id = mediaType === 'tv' ? `tv-${tmdbId}` : `movie-${tmdbId}`;
     const items = getStore();
@@ -366,7 +371,10 @@ export const watchHistoryService = {
         const epKey = `frosthub_tv_ep_prog_${media.id}_s${season}_e${episode}`;
         if (options?.allowResetToZero) {
           localStorage.removeItem(epKey);
-        } else if (options?.isEnded || (progress >= 98 && duration > 60 && duration - currentTime < 12)) {
+        } else if (
+          (options?.isEnded && duration > 180) ||
+          (progress >= 98 && duration > 300 && duration - currentTime < 12)
+        ) {
           localStorage.setItem(
             epKey,
             JSON.stringify({
@@ -376,7 +384,7 @@ export const watchHistoryService = {
               updatedAt: Date.now(),
             })
           );
-        } else if (currentTime >= 5) {
+        } else if (currentTime >= 1) {
           localStorage.setItem(
             epKey,
             JSON.stringify({
@@ -390,9 +398,11 @@ export const watchHistoryService = {
       } catch {}
     }
 
-    // For movies, remove when ended or finished. For TV shows when ended, advance to next episode (episode + 1) with 0 progress
-    // Also support up-next suggestions for both movies and TV
-    if (options?.isEnded || (progress >= 98 && duration > 60 && duration - currentTime < 12)) {
+    // Only auto-complete / remove when real playback finishes near the end of an actual movie/episode (> 3–5 min)
+    if (
+      (options?.isEnded && duration > 180) ||
+      (progress >= 98 && duration > 300 && duration - currentTime < 12)
+    ) {
       if (mediaType === 'tv') {
         const removed = { ...readRemovedIds() };
         delete removed[id];
@@ -429,7 +439,11 @@ export const watchHistoryService = {
       return;
     }
 
-    // Do not erase or overwrite an existing saved progress with < 5s unless user explicitly clicked "Start over"
+    // Do not erase or overwrite a meaningfully watched item (> 5s on same episode) with < 5s unless user clicked "Start over"
+    const isSameEpisode =
+      !existingItem ||
+      mediaType === 'movie' ||
+      (Number(existingItem.season ?? 1) === Number(season) && Number(existingItem.episode ?? 1) === Number(episode));
     if (currentTime < 5) {
       if (options?.allowResetToZero && existingItem) {
         const removed = { ...readRemovedIds(), [id]: Date.now() };
@@ -438,8 +452,14 @@ export const watchHistoryService = {
           removed,
           true
         );
+        return;
       }
-      return;
+      if (existingItem && isSameEpisode && existingItem.currentTime >= 5) {
+        return;
+      }
+      if (currentTime < 1 && !options?.forceImmediate) {
+        return;
+      }
     }
 
     const removed = { ...readRemovedIds() };
