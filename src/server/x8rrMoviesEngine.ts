@@ -1805,9 +1805,20 @@ export async function scrapeMovieStreams(
     if (!batch.length || options?.signal?.aborted) return;
     const liveIds = new Set<string>();
     let onLiveHit = () => {};
+    let lastPartialEmitAt = 0;
 
     const tasks = executeProviderBatch(batch, phase, deadlineMs, (prov) => {
       liveIds.add(prov.id);
+      const now = Date.now();
+      if (liveIds.size === 1 || now - lastPartialEmitAt >= 600) {
+        lastPartialEmitAt = now;
+        const partial = collectLiveOnly();
+        if (partial.length > 0) {
+          try {
+            options?.onPartialStreams?.(partial);
+          } catch {}
+        }
+      }
       onLiveHit();
     });
 
@@ -1859,6 +1870,16 @@ export async function scrapeMovieStreams(
   if (allProviders.length > 0) {
     if (edge && providerScope === 'all') {
       const wave1Ids = new Set([
+        'pstream-ridomovies',
+        'pstream-hdrezka',
+        'pstream-tugaflix',
+        'pstream-fsharetv',
+        'pstream-cloudnestra',
+        'pstream-rgshows',
+        'pstream-vidnest',
+        'pstream-lookmovie',
+        'pstream-zunime',
+        'pstream-animetsu',
         'vidrock',
         'vidsrc',
         'autoembed',
@@ -1878,10 +1899,12 @@ export async function scrapeMovieStreams(
       ]);
 
       const wave1 = allProviders.filter((p) => wave1Ids.has(p.id));
-      const wave2 = allProviders.filter((p) => wave2Ids.has(p.id));
+      const wave2 = allProviders.filter(
+        (p) => wave2Ids.has(p.id) || (p.id.startsWith('pstream-') && !wave1Ids.has(p.id))
+      );
 
       if (mode !== 'fallback' && wave1.length > 0) {
-        await runBatchWithDeadline(wave1, 'pstream', 14_000, 3_500, 3);
+        await runBatchWithDeadline(wave1, 'pstream', 12_000, 3_500, 6);
       }
       const liveAfterWave1 = collectLiveOnly();
       if (liveAfterWave1.length > 0) {
@@ -1890,7 +1913,7 @@ export async function scrapeMovieStreams(
         } catch {}
       }
 
-      if ((mode === 'fallback' || liveAfterWave1.length < 2) && wave2.length > 0 && !options?.signal?.aborted) {
+      if ((mode === 'fallback' || liveAfterWave1.length < 3) && wave2.length > 0 && !options?.signal?.aborted) {
         emit({
           phase: 'fallback',
           providerId: 'fallback',
@@ -1898,10 +1921,10 @@ export async function scrapeMovieStreams(
           state: 'fallback_started',
           message: 'Expanding search across fallback servers...',
         });
-        await runBatchWithDeadline(wave2, 'fallback', 12_000, 3_000, 2);
+        await runBatchWithDeadline(wave2, 'fallback', 10_000, 3_000, 5);
       }
     } else {
-      await runBatchWithDeadline(allProviders, 'pstream', 18_000, GRACE_AFTER_FIRST, 6);
+      await runBatchWithDeadline(allProviders, 'pstream', 14_000, 4_500, 10);
       const livePrimary = collectLiveOnly();
       if (livePrimary.length > 0) {
         try {

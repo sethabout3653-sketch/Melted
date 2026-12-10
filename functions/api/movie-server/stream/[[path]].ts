@@ -1,4 +1,7 @@
-import { scrapeMovieStreams, listMovieProviders } from '../../../../src/server/x8rrMoviesEngine';
+import { scrapeMovieStreams, listMovieProviders, registerExtraMovieProviders } from '../../../../src/server/x8rrMoviesEngine';
+import { PSTREAM_MOVIE_PROVIDERS } from '../../../../src/server/pstreamProviders';
+
+registerExtraMovieProviders(PSTREAM_MOVIE_PROVIDERS);
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',

@@ -247,12 +247,38 @@ function convertPstreamStreams(
   return out;
 }
 
+interface CachedSourceEmbeds {
+  at: number;
+  embeds: Array<{ embedId: string; url: string }>;
+}
+
+const sourceEmbedListCache = new Map<string, CachedSourceEmbeds>();
+
+async function getSourceEmbedsCached(
+  sourceId: string,
+  media: MovieMedia | ShowMedia
+): Promise<Array<{ embedId: string; url: string }>> {
+  const key = `${sourceId}:${media.type}:${media.tmdbId}:${media.type === 'show' ? `${media.season?.number}:${media.episode?.number}` : ''}`;
+  const hit = sourceEmbedListCache.get(key);
+  if (hit && Date.now() - hit.at < 5 * 60 * 1000) {
+    return hit.embeds;
+  }
+  const out = await pstreamControls.runSourceScraper({ id: sourceId, media });
+  const embeds = Array.isArray(out.embeds) ? out.embeds : [];
+  sourceEmbedListCache.set(key, { at: Date.now(), embeds });
+  if (sourceEmbedListCache.size > 300) {
+    const oldest = sourceEmbedListCache.keys().next().value;
+    if (oldest) sourceEmbedListCache.delete(oldest);
+  }
+  return embeds;
+}
+
 function makePstreamSourceTask(sourceId: string, displayName: string): ProviderTask {
   const fullId = `pstream-${sourceId}`;
   return {
     id: fullId,
     name: displayName,
-    timeout: 14000,
+    timeout: 18000,
     extract: async (type, tmdbId, season, episode) => {
       try {
         const media = await resolveScrapeMedia(type, tmdbId, season, episode);
@@ -269,10 +295,13 @@ function makePstreamSourceTask(sourceId: string, displayName: string): ProviderT
         }
 
         if (Array.isArray(out.embeds) && out.embeds.length > 0) {
-          const maxEmbeds = isEdgeRuntime() ? 2 : 4;
+          sourceEmbedListCache.set(
+            `${sourceId}:${media.type}:${media.tmdbId}:${media.type === 'show' ? `${media.season?.number}:${media.episode?.number}` : ''}`,
+            { at: Date.now(), embeds: out.embeds }
+          );
           const validEmbeds = out.embeds
             .filter((e) => !/latino|spanish|hindi/i.test(e.embedId || '') && isEnglishLanguageTag(e.embedId))
-            .slice(0, maxEmbeds);
+            .slice(0, 16);
 
           const embedResults = await Promise.all(
             validEmbeds.map(async (embed) => {
@@ -283,7 +312,7 @@ function makePstreamSourceTask(sourceId: string, displayName: string): ProviderT
                 });
                 const embedMeta = pstreamControls.getMetadata(embed.embedId);
                 const label = embedMeta?.name ? `${displayName} · ${embedMeta.name}` : displayName;
-                return convertPstreamStreams(eo.stream || [], fullId, label);
+                return convertPstreamStreams(eo.stream || [], `${fullId}-${embed.embedId}`, label);
               } catch {
                 return [];
               }
@@ -302,12 +331,123 @@ function makePstreamSourceTask(sourceId: string, displayName: string): ProviderT
   };
 }
 
+function makePstreamEmbedTask(
+  sourceId: string,
+  sourceName: string,
+  embedId: string,
+  embedLabel: string
+): ProviderTask {
+  const fullId = `pstream-${sourceId}-${embedId}`;
+  return {
+    id: fullId,
+    name: `${sourceName} · ${embedLabel}`,
+    timeout: 15000,
+    extract: async (type, tmdbId, season, episode) => {
+      try {
+        const media = await resolveScrapeMedia(type, tmdbId, season, episode);
+        if (!media) return [];
+        const embeds = await getSourceEmbedsCached(sourceId, media);
+        const matching = embeds.filter((e) => e.embedId === embedId);
+        if (!matching.length) return [];
+
+        const results = await Promise.all(
+          matching.map(async (embed) => {
+            try {
+              const eo = await pstreamControls.runEmbedScraper({
+                id: embed.embedId,
+                url: embed.url,
+              });
+              return convertPstreamStreams(eo.stream || [], fullId, `${sourceName} · ${embedLabel}`);
+            } catch {
+              return [];
+            }
+          })
+        );
+        return results.flat();
+      } catch {
+        return [];
+      }
+    },
+  };
+}
+
 export const PSTREAM_MOVIE_PROVIDERS: ProviderTask[] = [
+  // All 10 real English/Multi P-Stream built-in sources from @mzazimhenga/providers
   makePstreamSourceTask('ridomovies', 'RidoMovies'),
+  makePstreamSourceTask('hdrezka', 'HDRezka'),
+  makePstreamSourceTask('tugaflix', 'TugaFlix'),
   makePstreamSourceTask('fsharetv', 'FShareTV'),
   makePstreamSourceTask('cloudnestra', 'CloudNestra'),
   makePstreamSourceTask('rgshows', 'RGShows'),
   makePstreamSourceTask('vidnest', 'VidNest'),
   makePstreamSourceTask('zunime', 'Zunime'),
   makePstreamSourceTask('animetsu', 'Animetsu'),
+  makePstreamSourceTask('lookmovie', 'LookMovie'),
+
+  // Real @mzazimhenga/providers dedicated embed server routes (50+ real servers)
+  makePstreamEmbedTask('ridomovies', 'RidoMovies', 'ridoo', 'Ridoo'),
+  makePstreamEmbedTask('ridomovies', 'RidoMovies', 'closeload', 'CloseLoad'),
+  makePstreamEmbedTask('ridomovies', 'RidoMovies', 'streamvid', 'Streamvid'),
+  makePstreamEmbedTask('ridomovies', 'RidoMovies', 'turbovid', 'Turbovid'),
+  makePstreamEmbedTask('ridomovies', 'RidoMovies', 'streamwish-english', 'StreamWish'),
+
+  makePstreamEmbedTask('cloudnestra', 'CloudNestra', 'ridoo', 'Ridoo'),
+  makePstreamEmbedTask('cloudnestra', 'CloudNestra', 'closeload', 'CloseLoad'),
+  makePstreamEmbedTask('cloudnestra', 'CloudNestra', 'streamvid', 'Streamvid'),
+  makePstreamEmbedTask('cloudnestra', 'CloudNestra', 'turbovid', 'Turbovid'),
+  makePstreamEmbedTask('cloudnestra', 'CloudNestra', 'streamwish-english', 'StreamWish'),
+  makePstreamEmbedTask('cloudnestra', 'CloudNestra', 'mixdrop', 'MixDrop'),
+  makePstreamEmbedTask('cloudnestra', 'CloudNestra', 'dood', 'Dood'),
+  makePstreamEmbedTask('cloudnestra', 'CloudNestra', 'streamtape', 'Streamtape'),
+
+  makePstreamEmbedTask('fsharetv', 'FShareTV', 'streamvid', 'Streamvid'),
+  makePstreamEmbedTask('fsharetv', 'FShareTV', 'mixdrop', 'MixDrop'),
+  makePstreamEmbedTask('fsharetv', 'FShareTV', 'dood', 'Dood'),
+  makePstreamEmbedTask('fsharetv', 'FShareTV', 'streamwish-english', 'StreamWish'),
+  makePstreamEmbedTask('fsharetv', 'FShareTV', 'streamtape', 'Streamtape'),
+  makePstreamEmbedTask('fsharetv', 'FShareTV', 'turbovid', 'Turbovid'),
+
+  makePstreamEmbedTask('hdrezka', 'HDRezka', 'streamvid', 'Streamvid'),
+  makePstreamEmbedTask('hdrezka', 'HDRezka', 'mixdrop', 'MixDrop'),
+  makePstreamEmbedTask('hdrezka', 'HDRezka', 'dood', 'Dood'),
+  makePstreamEmbedTask('hdrezka', 'HDRezka', 'streamwish-english', 'StreamWish'),
+  makePstreamEmbedTask('hdrezka', 'HDRezka', 'streamtape', 'Streamtape'),
+
+  makePstreamEmbedTask('tugaflix', 'TugaFlix', 'streamtape', 'Streamtape'),
+  makePstreamEmbedTask('tugaflix', 'TugaFlix', 'dood', 'Dood'),
+  makePstreamEmbedTask('tugaflix', 'TugaFlix', 'mixdrop', 'MixDrop'),
+  makePstreamEmbedTask('tugaflix', 'TugaFlix', 'streamwish-english', 'StreamWish'),
+
+  makePstreamEmbedTask('rgshows', 'RGShows', 'streamwish-english', 'StreamWish'),
+  makePstreamEmbedTask('rgshows', 'RGShows', 'mixdrop', 'MixDrop'),
+  makePstreamEmbedTask('rgshows', 'RGShows', 'dood', 'Dood'),
+  makePstreamEmbedTask('rgshows', 'RGShows', 'streamtape', 'Streamtape'),
+  makePstreamEmbedTask('rgshows', 'RGShows', 'autoembed-english', 'Autoembed'),
+
+  makePstreamEmbedTask('lookmovie', 'LookMovie', 'streamwish-english', 'StreamWish'),
+  makePstreamEmbedTask('lookmovie', 'LookMovie', 'mixdrop', 'MixDrop'),
+  makePstreamEmbedTask('lookmovie', 'LookMovie', 'streamvid', 'Streamvid'),
+  makePstreamEmbedTask('lookmovie', 'LookMovie', 'dood', 'Dood'),
+
+  makePstreamEmbedTask('vidnest', 'VidNest', 'vidnest-hollymoviehd', 'HollyMovie'),
+  makePstreamEmbedTask('vidnest', 'VidNest', 'madplay-base', 'MadPlay Base'),
+  makePstreamEmbedTask('vidnest', 'VidNest', 'madplay-nsapi', 'MadPlay Northstar'),
+  makePstreamEmbedTask('vidnest', 'VidNest', 'madplay-roper', 'MadPlay Roper'),
+  makePstreamEmbedTask('vidnest', 'VidNest', 'madplay-vidfast', 'MadPlay Vidfast'),
+  makePstreamEmbedTask('vidnest', 'VidNest', 'autoembed-english', 'Autoembed'),
+  makePstreamEmbedTask('vidnest', 'VidNest', 'ridoo', 'Ridoo'),
+  makePstreamEmbedTask('vidnest', 'VidNest', 'closeload', 'CloseLoad'),
+  makePstreamEmbedTask('vidnest', 'VidNest', 'turbovid', 'Turbovid'),
+  makePstreamEmbedTask('vidnest', 'VidNest', 'streamvid', 'Streamvid'),
+
+  makePstreamEmbedTask('zunime', 'Zunime', 'zunime-hd-2', 'HD-2'),
+  makePstreamEmbedTask('zunime', 'Zunime', 'zunime-miko', 'Miko'),
+  makePstreamEmbedTask('zunime', 'Zunime', 'zunime-shiro', 'Shiro'),
+  makePstreamEmbedTask('zunime', 'Zunime', 'zunime-zaza', 'Zaza'),
+
+  makePstreamEmbedTask('animetsu', 'Animetsu', 'animetsu-pahe', 'Pahe'),
+  makePstreamEmbedTask('animetsu', 'Animetsu', 'animetsu-zoro', 'Zoro'),
+  makePstreamEmbedTask('animetsu', 'Animetsu', 'animetsu-zaza', 'Zaza'),
+  makePstreamEmbedTask('animetsu', 'Animetsu', 'animetsu-meg', 'Meg'),
+  makePstreamEmbedTask('animetsu', 'Animetsu', 'animetsu-bato', 'Bato'),
 ];

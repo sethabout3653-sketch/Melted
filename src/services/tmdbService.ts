@@ -254,10 +254,14 @@ export const tmdbService = {
   },
 
   getTopRatedMovies: async (page = 1): Promise<TMDBMedia[]> => {
-    const resp = await fetch(`${TMDB_BASE_URL}/movie/top_rated?api_key=${TMDB_DEFAULT_KEY}&page=${page}`);
-    if (!resp.ok) return [];
-    const data = await resp.json();
-    return mapAndEnrichTmdbItems(data.results || [], 'movie');
+    try {
+      const resp = await fetch(`${TMDB_BASE_URL}/movie/top_rated?api_key=${TMDB_DEFAULT_KEY}&page=${page}`);
+      if (!resp.ok) return [];
+      const data = await resp.json();
+      return mapAndEnrichTmdbItems(data.results || [], 'movie');
+    } catch {
+      return [];
+    }
   },
 
   discoverByGenre: async (genreId: number, mediaType: 'movie' | 'tv' = 'movie', page = 1): Promise<TMDBMedia[]> => {
