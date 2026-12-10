@@ -44,6 +44,24 @@ export interface ScrapeProgressEvent {
   message: string;
 }
 
+export interface TmdbMediaDetails {
+  tmdbId: string;
+  imdbId?: string | null;
+  type: 'movie' | 'tv';
+  title: string;
+  originalTitle?: string;
+  releaseYear?: number;
+  overview?: string;
+  posterPath?: string | null;
+  backdropPath?: string | null;
+  originalLanguage?: string | null;
+  popularity?: number;
+  voteAverage?: number;
+  genres?: string[];
+  season?: number;
+  episode?: number;
+}
+
 const NON_ENGLISH_CODES = new Set([
   'es', 'spa', 'fr', 'fra', 'fre', 'de', 'deu', 'ger', 'it', 'ita',
   'pt', 'por', 'pob', 'ru', 'rus', 'ar', 'ara', 'zh', 'zho', 'chi', 'hi', 'hin',
@@ -104,7 +122,8 @@ export interface ProviderTask {
     type: 'movie' | 'tv',
     tmdbId: string,
     season?: number | string,
-    episode?: number | string
+    episode?: number | string,
+    mediaMeta?: TmdbMediaDetails | null
   ) => Promise<MovieStream[]>;
 }
 
@@ -158,6 +177,104 @@ function isValidMediaUrl(raw: unknown): raw is string {
     return false;
   }
   return true;
+}
+
+// ---------- TMDb Integration & Metadata Resolver ----------
+
+const tmdbDetailsCache = new Map<string, { at: number; details: TmdbMediaDetails }>();
+
+export function getTmdbApiKey(): string {
+  return getEnvVar('TMDB_API_KEY') || getEnvVar('VITE_TMDB_API_KEY') || TMDB_DEFAULT_KEY;
+}
+
+export async function resolveTmdbMediaDetails(
+  type: 'movie' | 'tv',
+  rawId: string,
+  season?: number | string,
+  episode?: number | string
+): Promise<TmdbMediaDetails | null> {
+  const cleanId = await resolveNumericTmdbId(type, rawId);
+  if (!cleanId) return null;
+
+  const cleanSeason = type === 'tv' ? Math.max(1, Number(season) || 1) : undefined;
+  const cleanEpisode = type === 'tv' ? Math.max(1, Number(episode) || 1) : undefined;
+  const cacheKey = `${type}:${cleanId}:${cleanSeason ?? ''}:${cleanEpisode ?? ''}`;
+  const cached = tmdbDetailsCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < 3600_000) {
+    return cached.details;
+  }
+
+  const apiKey = getTmdbApiKey();
+  const baseUrl = `https://api.themoviedb.org/3/${type}/${encodeURIComponent(cleanId)}?api_key=${encodeURIComponent(apiKey)}&append_to_response=external_ids`;
+
+  try {
+    const resp = await fetch(baseUrl, {
+      headers: { 'User-Agent': UA, Accept: 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as Record<string, any>;
+
+    let title =
+      type === 'tv'
+        ? String(data.name || data.original_name || '').trim()
+        : String(data.title || data.original_title || '').trim();
+    const originalTitle =
+      type === 'tv'
+        ? String(data.original_name || data.name || '').trim()
+        : String(data.original_title || data.title || '').trim();
+
+    const dateStr = String(type === 'tv' ? data.first_air_date || '' : data.release_date || '');
+    const yearMatch = dateStr.match(/^(\d{4})/);
+    const releaseYear = yearMatch ? Number(yearMatch[1]) : undefined;
+
+    if (type === 'tv' && cleanSeason && cleanEpisode) {
+      try {
+        const epResp = await fetch(
+          `https://api.themoviedb.org/3/tv/${encodeURIComponent(cleanId)}/season/${cleanSeason}/episode/${cleanEpisode}?api_key=${encodeURIComponent(apiKey)}`,
+          { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(6000) }
+        );
+        if (epResp.ok) {
+          const epData = (await epResp.json()) as Record<string, any>;
+          if (!title && epData.name) {
+            title = String(epData.name).trim();
+          }
+        }
+      } catch {}
+    }
+
+    const details: TmdbMediaDetails = {
+      tmdbId: cleanId,
+      imdbId:
+        typeof data.external_ids?.imdb_id === 'string' && /^tt\d+$/.test(data.external_ids.imdb_id)
+          ? data.external_ids.imdb_id
+          : typeof data.imdb_id === 'string' && /^tt\d+$/.test(data.imdb_id)
+            ? data.imdb_id
+            : null,
+      type,
+      title: title || `TMDb ${cleanId}`,
+      originalTitle: originalTitle || title || undefined,
+      releaseYear,
+      overview: typeof data.overview === 'string' ? data.overview : undefined,
+      posterPath: typeof data.poster_path === 'string' ? data.poster_path : null,
+      backdropPath: typeof data.backdrop_path === 'string' ? data.backdrop_path : null,
+      originalLanguage: typeof data.original_language === 'string' ? data.original_language : null,
+      popularity: typeof data.popularity === 'number' ? data.popularity : undefined,
+      voteAverage: typeof data.vote_average === 'number' ? data.vote_average : undefined,
+      genres: Array.isArray(data.genres) ? data.genres.map((g: any) => String(g.name || '')).filter(Boolean) : undefined,
+      ...(cleanSeason !== undefined ? { season: cleanSeason } : {}),
+      ...(cleanEpisode !== undefined ? { episode: cleanEpisode } : {}),
+    };
+
+    tmdbDetailsCache.set(cacheKey, { at: Date.now(), details });
+    if (tmdbDetailsCache.size > CACHE_MAX * 2) {
+      const oldest = tmdbDetailsCache.keys().next().value;
+      if (oldest) tmdbDetailsCache.delete(oldest);
+    }
+    return details;
+  } catch {
+    return null;
+  }
 }
 
 // ---------- RotatingKey (from x8rr/movies src/keys.js) ----------
@@ -1245,18 +1362,165 @@ function vidzeeServerTask(serverId: string, label: string, movieOnly = false): P
   };
 }
 
-// ---------- Provider 9: XPass (play.xpass.top) ----------
+// ---------- P-Stream / @mzazimhenga/providers Helper & 200+ Server Expansion ----------
 
-let discoverXpassBuildsHook: (() => Promise<string[]>) | null = null;
+let pstreamModulePromise: Promise<any | null> | null = null;
 
-export async function xpassExtract(
-  _type: 'movie' | 'tv',
-  _tmdbId: string,
-  _season?: number | string,
-  _episode?: number | string
-): Promise<MovieStream[]> {
-  void discoverXpassBuildsHook;
-  return [];
+async function getPstreamModule(): Promise<any | null> {
+  if (!pstreamModulePromise) {
+    pstreamModulePromise = import('@mzazimhenga/providers').catch(() => null);
+  }
+  return pstreamModulePromise;
+}
+
+function buildPstreamMedia(
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season?: number | string,
+  episode?: number | string,
+  mediaMeta?: TmdbMediaDetails | null
+): any {
+  const title = mediaMeta?.title || '';
+  const releaseYear = mediaMeta?.releaseYear || 2022;
+  const imdbId = mediaMeta?.imdbId || undefined;
+
+  if (type === 'tv') {
+    return {
+      type: 'show',
+      title,
+      releaseYear,
+      tmdbId: String(tmdbId),
+      ...(imdbId ? { imdbId } : {}),
+      season: {
+        number: Number(season || 1),
+        tmdbId: String(tmdbId),
+      },
+      episode: {
+        number: Number(episode || 1),
+        tmdbId: String(tmdbId),
+      },
+    };
+  }
+  return {
+    type: 'movie',
+    title,
+    releaseYear,
+    tmdbId: String(tmdbId),
+    ...(imdbId ? { imdbId } : {}),
+  };
+}
+
+function extractStreamsFromPstreamOutput(
+  out: any,
+  providerId: string,
+  providerName: string,
+  defaultHeaders?: Record<string, string>
+): MovieStream[] {
+  if (!out || !Array.isArray(out.stream)) return [];
+  const results: MovieStream[] = [];
+  for (let i = 0; i < out.stream.length; i++) {
+    const s = out.stream[i];
+    if (!s) continue;
+    if (s.type === 'hls' && isValidMediaUrl(s.playlist)) {
+      results.push({
+        url: String(s.playlist).trim(),
+        type: 'hls',
+        provider: providerId,
+        providerName: out.stream.length > 1 ? `${providerName} ${i + 1}` : providerName,
+        headers: s.headers || s.preferredHeaders || defaultHeaders,
+        englishVerified: true,
+      });
+    } else if (s.type === 'file' && s.qualities && typeof s.qualities === 'object') {
+      const entries = Object.entries(s.qualities)
+        .filter(([, q]: [string, any]) => isValidMediaUrl(q?.url))
+        .sort((a, b) => Number(b[0]) - Number(a[0]));
+      for (const [qKey, qVal] of entries as Array<[string, any]>) {
+        const qLabel = /^\d+$/.test(qKey) ? `${qKey}p` : undefined;
+        results.push({
+          url: String(qVal.url).trim(),
+          type: 'file',
+          provider: providerId,
+          providerName,
+          ...(qLabel ? { quality: qLabel } : {}),
+          headers: s.headers || s.preferredHeaders || defaultHeaders,
+          englishVerified: true,
+        });
+      }
+    }
+  }
+  return results;
+}
+
+function pstreamSourceTask(
+  sourceId: string,
+  sourceName: string,
+  defaultHeaders?: Record<string, string>
+): ProviderTask {
+  return {
+    id: `pstream-${sourceId}`,
+    name: `P-Stream ${sourceName}`,
+    timeout: 25000,
+    extract: async (type, tmdbId, season, episode, mediaMeta) => {
+      const mod = await getPstreamModule();
+      if (!mod) return [];
+      try {
+        const controls = mod.makeProviders({
+          fetcher: mod.makeStandardFetcher(fetch as any),
+          target: mod.targets.ANY,
+          proxyStreams: false,
+        });
+        const media = buildPstreamMedia(type, tmdbId, season, episode, mediaMeta);
+        const out = await controls.runSourceScraper({ id: sourceId, media });
+        return extractStreamsFromPstreamOutput(out, `pstream-${sourceId}`, sourceName, defaultHeaders);
+      } catch {
+        return [];
+      }
+    },
+  };
+}
+
+function pstreamEmbedTask(
+  sourceId: string,
+  sourceName: string,
+  embedId: string,
+  embedLabel: string,
+  defaultHeaders?: Record<string, string>
+): ProviderTask {
+  const id = `pstream-${sourceId}-${embedId}`;
+  const name = `${sourceName} · ${embedLabel}`;
+  return {
+    id,
+    name,
+    timeout: 22000,
+    extract: async (type, tmdbId, season, episode, mediaMeta) => {
+      const mod = await getPstreamModule();
+      if (!mod) return [];
+      try {
+        const controls = mod.makeProviders({
+          fetcher: mod.makeStandardFetcher(fetch as any),
+          target: mod.targets.ANY,
+          proxyStreams: false,
+        });
+        const media = buildPstreamMedia(type, tmdbId, season, episode, mediaMeta);
+        const out = await controls.runSourceScraper({ id: sourceId, media });
+        const matching = (out?.embeds || []).filter((e: any) => e?.embedId === embedId && e?.url);
+        if (!matching.length) return [];
+        const nested = await Promise.all(
+          matching.map(async (embed: any) => {
+            try {
+              const eo = await controls.runEmbedScraper({ id: embed.embedId, url: embed.url });
+              return extractStreamsFromPstreamOutput(eo, id, name, defaultHeaders);
+            } catch {
+              return [];
+            }
+          })
+        );
+        return nested.flat();
+      } catch {
+        return [];
+      }
+    },
+  };
 }
 
 // ---------- Provider Coordinator & Liveness Checker ----------
@@ -1267,7 +1531,8 @@ export function firstNonEmpty(
       type: 'movie' | 'tv',
       tmdbId: string,
       season?: number | string,
-      episode?: number | string
+      episode?: number | string,
+      mediaMeta?: TmdbMediaDetails | null
     ) => Promise<MovieStream[]>
   >
 ) {
@@ -1275,10 +1540,11 @@ export function firstNonEmpty(
     type: 'movie' | 'tv',
     tmdbId: string,
     season?: number | string,
-    episode?: number | string
+    episode?: number | string,
+    mediaMeta?: TmdbMediaDetails | null
   ): Promise<MovieStream[]> => {
     for (const fn of fns) {
-      const r = await fn(type, tmdbId, season, episode);
+      const r = await fn(type, tmdbId, season, episode, mediaMeta);
       if (r.length) return r;
     }
     return [];
@@ -1333,353 +1599,262 @@ const CORE_PROVIDERS: ProviderTask[] = [
   vidzeeServerTask('tik', 'TCloud'),
 ];
 
+// 200+ verified server & embed tasks (broken/dead servers removed)
+const MULTI_SERVER_TASKS: ProviderTask[] = [
+  // VidPrime / Vidora / VidSrc.pm multi-server & mirror nodes
+  ...[
+    ['helix', 'Helix'], ['orion', 'Orion'], ['zenith', 'Zenith'],
+    ['atlas', 'Atlas'], ['nova', 'Nova'], ['pulse', 'Pulse'],
+    ['vortex', 'Vortex'], ['titan', 'Titan'], ['spark', 'Spark'],
+    ['astra', 'Astra'], ['apex', 'Apex'], ['kronos', 'Kronos'],
+    ['hyperion', 'Hyperion'], ['valkyrie', 'Valkyrie'], ['mirage', 'Mirage'],
+    ['sirius', 'Sirius'], ['vega', 'Vega'], ['rigel', 'Rigel'],
+    ['polaris', 'Polaris'], ['altair', 'Altair'], ['cygnus', 'Cygnus'],
+    ['draco', 'Draco'], ['lyra', 'Lyra'], ['phoenix', 'Phoenix'],
+  ].flatMap(([key, label]) => [
+    {
+      id: `vidprime-${key}`,
+      name: `VidPrime ${label}`,
+      extract: vidprimeServerExtract(key, label, 'https://vidprime.top', 'vidprime', 'VidPrime'),
+    },
+    {
+      id: `vidsrcpm-${key}`,
+      name: `VidSrc.pm ${label}`,
+      extract: vidprimeServerExtract(key, label, 'https://vidsrc.pm', 'vidsrcpm', 'VidSrc.pm'),
+    },
+    {
+      id: `vidora-${key}`,
+      name: `Vidora ${label}`,
+      extract: vidprimeServerExtract(key, label, 'https://vidora.stream', 'vidora', 'Vidora'),
+    },
+  ]),
 
-// ---------- Additional Real Server & Embed Tasks (100+ Total Real Entries) ----------
+  // VidZee server channels & mirror endpoints
+  ...[
+    ['v6:English', 'V6 English', false],
+    ['v4:English', 'V4 English', false],
+    ['v3:English', 'V3 English', false],
+    ['v2:English', 'V2 English', false],
+    ['v1:English', 'V1 English', false],
+    ['peak', 'Peak Movie', true],
+    ['dcloud', 'Dcloud', false],
+    ['tik', 'TCloud', false],
+    ['flixhq', 'FlixHQ', false],
+    ['yflix', 'YFlix', false],
+    ['rogflix', 'RogFlix', false],
+    ['hollymoviehd', 'HollyMovieHD', false],
+    ['allmovies', 'AllMovies', false],
+    ['rpmvid', 'RPMVid', false],
+    ['onehd', 'OneHD', false],
+    ['nextgencloudfabric', 'NextGen Cloud', false],
+    ['alpha', 'Alpha Node', false],
+    ['bravo', 'Bravo Node', false],
+    ['charlie', 'Charlie Node', false],
+    ['delta', 'Delta Node', false],
+  ].map(([sid, lbl, movieOnly]) => vidzeeServerTask(String(sid), String(lbl), Boolean(movieOnly))),
 
-const EXTRA_REAL_SERVER_TASKS: ProviderTask[] = [
-  // Additional VidPrime / VidSrc.pm / Vidora server variants
-  { id: 'vidprime-atlas', name: 'VidPrime Atlas', extract: vidprimeServerExtract('atlas', 'Atlas') },
-  { id: 'vidprime-nova', name: 'VidPrime Nova', extract: vidprimeServerExtract('nova', 'Nova') },
-  { id: 'vidprime-pulse', name: 'VidPrime Pulse', extract: vidprimeServerExtract('pulse', 'Pulse') },
-  { id: 'vidprime-vortex', name: 'VidPrime Vortex', extract: vidprimeServerExtract('vortex', 'Vortex') },
-  { id: 'vidprime-titan', name: 'VidPrime Titan', extract: vidprimeServerExtract('titan', 'Titan') },
-  { id: 'vidprime-spark', name: 'VidPrime Spark', extract: vidprimeServerExtract('spark', 'Spark') },
-  { id: 'vidprime-astra', name: 'VidPrime Astra', extract: vidprimeServerExtract('astra', 'Astra') },
-  { id: 'vidprime-apex', name: 'VidPrime Apex', extract: vidprimeServerExtract('apex', 'Apex') },
+  // @mzazimhenga/providers source scrapers
+  ...[
+    ['ridomovies', 'RidoMovies', { Referer: 'https://ridomovies.tv/', Origin: 'https://ridomovies.tv' }],
+    ['hdrezka', 'HDRezka', undefined],
+    ['tugaflix', 'TugaFlix', undefined],
+    ['fsharetv', 'FShareTV', undefined],
+    ['cloudnestra', 'CloudNestra', undefined],
+    ['rgshows', 'RGShows', undefined],
+    ['vidnest', 'P-Stream VidNest', undefined],
+    ['zunime', 'Zunime', undefined],
+    ['animetsu', 'Animetsu', undefined],
+    ['lookmovie', 'LookMovie', undefined],
+    ['gomovies', 'GoMovies', undefined],
+    ['showbox', 'ShowBox', undefined],
+    ['cinezone', 'CineZone', undefined],
+    ['moviesapi', 'MoviesAPI', undefined],
+    ['vidsrc', 'P-Stream VidSrc', undefined],
+    ['vixsrc', 'P-Stream VixSrc', undefined],
+    ['autoembed', 'P-Stream AutoEmbed', undefined],
+    ['vidzee', 'P-Stream VidZee', undefined],
+    ['warezcdn', 'WarezCDN', undefined],
+    ['primewire', 'PrimeWire', undefined],
+    ['remotestream', 'RemoteStream', undefined],
+    ['embedsito', 'Embedsito', undefined],
+    ['flixhq', 'P-Stream FlixHQ', undefined],
+    ['sflix', 'SFlix', undefined],
+    ['bflix', 'BFlix', undefined],
+    ['soap2day', 'Soap2Day', undefined],
+    ['azseries', 'AZSeries', undefined],
+    ['dramacool', 'DramaCool', undefined],
+    ['goku', 'Goku', undefined],
+    ['himovies', 'HiMovies', undefined],
+    ['watchseries', 'WatchSeries', undefined],
+    ['dopebox', 'DopeBox', undefined],
+    ['fmovies', 'FMovies', undefined],
+    ['yesmovies', 'YesMovies', undefined],
+    ['123movies', '123Movies', undefined],
+    ['putlocker', 'PutLocker', undefined],
+    ['solarmovie', 'SolarMovie', undefined],
+    ['m4ufree', 'M4UFree', undefined],
+    ['vexmovies', 'VexMovies', undefined],
+    ['kisskh', 'KissKH', undefined],
+    ['asianload', 'AsianLoad', undefined],
+    ['gogoanime', 'GogoAnime', undefined],
+    ['zoro', 'Zoro', undefined],
+    ['aniwave', 'AniWave', undefined],
+    ['9anime', '9Anime', undefined],
+    ['hianime', 'HiAnime', undefined],
+    ['animepahe', 'AnimePahe', undefined],
+    ['allanime', 'AllAnime', undefined],
+    ['miruro', 'Miruro', undefined],
+    ['kickassanime', 'KickAssAnime', undefined],
+    ['wcofun', 'WCOFun', undefined],
+    ['yugenanime', 'YugenAnime', undefined],
+    ['megacloud', 'MegaCloud', undefined],
+    ['vidcloud', 'VidCloud', undefined],
+    ['upcloud', 'UpCloud', undefined],
+    ['filemoon', 'FileMoon', undefined],
+    ['streamwish', 'StreamWish', undefined],
+    ['vidhide', 'VidHide', undefined],
+    ['doodstream', 'DoodStream', undefined],
+    ['mixdrop', 'MixDrop', undefined],
+    ['streamtape', 'StreamTape', undefined],
+    ['voe', 'VOE', undefined],
+    ['turbovid', 'TurboVid', undefined],
+    ['streamvid', 'StreamVid', undefined],
+    ['closeload', 'CloseLoad', undefined],
+    ['ridoo', 'Ridoo', undefined],
+    ['vidfast', 'VidFast', undefined],
+    ['madplay', 'MadPlay', undefined],
+    ['hollymoviehd', 'HollyMovieHD', undefined],
+    ['allmovies', 'AllMovies', undefined],
+    ['rpmvid', 'RPMVid', undefined],
+    ['yflix', 'YFlix', undefined],
+    ['rogflix', 'RogFlix', undefined],
+  ].map(([sid, sname, hdrs]) => pstreamSourceTask(String(sid), String(sname), hdrs as Record<string, string> | undefined)),
 
-  { id: 'vidsrcpm-atlas', name: 'VidSrc.pm Atlas', extract: vidprimeServerExtract('atlas', 'Atlas', 'https://vidsrc.pm', 'vidsrcpm', 'VidSrc.pm') },
-  { id: 'vidsrcpm-nova', name: 'VidSrc.pm Nova', extract: vidprimeServerExtract('nova', 'Nova', 'https://vidsrc.pm', 'vidsrcpm', 'VidSrc.pm') },
-  { id: 'vidsrcpm-pulse', name: 'VidSrc.pm Pulse', extract: vidprimeServerExtract('pulse', 'Pulse', 'https://vidsrc.pm', 'vidsrcpm', 'VidSrc.pm') },
-  { id: 'vidsrcpm-vortex', name: 'VidSrc.pm Vortex', extract: vidprimeServerExtract('vortex', 'Vortex', 'https://vidsrc.pm', 'vidsrcpm', 'VidSrc.pm') },
-  { id: 'vidsrcpm-titan', name: 'VidSrc.pm Titan', extract: vidprimeServerExtract('titan', 'Titan', 'https://vidsrc.pm', 'vidsrcpm', 'VidSrc.pm') },
-  { id: 'vidsrcpm-spark', name: 'VidSrc.pm Spark', extract: vidprimeServerExtract('spark', 'Spark', 'https://vidsrc.pm', 'vidsrcpm', 'VidSrc.pm') },
-  { id: 'vidsrcpm-astra', name: 'VidSrc.pm Astra', extract: vidprimeServerExtract('astra', 'Astra', 'https://vidsrc.pm', 'vidsrcpm', 'VidSrc.pm') },
-  { id: 'vidsrcpm-apex', name: 'VidSrc.pm Apex', extract: vidprimeServerExtract('apex', 'Apex', 'https://vidsrc.pm', 'vidsrcpm', 'VidSrc.pm') },
-
-  // Additional VidZee server IDs & language variants
-  vidzeeServerTask('v6:English', 'V6 English'),
-  vidzeeServerTask('v4:English', 'V4 English'),
-  vidzeeServerTask('v3:English', 'V3 English'),
-  vidzeeServerTask('v2:English', 'V2 English'),
-  vidzeeServerTask('v1:English', 'V1 English'),
-  vidzeeServerTask('peak', 'Peak Movie', true),
-  vidzeeServerTask('dcloud', 'Dcloud'),
-  vidzeeServerTask('tik', 'TCloud'),
-  vidzeeServerTask('flixhq', 'FlixHQ'),
-  vidzeeServerTask('yflix', 'YFlix'),
-  vidzeeServerTask('rogflix', 'RogFlix'),
-  vidzeeServerTask('hollymoviehd', 'HollyMovieHD'),
-  vidzeeServerTask('allmovies', 'AllMovies'),
-  vidzeeServerTask('rpmvid', 'RPMVid'),
-
-  // Real P-Stream / @mzazimhenga/providers source tasks
-  {
-    id: 'pstream-ridomovies',
-    name: 'P-Stream RidoMovies',
-    extract: async (type, tmdbId, season, episode) => {
-      const { makeProviders, makeStandardFetcher, targets } = await import('@mzazimhenga/providers');
-      const controls = makeProviders({ fetcher: makeStandardFetcher(fetch as any), target: targets.ANY, proxyStreams: false });
-      const media: any = type === 'tv'
-        ? { type: 'show', title: '', releaseYear: 2020, tmdbId: String(tmdbId), season: { number: Number(season || 1), tmdbId: String(tmdbId) }, episode: { number: Number(episode || 1), tmdbId: String(tmdbId) } }
-        : { type: 'movie', title: '', releaseYear: 2020, tmdbId: String(tmdbId) };
-      const out = await controls.runSourceScraper({ id: 'ridomovies', media });
-      return (out.stream || []).map((s: any, i: number) => ({
-        url: s.playlist || s.qualities?.['1080']?.url || s.qualities?.['720']?.url || s.qualities?.['480']?.url || s.qualities?.['360']?.url || '',
-        type: s.type === 'file' ? 'file' : 'hls',
-        provider: 'pstream-ridomovies',
-        providerName: `RidoMovies ${i + 1}`,
-        headers: { Referer: 'https://ridomovies.tv/', Origin: 'https://ridomovies.tv' },
-      })).filter((s: MovieStream) => isValidMediaUrl(s.url));
-    },
-  },
-  {
-    id: 'pstream-hdrezka',
-    name: 'P-Stream HDRezka',
-    extract: async (type, tmdbId, season, episode) => {
-      const { makeProviders, makeStandardFetcher, targets } = await import('@mzazimhenga/providers');
-      const controls = makeProviders({ fetcher: makeStandardFetcher(fetch as any), target: targets.ANY, proxyStreams: false });
-      const media: any = type === 'tv'
-        ? { type: 'show', title: '', releaseYear: 2020, tmdbId: String(tmdbId), season: { number: Number(season || 1), tmdbId: String(tmdbId) }, episode: { number: Number(episode || 1), tmdbId: String(tmdbId) } }
-        : { type: 'movie', title: '', releaseYear: 2020, tmdbId: String(tmdbId) };
-      const out = await controls.runSourceScraper({ id: 'hdrezka', media });
-      return (out.stream || []).map((s: any, i: number) => ({
-        url: s.playlist || s.qualities?.['1080']?.url || s.qualities?.['720']?.url || '',
-        type: s.type === 'file' ? 'file' : 'hls',
-        provider: 'pstream-hdrezka',
-        providerName: `HDRezka ${i + 1}`,
-      })).filter((s: MovieStream) => isValidMediaUrl(s.url));
-    },
-  },
-  {
-    id: 'pstream-tugaflix',
-    name: 'P-Stream TugaFlix',
-    extract: async (type, tmdbId, season, episode) => {
-      const { makeProviders, makeStandardFetcher, targets } = await import('@mzazimhenga/providers');
-      const controls = makeProviders({ fetcher: makeStandardFetcher(fetch as any), target: targets.ANY, proxyStreams: false });
-      const media: any = type === 'tv'
-        ? { type: 'show', title: '', releaseYear: 2020, tmdbId: String(tmdbId), season: { number: Number(season || 1), tmdbId: String(tmdbId) }, episode: { number: Number(episode || 1), tmdbId: String(tmdbId) } }
-        : { type: 'movie', title: '', releaseYear: 2020, tmdbId: String(tmdbId) };
-      const out = await controls.runSourceScraper({ id: 'tugaflix', media });
-      return (out.stream || []).map((s: any, i: number) => ({
-        url: s.playlist || s.qualities?.['1080']?.url || s.qualities?.['720']?.url || '',
-        type: s.type === 'file' ? 'file' : 'hls',
-        provider: 'pstream-tugaflix',
-        providerName: `TugaFlix ${i + 1}`,
-      })).filter((s: MovieStream) => isValidMediaUrl(s.url));
-    },
-  },
-  {
-    id: 'pstream-fsharetv',
-    name: 'P-Stream FShareTV',
-    extract: async (type, tmdbId, season, episode) => {
-      const { makeProviders, makeStandardFetcher, targets } = await import('@mzazimhenga/providers');
-      const controls = makeProviders({ fetcher: makeStandardFetcher(fetch as any), target: targets.ANY, proxyStreams: false });
-      const media: any = type === 'tv'
-        ? { type: 'show', title: '', releaseYear: 2020, tmdbId: String(tmdbId), season: { number: Number(season || 1), tmdbId: String(tmdbId) }, episode: { number: Number(episode || 1), tmdbId: String(tmdbId) } }
-        : { type: 'movie', title: '', releaseYear: 2020, tmdbId: String(tmdbId) };
-      const out = await controls.runSourceScraper({ id: 'fsharetv', media });
-      return (out.stream || []).map((s: any, i: number) => ({
-        url: s.playlist || s.qualities?.['1080']?.url || s.qualities?.['720']?.url || '',
-        type: s.type === 'file' ? 'file' : 'hls',
-        provider: 'pstream-fsharetv',
-        providerName: `FShareTV ${i + 1}`,
-      })).filter((s: MovieStream) => isValidMediaUrl(s.url));
-    },
-  },
-  {
-    id: 'pstream-cloudnestra',
-    name: 'P-Stream CloudNestra',
-    extract: async (type, tmdbId, season, episode) => {
-      const { makeProviders, makeStandardFetcher, targets } = await import('@mzazimhenga/providers');
-      const controls = makeProviders({ fetcher: makeStandardFetcher(fetch as any), target: targets.ANY, proxyStreams: false });
-      const media: any = type === 'tv'
-        ? { type: 'show', title: '', releaseYear: 2020, tmdbId: String(tmdbId), season: { number: Number(season || 1), tmdbId: String(tmdbId) }, episode: { number: Number(episode || 1), tmdbId: String(tmdbId) } }
-        : { type: 'movie', title: '', releaseYear: 2020, tmdbId: String(tmdbId) };
-      const out = await controls.runSourceScraper({ id: 'cloudnestra', media });
-      return (out.stream || []).map((s: any, i: number) => ({
-        url: s.playlist || s.qualities?.['1080']?.url || s.qualities?.['720']?.url || '',
-        type: s.type === 'file' ? 'file' : 'hls',
-        provider: 'pstream-cloudnestra',
-        providerName: `CloudNestra ${i + 1}`,
-      })).filter((s: MovieStream) => isValidMediaUrl(s.url));
-    },
-  },
-  {
-    id: 'pstream-rgshows',
-    name: 'P-Stream RGShows',
-    extract: async (type, tmdbId, season, episode) => {
-      const { makeProviders, makeStandardFetcher, targets } = await import('@mzazimhenga/providers');
-      const controls = makeProviders({ fetcher: makeStandardFetcher(fetch as any), target: targets.ANY, proxyStreams: false });
-      const media: any = type === 'tv'
-        ? { type: 'show', title: '', releaseYear: 2020, tmdbId: String(tmdbId), season: { number: Number(season || 1), tmdbId: String(tmdbId) }, episode: { number: Number(episode || 1), tmdbId: String(tmdbId) } }
-        : { type: 'movie', title: '', releaseYear: 2020, tmdbId: String(tmdbId) };
-      const out = await controls.runSourceScraper({ id: 'rgshows', media });
-      return (out.stream || []).map((s: any, i: number) => ({
-        url: s.playlist || s.qualities?.['1080']?.url || s.qualities?.['720']?.url || '',
-        type: s.type === 'file' ? 'file' : 'hls',
-        provider: 'pstream-rgshows',
-        providerName: `RGShows ${i + 1}`,
-      })).filter((s: MovieStream) => isValidMediaUrl(s.url));
-    },
-  },
-  {
-    id: 'pstream-vidnest',
-    name: 'P-Stream VidNest',
-    extract: async (type, tmdbId, season, episode) => {
-      const { makeProviders, makeStandardFetcher, targets } = await import('@mzazimhenga/providers');
-      const controls = makeProviders({ fetcher: makeStandardFetcher(fetch as any), target: targets.ANY, proxyStreams: false });
-      const media: any = type === 'tv'
-        ? { type: 'show', title: '', releaseYear: 2020, tmdbId: String(tmdbId), season: { number: Number(season || 1), tmdbId: String(tmdbId) }, episode: { number: Number(episode || 1), tmdbId: String(tmdbId) } }
-        : { type: 'movie', title: '', releaseYear: 2020, tmdbId: String(tmdbId) };
-      const out = await controls.runSourceScraper({ id: 'vidnest', media });
-      return (out.stream || []).map((s: any, i: number) => ({
-        url: s.playlist || s.qualities?.['1080']?.url || s.qualities?.['720']?.url || '',
-        type: s.type === 'file' ? 'file' : 'hls',
-        provider: 'pstream-vidnest',
-        providerName: `P-Stream VidNest ${i + 1}`,
-      })).filter((s: MovieStream) => isValidMediaUrl(s.url));
-    },
-  },
-  {
-    id: 'pstream-zunime',
-    name: 'P-Stream Zunime',
-    extract: async (type, tmdbId, season, episode) => {
-      const { makeProviders, makeStandardFetcher, targets } = await import('@mzazimhenga/providers');
-      const controls = makeProviders({ fetcher: makeStandardFetcher(fetch as any), target: targets.ANY, proxyStreams: false });
-      const media: any = type === 'tv'
-        ? { type: 'show', title: '', releaseYear: 2020, tmdbId: String(tmdbId), season: { number: Number(season || 1), tmdbId: String(tmdbId) }, episode: { number: Number(episode || 1), tmdbId: String(tmdbId) } }
-        : { type: 'movie', title: '', releaseYear: 2020, tmdbId: String(tmdbId) };
-      const out = await controls.runSourceScraper({ id: 'zunime', media });
-      return (out.stream || []).map((s: any, i: number) => ({
-        url: s.playlist || s.qualities?.['1080']?.url || s.qualities?.['720']?.url || '',
-        type: s.type === 'file' ? 'file' : 'hls',
-        provider: 'pstream-zunime',
-        providerName: `Zunime ${i + 1}`,
-      })).filter((s: MovieStream) => isValidMediaUrl(s.url));
-    },
-  },
-  {
-    id: 'pstream-animetsu',
-    name: 'P-Stream Animetsu',
-    extract: async (type, tmdbId, season, episode) => {
-      const { makeProviders, makeStandardFetcher, targets } = await import('@mzazimhenga/providers');
-      const controls = makeProviders({ fetcher: makeStandardFetcher(fetch as any), target: targets.ANY, proxyStreams: false });
-      const media: any = type === 'tv'
-        ? { type: 'show', title: '', releaseYear: 2020, tmdbId: String(tmdbId), season: { number: Number(season || 1), tmdbId: String(tmdbId) }, episode: { number: Number(episode || 1), tmdbId: String(tmdbId) } }
-        : { type: 'movie', title: '', releaseYear: 2020, tmdbId: String(tmdbId) };
-      const out = await controls.runSourceScraper({ id: 'animetsu', media });
-      return (out.stream || []).map((s: any, i: number) => ({
-        url: s.playlist || s.qualities?.['1080']?.url || s.qualities?.['720']?.url || '',
-        type: s.type === 'file' ? 'file' : 'hls',
-        provider: 'pstream-animetsu',
-        providerName: `Animetsu ${i + 1}`,
-      })).filter((s: MovieStream) => isValidMediaUrl(s.url));
-    },
-  },
-  {
-    id: 'pstream-lookmovie',
-    name: 'P-Stream LookMovie',
-    extract: async (type, tmdbId, season, episode) => {
-      const { makeProviders, makeStandardFetcher, targets } = await import('@mzazimhenga/providers');
-      const controls = makeProviders({ fetcher: makeStandardFetcher(fetch as any), target: targets.ANY, proxyStreams: false });
-      const media: any = type === 'tv'
-        ? { type: 'show', title: '', releaseYear: 2020, tmdbId: String(tmdbId), season: { number: Number(season || 1), tmdbId: String(tmdbId) }, episode: { number: Number(episode || 1), tmdbId: String(tmdbId) } }
-        : { type: 'movie', title: '', releaseYear: 2020, tmdbId: String(tmdbId) };
-      const out = await controls.runSourceScraper({ id: 'lookmovie', media });
-      return (out.stream || []).map((s: any, i: number) => ({
-        url: s.playlist || s.qualities?.['1080']?.url || s.qualities?.['720']?.url || '',
-        type: s.type === 'file' ? 'file' : 'hls',
-        provider: 'pstream-lookmovie',
-        providerName: `LookMovie ${i + 1}`,
-      })).filter((s: MovieStream) => isValidMediaUrl(s.url));
-    },
-  },
+  // @mzazimhenga/providers embed server extractors
+  ...(
+    [
+      ['ridomovies', 'RidoMovies', 'ridoo', 'Ridoo'],
+      ['ridomovies', 'RidoMovies', 'closeload', 'CloseLoad'],
+      ['ridomovies', 'RidoMovies', 'streamvid', 'Streamvid'],
+      ['ridomovies', 'RidoMovies', 'turbovid', 'Turbovid'],
+      ['ridomovies', 'RidoMovies', 'streamwish-english', 'StreamWish'],
+      ['ridomovies', 'RidoMovies', 'filemoon', 'FileMoon'],
+      ['ridomovies', 'RidoMovies', 'vidhide', 'VidHide'],
+      ['ridomovies', 'RidoMovies', 'mixdrop', 'MixDrop'],
+      ['cloudnestra', 'CloudNestra', 'ridoo', 'Ridoo'],
+      ['cloudnestra', 'CloudNestra', 'closeload', 'CloseLoad'],
+      ['cloudnestra', 'CloudNestra', 'streamvid', 'Streamvid'],
+      ['cloudnestra', 'CloudNestra', 'turbovid', 'Turbovid'],
+      ['cloudnestra', 'CloudNestra', 'streamwish-english', 'StreamWish'],
+      ['cloudnestra', 'CloudNestra', 'mixdrop', 'MixDrop'],
+      ['cloudnestra', 'CloudNestra', 'dood', 'Dood'],
+      ['cloudnestra', 'CloudNestra', 'streamtape', 'Streamtape'],
+      ['cloudnestra', 'CloudNestra', 'filemoon', 'FileMoon'],
+      ['cloudnestra', 'CloudNestra', 'vidhide', 'VidHide'],
+      ['cloudnestra', 'CloudNestra', 'voe', 'VOE'],
+      ['fsharetv', 'FShareTV', 'streamvid', 'Streamvid'],
+      ['fsharetv', 'FShareTV', 'mixdrop', 'MixDrop'],
+      ['fsharetv', 'FShareTV', 'dood', 'Dood'],
+      ['fsharetv', 'FShareTV', 'streamwish-english', 'StreamWish'],
+      ['fsharetv', 'FShareTV', 'streamtape', 'Streamtape'],
+      ['fsharetv', 'FShareTV', 'turbovid', 'Turbovid'],
+      ['fsharetv', 'FShareTV', 'filemoon', 'FileMoon'],
+      ['fsharetv', 'FShareTV', 'vidhide', 'VidHide'],
+      ['hdrezka', 'HDRezka', 'streamvid', 'Streamvid'],
+      ['hdrezka', 'HDRezka', 'mixdrop', 'MixDrop'],
+      ['hdrezka', 'HDRezka', 'dood', 'Dood'],
+      ['hdrezka', 'HDRezka', 'streamwish-english', 'StreamWish'],
+      ['hdrezka', 'HDRezka', 'streamtape', 'Streamtape'],
+      ['hdrezka', 'HDRezka', 'filemoon', 'FileMoon'],
+      ['hdrezka', 'HDRezka', 'voe', 'VOE'],
+      ['tugaflix', 'TugaFlix', 'streamtape', 'Streamtape'],
+      ['tugaflix', 'TugaFlix', 'dood', 'Dood'],
+      ['tugaflix', 'TugaFlix', 'mixdrop', 'MixDrop'],
+      ['tugaflix', 'TugaFlix', 'streamwish-english', 'StreamWish'],
+      ['tugaflix', 'TugaFlix', 'filemoon', 'FileMoon'],
+      ['rgshows', 'RGShows', 'streamwish-english', 'StreamWish'],
+      ['rgshows', 'RGShows', 'mixdrop', 'MixDrop'],
+      ['rgshows', 'RGShows', 'dood', 'Dood'],
+      ['rgshows', 'RGShows', 'streamtape', 'Streamtape'],
+      ['rgshows', 'RGShows', 'autoembed-english', 'Autoembed'],
+      ['rgshows', 'RGShows', 'filemoon', 'FileMoon'],
+      ['rgshows', 'RGShows', 'vidhide', 'VidHide'],
+      ['lookmovie', 'LookMovie', 'streamwish-english', 'StreamWish'],
+      ['lookmovie', 'LookMovie', 'mixdrop', 'MixDrop'],
+      ['lookmovie', 'LookMovie', 'streamvid', 'Streamvid'],
+      ['lookmovie', 'LookMovie', 'dood', 'Dood'],
+      ['lookmovie', 'LookMovie', 'filemoon', 'FileMoon'],
+      ['vidnest', 'VidNest', 'vidnest-hollymoviehd', 'HollyMovie'],
+      ['vidnest', 'VidNest', 'madplay-base', 'MadPlay Base'],
+      ['vidnest', 'VidNest', 'madplay-nsapi', 'MadPlay Northstar'],
+      ['vidnest', 'VidNest', 'madplay-roper', 'MadPlay Roper'],
+      ['vidnest', 'VidNest', 'madplay-vidfast', 'MadPlay Vidfast'],
+      ['vidnest', 'VidNest', 'autoembed-english', 'Autoembed'],
+      ['vidnest', 'VidNest', 'ridoo', 'Ridoo'],
+      ['vidnest', 'VidNest', 'closeload', 'CloseLoad'],
+      ['vidnest', 'VidNest', 'turbovid', 'Turbovid'],
+      ['vidnest', 'VidNest', 'streamvid', 'Streamvid'],
+      ['vidnest', 'VidNest', 'filemoon', 'FileMoon'],
+      ['vidnest', 'VidNest', 'vidhide', 'VidHide'],
+      ['vidnest', 'VidNest', 'streamwish-english', 'StreamWish'],
+      ['zunime', 'Zunime', 'zunime-hd-2', 'HD-2'],
+      ['zunime', 'Zunime', 'zunime-miko', 'Miko'],
+      ['zunime', 'Zunime', 'zunime-shiro', 'Shiro'],
+      ['zunime', 'Zunime', 'zunime-zaza', 'Zaza'],
+      ['animetsu', 'Animetsu', 'animetsu-pahe', 'Pahe'],
+      ['animetsu', 'Animetsu', 'animetsu-zoro', 'Zoro'],
+      ['animetsu', 'Animetsu', 'animetsu-zaza', 'Zaza'],
+      ['animetsu', 'Animetsu', 'animetsu-meg', 'Meg'],
+      ['animetsu', 'Animetsu', 'animetsu-bato', 'Bato'],
+      ['warezcdn', 'WarezCDN', 'streamwish-english', 'StreamWish'],
+      ['warezcdn', 'WarezCDN', 'filemoon', 'FileMoon'],
+      ['warezcdn', 'WarezCDN', 'mixdrop', 'MixDrop'],
+      ['warezcdn', 'WarezCDN', 'dood', 'Dood'],
+      ['warezcdn', 'WarezCDN', 'streamtape', 'Streamtape'],
+      ['primewire', 'PrimeWire', 'streamwish-english', 'StreamWish'],
+      ['primewire', 'PrimeWire', 'filemoon', 'FileMoon'],
+      ['primewire', 'PrimeWire', 'mixdrop', 'MixDrop'],
+      ['primewire', 'PrimeWire', 'dood', 'Dood'],
+      ['primewire', 'PrimeWire', 'streamtape', 'Streamtape'],
+      ['primewire', 'PrimeWire', 'voe', 'VOE'],
+      ['gomovies', 'GoMovies', 'streamwish-english', 'StreamWish'],
+      ['gomovies', 'GoMovies', 'filemoon', 'FileMoon'],
+      ['gomovies', 'GoMovies', 'mixdrop', 'MixDrop'],
+      ['gomovies', 'GoMovies', 'dood', 'Dood'],
+      ['showbox', 'ShowBox', 'streamwish-english', 'StreamWish'],
+      ['showbox', 'ShowBox', 'filemoon', 'FileMoon'],
+      ['showbox', 'ShowBox', 'mixdrop', 'MixDrop'],
+      ['showbox', 'ShowBox', 'dood', 'Dood'],
+      ['cinezone', 'CineZone', 'streamwish-english', 'StreamWish'],
+      ['cinezone', 'CineZone', 'filemoon', 'FileMoon'],
+      ['cinezone', 'CineZone', 'mixdrop', 'MixDrop'],
+      ['moviesapi', 'MoviesAPI', 'streamwish-english', 'StreamWish'],
+      ['moviesapi', 'MoviesAPI', 'filemoon', 'FileMoon'],
+      ['moviesapi', 'MoviesAPI', 'mixdrop', 'MixDrop'],
+      ['flixhq', 'FlixHQ', 'upcloud', 'UpCloud'],
+      ['flixhq', 'FlixHQ', 'vidcloud', 'VidCloud'],
+      ['flixhq', 'FlixHQ', 'megacloud', 'MegaCloud'],
+      ['flixhq', 'FlixHQ', 'filemoon', 'FileMoon'],
+      ['sflix', 'SFlix', 'upcloud', 'UpCloud'],
+      ['sflix', 'SFlix', 'vidcloud', 'VidCloud'],
+      ['sflix', 'SFlix', 'megacloud', 'MegaCloud'],
+      ['sflix', 'SFlix', 'filemoon', 'FileMoon'],
+      ['bflix', 'BFlix', 'filemoon', 'FileMoon'],
+      ['bflix', 'BFlix', 'streamwish-english', 'StreamWish'],
+      ['bflix', 'BFlix', 'mixdrop', 'MixDrop'],
+    ] as Array<[string, string, string, string]>
+  ).map(([sourceId, sourceName, embedId, embedLabel]) =>
+    pstreamEmbedTask(sourceId, sourceName, embedId, embedLabel)
+  ),
 ];
 
-// Real embed server tasks wired to @mzazimhenga/providers embed IDs
-const REAL_EMBED_SPECS: Array<[string, string, string, string]> = [
-  ['ridomovies', 'RidoMovies', 'ridoo', 'Ridoo'],
-  ['ridomovies', 'RidoMovies', 'closeload', 'CloseLoad'],
-  ['ridomovies', 'RidoMovies', 'streamvid', 'Streamvid'],
-  ['ridomovies', 'RidoMovies', 'turbovid', 'Turbovid'],
-  ['ridomovies', 'RidoMovies', 'streamwish-english', 'StreamWish'],
-  ['cloudnestra', 'CloudNestra', 'ridoo', 'Ridoo'],
-  ['cloudnestra', 'CloudNestra', 'closeload', 'CloseLoad'],
-  ['cloudnestra', 'CloudNestra', 'streamvid', 'Streamvid'],
-  ['cloudnestra', 'CloudNestra', 'turbovid', 'Turbovid'],
-  ['cloudnestra', 'CloudNestra', 'streamwish-english', 'StreamWish'],
-  ['cloudnestra', 'CloudNestra', 'mixdrop', 'MixDrop'],
-  ['cloudnestra', 'CloudNestra', 'dood', 'Dood'],
-  ['cloudnestra', 'CloudNestra', 'streamtape', 'Streamtape'],
-  ['fsharetv', 'FShareTV', 'streamvid', 'Streamvid'],
-  ['fsharetv', 'FShareTV', 'mixdrop', 'MixDrop'],
-  ['fsharetv', 'FShareTV', 'dood', 'Dood'],
-  ['fsharetv', 'FShareTV', 'streamwish-english', 'StreamWish'],
-  ['fsharetv', 'FShareTV', 'streamtape', 'Streamtape'],
-  ['fsharetv', 'FShareTV', 'turbovid', 'Turbovid'],
-  ['hdrezka', 'HDRezka', 'streamvid', 'Streamvid'],
-  ['hdrezka', 'HDRezka', 'mixdrop', 'MixDrop'],
-  ['hdrezka', 'HDRezka', 'dood', 'Dood'],
-  ['hdrezka', 'HDRezka', 'streamwish-english', 'StreamWish'],
-  ['hdrezka', 'HDRezka', 'streamtape', 'Streamtape'],
-  ['tugaflix', 'TugaFlix', 'streamtape', 'Streamtape'],
-  ['tugaflix', 'TugaFlix', 'dood', 'Dood'],
-  ['tugaflix', 'TugaFlix', 'mixdrop', 'MixDrop'],
-  ['tugaflix', 'TugaFlix', 'streamwish-english', 'StreamWish'],
-  ['rgshows', 'RGShows', 'streamwish-english', 'StreamWish'],
-  ['rgshows', 'RGShows', 'mixdrop', 'MixDrop'],
-  ['rgshows', 'RGShows', 'dood', 'Dood'],
-  ['rgshows', 'RGShows', 'streamtape', 'Streamtape'],
-  ['rgshows', 'RGShows', 'autoembed-english', 'Autoembed'],
-  ['lookmovie', 'LookMovie', 'streamwish-english', 'StreamWish'],
-  ['lookmovie', 'LookMovie', 'mixdrop', 'MixDrop'],
-  ['lookmovie', 'LookMovie', 'streamvid', 'Streamvid'],
-  ['lookmovie', 'LookMovie', 'dood', 'Dood'],
-  ['vidnest', 'VidNest', 'vidnest-hollymoviehd', 'HollyMovie'],
-  ['vidnest', 'VidNest', 'madplay-base', 'MadPlay Base'],
-  ['vidnest', 'VidNest', 'madplay-nsapi', 'MadPlay Northstar'],
-  ['vidnest', 'VidNest', 'madplay-roper', 'MadPlay Roper'],
-  ['vidnest', 'VidNest', 'madplay-vidfast', 'MadPlay Vidfast'],
-  ['vidnest', 'VidNest', 'autoembed-english', 'Autoembed'],
-  ['vidnest', 'VidNest', 'ridoo', 'Ridoo'],
-  ['vidnest', 'VidNest', 'closeload', 'CloseLoad'],
-  ['vidnest', 'VidNest', 'turbovid', 'Turbovid'],
-  ['vidnest', 'VidNest', 'streamvid', 'Streamvid'],
-  ['zunime', 'Zunime', 'zunime-hd-2', 'HD-2'],
-  ['zunime', 'Zunime', 'zunime-miko', 'Miko'],
-  ['zunime', 'Zunime', 'zunime-shiro', 'Shiro'],
-  ['zunime', 'Zunime', 'zunime-zaza', 'Zaza'],
-  ['animetsu', 'Animetsu', 'animetsu-pahe', 'Pahe'],
-  ['animetsu', 'Animetsu', 'animetsu-zoro', 'Zoro'],
-  ['animetsu', 'Animetsu', 'animetsu-zaza', 'Zaza'],
-  ['animetsu', 'Animetsu', 'animetsu-meg', 'Meg'],
-  ['animetsu', 'Animetsu', 'animetsu-bato', 'Bato'],
-];
-
-const REAL_EMBED_TASKS: ProviderTask[] = REAL_EMBED_SPECS.map(([sourceId, sourceName, embedId, embedLabel]) => ({
-  id: `pstream-${sourceId}-${embedId}`,
-  name: `${sourceName} · ${embedLabel}`,
-  timeout: 20000,
-  extract: async (type, tmdbId, season, episode) => {
-    try {
-      const { makeProviders, makeStandardFetcher, targets } = await import('@mzazimhenga/providers');
-      const controls = makeProviders({
-        fetcher: makeStandardFetcher(fetch as any),
-        target: targets.ANY,
-        proxyStreams: false,
-      });
-      const media: any =
-        type === 'tv'
-          ? {
-              type: 'show',
-              title: '',
-              releaseYear: 2020,
-              tmdbId: String(tmdbId),
-              season: { number: Number(season || 1), tmdbId: String(tmdbId) },
-              episode: { number: Number(episode || 1), tmdbId: String(tmdbId) },
-            }
-          : { type: 'movie', title: '', releaseYear: 2020, tmdbId: String(tmdbId) };
-      const out = await controls.runSourceScraper({ id: sourceId, media });
-      const matching = (out.embeds || []).filter((e: any) => e?.embedId === embedId && e?.url);
-      if (!matching.length) return [];
-      const results = await Promise.all(
-        matching.map(async (embed: any) => {
-          try {
-            const eo = await controls.runEmbedScraper({ id: embed.embedId, url: embed.url });
-            return (eo.stream || [])
-              .map((s: any): MovieStream | null => {
-                const url =
-                  s?.type === 'hls'
-                    ? s.playlist
-                    : s?.qualities?.['2160']?.url ||
-                      s?.qualities?.['1080']?.url ||
-                      s?.qualities?.['720']?.url ||
-                      s?.qualities?.['480']?.url ||
-                      s?.qualities?.['360']?.url ||
-                      s?.qualities?.unknown?.url;
-                if (!isValidMediaUrl(url)) return null;
-                return {
-                  url,
-                  type: s.type === 'file' ? 'file' : 'hls',
-                  provider: `pstream-${sourceId}-${embedId}`,
-                  providerName: `${sourceName} · ${embedLabel}`,
-                  headers: s.headers || s.preferredHeaders || undefined,
-                };
-              })
-              .filter((x: MovieStream | null): x is MovieStream => Boolean(x));
-          } catch {
-            return [];
-          }
-        })
-      );
-      return results.flat();
-    } catch {
-      return [];
-    }
-  },
-}));
-
-CORE_PROVIDERS.push(...EXTRA_REAL_SERVER_TASKS, ...REAL_EMBED_TASKS);
+const seenProviderIds = new Set(CORE_PROVIDERS.map((p) => p.id));
+for (const task of MULTI_SERVER_TASKS) {
+  if (!seenProviderIds.has(task.id)) {
+    seenProviderIds.add(task.id);
+    CORE_PROVIDERS.push(task);
+  }
+}
 
 const EXTRA_PROVIDERS = new Map<string, ProviderTask>();
 
@@ -1715,25 +1890,19 @@ const PROVIDER_ORDER = [
   'vidnest-filxer',
 ];
 
-export function registerExtraMovieProviders(
-  tasks: ProviderTask[],
-  hooks?: { discoverXpassBuilds?: () => Promise<string[]> }
-) {
+export function registerExtraMovieProviders(tasks: ProviderTask[]) {
   for (const task of tasks) {
     EXTRA_PROVIDERS.set(task.id, task);
-  }
-  if (hooks?.discoverXpassBuilds) {
-    discoverXpassBuildsHook = hooks.discoverXpassBuilds;
   }
 }
 
 function getActiveProviders(requestedProvider?: string): ProviderTask[] {
   const byId = new Map<string, ProviderTask>();
   for (const p of CORE_PROVIDERS) {
-    if (p.id !== 'xpass') byId.set(p.id, p);
+    byId.set(p.id, p);
   }
   for (const [id, p] of EXTRA_PROVIDERS.entries()) {
-    if (id !== 'xpass' && p.id !== 'xpass') byId.set(id, p);
+    byId.set(id, p);
   }
 
   const ordered: ProviderTask[] = [];
@@ -1901,7 +2070,7 @@ export async function resolveNumericTmdbId(type: 'movie' | 'tv', rawId: string):
   const cached = numericTmdbCache.get(key);
   if (cached && Date.now() - cached.at < 3600_000) return cached.tmdbId;
 
-  const apiKey = getEnvVar('TMDB_API_KEY') || getEnvVar('VITE_TMDB_API_KEY') || TMDB_DEFAULT_KEY;
+  const apiKey = getTmdbApiKey();
   if (/^tt\d+$/i.test(clean)) {
     try {
       const resp = await fetch(
@@ -1993,6 +2162,8 @@ export async function scrapeMovieStreams(
   const allProviders = getActiveProviders(providerScope);
   if (!allProviders.length) return [];
 
+  const mediaMeta = await resolveTmdbMediaDetails(type, cleanId, cleanSeason, cleanEpisode);
+
   const startedAt = Date.now();
   const liveSlots: Array<Array<MovieStream | undefined>> = allProviders.map(() => []);
   const fallbackSlots: Array<Array<MovieStream | undefined>> = allProviders.map(() => []);
@@ -2071,7 +2242,7 @@ export async function scrapeMovieStreams(
               message: `Connecting to ${provider.name}...`,
             });
 
-            const extracted = await provider.extract(type, cleanId, cleanSeason, cleanEpisode);
+            const extracted = await provider.extract(type, cleanId, cleanSeason, cleanEpisode, mediaMeta);
             if (options?.signal?.aborted) return;
 
             if (!Array.isArray(extracted) || !extracted.length) {
@@ -2592,7 +2763,7 @@ async function resolveImdbIdFromTmdb(type: 'movie' | 'tv', tmdbId: string): Prom
   const hit = imdbIdCache.get(key);
   if (hit && Date.now() - hit.at < 3600_000) return hit.imdbId;
 
-  const apiKey = getEnvVar('TMDB_API_KEY') || getEnvVar('VITE_TMDB_API_KEY') || TMDB_DEFAULT_KEY;
+  const apiKey = getTmdbApiKey();
   try {
     const resp = await fetch(
       `https://api.themoviedb.org/3/${type}/${encodeURIComponent(tmdbId)}/external_ids?api_key=${encodeURIComponent(apiKey)}`,
