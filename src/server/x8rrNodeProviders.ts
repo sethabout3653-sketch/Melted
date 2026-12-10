@@ -416,10 +416,31 @@ export async function hexaExtract(
 
 const VIDLINK_BASE = 'https://vidlink.pro';
 const VIDLINK_TTL = 60 * 60 * 1000;
-const VIDLINK_SODIUM_MODULE = '73551';
+const VIDLINK_SODIUM_FALLBACK = '73551';
 
 let vidlinkSandbox: Promise<(id: string) => string> | null = null;
 let vidlinkSandboxExpiry = 0;
+
+function findVidlinkSodiumModule(modules: Record<string, any>): string | null {
+  if (modules[VIDLINK_SODIUM_FALLBACK]) return VIDLINK_SODIUM_FALLBACK;
+  for (const [id, fn] of Object.entries(modules)) {
+    try {
+      const code = String(fn);
+      if (code.includes('crypto_secretbox') || code.includes('libsodium')) {
+        return id;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+function isPlayableVidlinkUrl(raw: unknown): boolean {
+  if (typeof raw !== 'string') return false;
+  const u = raw.trim();
+  if (!/^https?:\/\//i.test(u)) return false;
+  if (/\b(fzmovies)\b|\.(htm|html)(\?|#|$)/i.test(u)) return false;
+  return true;
+}
 
 async function getVidlinkText(url: string): Promise<string> {
   const r = await fetch(url, { headers: { 'User-Agent': UA, Referer: VIDLINK_BASE + '/' }, signal: AbortSignal.timeout(9000) });
@@ -482,7 +503,8 @@ async function buildVidlinkSandbox(): Promise<(id: string) => string> {
       vm.runInContext(src, ctx);
     } catch {}
   }
-  if (!modules[VIDLINK_SODIUM_MODULE]) throw new Error('sodium module not found');
+  const sodiumId = findVidlinkSodiumModule(modules);
+  if (!sodiumId) throw new Error('sodium module not found');
 
   const cache: Record<string, { exports: any }> = {};
   const req: any = (id: string) => {
@@ -500,7 +522,7 @@ async function buildVidlinkSandbox(): Promise<(id: string) => string> {
   req.o = (o: any, p: string) => Object.prototype.hasOwnProperty.call(o, p);
   req.r = (e: any) => Object.defineProperty(e, '__esModule', { value: true });
 
-  const sodium = req.n(req(VIDLINK_SODIUM_MODULE))();
+  const sodium = req.n(req(sodiumId))();
   await sodium.ready;
   ctx.sodium = sodium;
 
@@ -571,7 +593,7 @@ export async function vidlinkExtract(
       return h && Object.keys(h).length ? { ...out, headers: h } : out;
     };
 
-    if (stream.type === 'hls' && stream.playlist) {
+    if (stream.type === 'hls' && isPlayableVidlinkUrl(stream.playlist)) {
       return [
         {
           provider: 'vidlink',
@@ -586,7 +608,7 @@ export async function vidlinkExtract(
 
     if (stream.type === 'file' && stream.qualities) {
       return Object.entries(stream.qualities)
-        .filter(([, q]: [string, any]) => q?.url)
+        .filter(([, q]: [string, any]) => isPlayableVidlinkUrl(q?.url))
         .sort(([a], [b]) => (parseInt(b, 10) || 0) - (parseInt(a, 10) || 0))
         .map(([q, v]: [string, any]) => ({
           provider: 'vidlink',
@@ -606,8 +628,8 @@ export async function vidlinkExtract(
 
 // ---------- 4. VidFast / VidCore / VidUp White-Label Extractor ----------
 
-const VF_SERVER_TIMEOUT = 45000;
-const VF_TOTAL_TIMEOUT = 120000;
+const VF_SERVER_TIMEOUT = 8000;
+const VF_TOTAL_TIMEOUT = 15000;
 const VF_RATE_LIMIT_COOLDOWN = 60 * 1000;
 
 const vfScriptCache = new Map<string, Promise<vm.Script>>();
@@ -632,6 +654,34 @@ function getVfScript(url: string): Promise<vm.Script> {
   return vfScriptCache.get(url)!;
 }
 
+function findVfTuple(node: any): { ref: string; props: Record<string, any> } | null {
+  if (!node || typeof node !== 'object') return null;
+  if (Array.isArray(node)) {
+    if (
+      node.length >= 4 &&
+      node[0] === '$' &&
+      typeof node[1] === 'string' &&
+      /^\$L([0-9a-f]+)$/.test(node[1]) &&
+      node[3] &&
+      typeof node[3] === 'object' &&
+      !Array.isArray(node[3]) &&
+      'en' in node[3]
+    ) {
+      return { ref: node[1].slice(2), props: node[3] as Record<string, any> };
+    }
+    for (const item of node) {
+      const hit = findVfTuple(item);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  for (const v of Object.values(node)) {
+    const hit = findVfTuple(v);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 function parseVfPage(html: string) {
   let flight = '';
   for (const m of html.matchAll(/self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)/g)) {
@@ -642,13 +692,25 @@ function parseVfPage(html: string) {
   const lines = flight.split('\n');
   const propsLine = lines.find((l) => l.includes('"en":"'));
   if (!propsLine) throw new Error('no player props');
-  const ref = /"\$L([0-9a-f]+)"/.exec(propsLine)?.[1];
-  const props = JSON.parse(propsLine.slice(propsLine.indexOf(':') + 1))[3];
+  const parsedTree = JSON.parse(propsLine.slice(propsLine.indexOf(':') + 1));
+  const hit = findVfTuple(parsedTree);
+  const ref = hit?.ref || /"\$L([0-9a-f]+)"/.exec(propsLine)?.[1];
+  const props = hit?.props ? { ...hit.props } : parsedTree?.[3];
+  if (!props || typeof props !== 'object') throw new Error('no player props object');
   for (const k of Object.keys(props)) if (props[k] === '$undefined') props[k] = undefined;
   const modLine = lines.find((l) => l.startsWith(ref + ':I['));
   if (!modLine) throw new Error('no player module ref');
-  const modId = JSON.parse(modLine.slice(modLine.indexOf(':') + 2))[0];
-  const srcs = [...new Set([...html.matchAll(/src="(\/_next\/static\/chunks\/[^"]+\.js)"/g)].map((m) => m[1]))];
+  const parsedMod = JSON.parse(modLine.slice(modLine.indexOf(':') + 2));
+  const modId = parsedMod[0];
+  const flightChunks = Array.isArray(parsedMod[1])
+    ? parsedMod[1]
+        .filter((_: any, i: number) => i % 2 === 1)
+        .map((c: string) => (c.startsWith('/') ? c : '/_next/' + c))
+    : [];
+  const srcs = [...new Set([
+    ...[...html.matchAll(/src="(\/_next\/static\/chunks\/[^"]+\.js)"/g)].map((m) => m[1]),
+    ...flightChunks,
+  ])];
   const chunks = srcs.filter((c) => !/\/(webpack|main-app|polyfills)-/.test(c));
   const runtime = srcs.find((c) => /\/webpack-/.test(c));
   return { props, modId, chunks, runtime };
@@ -1866,13 +1928,13 @@ export async function cinesrcExtract(
 // ---------- Registry Export for sethsrcEngine.ts ----------
 
 export const NODE_EXTRA_MOVIE_PROVIDERS: ProviderTask[] = [
-  { id: 'cinesrc', name: 'CineSrc', extract: cinesrcExtract, timeout: 60000 },
-  { id: 'hexa', name: 'Hexa', extract: hexaExtract, timeout: 45000 },
-  { id: 'vidlink', name: 'VidLink', extract: vidlinkExtract, timeout: 45000 },
-  { id: 'vidfast', name: 'VidFast', extract: vidfastExtract, timeout: 120000 },
-  { id: 'vidcore', name: 'VidCore', extract: vidcoreExtract, timeout: 120000 },
-  { id: 'vidup', name: 'VidUp', extract: vidupExtract, timeout: 120000 },
-  { id: 'vidcore-net', name: 'VidCore.net', extract: vidcoreNetExtract, timeout: 120000 },
-  { id: 'vidfast-io', name: 'VidFast Mirror', extract: vidfastIoExtract, timeout: 120000 },
-  { id: 'vidup-live', name: 'VidUp Mirror', extract: vidupLiveExtract, timeout: 120000 },
+  { id: 'cinesrc', name: 'CineSrc', extract: cinesrcExtract, timeout: 18000 },
+  { id: 'hexa', name: 'Hexa', extract: hexaExtract, timeout: 12000 },
+  { id: 'vidlink', name: 'VidLink', extract: vidlinkExtract, timeout: 12000 },
+  { id: 'vidfast', name: 'VidFast', extract: vidfastExtract, timeout: 15000 },
+  { id: 'vidcore', name: 'VidCore', extract: vidcoreExtract, timeout: 15000 },
+  { id: 'vidup', name: 'VidUp', extract: vidupExtract, timeout: 15000 },
+  { id: 'vidcore-net', name: 'VidCore.net', extract: vidcoreNetExtract, timeout: 15000 },
+  { id: 'vidfast-io', name: 'VidFast Mirror', extract: vidfastIoExtract, timeout: 15000 },
+  { id: 'vidup-live', name: 'VidUp Mirror', extract: vidupLiveExtract, timeout: 15000 },
 ];

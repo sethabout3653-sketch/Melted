@@ -5,10 +5,10 @@
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-const PROVIDER_TIMEOUT = 500_000;
-const HARD_DEADLINE = 500_000;
-const GRACE_AFTER_FIRST = 12_000;
-const CHECK_TIMEOUT = 20_000;
+const PROVIDER_TIMEOUT = 15_000;
+const HARD_DEADLINE = 24_000;
+const GRACE_AFTER_FIRST = 6_500;
+const CHECK_TIMEOUT = 8_000;
 const MIN_SEGMENT_BYTES = 256;
 const REFRESH_COOLDOWN = 10 * 60 * 1000;
 const CACHE_TTL = 20 * 60 * 1000;
@@ -60,6 +60,8 @@ export interface TmdbMediaDetails {
   genres?: string[];
   season?: number;
   episode?: number;
+  seasonTmdbId?: string;
+  episodeTmdbId?: string;
 }
 
 const NON_ENGLISH_CODES = new Set([
@@ -228,15 +230,22 @@ export async function resolveTmdbMediaDetails(
     const yearMatch = dateStr.match(/^(\d{4})/);
     const releaseYear = yearMatch ? Number(yearMatch[1]) : undefined;
 
+    let seasonTmdbId: string | undefined;
+    let episodeTmdbId: string | undefined;
     if (type === 'tv' && cleanSeason && cleanEpisode) {
       try {
-        const epResp = await fetch(
-          `https://api.themoviedb.org/3/tv/${encodeURIComponent(cleanId)}/season/${cleanSeason}/episode/${cleanEpisode}?api_key=${encodeURIComponent(apiKey)}`,
-          { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(6000) }
+        const seasonResp = await fetch(
+          `https://api.themoviedb.org/3/tv/${encodeURIComponent(cleanId)}/season/${cleanSeason}?api_key=${encodeURIComponent(apiKey)}`,
+          { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(5000) }
         );
-        if (epResp.ok) {
-          const epData = (await epResp.json()) as Record<string, any>;
-          if (!title && epData.name) {
+        if (seasonResp.ok) {
+          const seasonData = (await seasonResp.json()) as Record<string, any>;
+          if (seasonData?.id) seasonTmdbId = String(seasonData.id);
+          const epData = Array.isArray(seasonData?.episodes)
+            ? seasonData.episodes.find((ep: any) => Number(ep?.episode_number) === cleanEpisode)
+            : null;
+          if (epData?.id) episodeTmdbId = String(epData.id);
+          if (!title && epData?.name) {
             title = String(epData.name).trim();
           }
         }
@@ -264,6 +273,8 @@ export async function resolveTmdbMediaDetails(
       genres: Array.isArray(data.genres) ? data.genres.map((g: any) => String(g.name || '')).filter(Boolean) : undefined,
       ...(cleanSeason !== undefined ? { season: cleanSeason } : {}),
       ...(cleanEpisode !== undefined ? { episode: cleanEpisode } : {}),
+      ...(seasonTmdbId ? { seasonTmdbId } : {}),
+      ...(episodeTmdbId ? { episodeTmdbId } : {}),
     };
 
     tmdbDetailsCache.set(cacheKey, { at: Date.now(), details });
@@ -446,13 +457,15 @@ async function vidsrcExtract(
     const config = JSON.parse(configMatch[1]);
     if (config.rateLimited || !config.apiToken) return [];
 
+    const apiBase = typeof config.api === 'string' && /^https?:\/\//.test(config.api) ? config.api : 'https://data.vidsrc.sh/api.php';
+    const sep = apiBase.includes('?') ? '&' : '?';
     const streamApiUrl = isTV
-      ? `https://data.vidsrc.sh/api.php?type=tv&tmdb=${tmdbId}&season=${season}&episode=${episode}&stream_urls&api_token=${encodeURIComponent(config.apiToken)}`
-      : `https://data.vidsrc.sh/api.php?type=movie&tmdb=${tmdbId}&stream_urls&api_token=${encodeURIComponent(config.apiToken)}`;
+      ? `${apiBase}${sep}type=tv&tmdb=${tmdbId}&season=${season}&episode=${episode}&stream_urls&api_token=${encodeURIComponent(config.apiToken)}`
+      : `${apiBase}${sep}type=movie&tmdb=${tmdbId}&stream_urls&api_token=${encodeURIComponent(config.apiToken)}`;
 
     const json = await fetch(streamApiUrl, {
       headers: { 'User-Agent': UA, Referer: origin + '/' },
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(4500),
     }).then((r) => r.json());
 
     if (String(json?.status_code) !== '200' || !json.data) return [];
@@ -622,7 +635,7 @@ async function vidsparkExtract(
     const resp = await VIDSPARK_KEY.use(async (key) => {
       const r = await fetch(`${BASE}/api/vidora/v1${path}`, {
         headers: { 'User-Agent': UA, Referer: BASE + path, 'x-player-key': key },
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(4500),
       });
       if (r.status === 401) throw new Error('api 401');
       return r;
@@ -1199,7 +1212,7 @@ async function vidnestExtract(
         const nonce = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(16)));
         const resp = await fetch(`${VIDNEST_API}${path}?_n=${nonce}`, {
           headers: { 'User-Agent': UA, Referer: VIDNEST_SITE + '/', Origin: VIDNEST_SITE },
-          signal: AbortSignal.timeout(10000),
+          signal: AbortSignal.timeout(5000),
         });
         if (!resp.ok) return [];
         const decrypted = await decryptVidnest(await resp.json());
@@ -1234,7 +1247,7 @@ async function vidoraBaseExtract(
   try {
     const r = await fetch(`${base}/api/vidora${path}${qs}`, {
       headers: { 'User-Agent': UA, Referer: page, 'x-player-key': PLAYER_KEY },
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(5000),
     });
     if (!r.ok) return [];
     const data = await r.json().catch(() => null);
@@ -1299,6 +1312,21 @@ let pstreamRuntimePromise: Promise<PstreamRuntime | null> | null = null;
 let pstreamProviderTasksPromise: Promise<ProviderTask[]> | null = null;
 let discoveredPstreamTasks: ProviderTask[] = [];
 
+function edgeSafeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const rawInit: Record<string, any> = init ? { ...init } : {};
+  delete rawInit.credentials;
+  delete rawInit.mode;
+  const headers = new Headers(rawInit.headers || {});
+  if (!headers.has('User-Agent')) {
+    headers.set('User-Agent', UA);
+  }
+  rawInit.headers = headers;
+  if (!rawInit.signal) {
+    rawInit.signal = AbortSignal.timeout(8500);
+  }
+  return globalThis.fetch(input as any, rawInit as RequestInit);
+}
+
 async function getPstreamRuntime(): Promise<PstreamRuntime | null> {
   if (!pstreamRuntimePromise) {
     pstreamRuntimePromise = (async () => {
@@ -1311,17 +1339,17 @@ async function getPstreamRuntime(): Promise<PstreamRuntime | null> {
         throw new Error('The installed P-Stream provider package has an incompatible API.');
       }
 
-      // Reuse one controls instance. The library exposes its actual registered
-      // sources and embeds through listSources() and listEmbeds().
+      // Enable externalSources: 'all' and consistentIpForRequests: true so all
+      // real built-in + external P-Stream sources (including ip-locked sources
+      // such as LookMovie, HDRezka, Tugaflix) are discovered via listSources().
       const controls = mod.makeProviders({
-        fetcher: mod.makeStandardFetcher(fetch as any),
+        fetcher: mod.makeStandardFetcher(edgeSafeFetch as any),
         target: mod.targets.ANY,
         externalSources: 'all',
+        consistentIpForRequests: true,
         proxyStreams: false,
       });
 
-      // listSources() and listEmbeds() are the package's complete active
-      // registry after externalSources: 'all' has been enabled above.
       const [sources, embeds] = await Promise.all([
         Promise.resolve(controls.listSources()),
         Promise.resolve(controls.listEmbeds()),
@@ -1373,11 +1401,11 @@ function buildPstreamMedia(
       ...(imdbId ? { imdbId } : {}),
       season: {
         number: Number(season || 1),
-        tmdbId: String(tmdbId),
+        tmdbId: mediaMeta?.seasonTmdbId || String(tmdbId),
       },
       episode: {
         number: Number(episode || 1),
-        tmdbId: String(tmdbId),
+        tmdbId: mediaMeta?.episodeTmdbId || String(tmdbId),
       },
     };
   }
@@ -1388,6 +1416,19 @@ function buildPstreamMedia(
     tmdbId: String(tmdbId),
     ...(imdbId ? { imdbId } : {}),
   };
+}
+
+function mapPstreamCaptions(captions: any, providerId: string): MovieCaption[] {
+  if (!Array.isArray(captions)) return [];
+  return captions
+    .filter((c: any) => c?.url && /^https?:\/\//i.test(String(c.url)))
+    .map((c: any, idx: number) => ({
+      id: `${providerId}-cap-${idx}`,
+      url: String(c.url),
+      label: String(c.display || c.language || 'Subtitle'),
+      lang: String(c.language || 'en').toLowerCase().slice(0, 3),
+      source: providerId,
+    }));
 }
 
 function extractStreamsFromPstreamOutput(
@@ -1402,6 +1443,13 @@ function extractStreamsFromPstreamOutput(
   for (let i = 0; i < out.stream.length; i++) {
     const s = out.stream[i];
     if (!s) continue;
+    if (/latino|castellano|spanish|hindi|arabic/i.test(String(s.id || ''))) continue;
+
+    const captions = mapPstreamCaptions(s.captions, providerId);
+    const mergedHeaders =
+      s.headers || s.preferredHeaders || defaultHeaders
+        ? { ...(defaultHeaders || {}), ...(s.preferredHeaders || {}), ...(s.headers || {}) }
+        : undefined;
 
     if (s.type === 'hls' && isValidMediaUrl(s.playlist)) {
       results.push({
@@ -1409,7 +1457,8 @@ function extractStreamsFromPstreamOutput(
         type: 'hls',
         provider: providerId,
         providerName: out.stream.length > 1 ? `${providerName} ${i + 1}` : providerName,
-        headers: s.headers || s.preferredHeaders || defaultHeaders,
+        ...(mergedHeaders ? { headers: mergedHeaders } : {}),
+        ...(captions.length ? { captions } : {}),
       });
     } else if (s.type === 'file' && s.qualities && typeof s.qualities === 'object') {
       const entries = Object.entries(s.qualities)
@@ -1424,7 +1473,8 @@ function extractStreamsFromPstreamOutput(
           provider: providerId,
           providerName,
           ...(qLabel ? { quality: qLabel } : {}),
-          headers: s.headers || s.preferredHeaders || defaultHeaders,
+          ...(mergedHeaders ? { headers: mergedHeaders } : {}),
+          ...(captions.length ? { captions } : {}),
         });
       }
     }
@@ -1485,7 +1535,7 @@ function pstreamRegistrySourceTask(source: any, runtime: PstreamRuntime): Provid
   return {
     id: taskId,
     name: `P-Stream ${sourceName}`,
-    timeout: 45000,
+    timeout: isEdgeWorkerRuntime() ? 10000 : 14000,
     extract: async (type, tmdbId, season, episode, mediaMeta) => {
       const mediaType = type === 'movie' ? 'movie' : 'show';
       if (Array.isArray(source?.mediaTypes) && source.mediaTypes.length && !source.mediaTypes.includes(mediaType)) {
@@ -1494,7 +1544,13 @@ function pstreamRegistrySourceTask(source: any, runtime: PstreamRuntime): Provid
 
       try {
         const media = buildPstreamMedia(type, tmdbId, season, episode, mediaMeta);
-        const sourceOutput = await runtime.controls.runSourceScraper({ id: sourceId, media });
+        const sourceOutput = await withTimeout<any>(
+          runtime.controls.runSourceScraper({ id: sourceId, media }).catch(() => null),
+          8500,
+          null
+        );
+        if (!sourceOutput) return [];
+
         const directStreams = extractStreamsFromPstreamOutput(
           sourceOutput,
           taskId,
@@ -1510,13 +1566,16 @@ function pstreamRegistrySourceTask(source: any, runtime: PstreamRuntime): Provid
           if (!embedId || !isValidMediaUrl(embedUrl) || !availableEmbedIds.has(embedId) || seenEmbedRequests.has(key)) {
             return false;
           }
+          const embedMeta = availableEmbedIds.get(embedId);
+          if (!isEnglishLanguageTag(embedMeta?.name || embedId) || /latino|spanish|castellano|hindi|japanese/i.test(embedId)) {
+            return false;
+          }
           seenEmbedRequests.add(key);
           return true;
         });
 
-        // Only run embed IDs the package actually registered and the source
-        // actually returned for this title. This avoids hundreds of fake pairs.
-        const nested = await mapWithConcurrency(embedRequests, 4, async (embed: any) => {
+        // Run every embed emitted by this source with no artificial cap.
+        const nested = await mapWithConcurrency(embedRequests, 6, async (embed: any) => {
           const embedId = String(embed.embedId);
           const embedMeta = availableEmbedIds.get(embedId);
           const embedName = String(embedMeta?.name || embedId);
@@ -1527,10 +1586,14 @@ function pstreamRegistrySourceTask(source: any, runtime: PstreamRuntime): Provid
               : undefined;
 
           try {
-            const embedOutput = await runtime.controls.runEmbedScraper({
-              id: embedId,
-              url: String(embed.url),
-            });
+            const embedOutput = await withTimeout<any>(
+              runtime.controls.runEmbedScraper({
+                id: embedId,
+                url: String(embed.url),
+              }).catch(() => null),
+              7500,
+              null
+            );
             return extractStreamsFromPstreamOutput(
               embedOutput,
               providerId,
@@ -1559,6 +1622,7 @@ async function getPstreamProviderTasks(): Promise<ProviderTask[]> {
       const seen = new Set<string>();
       return runtime.sources
         .filter((source: any) => source && typeof source.id === 'string' && source.id.trim())
+        .filter((source: any) => isEnglishLanguageTag(source?.name))
         .filter((source: any) => {
           const id = safeProviderId(source.id);
           if (!id || seen.has(id)) return false;
@@ -1603,33 +1667,37 @@ export function firstNonEmpty(
 }
 
 const CORE_PROVIDERS: ProviderTask[] = [
-  { id: 'vidsrc', name: 'VidSrc', extract: vidsrcExtract },
-  { id: 'autoembed', name: 'AutoEmbed', extract: autoembedExtract },
-  { id: 'twoembed', name: '2Embed', extract: twoembedExtract },
-  { id: 'vidrock', name: 'VidRock', extract: vidrockExtract },
-  { id: 'vidspark', name: 'VidSpark', extract: vidsparkExtract },
-  { id: 'vixsrc', name: 'VixSrc', extract: vixsrcExtract },
-  { id: 'vidnest', name: 'VidNest', extract: vidnestExtract },
-  { id: 'vidzee', name: 'VidZee', extract: vidzeeExtract },
-  { id: 'vidprime', name: 'VidPrime', extract: vidprimeExtract },
+  { id: 'vidrock', name: 'VidRock', extract: vidrockExtract, timeout: 11000 },
+  { id: 'vidzee', name: 'VidZee', extract: vidzeeExtract, timeout: 11000 },
+  { id: 'vidsrc', name: 'VidSrc', extract: vidsrcExtract, timeout: 7000 },
+  { id: 'autoembed', name: 'AutoEmbed', extract: autoembedExtract, timeout: 7000 },
+  { id: 'twoembed', name: '2Embed', extract: twoembedExtract, timeout: 7000 },
+  { id: 'vixsrc', name: 'VixSrc', extract: vixsrcExtract, timeout: 6000 },
+  { id: 'vidspark', name: 'VidSpark', extract: vidsparkExtract, timeout: 6000 },
+  { id: 'vidnest', name: 'VidNest', extract: vidnestExtract, timeout: 8000 },
+  { id: 'vidprime', name: 'VidPrime', extract: vidprimeExtract, timeout: 7000 },
 ];
 
 const EXTRA_PROVIDERS = new Map<string, ProviderTask>();
 
-// The package's real registry is discovered once at runtime. Its source list
-// is sorted by the package, so the most highly ranked actual sources run first.
-// This ordering applies only to the app's independent fallback scrapers.
-// P-Stream providers retain the live order returned by the P-Stream registry.
+// Discovered P-Stream registry sources retain the package's live ranking order.
+// Independent fallback scrapers are ordered by reliability and speed.
 const FALLBACK_PROVIDER_ORDER = [
   'vidrock',
+  'vidzee',
+  'hexa',
+  'vidfast',
+  'vidcore',
+  'vidup',
+  'vidlink',
+  'cinesrc',
   'vidsrc',
   'autoembed',
   'vixsrc',
-  'vidspark',
   'twoembed',
   'vidnest',
-  'vidzee',
   'vidprime',
+  'vidspark',
 ];
 
 export function registerExtraMovieProviders(tasks: ProviderTask[]) {
@@ -1642,14 +1710,24 @@ export function registerExtraMovieProviders(tasks: ProviderTask[]) {
 
 function getActiveProviders(requestedProvider?: string): ProviderTask[] {
   const byId = new Map<string, ProviderTask>();
-  for (const p of [...CORE_PROVIDERS, ...discoveredPstreamTasks]) {
+  for (const p of discoveredPstreamTasks) {
+    byId.set(p.id, p);
+  }
+  for (const p of CORE_PROVIDERS) {
     byId.set(p.id, p);
   }
   for (const [id, p] of EXTRA_PROVIDERS.entries()) {
     byId.set(id, p);
   }
 
+  // Keep discovered P-Stream sources first in their live registry order, then fallback order.
   const ordered: ProviderTask[] = [];
+  for (const p of discoveredPstreamTasks) {
+    if (byId.has(p.id)) {
+      ordered.push(byId.get(p.id)!);
+      byId.delete(p.id);
+    }
+  }
   for (const id of FALLBACK_PROVIDER_ORDER) {
     const found = byId.get(id);
     if (found) {
@@ -2169,33 +2247,33 @@ export async function scrapeMovieStreams(
     message: 'Connecting to P-Stream servers...',
   });
 
+  const HEAVY_VM_PROVIDERS = new Set([
+    'cinesrc',
+    'vidfast',
+    'vidcore',
+    'vidup',
+    'vidfast-io',
+    'vidcore-net',
+    'vidup-live',
+  ]);
+
   const edge = isEdgeWorkerRuntime();
 
   if (allProviders.length > 0) {
-    if (edge && providerScope === 'all') {
-      // Pick the first batch from the live P-Stream registry order, not a
-      // manually maintained list of provider IDs. Every remaining discovered
-      // P-Stream source is automatically placed in wave two.
-      const wave1Ids = new Set([
-        'vidrock',
-        'vidsrc',
-        'autoembed',
-        'vixsrc',
-        'vidnest',
-      ]);
-      const wave2Ids = new Set(['vidspark', 'twoembed', 'vidprime']);
+    if (providerScope === 'all') {
+      const fastProviders = allProviders.filter((p) => !HEAVY_VM_PROVIDERS.has(p.id));
+      const heavyProviders = allProviders.filter((p) => HEAVY_VM_PROVIDERS.has(p.id));
 
-      const discoveredSources = allProviders.filter((p) => p.id.startsWith('pstream-'));
-      const firstRegistrySources = new Set(discoveredSources.slice(0, 10).map((p) => p.id));
-      const wave1 = allProviders.filter((p) => wave1Ids.has(p.id) || firstRegistrySources.has(p.id));
-      const wave1Set = new Set(wave1.map((p) => p.id));
-      const wave2 = allProviders.filter(
-        (p) => mode === 'fallback' || wave2Ids.has(p.id) || (p.id.startsWith('pstream-') && !wave1Set.has(p.id))
-      );
-
-      if (mode !== 'fallback' && wave1.length > 0) {
-        await runBatchWithDeadline(wave1, 'pstream', 13_000, 13_000, Number.MAX_SAFE_INTEGER);
+      if (mode !== 'fallback' && fastProviders.length > 0) {
+        await runBatchWithDeadline(
+          fastProviders,
+          'pstream',
+          edge ? 8_500 : 7_500,
+          edge ? 3_200 : 2_800,
+          4
+        );
       }
+
       const liveAfterWave1 = collectLiveOnly();
       if (liveAfterWave1.length > 0) {
         try {
@@ -2203,7 +2281,11 @@ export async function scrapeMovieStreams(
         } catch {}
       }
 
-      if (wave2.length > 0 && !options?.signal?.aborted) {
+      if (
+        heavyProviders.length > 0 &&
+        !options?.signal?.aborted &&
+        (mode === 'fallback' || liveAfterWave1.length < 3)
+      ) {
         emit({
           phase: 'fallback',
           providerId: 'fallback',
@@ -2211,10 +2293,16 @@ export async function scrapeMovieStreams(
           state: 'fallback_started',
           message: 'Expanding search across fallback servers...',
         });
-        await runBatchWithDeadline(wave2, 'fallback', 13_000, 13_000, Number.MAX_SAFE_INTEGER);
+        await runBatchWithDeadline(
+          heavyProviders,
+          'fallback',
+          edge ? 9_000 : 10_000,
+          3_500,
+          3
+        );
       }
     } else {
-      await runBatchWithDeadline(allProviders, 'pstream', 45_000, 45_000, Number.MAX_SAFE_INTEGER);
+      await runBatchWithDeadline(allProviders, 'pstream', 12_000, 3_500, 1);
       const livePrimary = collectLiveOnly();
       if (livePrimary.length > 0) {
         try {
@@ -2231,13 +2319,13 @@ export async function scrapeMovieStreams(
     !edge &&
     streams.length === 0 &&
     wave < 2 &&
-    Date.now() - startedAt < HARD_DEADLINE - 5000 &&
+    Date.now() - startedAt < HARD_DEADLINE - 4000 &&
     !options?.signal?.aborted
   ) {
     wave++;
     aliveCheckCache.clear();
     const remaining = HARD_DEADLINE - (Date.now() - startedAt);
-    await runBatchWithDeadline(allProviders, 'pstream', Math.min(20_000, remaining), 3_000, 4);
+    await runBatchWithDeadline(allProviders, 'pstream', Math.min(10_000, remaining), 2_500, 2);
     streams = collect();
   }
 

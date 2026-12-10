@@ -13,14 +13,14 @@ import {
   registerExtraMovieProviders,
   renderX8rrEmbedHtml,
   listMovieProviders,
+  listMovieProvidersAsync,
   type ScrapeProgressEvent,
 } from './x8rrMoviesEngine';
-import { PSTREAM_MOVIE_PROVIDERS } from './pstreamProviders';
-import { NODE_EXTRA_MOVIE_PROVIDERS, discoverXpassBuilds } from './x8rrNodeProviders';
+import { NODE_EXTRA_MOVIE_PROVIDERS } from './x8rrNodeProviders';
 import { initX8rrMusicEngine } from './x8rrMusicEngine';
 
 export function initSethsrcEngine(app: express.Express, baseDir: string) {
-  registerExtraMovieProviders([...PSTREAM_MOVIE_PROVIDERS, ...NODE_EXTRA_MOVIE_PROVIDERS], { discoverXpassBuilds });
+  registerExtraMovieProviders([...NODE_EXTRA_MOVIE_PROVIDERS]);
   initEpgRoutes(app);
   initX8rrMusicEngine(app);
   const hlsOutputDir = path.resolve(baseDir, 'hls_output');
@@ -435,9 +435,14 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
   });
 
   // 4. x8rr/movies Stream API, Subtitles API, Caption Proxy & CORS/HLS/Range Proxy Routes
-  app.get('/api/movie-server/providers', (_req, res) => {
+  app.get('/api/movie-server/providers', async (_req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.json({ providers: listMovieProviders() });
+    try {
+      const providers = await listMovieProvidersAsync();
+      res.json({ providers });
+    } catch {
+      res.json({ providers: listMovieProviders() });
+    }
   });
 
   const parseScrapeParams = (req: express.Request) => {

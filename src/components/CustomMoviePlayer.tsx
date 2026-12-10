@@ -205,6 +205,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const [hlsLevels, setHlsLevels] = useState<Array<{ id: number; height: number; bitrate: number }>>([]);
   const [detectedHeight, setDetectedHeight] = useState<number | null>(null);
   const [selectedQuality, setSelectedQuality] = useState<number | 'auto'>('auto');
+  const [isSwitchingQuality, setIsSwitchingQuality] = useState(false);
+  const qualitySwitchTimerRef = useRef<number | null>(null);
 
   // Captions & Subtitles
   const [captionsList, setCaptionsList] = useState<MovieCaption[]>([]);
@@ -652,9 +654,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         const idxInIncoming = incomingList.findIndex((s) => s.url === currentUrl);
         if (idxInIncoming >= 0) {
           setStreams(incomingList);
-          if (idxInIncoming !== currentStreamIndex) {
-            setCurrentStreamIndex(idxInIncoming);
-          }
+          setCurrentStreamIndex(idxInIncoming);
           harvestCaptions(incomingList);
           return;
         }
@@ -690,7 +690,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if (evt.phase === 'pstream' || evt.phase === 'fallback') {
         setConnectionPhase(evt.phase);
       }
-      if (evt.message && !activePlaybackUrlRef.current) {
+      if (evt.message && !activePlaybackUrlRef.current && evt.state !== 'unavailable') {
         setStatusMessage(evt.message);
       }
       const pId = evt.providerId;
@@ -704,13 +704,24 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         (st === 'connecting' || st === 'checking' || st === 'connected' || st === 'unavailable')
       ) {
         setServerAttempts((prev) => {
-          const filtered = prev.filter((item) => item.id !== pId);
+          const existingIdx = prev.findIndex((item) => item.id === pId);
           const attemptPhase: 'pstream' | 'fallback' = evt.phase === 'fallback' ? 'fallback' : 'pstream';
-          const next = [
-            ...filtered,
-            { id: pId, name: pName, phase: attemptPhase, state: st },
-          ];
-          return next.slice(-8);
+          if (existingIdx >= 0) {
+            const updated = [...prev];
+            updated[existingIdx] = { id: pId, name: pName, phase: attemptPhase, state: st };
+            return updated;
+          }
+          // Keep active and connected entries prioritized so rows never jump around
+          const next = [...prev, { id: pId, name: pName, phase: attemptPhase, state: st }];
+          if (next.length > 10) {
+            const firstUnavailableIdx = next.findIndex((x) => x.state === 'unavailable');
+            if (firstUnavailableIdx >= 0) {
+              next.splice(firstUnavailableIdx, 1);
+            } else {
+              next.shift();
+            }
+          }
+          return next;
         });
       }
     };
@@ -818,23 +829,27 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     };
   }, [media.id, isTV, season, episode, retryCount, scanMode]);
 
-  // ---------- Mount and Play Stream Index ----------
+  const activeStreamUrl = currentStream?.url || '';
+  const activeStreamKey = activeStreamUrl ? `${activeEpisodeKey}::${activeStreamUrl}` : '';
+
+  // ---------- Mount and Play Active Stream ----------
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !streams.length) return;
+    if (!video || !activeStreamKey) return;
+
+    const currentList = streamsRef.current;
+    const stream =
+      currentList[currentStreamIndex]?.url === activeStreamUrl
+        ? currentList[currentStreamIndex]
+        : currentList.find((s) => s.url === activeStreamUrl);
+    if (!stream) return;
 
     let cancelled = false;
     let streamStarted = false;
     let stallTimer: number | null = null;
+    let canPlayFallbackTimer: number | null = null;
     let mediaRecoveries = 0;
     let networkRecoveries = 0;
-
-    const stream = streams[currentStreamIndex];
-    if (!stream) {
-      setStatus('error');
-      setStatusMessage('Stream unavailable right now. Please try again.');
-      return;
-    }
 
     if (activePlaybackUrlRef.current === stream.url && hasStartedPlayingRef.current) {
       return;
@@ -857,15 +872,21 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     setHlsLevels([]);
     setDetectedHeight(null);
     setSelectedQuality('auto');
+    setIsSwitchingQuality(false);
     const qualityBadge = stream.quality ? ` (${stream.quality})` : '';
-    const connectingMsg = `Connecting to ${stream.providerName}${qualityBadge}...`;
+    const connectingMsg = `Preparing ${stream.providerName}${qualityBadge}...`;
     setConnectionPhase('player');
     setStatusMessage(connectingMsg);
     setServerAttempts((prev) => {
-      const rest = prev.filter((item) => item.id !== stream.provider);
       const attemptPhase: 'pstream' | 'fallback' = stream.provider.startsWith('pstream-') ? 'pstream' : 'fallback';
+      const existingIdx = prev.findIndex((item) => item.id === stream.provider);
+      if (existingIdx >= 0) {
+        const updated = [...prev];
+        updated[existingIdx] = { ...updated[existingIdx], state: 'connecting' };
+        return updated;
+      }
       return [
-        ...rest,
+        ...prev,
         {
           id: stream.provider,
           name: stream.providerName,
@@ -919,7 +940,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if (!streamStarted) {
         failoverToNext();
       }
-    }, 30000);
+    }, 12000);
 
     const tryApplyDesiredSeek = () => {
       if (cancelled) return;
@@ -983,6 +1004,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         clearTimeout(stallTimer);
         stallTimer = null;
       }
+      if (canPlayFallbackTimer) {
+        clearTimeout(canPlayFallbackTimer);
+        canPlayFallbackTimer = null;
+      }
       setServerAttempts((prev) =>
         prev.map((item) => (item.id === stream.provider ? { ...item, state: 'connected' } : item))
       );
@@ -997,9 +1022,17 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     const onCanPlay = () => {
       if (cancelled) return;
-      setSwitchingServerLabel(null);
-      setStatus('playing');
       tryApplyDesiredSeek();
+      void video.play().catch(() => {});
+      // Only dismiss loading overlay on canplay if autoplay was blocked after a short settle
+      if (!canPlayFallbackTimer && !streamStarted) {
+        canPlayFallbackTimer = window.setTimeout(() => {
+          if (!cancelled && !streamStarted && video.readyState >= 2) {
+            setSwitchingServerLabel(null);
+            setStatus('playing');
+          }
+        }, 350);
+      }
       if (hasStartedPlayingRef.current) {
         ensureInitialContinueWatchingEntry();
       }
@@ -1043,29 +1076,63 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
         hls.on(Hls.Events.MANIFEST_PARSED, (_ev, data) => {
           if (cancelled) return;
-          const seenHeights = new Set<number>();
-          const levels = data.levels
-            .map((lvl, idx) => {
-              let h = lvl.height || 0;
-              if (!h && (lvl as any).attrs?.RESOLUTION) {
-                const m = String((lvl as any).attrs.RESOLUTION).match(/\d+x(\d+)/);
-                if (m) h = parseInt(m[1], 10) || 0;
-              }
-              return {
-                id: idx,
-                height: h,
-                bitrate: lvl.bitrate || 0,
-              };
-            })
-            .filter((lvl) => {
-              if (lvl.height <= 0) return false;
-              if (seenHeights.has(lvl.height)) return false;
-              seenHeights.add(lvl.height);
-              return true;
-            })
+          const byHeight = new Map<number, { id: number; height: number; bitrate: number; score: number }>();
+
+          data.levels.forEach((lvl, idx) => {
+            let h = lvl.height || 0;
+            const resAttr = String((lvl as any).attrs?.RESOLUTION || '');
+            if (!h && resAttr) {
+              const m = resAttr.match(/\d+x(\d+)/);
+              if (m) h = parseInt(m[1], 10) || 0;
+            }
+            const nameAttr = String((lvl as any).name || (lvl as any).attrs?.NAME || '');
+            if (!h && nameAttr) {
+              const pm = nameAttr.match(/(\d{3,4})p/i);
+              if (pm) h = parseInt(pm[1], 10) || 0;
+              else if (/\b4k\b/i.test(nameAttr)) h = 2160;
+            }
+            if (h <= 0) return;
+
+            const audioCodec = String((lvl as any).audioCodec || (lvl as any).attrs?.CODECS || '').toLowerCase();
+            const isUnsupportedAudio = /ec-3|ac-3|eac3/i.test(audioCodec) && !/mp4a/i.test(audioCodec);
+            const score = (isUnsupportedAudio ? 0 : 1000) + (lvl.bitrate || 0) / 1e7;
+
+            const prev = byHeight.get(h);
+            if (!prev || score > prev.score) {
+              byHeight.set(h, { id: idx, height: h, bitrate: lvl.bitrate || 0, score });
+            }
+          });
+
+          const levels = [...byHeight.values()]
+            .map(({ id, height, bitrate }) => ({ id, height, bitrate }))
             .sort((a, b) => b.height - a.height);
+
           setHlsLevels(levels);
+          if (levels.length === 1) {
+            setDetectedHeight(levels[0].height);
+          }
+
+          // If current stream has multiple same-height audio variants and index 0 uses ec-3, start on browser-safe AAC level
+          if (levels.length > 0 && levels[0].id !== 0 && data.levels[0]?.height === levels[0].height) {
+            hls.startLevel = levels[0].id;
+          }
           void video.play().catch(() => {});
+        });
+
+        hls.on(Hls.Events.LEVEL_SWITCHED, (_ev, data) => {
+          if (cancelled) return;
+          if (qualitySwitchTimerRef.current) {
+            window.clearTimeout(qualitySwitchTimerRef.current);
+            qualitySwitchTimerRef.current = null;
+          }
+          setIsSwitchingQuality(false);
+          const switched = hls.levels?.[data.level];
+          if (switched?.height && switched.height > 0) {
+            setDetectedHeight(switched.height);
+          }
+          if (!video.paused) {
+            void video.play().catch(() => {});
+          }
         });
 
         hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_ev, data) => {
@@ -1144,12 +1211,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     return () => {
       cancelled = true;
       if (stallTimer) clearTimeout(stallTimer);
+      if (canPlayFallbackTimer) clearTimeout(canPlayFallbackTimer);
       video.removeEventListener('playing', onPlaying);
       video.removeEventListener('canplay', onCanPlay);
       video.removeEventListener('error', onNativeError);
       stopCurrentPlayback();
     };
-  }, [currentStreamIndex, streams, media.id, isTV, season, episode, activeEpisodeKey, stopCurrentPlayback]);
+  }, [activeStreamKey, activeEpisodeKey, media.id, isTV, season, episode, stopCurrentPlayback]);
 
   // ---------- Load Selected Caption File ----------
   useEffect(() => {
@@ -1421,11 +1489,35 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   };
 
   const handleQualityChange = (levelId: number | 'auto') => {
-    if (hlsRef.current) {
-      hlsRef.current.currentLevel = levelId === 'auto' ? -1 : levelId;
-      hlsRef.current.loadLevel = levelId === 'auto' ? -1 : levelId;
+    const hls = hlsRef.current;
+    if (qualitySwitchTimerRef.current) {
+      window.clearTimeout(qualitySwitchTimerRef.current);
+      qualitySwitchTimerRef.current = null;
     }
-    setSelectedQuality(levelId);
+    if (hls && Array.isArray(hls.levels) && hls.levels.length > 0) {
+      if (levelId === 'auto') {
+        hls.nextLevel = -1;
+        setSelectedQuality('auto');
+        setIsSwitchingQuality(false);
+      } else if (levelId >= 0 && levelId < hls.levels.length) {
+        setSelectedQuality(levelId);
+        if (hls.currentLevel === levelId) {
+          hls.nextLevel = levelId;
+          setIsSwitchingQuality(false);
+        } else {
+          // Use nextLevel for gapless buffer-safe switching so video never freezes
+          setIsSwitchingQuality(true);
+          hls.nextLevel = levelId;
+          qualitySwitchTimerRef.current = window.setTimeout(() => {
+            setIsSwitchingQuality(false);
+            qualitySwitchTimerRef.current = null;
+          }, 5000);
+        }
+      }
+    } else {
+      setSelectedQuality('auto');
+      setIsSwitchingQuality(false);
+    }
     setShowSettingsMenu(false);
   };
 
@@ -1571,13 +1663,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     if (currentStream.type === 'hls' && Hls.isSupported()) {
       const phls = new Hls({
         enableWorker: true,
-        maxBufferLength: 2,
-        maxMaxBufferLength: 4,
+        maxBufferLength: 1,
+        maxMaxBufferLength: 2,
         backBufferLength: 0,
         startLevel: 0,
-        autoStartLoad: true,
-        fragLoadingTimeOut: 10000,
-        manifestLoadingTimeOut: 10000,
+        autoStartLoad: false,
+        fragLoadingTimeOut: 8000,
+        manifestLoadingTimeOut: 8000,
       });
       previewHlsRef.current = phls;
       phls.on(Hls.Events.MANIFEST_PARSED, (_ev, data) => {
@@ -1621,6 +1713,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     if (hoverPosition === null || duration <= 0) return;
     const pv = previewVideoRef.current;
     if (!pv) return;
+
+    if (previewHlsRef.current) {
+      try {
+        previewHlsRef.current.startLoad();
+      } catch {}
+    }
 
     const clamped = Math.max(0.5, Math.min(duration - 0.5, hoverTime));
     previewTargetTimeRef.current = clamped;
@@ -1829,58 +1927,83 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           </div>
         )}
 
-        {/* Loading Spinner & Live Server Connection Status */}
-        {status === 'loading' && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/85 gap-4 pointer-events-none px-4 text-center z-20">
-            <Loader2 className="w-10 h-10 text-[var(--brand-blue)] animate-spin" />
-            <div className="space-y-1.5 max-w-md">
-              <p className="text-xs font-semibold text-[var(--brand-blue)] tracking-wide">
-                {connectionPhase === 'pstream'
-                  ? 'Primary Servers · P-Stream'
+        {/* Smooth Fade-Out Server Connection Overlay */}
+        <div
+          aria-hidden={status !== 'loading'}
+          className={`absolute inset-0 flex flex-col items-center justify-center bg-[#07090d]/95 px-6 text-center z-20 transition-all duration-500 ease-out overflow-hidden ${
+            status === 'loading'
+              ? 'opacity-100 scale-100 pointer-events-auto'
+              : 'opacity-0 scale-[1.015] pointer-events-none'
+          }`}
+        >
+          {previewBackdropUrl && (
+            <img
+              src={previewBackdropUrl}
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full object-cover opacity-20 blur-md scale-105 pointer-events-none select-none"
+            />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-b from-black/70 via-[#07090d]/75 to-black/90 pointer-events-none" />
+
+          <div className="relative z-10 flex flex-col items-center gap-4 w-full max-w-md">
+            <div className="w-11 h-11 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center shadow-lg">
+              <Loader2 className="w-6 h-6 text-[var(--brand-blue)] animate-spin" />
+            </div>
+
+            <div className="space-y-1">
+              <p className="text-[11px] uppercase tracking-widest font-semibold text-[var(--brand-blue)]">
+                {connectionPhase === 'player'
+                  ? 'Starting Playback'
                   : connectionPhase === 'fallback'
-                    ? 'Fallback Servers'
-                    : 'Opening Stream'}
+                    ? 'Expanding Servers'
+                    : 'Finding Servers'}
               </p>
-              <p className="text-sm sm:text-base font-semibold text-white/95 drop-shadow">{statusMessage}</p>
-              <p className="text-xs font-mono text-white/55 tabular-nums">
-                Connecting · {searchElapsedSec}s
+              <p className="text-sm sm:text-base font-semibold text-white/95 drop-shadow transition-opacity duration-300">
+                {statusMessage}
+              </p>
+              <p className="text-[11px] font-mono text-white/45 tabular-nums">
+                {title} · {searchElapsedSec}s
               </p>
             </div>
 
             {serverAttempts.length > 0 && (
-              <div className="w-full max-w-sm mt-1 border-t border-white/10 pt-3 space-y-1.5 text-left">
-                {serverAttempts.slice(-5).map((attempt) => (
-                  <div
-                    key={attempt.id}
-                    className="flex items-center justify-between gap-3 text-xs px-1"
-                  >
-                    <span className="truncate text-white/80 font-medium">{attempt.name}</span>
-                    <span className="flex items-center gap-1.5 shrink-0 font-mono text-[11px] tabular-nums">
-                      {attempt.state === 'connected' ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                          <span className="text-emerald-400">Connected</span>
-                        </>
-                      ) : attempt.state === 'unavailable' ? (
-                        <>
-                          <X className="w-3.5 h-3.5 text-white/40" />
-                          <span className="text-white/40">Unavailable</span>
-                        </>
-                      ) : (
-                        <>
-                          <Loader2 className="w-3 h-3 text-[var(--brand-blue)] animate-spin" />
-                          <span className="text-[var(--brand-blue)]">
-                            {attempt.state === 'checking' ? 'Verifying' : 'Trying'}
-                          </span>
-                        </>
-                      )}
-                    </span>
-                  </div>
-                ))}
+              <div className="w-full max-w-xs mt-1 rounded-xl bg-white/[0.04] border border-white/10 px-3.5 py-2.5 space-y-1.5 text-left backdrop-blur-sm">
+                {[
+                  ...serverAttempts.filter((a) => a.state === 'connected'),
+                  ...serverAttempts.filter((a) => a.state === 'connecting' || a.state === 'checking'),
+                  ...serverAttempts.filter((a) => a.state === 'unavailable'),
+                ]
+                  .slice(0, 4)
+                  .map((attempt) => (
+                    <div
+                      key={attempt.id}
+                      className="flex items-center justify-between gap-3 text-xs transition-opacity duration-200"
+                    >
+                      <span className="truncate text-white/80 font-medium">{attempt.name}</span>
+                      <span className="flex items-center gap-1.5 shrink-0 font-mono text-[11px] tabular-nums">
+                        {attempt.state === 'connected' ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                            <span className="text-emerald-400">Ready</span>
+                          </>
+                        ) : attempt.state === 'unavailable' ? (
+                          <span className="text-white/35">Skipped</span>
+                        ) : (
+                          <>
+                            <Loader2 className="w-3 h-3 text-[var(--brand-blue)] animate-spin" />
+                            <span className="text-[var(--brand-blue)]">
+                              {attempt.state === 'checking' ? 'Verifying' : 'Checking'}
+                            </span>
+                          </>
+                        )}
+                      </span>
+                    </div>
+                  ))}
               </div>
             )}
           </div>
-        )}
+        </div>
 
         {/* Server Switch Connection Banner (while switching servers mid-playback) */}
         {switchingServerLabel && status === 'playing' && (
@@ -2408,35 +2531,95 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
                     {/* Resolution Picker */}
                     <div className="mt-3">
-                      <p className="text-[10px] text-white/50 uppercase font-bold tracking-wider mb-1">Resolution</p>
-                      <div className="space-y-1 max-h-36 overflow-y-auto">
-                        <button
-                          type="button"
-                          onClick={() => handleQualityChange('auto')}
-                          className={`w-full text-left px-2.5 py-1.5 rounded flex items-center justify-between cursor-pointer ${
-                            selectedQuality === 'auto' ? 'bg-white/15 text-[var(--brand-blue)] font-bold' : 'hover:bg-white/10'
-                          }`}
-                        >
-                          <span>{detectedHeight && detectedHeight > 0 ? `Auto (${detectedHeight}p)` : 'Auto (HD)'}</span>
-                          {selectedQuality === 'auto' && <Check className="w-3.5 h-3.5" />}
-                        </button>
-                        {(hlsLevels.length > 0 ? hlsLevels : [
-                          { id: 1080, height: 1080, bitrate: 0 },
-                          { id: 720, height: 720, bitrate: 0 },
-                          { id: 480, height: 480, bitrate: 0 },
-                        ]).map((lvl) => (
-                          <button
-                            key={lvl.id}
-                            type="button"
-                            onClick={() => handleQualityChange(lvl.id)}
-                            className={`w-full text-left px-2.5 py-1.5 rounded flex items-center justify-between cursor-pointer ${
-                              selectedQuality === lvl.id ? 'bg-white/15 text-[var(--brand-blue)] font-bold' : 'hover:bg-white/10'
-                            }`}
-                          >
-                            <span>{lvl.height}p</span>
-                            {selectedQuality === lvl.id && <Check className="w-3.5 h-3.5" />}
-                          </button>
-                        ))}
+                      <div className="flex items-center justify-between mb-1">
+                        <p className="text-[10px] text-white/50 uppercase font-bold tracking-wider">Resolution</p>
+                        {isSwitchingQuality && (
+                          <span className="text-[10px] text-[var(--brand-blue)] font-semibold">Switching…</span>
+                        )}
+                      </div>
+                      <div className="space-y-1 max-h-40 overflow-y-auto">
+                        {(() => {
+                          const siblingQualities = currentStream
+                            ? streams
+                                .map((s, idx) => ({ s, idx }))
+                                .filter(
+                                  ({ s }) =>
+                                    s.provider === currentStream.provider &&
+                                    Boolean(s.quality) &&
+                                    s.type === currentStream.type
+                                )
+                            : [];
+                          const hasMultiHls = hlsLevels.length > 1;
+                          const hasSiblingQualities = !hasMultiHls && siblingQualities.length > 1;
+
+                          if (hasMultiHls) {
+                            return (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleQualityChange('auto')}
+                                  className={`w-full text-left px-2.5 py-1.5 rounded flex items-center justify-between cursor-pointer ${
+                                    selectedQuality === 'auto' ? 'bg-white/15 text-[var(--brand-blue)] font-bold' : 'hover:bg-white/10'
+                                  }`}
+                                >
+                                  <span>{detectedHeight && detectedHeight > 0 ? `Auto (${detectedHeight}p)` : 'Auto'}</span>
+                                  {selectedQuality === 'auto' && <Check className="w-3.5 h-3.5" />}
+                                </button>
+                                {hlsLevels.map((lvl) => (
+                                  <button
+                                    key={lvl.id}
+                                    type="button"
+                                    onClick={() => handleQualityChange(lvl.id)}
+                                    className={`w-full text-left px-2.5 py-1.5 rounded flex items-center justify-between cursor-pointer ${
+                                      selectedQuality === lvl.id ? 'bg-white/15 text-[var(--brand-blue)] font-bold' : 'hover:bg-white/10'
+                                    }`}
+                                  >
+                                    <span>{lvl.height >= 2160 ? `${lvl.height}p (4K)` : `${lvl.height}p`}</span>
+                                    {selectedQuality === lvl.id && <Check className="w-3.5 h-3.5" />}
+                                  </button>
+                                ))}
+                              </>
+                            );
+                          }
+
+                          if (hasSiblingQualities) {
+                            return siblingQualities.map(({ s, idx }) => (
+                              <button
+                                key={`${s.provider}-${s.quality}-${idx}`}
+                                type="button"
+                                onClick={() => {
+                                  const v = videoRef.current;
+                                  if (v && v.currentTime > 5 && isFinite(v.currentTime)) {
+                                    pendingSeekTimeRef.current = v.currentTime;
+                                  }
+                                  setCurrentStreamIndex(idx);
+                                  setShowSettingsMenu(false);
+                                }}
+                                className={`w-full text-left px-2.5 py-1.5 rounded flex items-center justify-between cursor-pointer ${
+                                  idx === currentStreamIndex ? 'bg-white/15 text-[var(--brand-blue)] font-bold' : 'hover:bg-white/10'
+                                }`}
+                              >
+                                <span>{s.quality}</span>
+                                {idx === currentStreamIndex && <Check className="w-3.5 h-3.5" />}
+                              </button>
+                            ));
+                          }
+
+                          const singleLabel =
+                            detectedHeight && detectedHeight > 0
+                              ? `${detectedHeight}p (Source)`
+                              : currentStream?.quality
+                                ? `${currentStream.quality} (Source)`
+                                : hlsLevels.length === 1
+                                  ? `${hlsLevels[0].height}p (Source)`
+                                  : 'Native (Single Quality)';
+                          return (
+                            <div className="px-2.5 py-1.5 rounded bg-white/10 text-white/80 flex items-center justify-between">
+                              <span>{singleLabel}</span>
+                              <Check className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                 </div>

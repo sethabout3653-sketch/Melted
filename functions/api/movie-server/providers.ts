@@ -1,7 +1,4 @@
-import { listMovieProviders, registerExtraMovieProviders } from '../../../src/server/x8rrMoviesEngine';
-import { PSTREAM_MOVIE_PROVIDERS } from '../../../src/server/pstreamProviders';
-
-registerExtraMovieProviders(PSTREAM_MOVIE_PROVIDERS);
+import { listMovieProvidersAsync } from '../../../src/server/x8rrMoviesEngine';
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -14,7 +11,8 @@ export async function onRequest(context?: { request?: Request }): Promise<Respon
   if (context?.request?.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
-  return new Response(JSON.stringify({ providers: listMovieProviders() }), {
+  const providers = await listMovieProvidersAsync();
+  return new Response(JSON.stringify({ providers }), {
     status: 200,
     headers: CORS_HEADERS,
   });
