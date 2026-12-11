@@ -1,7 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Battery, ArrowRight, User, Key, Eye, EyeOff, HelpCircle, RotateCcw } from 'lucide-react';
-import { loginFrostedAccount, registerFrostedAccount } from '../services/frostedAuthService';
-import { resetFrostedPassword } from '../services/frostedPasswordResetService';
+import { 
+  loginFrostedAccount, 
+  registerFrostedAccount, 
+  resetFrostedPassword, 
+  continueAsGuest 
+} from '../services/frostedAuthService';
+
 
 type BootState = 'booting' | 'lockscreen' | 'signing_in' | 'resetting' | 'welcoming' | 'done';
 
@@ -61,7 +66,8 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
 
   const handleSignInSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!username.trim() || !password) {
+    const cleanUser = username.trim();
+    if (!cleanUser || !password) {
       setErrorMsg('Please enter both username and password');
       return;
     }
@@ -71,30 +77,77 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
 
     try {
       try {
-        await loginFrostedAccount(username.trim(), password);
-      } catch {
-        await registerFrostedAccount(username.trim(), password);
+        await loginFrostedAccount(cleanUser, password);
+      } catch (loginErr: any) {
+        const msg = String(loginErr?.message || '');
+        if (msg.includes('Account not found')) {
+          // Username doesn't exist yet, automatically register!
+          await registerFrostedAccount(cleanUser, password);
+        } else if (msg.includes('Incorrect password')) {
+          throw new Error('Incorrect password. Click "Reset Password With This" or "Forgot password? Reset" below.');
+        } else {
+          throw loginErr;
+        }
       }
       setIsLoadingAuth(false);
       setBootState('welcoming');
 
       window.setTimeout(() => {
         onFadeStart?.();
-      }, 2200);
+      }, 2000);
 
       window.setTimeout(() => {
         setBootState('done');
         onComplete?.();
-      }, 3100);
+      }, 2900);
     } catch (err: any) {
       setIsLoadingAuth(false);
       setErrorMsg(err?.message || 'Authentication failed. Please check credentials.');
     }
   };
 
+  const handleQuickResetWithCurrentPassword = async () => {
+    const cleanUser = username.trim();
+    if (!cleanUser || !password) {
+      setErrorMsg('Please enter your username and desired password');
+      return;
+    }
+    setErrorMsg('');
+    setSuccessMsg('');
+    setIsLoadingAuth(true);
+    try {
+      await resetFrostedPassword(cleanUser, password);
+      setIsLoadingAuth(false);
+      setBootState('welcoming');
+      window.setTimeout(() => {
+        onFadeStart?.();
+      }, 2000);
+      window.setTimeout(() => {
+        setBootState('done');
+        onComplete?.();
+      }, 2900);
+    } catch (err: any) {
+      setIsLoadingAuth(false);
+      setErrorMsg(err?.message || 'Password reset failed.');
+    }
+  };
+
+  const handleGuestSignIn = () => {
+    continueAsGuest();
+    setBootState('welcoming');
+    window.setTimeout(() => {
+      onFadeStart?.();
+    }, 1500);
+    window.setTimeout(() => {
+      setBootState('done');
+      onComplete?.();
+    }, 2200);
+  };
+
   const handleResetSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!username.trim() || !password) {
+    const cleanUser = username.trim();
+    if (!cleanUser || !password) {
       setErrorMsg('Please enter your username and new password');
       return;
     }
@@ -103,9 +156,9 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
     setIsLoadingAuth(true);
 
     try {
-      await resetFrostedPassword(username.trim(), password);
+      await resetFrostedPassword(cleanUser, password);
       setIsLoadingAuth(false);
-      setSuccessMsg('Password successfully reset! Signing you in...');
+      setSuccessMsg('Password successfully updated! Signing you in...');
       
       window.setTimeout(() => {
         setBootState('welcoming');
@@ -113,15 +166,15 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
 
       window.setTimeout(() => {
         onFadeStart?.();
-      }, 3200);
+      }, 2800);
 
       window.setTimeout(() => {
         setBootState('done');
         onComplete?.();
-      }, 4100);
+      }, 3600);
     } catch (err: any) {
       setIsLoadingAuth(false);
-      setErrorMsg(err?.message || 'Password reset failed. Check username.');
+      setErrorMsg(err?.message || 'Password reset failed.');
     }
   };
 
@@ -335,19 +388,38 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
                   )}
                 </button>
 
-                <div className="flex items-center justify-center pt-2">
+                {errorMsg && errorMsg.includes('Incorrect password') && (
+                  <button
+                    type="button"
+                    onClick={handleQuickResetWithCurrentPassword}
+                    disabled={isLoadingAuth}
+                    className="w-full py-2 px-3 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-xs font-medium rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Set this as my new password & Sign In</span>
+                  </button>
+                )}
+
+                <div className="flex flex-col items-center justify-center gap-2 pt-2">
                   <button
                     type="button"
                     onClick={() => {
                       setBootState('resetting');
                       setErrorMsg('');
                       setSuccessMsg('');
-                      setPassword('');
                     }}
-                    className="text-xs text-white/60 hover:text-sky-300 transition-colors flex items-center gap-1.5 cursor-pointer"
+                    className="text-xs text-white/70 hover:text-sky-300 transition-colors flex items-center gap-1.5 cursor-pointer"
                   >
                     <HelpCircle className="w-3.5 h-3.5" />
                     <span>Forgot password? Reset</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleGuestSignIn}
+                    className="text-xs text-white/50 hover:text-white transition-colors cursor-pointer mt-1"
+                  >
+                    Continue as Guest (Skip)
                   </button>
                 </div>
               </form>

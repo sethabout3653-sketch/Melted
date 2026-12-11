@@ -154,7 +154,7 @@ function isValidMediaUrl(raw: unknown): raw is string {
   if (typeof raw !== 'string') return false;
   const trimmed = raw.trim();
   if (!/^https?:\/\//i.test(trimmed)) return false;
-  if (/\/embed[./?]|\/player[./?]|googlesyndication|doubleclick|googletagmanager/i.test(trimmed)) {
+  if (/googlesyndication|doubleclick|googletagmanager/i.test(trimmed)) {
     return false;
   }
   return true;

@@ -308,17 +308,17 @@ export async function loginFrostedAccount(
   }
 
   if (!snap.exists()) {
-    throw new Error('Invalid username or password.');
+    throw new Error('Account not found.');
   }
 
   const data = snap.data() as Record<string, any>;
   if (!data?.passwordSalt || !data?.passwordHash) {
-    throw new Error('Invalid username or password.');
+    throw new Error('Account corrupted or missing password hash.');
   }
 
   const candidateHash = await derivePasswordHash(password, base64ToBytes(String(data.passwordSalt)));
   if (!constantTimeEqual(candidateHash, String(data.passwordHash))) {
-    throw new Error('Invalid username or password.');
+    throw new Error('Incorrect password. If you forgot it, click Reset below.');
   }
 
   const now = Date.now();
@@ -342,3 +342,95 @@ export async function loginFrostedAccount(
   saveLocalAccountSession(session);
   return session;
 }
+
+export async function resetFrostedPassword(
+  username: string,
+  newPassword: string
+): Promise<FrostedAccountSession> {
+  const { cleanUsername, usernameKey } = validateAccountInputs(username, newPassword);
+  await testFirestoreAccountConnection();
+
+  const docPath = `${ACCOUNTS_COLLECTION}/${usernameKey}`;
+  const docRef = doc(db, ACCOUNTS_COLLECTION, usernameKey);
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(docRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, docPath);
+  }
+
+  const saltBytes = crypto.getRandomValues(new Uint8Array(16));
+  const passwordSalt = bytesToBase64(saltBytes);
+  const passwordHash = await derivePasswordHash(newPassword, saltBytes);
+  const now = Date.now();
+
+  if (!existingSnap || !existingSnap.exists()) {
+    const uid = `fa_${usernameKey}_${now.toString(36)}`;
+    const avatarColor = AVATAR_COLORS[usernameKey.charCodeAt(0) % AVATAR_COLORS.length] || '#2563eb';
+    const record = {
+      uid,
+      username: cleanUsername,
+      usernameKey,
+      passwordSalt,
+      passwordHash,
+      avatarColor,
+      createdAt: now,
+      updatedAt: now,
+      lastLoginAt: now,
+    };
+    try {
+      await setDoc(docRef, record);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, docPath);
+    }
+    const session: FrostedAccountSession = {
+      uid,
+      username: cleanUsername,
+      usernameKey,
+      avatarColor,
+      createdAt: now,
+      lastLoginAt: now,
+    };
+    saveLocalAccountSession(session);
+    return session;
+  }
+
+  const data = existingSnap.data() as Record<string, any>;
+  try {
+    await updateDoc(docRef, {
+      passwordSalt,
+      passwordHash,
+      updatedAt: now,
+      lastLoginAt: now,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, docPath);
+  }
+
+  const session: FrostedAccountSession = {
+    uid: String(data?.uid || `fa_${usernameKey}`),
+    username: String(data?.username || cleanUsername),
+    usernameKey,
+    avatarColor: String(data?.avatarColor || '#2563eb'),
+    createdAt: Number(data?.createdAt) || now,
+    lastLoginAt: now,
+  };
+  saveLocalAccountSession(session);
+  return session;
+}
+
+export function continueAsGuest(): FrostedAccountSession {
+  const guestNumber = Math.floor(1000 + Math.random() * 9000);
+  const session: FrostedAccountSession = {
+    uid: `guest_${Date.now()}`,
+    username: `Guest_${guestNumber}`,
+    usernameKey: `guest_${guestNumber}`,
+    avatarColor: '#0ea5e9',
+    createdAt: Date.now(),
+    lastLoginAt: Date.now(),
+  };
+  saveLocalAccountSession(session);
+  return session;
+}
+
