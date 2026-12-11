@@ -1,9 +1,8 @@
 import React, { useEffect, useState } from 'react';
 
-type BootPhase = 'entering' | 'active' | 'fading' | 'done';
+type BootPhase = 'logo' | 'bar' | 'fading_bar' | 'black_hold' | 'fading_app' | 'done';
 
-const BOOT_DURATION_MS = 3000;
-const FADE_DURATION_MS = 950;
+const BRANCH_ANGLES = [0, 60, 120, 180, 240, 300];
 
 interface FrostHubLoadingScreenProps {
   onFadeStart?: () => void;
@@ -14,32 +13,42 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
   onFadeStart,
   onComplete,
 }) => {
-  const [phase, setPhase] = useState<BootPhase>('entering');
+  const [phase, setPhase] = useState<BootPhase>('logo');
+  const [showBar, setShowBar] = useState(false);
 
   useEffect(() => {
-    let raf1 = 0;
-    let raf2 = 0;
+    // Phase 1: Logo appears instantly (0s - 5s)
+    const barTimer = window.setTimeout(() => {
+      setShowBar(true);
+      setPhase('bar');
+    }, 5000);
 
-    raf1 = window.requestAnimationFrame(() => {
-      raf2 = window.requestAnimationFrame(() => {
-        setPhase((prev) => (prev === 'entering' ? 'active' : prev));
-      });
-    });
-
-    const fadeTimer = window.setTimeout(() => {
-      setPhase('fading');
+    // Phase 2: Bar runs for 10s (5s - 15s), then fade out bar (15s - 16s)
+    const fadeBarTimer = window.setTimeout(() => {
+      setPhase('fading_bar');
       onFadeStart?.();
-    }, BOOT_DURATION_MS);
+    }, 15000);
+
+    // Phase 3: Pure black screen hold for 2s (16s - 18s)
+    const blackHoldTimer = window.setTimeout(() => {
+      setPhase('black_hold');
+    }, 16000);
+
+    // Phase 4: Fade to app over 950ms (18s onwards)
+    const fadeAppTimer = window.setTimeout(() => {
+      setPhase('fading_app');
+    }, 18000);
 
     const doneTimer = window.setTimeout(() => {
       setPhase('done');
       onComplete?.();
-    }, BOOT_DURATION_MS + FADE_DURATION_MS + 60);
+    }, 18950);
 
     return () => {
-      window.cancelAnimationFrame(raf1);
-      window.cancelAnimationFrame(raf2);
-      window.clearTimeout(fadeTimer);
+      window.clearTimeout(barTimer);
+      window.clearTimeout(fadeBarTimer);
+      window.clearTimeout(blackHoldTimer);
+      window.clearTimeout(fadeAppTimer);
       window.clearTimeout(doneTimer);
     };
   }, [onFadeStart, onComplete]);
@@ -48,83 +57,74 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
     return null;
   }
 
-  const isEntering = phase === 'entering';
-  const isFading = phase === 'fading';
+  const isFadingApp = phase === 'fading_app';
+  const isBlackHold = phase === 'black_hold' || isFadingApp;
 
   return (
     <div
       role="status"
       aria-live="polite"
-      className={`fixed inset-0 z-[9999] flex items-center justify-center overflow-hidden select-none bg-[#080b14] px-6 ${
-        isFading ? 'pointer-events-none' : 'pointer-events-auto'
-      }`}
+      className="fixed inset-0 z-[9999] flex items-center justify-center overflow-hidden select-none bg-[#000000]"
       style={{
-        opacity: isFading ? 0 : 1,
-        transition: `opacity ${FADE_DURATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`,
+        opacity: isFadingApp ? 0 : 1,
+        transition: 'opacity 950ms cubic-bezier(0.22, 1, 0.36, 1)',
         willChange: 'opacity',
       }}
     >
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0"
-        style={{
-          background:
-            'radial-gradient(ellipse at 50% 40%, rgba(59, 130, 246, 0.2) 0%, rgba(30, 64, 175, 0.08) 32%, transparent 68%), linear-gradient(145deg, #0d1323 0%, #080b14 55%, #10101b 100%)',
-          opacity: isFading ? 0 : 1,
-          transition: `opacity ${FADE_DURATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`,
-        }}
-      />
-
-      <div
-        className="relative flex w-full max-w-sm flex-col items-center text-center"
-        style={{
-          opacity: isEntering || isFading ? 0 : 1,
-          transform: isEntering
-            ? 'translate3d(0, 6px, 0) scale(0.965)'
-            : isFading
-              ? 'translate3d(0, -3px, 0) scale(1.03)'
-              : 'translate3d(0, 0, 0) scale(1)',
-          filter: isFading ? 'blur(4px)' : 'blur(0px)',
-          transition: isFading
-            ? `opacity 760ms cubic-bezier(0.22, 1, 0.36, 1), transform ${FADE_DURATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1), filter 780ms cubic-bezier(0.22, 1, 0.36, 1)`
-            : 'opacity 640ms cubic-bezier(0.22, 1, 0.36, 1), transform 700ms cubic-bezier(0.22, 1, 0.36, 1)',
-          willChange: 'opacity, transform, filter',
-        }}
-      >
+      <div className="relative flex flex-col items-center justify-center">
+        {/* Favicon Snowflake Logo - stays up in position throughout boot sequence */}
         <div
-          className="mb-8"
+          className="flex items-center justify-center"
           style={{
-            animation: 'winBootBreathe 3.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite',
+            opacity: isBlackHold ? 0 : 1,
+            transition: 'opacity 600ms cubic-bezier(0.22, 1, 0.36, 1)',
+            animation: !isBlackHold ? 'winBootBreathe 3.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite' : 'none',
           }}
         >
           <svg
-            aria-hidden="true"
-            viewBox="0 0 100 100"
-            className="h-[76px] w-[76px] sm:h-[88px] sm:w-[88px]"
-            fill="none"
             xmlns="http://www.w3.org/2000/svg"
-            style={{ filter: 'drop-shadow(0 8px 26px rgba(59,130,246,0.24))' }}
+            viewBox="0 0 64 64"
+            className="w-[78px] h-[78px] sm:w-[92px] sm:h-[92px]"
+            fill="none"
+            stroke="#ffffff"
+            strokeWidth="5.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            style={{
+              filter: 'drop-shadow(0 10px 28px rgba(255, 255, 255, 0.2))',
+            }}
           >
-            <path d="M8 18 45 13v35H8V18Z" fill="#60A5FA" />
-            <path d="m51 12 41-6v42H51V12Z" fill="#3B82F6" />
-            <path d="M8 54h37v35L8 84V54Z" fill="#3B82F6" />
-            <path d="M51 54h41v42l-41-6V54Z" fill="#2563EB" />
+            {BRANCH_ANGLES.map((angle) => (
+              <g key={angle} transform={`rotate(${angle} 32 32)`}>
+                <line x1="32" y1="32" x2="32" y2="5" />
+                <line x1="32" y1="13" x2="25" y2="6" />
+                <line x1="32" y1="13" x2="39" y2="6" />
+                <line x1="32" y1="21" x2="26.5" y2="15.5" />
+                <line x1="32" y1="21" x2="37.5" y2="15.5" />
+              </g>
+            ))}
           </svg>
         </div>
 
-        <h1 className="text-lg font-medium tracking-tight text-white sm:text-xl">
-          Getting your space ready
-        </h1>
-        <div className="relative mt-7 h-[3px] w-48 overflow-hidden rounded-full bg-white/[0.16] sm:w-56">
+        {/* Loading Bar - shows up after 5s and animates smoothly using inline keyframe/marquee */}
+        {showBar && (
           <div
-            className="absolute inset-y-0 w-1/3 rounded-full"
+            className="relative mt-12 sm:mt-16 w-[180px] sm:w-[210px] h-[4px] rounded-full bg-white/[0.12] overflow-hidden"
             style={{
-              background: 'linear-gradient(90deg, transparent, #60a5fa, #bfdbfe, transparent)',
-              boxShadow: '0 0 16px rgba(96, 165, 250, 0.45)',
-              animation: 'winBootProgressSheen 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite',
+              opacity: phase === 'fading_bar' ? 0 : 1,
+              transition: 'opacity 600ms cubic-bezier(0.22, 1, 0.36, 1)',
             }}
-          />
-        </div>
+          >
+            <div
+              className="absolute inset-y-0 w-24 rounded-full"
+              style={{
+                background: 'linear-gradient(90deg, transparent, #ffffff, transparent)',
+                boxShadow: '0 0 12px rgba(255, 255, 255, 0.8)',
+                animation: 'winBootMarqueeFlow 1400ms cubic-bezier(0.4, 0, 0.2, 1) infinite',
+              }}
+            />
+          </div>
+        )}
       </div>
     </div>
   );
