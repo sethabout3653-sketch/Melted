@@ -306,28 +306,52 @@ async function vidsrcExtract(
   try {
     const isTV = type !== 'movie';
     const srcPath = isTV ? `${tmdbId}/${season}/${episode}` : String(tmdbId);
-    const apiResp = await fetch(
-      `https://vidsrc.sh/vs_src.php?type=${isTV ? 'tv' : 'movie'}&id=${srcPath}`,
-      { headers: { 'User-Agent': UA, Referer: 'https://vidsrc.sh/' }, signal: AbortSignal.timeout(6000) }
-    );
-    const srcText = await apiResp.text();
-    let src = '';
+    // Primary entry: https://vidsrc.mov/ wrapper (iframes the vidsrc.sh
+    // embed player); fall back to the direct vidsrc.sh vs_src.php protocol.
+    let landHtml = '';
+    let origin = '';
     try {
-      src = JSON.parse(srcText)?.src || '';
-    } catch {
-      return [];
-    }
-    if (!src) return [];
+      const movPath = isTV ? `/embed/tv/${tmdbId}/${season}/${episode}` : `/embed/movie/${tmdbId}`;
+      const movHtml = await fetch(`https://vidsrc.mov${movPath}`, {
+        headers: { 'User-Agent': UA, Referer: 'https://vidsrc.mov/' },
+        signal: AbortSignal.timeout(6000),
+      }).then((r) => r.text());
+      const iframeSrc = movHtml.match(/<iframe[^>]+src=["']([^"']+)["']/i)?.[1] || '';
+      if (iframeSrc) {
+        landHtml = await fetch(iframeSrc, {
+          headers: { 'User-Agent': UA, Referer: 'https://vidsrc.mov/' },
+          signal: AbortSignal.timeout(6000),
+        }).then((r) => r.text());
+        origin = new URL(iframeSrc).origin;
+      }
+    } catch {}
 
-    const landHtml = await fetch(src, {
-      headers: { 'User-Agent': UA, Referer: 'https://vidsrc.sh/' },
-      signal: AbortSignal.timeout(6000),
-    }).then((r) => r.text());
+    // The .mov iframe SPA page carries a stub CFG ({"tvIndex":false}) with
+    // no playerUrl — only accept the hop when a real playerUrl is present,
+    // otherwise fall through to the direct vs_src.php protocol below.
+    if (!/window\.CFG\s*=\s*\{[^}]*playerUrl/.test(landHtml)) {
+      const apiResp = await fetch(
+        `https://vidsrc.sh/vs_src.php?type=${isTV ? 'tv' : 'movie'}&id=${srcPath}`,
+        { headers: { 'User-Agent': UA, Referer: 'https://vidsrc.sh/' }, signal: AbortSignal.timeout(6000) }
+      );
+      const srcText = await apiResp.text();
+      let src = '';
+      try {
+        src = JSON.parse(srcText)?.src || '';
+      } catch {
+        return [];
+      }
+      if (!src) return [];
+      landHtml = await fetch(src, {
+        headers: { 'User-Agent': UA, Referer: 'https://vidsrc.sh/' },
+        signal: AbortSignal.timeout(6000),
+      }).then((r) => r.text());
+      origin = new URL(src).origin;
+    }
 
     const cfgMatch = landHtml.match(/window\.CFG\s*=\s*(\{[^}]+\})/);
     if (!cfgMatch) return [];
     const cfg = JSON.parse(cfgMatch[1]);
-    const origin = new URL(src).origin;
 
     const playerHtml = await fetch(origin + cfg.playerUrl, {
       headers: { 'User-Agent': UA, Referer: origin + '/' },
@@ -538,16 +562,16 @@ async function vidsparkExtract(
 
 // ---------- Provider 3: VixSrc (vixsrc.to) ----------
 
-async function vixsrcExtract(
+async function vixsrcAttempt(
   type: 'movie' | 'tv',
-  tmdbId: string,
+  pathId: string,
   season?: number | string,
   episode?: number | string
 ): Promise<MovieStream[]> {
   const BASE = 'https://vixsrc.to';
   try {
     const isTV = type !== 'movie';
-    const path = isTV ? `/tv/${tmdbId}/${season}/${episode}` : `/movie/${tmdbId}`;
+    const path = isTV ? `/tv/${pathId}/${season}/${episode}` : `/movie/${pathId}`;
     const headers = { 'User-Agent': UA, Referer: BASE + path };
     const api = await fetch(BASE + '/api' + path, { headers, signal: AbortSignal.timeout(7000) });
     if (!api.ok) return [];
@@ -581,6 +605,21 @@ async function vixsrcExtract(
   } catch {
     return [];
   }
+}
+
+// VixSrc (https://vixsrc.to): IMDb id first (converted from TMDB), TMDB fallback.
+async function vixsrcExtract(
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season?: number | string,
+  episode?: number | string
+): Promise<MovieStream[]> {
+  const imdbId = await getImdbId(type, tmdbId).catch(() => null);
+  if (imdbId) {
+    const byImdb = await vixsrcAttempt(type, imdbId, season, episode);
+    if (byImdb.length) return byImdb;
+  }
+  return vixsrcAttempt(type, tmdbId, season, episode);
 }
 
 // ---------- Provider 4: VidZee (vidzee.wtf) ----------
@@ -804,18 +843,24 @@ async function vidrockExtract(
 
 // ---------- Provider 6: 2Embed (vidsrc.buzz) ----------
 
-async function twoembedExtract(
+async function twoembedAttempt(
   type: 'movie' | 'tv',
-  tmdbId: string,
+  pathId: string,
   season?: number | string,
   episode?: number | string
 ): Promise<MovieStream[]> {
+  // https://www.2embed.cc/ embed page delegates to its vidsrc.buzz backend
+  // (the cc page's own switcher lists the buzz embed URL) — resolve the
+  // buzz embed URL from the cc page first, then run the buzz protocol.
   const BASE = 'https://vidsrc.buzz';
   const API = BASE + '/pl/api.php';
   const MAX_MINTS = 4;
   const getJson = async (url: string) => {
     try {
-      const r = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(7000) });
+      const r = await fetch(url, {
+        headers: { 'User-Agent': UA, Referer: BASE + '/', Origin: BASE },
+        signal: AbortSignal.timeout(7000),
+      });
       return r.ok ? await r.json() : null;
     } catch {
       return null;
@@ -823,16 +868,74 @@ async function twoembedExtract(
   };
   try {
     const isTV = type !== 'movie';
-    const path = isTV ? `/embed/tv/${tmdbId}/${season}/${episode}` : `/embed/movie/${tmdbId}`;
-    const resp = await fetch(BASE + path, {
-      headers: { 'User-Agent': UA, Referer: 'https://www.2embed.cc/' },
+    const path = isTV ? `/embed/tv/${pathId}/${season}/${episode}` : `/embed/movie/${pathId}`;
+    let embedUrl = BASE + path;
+    try {
+      const ccHtml = await fetch(`https://www.2embed.cc${path}`, {
+        headers: {
+          'User-Agent': UA,
+          Referer: 'https://www.2embed.cc/',
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'en-US,en;q=0.9',
+          'Sec-Fetch-Dest': 'iframe',
+          'Sec-Fetch-Mode': 'navigate',
+          'Sec-Fetch-Site': 'cross-site',
+          'Upgrade-Insecure-Requests': '1',
+        },
+        signal: AbortSignal.timeout(8000),
+      }).then((r) => r.text());
+      const buzzUrl = ccHtml.match(/https:\/\/vidsrc\.buzz\/embed\/[^"'\s]+/)?.[0];
+      if (buzzUrl) embedUrl = buzzUrl;
+    } catch (e: any) {
+    }
+    const resp = await fetch(embedUrl, {
+      headers: {
+        'User-Agent': UA,
+        Referer: 'https://www.2embed.cc/',
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Sec-Fetch-Dest': 'iframe',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Site': 'cross-site',
+        'Upgrade-Insecure-Requests': '1',
+      },
       signal: AbortSignal.timeout(8000),
     });
     if (!resp.ok) return [];
     const html = await resp.text();
-    const m = html.match(/var Q = (\{.*?\});\n/s);
-    if (!m) return [];
-    const q = JSON.parse(m[1]);
+    // Balanced-brace extract of `var Q = {...}` (the object contains nested
+    // braces, so a non-greedy regex truncates mid-object and JSON.parse fails).
+    let q: any = null;
+    {
+      const qStart = html.indexOf('var Q =');
+      if (qStart >= 0) {
+        const open = html.indexOf('{', qStart);
+        if (open >= 0) {
+          let depth = 0;
+          let inStr = false;
+          let esc = false;
+          for (let j = open; j < html.length; j++) {
+            const ch = html[j];
+            if (inStr) {
+              if (esc) esc = false;
+              else if (ch === '\\') esc = true;
+              else if (ch === '"') inStr = false;
+            } else if (ch === '"') inStr = true;
+            else if (ch === '{') depth++;
+            else if (ch === '}') {
+              depth--;
+              if (depth === 0) {
+                try {
+                  q = JSON.parse(html.slice(open, j + 1));
+                } catch {}
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+    if (!q) return [];
     const servers: Array<{ name: string; ref: string }> = q.ssr?.servers || [];
     if (!q.t || !servers.length) return [];
 
@@ -909,9 +1012,24 @@ async function twoembedExtract(
       });
     }
     return results;
-  } catch {
+  } catch (e: any) {
     return [];
   }
+}
+
+// 2Embed (https://www.2embed.cc/): IMDb id first (converted from TMDB), TMDB fallback.
+async function twoembedExtract(
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season?: number | string,
+  episode?: number | string
+): Promise<MovieStream[]> {
+  const imdbId = await getImdbId(type, tmdbId).catch(() => null);
+  if (imdbId) {
+    const byImdb = await twoembedAttempt(type, imdbId, season, episode);
+    if (byImdb.length) return byImdb;
+  }
+  return twoembedAttempt(type, tmdbId, season, episode);
 }
 
 // ---------- Provider 7: VidNest (vidnest.fun) ----------
@@ -1598,6 +1716,15 @@ async function looksLikeMedia(r: Response): Promise<boolean> {
 
 const isEdgeWorkerRuntime = (): boolean =>
   typeof (globalThis as any).WebSocketPair !== 'undefined' || typeof process === 'undefined';
+
+// TMDB -> IMDb id conversion, for providers addressed by IMDb id.
+// Delegates to the cached converter defined with the captions helpers below.
+async function getImdbId(type: 'movie' | 'tv', tmdbId: string): Promise<string | null> {
+  const clean = String(tmdbId || '').trim();
+  if (/^tt\d+$/i.test(clean)) return clean;
+  if (!/^\d+$/.test(clean)) return null;
+  return resolveImdbIdFromTmdb(type, clean).catch(() => null);
+}
 
 // Expected runtime (seconds) from TMDB, used to reject decoy/troll clips
 // and trailers whose duration wildly mismatches the requested title
