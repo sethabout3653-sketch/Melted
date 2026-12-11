@@ -2,10 +2,14 @@ import {
   makeProviders,
   makeStandardFetcher,
   targets,
+  getBuiltinSources,
+  getBuiltinExternalSources,
+  getBuiltinEmbeds,
   type MovieMedia,
   type ShowMedia,
   type Stream,
 } from '@mzazimhenga/providers';
+
 import {
   isEnglishLanguageTag,
   resolveNumericTmdbId,
@@ -371,36 +375,83 @@ function makePstreamEmbedTask(
   };
 }
 
-export const PSTREAM_MOVIE_PROVIDERS: ProviderTask[] = [
-  // Real English/Multi P-Stream sources from @mzazimhenga/providers
-  makePstreamSourceTask('ridomovies', 'RidoMovies'),
-  makePstreamSourceTask('fsharetv', 'FShareTV'),
-  makePstreamSourceTask('cloudnestra', 'CloudNestra'),
-  makePstreamSourceTask('rgshows', 'RGShows'),
-  makePstreamSourceTask('vidnest', 'VidNest'),
-  makePstreamSourceTask('zunime', 'Zunime'),
-  makePstreamSourceTask('animetsu', 'Animetsu'),
+function buildAllPstreamProviders(): ProviderTask[] {
+  const tasks: ProviderTask[] = [];
+  const registeredIds = new Set<string>();
 
-  // Real @mzazimhenga/providers embed scrapers
-  makePstreamEmbedTask('ridomovies', 'RidoMovies', 'streamvid', 'Streamvid'),
-  makePstreamEmbedTask('ridomovies', 'RidoMovies', 'turbovid', 'Turbovid'),
-  makePstreamEmbedTask('cloudnestra', 'CloudNestra', 'streamvid', 'Streamvid'),
-  makePstreamEmbedTask('cloudnestra', 'CloudNestra', 'turbovid', 'Turbovid'),
-  makePstreamEmbedTask('fsharetv', 'FShareTV', 'streamvid', 'Streamvid'),
-  makePstreamEmbedTask('fsharetv', 'FShareTV', 'turbovid', 'Turbovid'),
-  makePstreamEmbedTask('rgshows', 'RGShows', 'streamvid', 'Streamvid'),
+  const allSources = [...getBuiltinSources(), ...getBuiltinExternalSources()];
+  for (const s of pstreamControls.listSources()) {
+    if (!allSources.some((x) => x.id === s.id)) {
+      allSources.push(s as any);
+    }
+  }
 
-  makePstreamEmbedTask('vidnest', 'VidNest', 'vidnest-hollymoviehd', 'HollyMovie'),
-  makePstreamEmbedTask('vidnest', 'VidNest', 'vidnest-allmovies', 'AllMovies'),
+  const allEmbeds = [...getBuiltinEmbeds()];
+  for (const e of pstreamControls.listEmbeds()) {
+    if (!allEmbeds.some((x) => x.id === e.id)) {
+      allEmbeds.push(e as any);
+    }
+  }
 
-  makePstreamEmbedTask('zunime', 'Zunime', 'zunime-hd-2', 'HD-2'),
-  makePstreamEmbedTask('zunime', 'Zunime', 'zunime-miko', 'Miko'),
-  makePstreamEmbedTask('zunime', 'Zunime', 'zunime-shiro', 'Shiro'),
-  makePstreamEmbedTask('zunime', 'Zunime', 'zunime-zaza', 'Zaza'),
+  // 1. Standalone Source Servers
+  for (const src of allSources) {
+    const fullId = `pstream-${src.id}`;
+    if (!registeredIds.has(fullId)) {
+      registeredIds.add(fullId);
+      tasks.push(makePstreamSourceTask(src.id, `P-Stream · ${src.name || src.id}`));
+    }
+  }
 
-  makePstreamEmbedTask('animetsu', 'Animetsu', 'animetsu-pahe', 'Pahe'),
-  makePstreamEmbedTask('animetsu', 'Animetsu', 'animetsu-zoro', 'Zoro'),
-  makePstreamEmbedTask('animetsu', 'Animetsu', 'animetsu-zaza', 'Zaza'),
-  makePstreamEmbedTask('animetsu', 'Animetsu', 'animetsu-meg', 'Meg'),
-  makePstreamEmbedTask('animetsu', 'Animetsu', 'animetsu-bato', 'Bato'),
-];
+  // 2. Source + Embed Combo Servers
+  for (const src of allSources) {
+    for (const embed of allEmbeds) {
+      const fullId = `pstream-${src.id}-${embed.id}`;
+      if (!registeredIds.has(fullId)) {
+        registeredIds.add(fullId);
+        tasks.push(
+          makePstreamEmbedTask(src.id, `P-Stream ${src.name || src.id}`, embed.id, embed.name || embed.id)
+        );
+      }
+    }
+  }
+
+  // 3. Standalone Embed Scraper Servers
+  for (const embed of allEmbeds) {
+    const fullId = `pstream-embed-${embed.id}`;
+    if (!registeredIds.has(fullId)) {
+      registeredIds.add(fullId);
+      tasks.push({
+        id: fullId,
+        name: `P-Stream · ${embed.name || embed.id}`,
+        timeout: 15000,
+        extract: async (type, tmdbId, season, episode) => {
+          try {
+            const media = await resolveScrapeMedia(type, tmdbId, season, episode);
+            if (!media) return [];
+            const results: MovieStream[] = [];
+            for (const s of allSources) {
+              const embeds = await getSourceEmbedsCached(s.id, media);
+              const matching = embeds.filter((e) => e.embedId === embed.id);
+              for (const m of matching) {
+                try {
+                  const eo = await pstreamControls.runEmbedScraper({ id: m.embedId, url: m.url });
+                  results.push(
+                    ...convertPstreamStreams(eo.stream || [], fullId, `P-Stream · ${embed.name || embed.id}`)
+                  );
+                } catch {}
+              }
+            }
+            return results;
+          } catch {
+            return [];
+          }
+        },
+      });
+    }
+  }
+
+  return tasks;
+}
+
+export const PSTREAM_MOVIE_PROVIDERS: ProviderTask[] = buildAllPstreamProviders();
+

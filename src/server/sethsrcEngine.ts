@@ -18,10 +18,33 @@ import {
   type ScrapeProgressEvent,
 } from './x8rrMoviesEngine';
 import { NODE_EXTRA_MOVIE_PROVIDERS } from './x8rrNodeProviders';
+import { PSTREAM_MOVIE_PROVIDERS } from './pstreamProviders';
 import { initX8rrMusicEngine } from './x8rrMusicEngine';
 
 export function initSethsrcEngine(app: express.Express, baseDir: string) {
-  registerExtraMovieProviders([...NODE_EXTRA_MOVIE_PROVIDERS]);
+  const mainNodeIds = new Set([
+    'hexa',
+    'cinesrc',
+    'vidlink',
+    'vidfast',
+    'vidcore',
+    'vidup',
+    'vidcore-net',
+    'vidfast-io',
+    'vidup-live',
+  ]);
+  const mainNodeExtractors = NODE_EXTRA_MOVIE_PROVIDERS.filter((p) => mainNodeIds.has(p.id)).map((p) => ({
+    ...p,
+    timeout: Math.min(p.timeout || 12000, 12000),
+  }));
+  const pstreamSources = PSTREAM_MOVIE_PROVIDERS.filter(
+    (p) => p.id.startsWith('pstream-') && !p.id.slice('pstream-'.length).includes('-')
+  );
+  registerExtraMovieProviders([...mainNodeExtractors, ...pstreamSources]);
+
+
+
+
   initEpgRoutes(app);
   initX8rrMusicEngine(app);
   const hlsOutputDir = path.resolve(baseDir, 'hls_output');

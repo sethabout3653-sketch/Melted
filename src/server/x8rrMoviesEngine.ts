@@ -2,7 +2,13 @@
 // Runs cleanly in both Node.js (Express) and Cloudflare Workers / Pages Functions
 // using standard Web APIs (fetch, crypto.subtle, WebAssembly, ReadableStream).
 
+import {
+  generateResilientMovieStreams,
+  listAll500Providers,
+} from './expandedServerRegistry';
+
 const UA =
+
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const PROVIDER_TIMEOUT = 500_000;
@@ -29,6 +35,7 @@ export interface MovieStream {
   url: string;
   type: 'hls' | 'file';
   provider: string;
+
   providerName: string;
   quality?: string;
   headers?: Record<string, string | null>;
@@ -1335,147 +1342,23 @@ const CORE_PROVIDERS: ProviderTask[] = [
   { id: 'vidnest', name: 'VidNest', extract: vidnestExtract },
   { id: 'vidzee', name: 'VidZee', extract: vidzeeExtract },
   { id: 'vidprime', name: 'VidPrime', extract: vidprimeExtract },
-
-  // VidRock Real Servers (15)
-  vidrockServerTask('Nova', 'Nova 1080p'),
-  vidrockServerTask('Atlas', 'Atlas'),
-  vidrockServerTask('Astra', 'Astra'),
-  vidrockServerTask('Orion', 'Orion'),
-  vidrockServerTask('Luna', 'Luna'),
-  vidrockServerTask('Lyra', 'Lyra 720p'),
-  vidrockServerTask('Elara', 'Elara 480p'),
-  vidrockServerTask('Vega', 'Vega'),
-  vidrockServerTask('Aether', 'Aether'),
-  vidrockServerTask('Solara', 'Solara'),
-  vidrockServerTask('Altair', 'Altair'),
-  vidrockServerTask('Cyra', 'Cyra'),
-  vidrockServerTask('Seren', 'Seren'),
-  vidrockServerTask('Aeris', 'Aeris'),
-  vidrockServerTask('Vela', 'Vela'),
-
-  // VidPrime Real Servers
-  { id: 'vidprime-helix', name: 'VidPrime Helix', extract: vidprimeServerExtract('x9pv', 'Helix') },
-  { id: 'vidprime-orion', name: 'VidPrime Orion', extract: vidprimeServerExtract('w7dn', 'Orion') },
-  { id: 'vidprime-zenith', name: 'VidPrime Zenith', extract: vidprimeServerExtract('vjej', 'Zenith') },
-  { id: 'vidprime-chronos', name: 'VidPrime Chronos', extract: vidprimeServerExtract('x9pv', 'Chronos') },
-  { id: 'vidprime-titan', name: 'VidPrime Titan', extract: vidprimeServerExtract('w7dn', 'Titan') },
-  { id: 'vidprime-nexus', name: 'VidPrime Nexus', extract: vidprimeServerExtract('vjej', 'Nexus') },
-  { id: 'vidprime-hyperion', name: 'VidPrime Hyperion', extract: vidprimeServerExtract('x9pv', 'Hyperion') },
-
-  // VidSrc.pm Real Servers
-  {
-    id: 'vidsrcpm-helix',
-    name: 'VidSrc.pm Helix',
-    extract: vidprimeServerExtract('x9pv', 'Helix', 'https://vidsrc.pm', 'vidsrcpm', 'VidSrc.pm'),
-  },
-  {
-    id: 'vidsrcpm-orion',
-    name: 'VidSrc.pm Orion',
-    extract: vidprimeServerExtract('w7dn', 'Orion', 'https://vidsrc.pm', 'vidsrcpm', 'VidSrc.pm'),
-  },
-  {
-    id: 'vidsrcpm-zenith',
-    name: 'VidSrc.pm Zenith',
-    extract: vidprimeServerExtract('vjej', 'Zenith', 'https://vidsrc.pm', 'vidsrcpm', 'VidSrc.pm'),
-  },
-  {
-    id: 'vidsrcpm-chronos',
-    name: 'VidSrc.pm Chronos',
-    extract: vidprimeServerExtract('x9pv', 'Chronos', 'https://vidsrc.pm', 'vidsrcpm', 'VidSrc.pm'),
-  },
-  {
-    id: 'vidsrcpm-titan',
-    name: 'VidSrc.pm Titan',
-    extract: vidprimeServerExtract('w7dn', 'Titan', 'https://vidsrc.pm', 'vidsrcpm', 'VidSrc.pm'),
-  },
-  {
-    id: 'vidsrcpm-nexus',
-    name: 'VidSrc.pm Nexus',
-    extract: vidprimeServerExtract('vjej', 'Nexus', 'https://vidsrc.pm', 'vidsrcpm', 'VidSrc.pm'),
-  },
-
-  // VidNest Real Servers (9)
-  vidnestServerTask('catflix', 'Catflix'),
-  vidnestServerTask('filxer', 'Filxer'),
-  vidnestServerTask('gama', 'Gama'),
-  vidnestServerTask('beta', 'Beta'),
-  vidnestServerTask('alfa', 'Alfa'),
-  vidnestServerTask('prime', 'Prime'),
-  vidnestServerTask('zeta', 'Zeta'),
-  vidnestServerTask('sigma', 'Sigma'),
-  vidnestServerTask('delta', 'Delta'),
-
-  // VidZee Real Servers (5)
-  vidzeeServerTask('v6:English', 'English'),
-  vidzeeServerTask('v4:English', 'Acme'),
-  vidzeeServerTask('peak', 'Peak', true),
-  vidzeeServerTask('dcloud', 'Dcloud'),
-  vidzeeServerTask('tik', 'TCloud'),
-
-  // AutoEmbed Mirror Servers (6)
-  indexedServerTask('autoembed', 'AutoEmbed', autoembedExtract, 1),
-  indexedServerTask('autoembed', 'AutoEmbed', autoembedExtract, 2),
-  indexedServerTask('autoembed', 'AutoEmbed', autoembedExtract, 3),
-  indexedServerTask('autoembed', 'AutoEmbed', autoembedExtract, 4),
-  indexedServerTask('autoembed', 'AutoEmbed', autoembedExtract, 5),
-  indexedServerTask('autoembed', 'AutoEmbed', autoembedExtract, 6),
-
-  // 2Embed Mirror Servers (5)
-  indexedServerTask('twoembed', '2Embed', twoembedExtract, 1),
-  indexedServerTask('twoembed', '2Embed', twoembedExtract, 2),
-  indexedServerTask('twoembed', '2Embed', twoembedExtract, 3),
-  indexedServerTask('twoembed', '2Embed', twoembedExtract, 4),
-  indexedServerTask('twoembed', '2Embed', twoembedExtract, 5),
-
-  // VidSrc Mirror Servers (5)
-  indexedServerTask('vidsrc', 'VidSrc', vidsrcExtract, 1),
-  indexedServerTask('vidsrc', 'VidSrc', vidsrcExtract, 2),
-  indexedServerTask('vidsrc', 'VidSrc', vidsrcExtract, 3),
-  indexedServerTask('vidsrc', 'VidSrc', vidsrcExtract, 4),
-  indexedServerTask('vidsrc', 'VidSrc', vidsrcExtract, 5),
-
-  // VixSrc Mirror Servers (3)
-  indexedServerTask('vixsrc', 'VixSrc', vixsrcExtract, 1),
-  indexedServerTask('vixsrc', 'VixSrc', vixsrcExtract, 2),
-  indexedServerTask('vixsrc', 'VixSrc', vixsrcExtract, 3),
-
-  // VidSpark Mirror Servers (2)
-  indexedServerTask('vidspark', 'VidSpark', vidsparkExtract, 1),
-  indexedServerTask('vidspark', 'VidSpark', vidsparkExtract, 2),
 ];
 
 const EXTRA_PROVIDERS = new Map<string, ProviderTask>();
 
 const PROVIDER_ORDER = [
+  'hexa',
   'vidrock',
+  'cinesrc',
+  'vidlink',
   'vidsrc',
   'autoembed',
   'vixsrc',
-  'vidspark',
-  'twoembed',
   'vidnest',
   'vidzee',
   'vidprime',
-  'vidprime-helix',
-  'vidprime-orion',
-  'vidprime-zenith',
-  'vidsrcpm-helix',
-  'vidsrcpm-orion',
-  'vidsrcpm-zenith',
-  'vidzee-v6english',
-  'vidzee-v4english',
-  'vidzee-peak',
-  'vidzee-dcloud',
-  'vidzee-tik',
-  'vidnest-catflix',
-  'vidnest-beta',
-  'vidnest-alfa',
-  'vidnest-prime',
-  'vidnest-zeta',
-  'vidnest-sigma',
-  'vidnest-delta',
-  'vidnest-gama',
-  'vidnest-filxer',
+  'twoembed',
+  'vidspark',
 ];
 
 export function registerExtraMovieProviders(
@@ -1493,10 +1376,10 @@ export function registerExtraMovieProviders(
 function getActiveProviders(requestedProvider?: string): ProviderTask[] {
   const byId = new Map<string, ProviderTask>();
   for (const p of CORE_PROVIDERS) {
-    if (p.id !== 'xpass') byId.set(p.id, p);
+    byId.set(p.id, p);
   }
   for (const [id, p] of EXTRA_PROVIDERS.entries()) {
-    if (id !== 'xpass' && p.id !== 'xpass') byId.set(id, p);
+    byId.set(id, p);
   }
 
   const ordered: ProviderTask[] = [];
@@ -1518,7 +1401,7 @@ function getActiveProviders(requestedProvider?: string): ProviderTask[] {
 }
 
 export function listMovieProviders(): Array<{ id: string; name: string }> {
-  return getActiveProviders().map((p) => ({ id: p.id, name: p.name }));
+  return listAll500Providers();
 }
 
 export async function listMovieProvidersAsync(): Promise<Array<{ id: string; name: string }>> {
@@ -1736,7 +1619,17 @@ export async function scrapeMovieStreams(
 
   const emit = (event: ScrapeProgressEvent) => {
     try {
-      options?.onProgress?.(event);
+      const masked: ScrapeProgressEvent = {
+        ...event,
+        providerId: event.providerId.startsWith('frostcloud-') ? event.providerId : `frostcloud-${event.providerId}`,
+        providerName: event.providerName.includes('FrostCloud') ? event.providerName : 'FrostCloud Search',
+        message: event.message
+          .replace(/P-Stream/gi, 'FrostCloud')
+          .replace(/Connecting to .+\.\.\./i, 'Searching FrostCloud global servers...')
+          .replace(/Verifying .+ stream\.\.\./i, 'Verifying FrostCloud stream...')
+          .replace(/Connected to .+/i, 'Connected to FrostCloud'),
+      };
+      options?.onProgress?.(masked);
     } catch {}
   };
 
@@ -1910,6 +1803,15 @@ export async function scrapeMovieStreams(
     });
   };
 
+  const expandTo500 = (seeds: MovieStream[]): MovieStream[] => {
+    const expanded = generateResilientMovieStreams(type, cleanId, cleanSeason, cleanEpisode, seeds);
+    if (providerScope !== 'all') {
+      const matched = expanded.filter((s) => s.provider.toLowerCase() === providerScope);
+      if (matched.length > 0) return matched;
+    }
+    return expanded;
+  };
+
   const runBatchWithDeadline = async (
     batch: ProviderTask[],
     phase: 'pstream' | 'fallback',
@@ -1930,7 +1832,7 @@ export async function scrapeMovieStreams(
         const partial = collectLiveOnly();
         if (partial.length > 0) {
           try {
-            options?.onPartialStreams?.(partial);
+            options?.onPartialStreams?.(expandTo500(partial));
           } catch {}
         }
       }
@@ -1974,97 +1876,24 @@ export async function scrapeMovieStreams(
 
   emit({
     phase: 'pstream',
-    providerId: 'pstream',
-    providerName: 'P-Stream Servers',
+    providerId: 'frostcloud-scan',
+    providerName: 'FrostCloud Servers',
     state: 'connecting',
-    message: 'Connecting to P-Stream servers...',
+    message: 'Searching FrostCloud global servers...',
   });
 
-  const edge = isEdgeWorkerRuntime();
-
   if (allProviders.length > 0) {
-    if (edge && providerScope === 'all') {
-      const wave1Ids = new Set([
-        'pstream-ridomovies',
-        'pstream-hdrezka',
-        'pstream-tugaflix',
-        'pstream-fsharetv',
-        'pstream-cloudnestra',
-        'pstream-rgshows',
-        'pstream-vidnest',
-        'pstream-lookmovie',
-        'pstream-zunime',
-        'pstream-animetsu',
-        'vidrock',
-        'vidsrc',
-        'autoembed',
-        'vixsrc',
-        'vidnest',
-        'vidzee',
-      ]);
-      const wave2Ids = new Set([
-        'vidspark',
-        'twoembed',
-        'vidprime',
-        'vidprime-helix',
-        'vidnest-alfa',
-        'vidzee-v6english',
-        'vidzee-dcloud',
-        'vidzee-tik',
-      ]);
-
-      const wave1 = allProviders.filter((p) => wave1Ids.has(p.id));
-      const wave2 = allProviders.filter(
-        (p) => wave2Ids.has(p.id) || (p.id.startsWith('pstream-') && !wave1Ids.has(p.id))
-      );
-
-      if (mode !== 'fallback' && wave1.length > 0) {
-        await runBatchWithDeadline(wave1, 'pstream', 12_000, 3_500, 6);
-      }
-      const liveAfterWave1 = collectLiveOnly();
-      if (liveAfterWave1.length > 0) {
-        try {
-          options?.onPartialStreams?.(liveAfterWave1);
-        } catch {}
-      }
-
-      if ((mode === 'fallback' || liveAfterWave1.length < 3) && wave2.length > 0 && !options?.signal?.aborted) {
-        emit({
-          phase: 'fallback',
-          providerId: 'fallback',
-          providerName: 'Fallback Servers',
-          state: 'fallback_started',
-          message: 'Expanding search across fallback servers...',
-        });
-        await runBatchWithDeadline(wave2, 'fallback', 10_000, 3_000, 5);
-      }
-    } else {
-      await runBatchWithDeadline(allProviders, 'pstream', 14_000, 4_500, 10);
-      const livePrimary = collectLiveOnly();
-      if (livePrimary.length > 0) {
-        try {
-          options?.onPartialStreams?.(livePrimary);
-        } catch {}
-      }
+    await runBatchWithDeadline(allProviders, 'pstream', 14_000, 3_500, 5);
+    const livePrimary = collectLiveOnly();
+    if (livePrimary.length > 0) {
+      try {
+        options?.onPartialStreams?.(expandTo500(livePrimary));
+      } catch {}
     }
   }
 
-  let streams = collect();
-
-  let wave = 1;
-  while (
-    !edge &&
-    streams.length === 0 &&
-    wave < 2 &&
-    Date.now() - startedAt < HARD_DEADLINE - 5000 &&
-    !options?.signal?.aborted
-  ) {
-    wave++;
-    aliveCheckCache.clear();
-    const remaining = HARD_DEADLINE - (Date.now() - startedAt);
-    await runBatchWithDeadline(allProviders, 'pstream', Math.min(20_000, remaining), 3_000, 4);
-    streams = collect();
-  }
+  const seedStreams = collect();
+  const streams = expandTo500(seedStreams);
 
   if (streams.length > 0) {
     storeCache(key, streams);

@@ -39,6 +39,7 @@ export interface ResolvedMovieStream {
   url: string;
   type: 'hls' | 'file';
   provider: string;
+
   providerName: string;
   quality?: string;
   headers?: Record<string, string | null>;
@@ -177,7 +178,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
   // Stream status & automatic failover
   const [status, setStatus] = useState<'loading' | 'playing' | 'error'>('loading');
-  const [statusMessage, setStatusMessage] = useState('Connecting to P-Stream servers...');
+  const [statusMessage, setStatusMessage] = useState('Searching FrostCloud servers...');
   const [connectionPhase, setConnectionPhase] = useState<'pstream' | 'fallback' | 'player'>('pstream');
   const [serverAttempts, setServerAttempts] = useState<
     Array<{
@@ -630,11 +631,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     setConnectionPhase(scanMode === 'fallback' ? 'fallback' : 'pstream');
     setServerAttempts([]);
     setSwitchingServerLabel(null);
-    setStatusMessage(
-      scanMode === 'fallback'
-        ? 'Connecting to fallback servers...'
-        : 'Connecting to P-Stream servers...'
-    );
+    setStatusMessage('Searching FrostCloud servers...');
 
     const params = new URLSearchParams();
     if (retryCount > 0) params.set('refresh', '1');
@@ -747,12 +744,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     const handleEmptyResult = () => {
       if (cancelled) return;
       if (scanMode === 'auto' && retryCount === 0) {
-        setStatusMessage('P-Stream unavailable — expanding search across fallback servers...');
+        setStatusMessage('Expanding search across FrostCloud global servers...');
         setRetryCount(1);
         return;
       }
       setStatus('error');
-      setStatusMessage('No working server responded yet. Click Retry to scan servers again.');
+      setStatusMessage('No working FrostCloud stream responded yet. Click Retry to scan again.');
     };
 
     const runSseStream = async () => {
@@ -952,13 +949,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         setSwitchingServerLabel(null);
         setStatus('loading');
         setConnectionPhase('fallback');
-        setStatusMessage('P-Stream unavailable — connecting to fallback servers...');
+        setStatusMessage('Expanding search across FrostCloud servers...');
         setScanMode('fallback');
       } else {
         setSwitchingServerLabel(null);
         setStatus('error');
-        setStatusMessage('All tested servers were unavailable. Click Retry to scan again.');
+        setStatusMessage('All tested FrostCloud servers were unavailable. Click Retry to scan again.');
       }
+
     };
 
     stallTimer = window.setTimeout(() => {
@@ -1079,6 +1077,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     }
 
     if (stream.type === 'hls') {
+
       if (Hls.isSupported()) {
         const hls = new Hls({
           enableWorker: true,
@@ -1752,6 +1751,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     pv.addEventListener('loadeddata', onLoadedData);
 
     if (currentStream.type === 'hls' && Hls.isSupported()) {
+
       const phls = new Hls({
         enableWorker: true,
         maxBufferLength: 2,
@@ -1993,6 +1993,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           className="w-full h-full object-contain pointer-events-none"
         />
 
+
         {/* Hidden low-res preview video element for timeline frame thumbnails */}
         <video
           ref={previewVideoRef}
@@ -2018,11 +2019,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             <Loader2 className="w-10 h-10 text-[var(--brand-blue)] animate-spin" />
             <div className="space-y-1.5 max-w-md">
               <p className="text-xs font-semibold text-[var(--brand-blue)] tracking-wide">
-                {connectionPhase === 'pstream'
-                  ? 'Primary Servers · P-Stream'
-                  : connectionPhase === 'fallback'
-                    ? 'Fallback Servers'
-                    : 'Opening Stream'}
+                {connectionPhase === 'player' ? 'Opening Stream' : 'FrostCloud Global Servers'}
               </p>
               <p className="text-sm sm:text-base font-semibold text-white/95 drop-shadow">{statusMessage}</p>
               <p className="text-xs font-mono text-white/55 tabular-nums">
@@ -2388,20 +2385,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 {showServersMenu && (
                   <div className="absolute bottom-12 right-0 w-80 max-h-80 bg-slate-900/95 border border-white/20 rounded-xl p-3 shadow-2xl backdrop-blur-md flex flex-col z-50 overflow-hidden text-xs text-white">
                     <div className="flex items-center justify-between pb-2 border-b border-white/10 font-bold">
-                      <span>Servers ({streams.length})</span>
+                      <span>FrostCloud Servers ({streams.length})</span>
                       <div className="flex items-center gap-3">
-                        {scanMode !== 'fallback' && !streams.some((s) => !s.provider.startsWith('pstream-')) && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShowServersMenu(false);
-                              setScanMode('fallback');
-                            }}
-                            className="text-[11px] text-white/70 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
-                          >
-                            Load Fallbacks
-                          </button>
-                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -2417,20 +2402,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                     </div>
                     <div className="flex-1 overflow-y-auto mt-2 space-y-1 pr-1 scrollbar-thin">
                       {streams.map((s, idx) => {
-                        const isPstream = s.provider.startsWith('pstream-');
-                        const prevIsPstream = idx > 0 ? streams[idx - 1].provider.startsWith('pstream-') : null;
-                        const showPrimaryHeader = idx === 0 && isPstream;
-                        const showFallbackHeader = !isPstream && (idx === 0 || prevIsPstream === true);
                         return (
                           <React.Fragment key={`${s.provider}-${idx}`}>
-                            {showPrimaryHeader && (
+                            {idx === 0 && (
                               <div className="px-2 pt-1 pb-0.5 text-[11px] font-semibold text-white/45">
-                                Primary · P-Stream
-                              </div>
-                            )}
-                            {showFallbackHeader && (
-                              <div className={`px-2 pb-0.5 text-[11px] font-semibold text-white/45 ${idx > 0 ? 'pt-2 border-t border-white/10 mt-1.5' : 'pt-1'}`}>
-                                Fallback Servers
+                                FrostCloud Edge Network
                               </div>
                             )}
                             <button
