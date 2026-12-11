@@ -2170,14 +2170,15 @@ function pruneProxyTokens(): void {
 }
 
 export function mintProxyUrl(url: string, headers?: Record<string, string | null>): string {
-  pruneProxyTokens();
-  const token = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(18)));
-  proxyTokens.set(token, {
-    url,
-    headers: headers ? { ...headers } : undefined,
-    expiresAt: Date.now() + PROXY_TOKEN_TTL_MS,
-  });
-  return `/api/movie-server/proxy?t=${token}`;
+  // Stateless proxy URLs: in-memory tokens broke playback after server
+  // restarts and across Cloudflare isolates (segment fetches got 410s and
+  // the player looped "never connecting"). Plain url+headers params work
+  // in any process/isolate, forever. Legacy ?t= tokens still resolve.
+  const params = new URLSearchParams({ url });
+  if (headers && Object.keys(headers).length > 0) {
+    params.set('headers', JSON.stringify(headers));
+  }
+  return `/api/movie-server/proxy?${params.toString()}`;
 }
 
 function resolveProxyToken(token: string): ProxyTokenEntry | null {
