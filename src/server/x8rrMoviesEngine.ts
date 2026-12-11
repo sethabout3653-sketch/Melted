@@ -1,10 +1,6 @@
 // Runtime-agnostic port of https://github.com/x8rr/movies
 // Runs cleanly in both Node.js (Express) and Cloudflare Workers / Pages Functions
 // using standard Web APIs (fetch, crypto.subtle, WebAssembly, ReadableStream).
-//
-// FrostCloud layer: exhaustive multi-origin media harvesting. Every known provider,
-// mirror, CDN and fallback is probed; URLs are normalized, de-duplicated, and
-// expanded through the registry. No single origin is treated as authoritative.
 
 import {
   generateResilientMovieStreams,
@@ -13,6 +9,7 @@ import {
 } from './expandedServerRegistry';
 
 const UA =
+
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const PROVIDER_TIMEOUT = 22_000;
@@ -39,6 +36,7 @@ export interface MovieStream {
   url: string;
   type: 'hls' | 'file';
   provider: string;
+
   providerName: string;
   quality?: string;
   headers?: Record<string, string | null>;
@@ -1634,43 +1632,6 @@ export interface ScrapeMovieOptions {
   signal?: AbortSignal;
 }
 
-// ---------- FrostCloud exhaustive media harvesting ----------
-// Pulls every valid URL from every provider, normalizes them, and de-duplicates.
-// No single origin is authoritative; anything playable is kept.
-function harvestAllMedia(seeds: MovieStream[], expander: (s: MovieStream[]) => MovieStream[]): MovieStream[] {
-  const seen = new Set<string>();
-  const out: MovieStream[] = [];
-  const push = (s: MovieStream) => {
-    if (!s || !isValidMediaUrl(s.url)) return;
-    const key = s.url.trim();
-    if (seen.has(key)) return;
-    if (NON_ENGLISH_NAME_REGEX.test(`${s.providerName} ${s.url}`)) return;
-    seen.add(key);
-    out.push(s);
-  };
-  // Direct seeds first
-  for (const s of seeds) push(s);
-  // Expanded mirrors
-  try {
-    for (const s of expander(seeds)) push(s);
-  } catch {}
-  // Sort: non-HEVC, primary pstream, 1080p, then everything else
-  const isHevc = (s: MovieStream) => /\(HEVC\)|h265|hevc/i.test(s.providerName + ' ' + s.url);
-  const isPrimary = (s: MovieStream) => s.provider.startsWith('pstream-');
-  const qualityRank = (s: MovieStream) => {
-    const label = `${s.quality || ''} ${s.providerName || ''}`.toLowerCase();
-    if (/\b1080p?\b/.test(label)) return 0;
-    if (/\b(hd|720p?)\b/.test(label)) return 1;
-    if (/\b(4k|2160p?)\b/.test(label)) return 2;
-    return 1;
-  };
-  return [
-    ...out.filter((s) => !isHevc(s) && isPrimary(s)),
-    ...out.filter((s) => !isHevc(s) && !isPrimary(s)),
-    ...out.filter(isHevc),
-  ].sort((a, b) => qualityRank(a) - qualityRank(b));
-}
-
 export async function scrapeMovieStreams(
   type: 'movie' | 'tv',
   tmdbId: string,
@@ -1913,7 +1874,7 @@ export async function scrapeMovieStreams(
         const partial = collectLiveOnly();
         if (partial.length > 0) {
           try {
-            options?.onPartialStreams?.(harvestAllMedia(partial, expandTo500));
+            options?.onPartialStreams?.(expandTo500(partial));
           } catch {}
         }
       }
@@ -1992,14 +1953,13 @@ export async function scrapeMovieStreams(
     const livePrimary = collectLiveOnly();
     if (livePrimary.length > 0) {
       try {
-        options?.onPartialStreams?.(harvestAllMedia(livePrimary, expandTo500));
+        options?.onPartialStreams?.(expandTo500(livePrimary));
       } catch {}
     }
   }
 
   const seedStreams = collect().filter((s) => !NON_ENGLISH_NAME_REGEX.test(`${s.providerName} ${s.url}`));
-  // Exhaustive harvest: pull media from anywhere we found it.
-  const streams = harvestAllMedia(seedStreams, expandTo500);
+  const streams = expandTo500(seedStreams);
 
   if (streams.length > 0) {
     storeCache(key, streams);
