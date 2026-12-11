@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
+import { FrostHubLogo } from './FrostHubLogo';
 
 type BootPhase = 'entering' | 'active' | 'fading' | 'done';
 
 const BOOT_DURATION_MS = 3000;
 const FADE_DURATION_MS = 950;
-const BRANCH_ANGLES = [0, 60, 120, 180, 240, 300];
 
 interface FrostHubLoadingScreenProps {
   onFadeStart?: () => void;
@@ -54,8 +54,9 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
 
   return (
     <div
-      aria-hidden="true"
-      className={`fixed inset-0 z-[9999] flex items-center justify-center overflow-hidden select-none bg-[#000000] ${
+      role="status"
+      aria-live="polite"
+      className={`fixed inset-0 z-[9999] flex items-center justify-center overflow-hidden select-none bg-[#080b14] px-6 ${
         isFading ? 'pointer-events-none' : 'pointer-events-auto'
       }`}
       style={{
@@ -64,20 +65,19 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
         willChange: 'opacity',
       }}
     >
-      {/* Subtle organic atmospheric halo */}
       <div
+        aria-hidden="true"
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            'radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.055) 0%, rgba(148, 192, 255, 0.025) 28%, rgba(0, 0, 0, 0) 64%)',
+            'radial-gradient(ellipse at 50% 40%, rgba(59, 130, 246, 0.2) 0%, rgba(30, 64, 175, 0.08) 32%, transparent 68%), linear-gradient(145deg, #0d1323 0%, #080b14 55%, #10101b 100%)',
           opacity: isFading ? 0 : 1,
           transition: `opacity ${FADE_DURATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`,
         }}
       />
 
-      {/* Minimal Windows 7/10-inspired centerpiece: favicon mark + smooth luminous bar */}
       <div
-        className="relative flex flex-col items-center justify-center"
+        className="relative flex w-full max-w-sm flex-col items-center rounded-[2rem] border border-white/[0.09] bg-white/[0.045] px-8 py-12 text-center shadow-[0_32px_100px_rgba(0,0,0,0.28)] backdrop-blur-xl sm:px-12 sm:py-14"
         style={{
           opacity: isEntering || isFading ? 0 : 1,
           transform: isEntering
@@ -92,58 +92,40 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
           willChange: 'opacity, transform, filter',
         }}
       >
-        {/* Favicon logo as the boot menu icon */}
         <div
-          className="flex items-center justify-center"
+          className="mb-9"
           style={{
             animation: 'winBootBreathe 3.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite',
           }}
         >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 64 64"
-            className="w-[74px] h-[74px] sm:w-[86px] sm:h-[86px]"
-            fill="none"
-            stroke="#ffffff"
-            strokeWidth="5.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            style={{
-              filter: 'drop-shadow(0 8px 28px rgba(255, 255, 255, 0.16))',
-            }}
-          >
-            {BRANCH_ANGLES.map((angle) => (
-              <g key={angle} transform={`rotate(${angle} 32 32)`}>
-                <line x1="32" y1="32" x2="32" y2="5" />
-                <line x1="32" y1="13" x2="25" y2="6" />
-                <line x1="32" y1="13" x2="39" y2="6" />
-                <line x1="32" y1="21" x2="26.5" y2="15.5" />
-                <line x1="32" y1="21" x2="37.5" y2="15.5" />
-              </g>
-            ))}
-          </svg>
+          <FrostHubLogo size="lg" />
         </div>
 
-        {/* Sleek Windows 7/10-inspired smooth luminous progress bar */}
-        <div className="relative mt-11 sm:mt-12 w-[164px] sm:w-[184px] h-[4px] rounded-full bg-white/[0.11] overflow-hidden ring-1 ring-inset ring-white/[0.08]">
+        <h1 className="text-xl font-semibold tracking-tight text-white sm:text-2xl">
+          Your space is almost ready
+        </h1>
+        <p className="mt-2 max-w-[260px] text-sm leading-relaxed text-slate-400">
+          Just getting everything in place. Make yourself at home.
+        </p>
+
+        <div className="mt-9 flex items-center gap-2 text-xs font-medium text-slate-300">
+          <span
+            aria-hidden="true"
+            className="h-1.5 w-1.5 rounded-full bg-blue-400 shadow-[0_0_12px_rgba(96,165,250,0.8)]"
+            style={{ animation: 'winBootBreathe 1.4s ease-in-out infinite' }}
+          />
+          Getting things ready
+        </div>
+
+        <div className="relative mt-4 h-1 w-full overflow-hidden rounded-full bg-white/[0.09]">
           <div
-            className="relative h-full w-full origin-left rounded-full overflow-hidden"
+            className="absolute inset-y-0 w-1/3 rounded-full"
             style={{
-              background:
-                'linear-gradient(90deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.98) 70%, #dbeafe 100%)',
-              boxShadow: '0 0 12px rgba(255, 255, 255, 0.45)',
-              animation: `winBootProgressFill ${BOOT_DURATION_MS - 120}ms cubic-bezier(0.25, 0.8, 0.35, 1) forwards`,
+              background: 'linear-gradient(90deg, transparent, #60a5fa, #bfdbfe, transparent)',
+              boxShadow: '0 0 16px rgba(96, 165, 250, 0.45)',
+              animation: 'winBootProgressSheen 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite',
             }}
-          >
-            <div
-              className="absolute inset-y-0 w-16 rounded-full"
-              style={{
-                background:
-                  'linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.9) 50%, rgba(255,255,255,0) 100%)',
-                animation: 'winBootProgressSheen 1550ms cubic-bezier(0.4, 0, 0.2, 1) infinite',
-              }}
-            />
-          </div>
+          />
         </div>
       </div>
     </div>
