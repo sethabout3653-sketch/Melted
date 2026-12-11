@@ -201,6 +201,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const [streams, setStreams] = useState<ResolvedMovieStream[]>([]);
   const [currentStreamIndex, setCurrentStreamIndex] = useState(0);
   const [retryCount, setRetryCount] = useState(0);
+  const connectedProviderIdRef = useRef<string | null>(null);
 
   // Quality levels
   const [hlsLevels, setHlsLevels] = useState<Array<{ id: number; height: number; bitrate: number }>>([]);
@@ -253,6 +254,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   } | null>(null);
   const hasStartedPlayingRef = useRef(false);
   const lastSavedTime = useRef(0);
+  const lastManualSeekRef = useRef<{ time: number; at: number } | null>(null);
 
   const [fetchedSeasons, setFetchedSeasons] = useState<NonNullable<TMDBMedia['seasons']>>([]);
   const [activeSeasonEpisodes, setActiveSeasonEpisodes] = useState<TMDBEpisode[]>([]);
@@ -454,23 +456,22 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       .then((r) => (r.ok ? r.json() : { captions: [] }))
       .then((data: { captions?: MovieCaption[] }) => {
         if (cancelled) return;
-        const apiCaps = Array.isArray(data.captions) ? data.captions : [];
+        const rawApiCaps = Array.isArray(data.captions) ? data.captions : [];
+        const apiCaps = rawApiCaps.filter(
+          (c) => /^(en|eng|english)$/i.test(c.lang || '') || /\benglish\b/i.test(c.label || '')
+        );
         setCaptionsList(apiCaps);
 
-        // Auto-rebind to user's preferred language or English for the new episode
+        // Auto-rebind to English captions for the new episode
         if (preferredSubtitleLangRef.current && preferredSubtitleLangRef.current !== 'off') {
-          const pref = preferredSubtitleLangRef.current.toLowerCase();
-          const match =
-            apiCaps.find((c) => (c.lang && c.lang.toLowerCase() === pref) || (c.label && c.label.toLowerCase().includes(pref))) ||
-            apiCaps.find((c) => /^(en|eng|english)$/i.test(c.lang || '') || /english/i.test(c.label || ''));
+          const match = apiCaps[0];
           if (match) {
             setSelectedCaptionId(match.id);
           } else {
             setSelectedCaptionId('off');
           }
         } else if (selectedCaptionId !== 'off') {
-          const match =
-            apiCaps.find((c) => /^(en|eng|english)$/i.test(c.lang || '') || /english/i.test(c.label || '')) || apiCaps[0];
+          const match = apiCaps[0];
           if (match) {
             setSelectedCaptionId(match.id);
           } else {
@@ -570,6 +571,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     if (isEpisodeChanged) {
       pendingSeekTimeRef.current = null;
       latestSnapshotRef.current = null;
+      lastManualSeekRef.current = null;
     } else {
       const preserved = getPreservedResumeTime();
       if (preserved && preserved > 5) {
@@ -597,7 +599,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     const saved = watchHistoryService.get(media.id, isTV ? 'tv' : 'movie', season, episode);
     const savedTime =
-      saved && saved.currentTime > 5 && isFinite(saved.duration) && saved.currentTime < saved.duration - 15
+      saved && saved.currentTime >= 20 && isFinite(saved.duration) && saved.currentTime < saved.duration - 15
         ? saved.currentTime
         : null;
 
@@ -623,6 +625,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       setStreams([]);
       setCurrentStreamIndex(0);
       activePlaybackUrlRef.current = null;
+      connectedProviderIdRef.current = null;
     }
     setHlsLevels([]);
     setDetectedHeight(null);
@@ -651,7 +654,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       const harvestCaptions = (list: ResolvedMovieStream[]) => {
         const extraCaps: MovieCaption[] = [];
         for (const s of list) {
-          if (Array.isArray(s.captions)) extraCaps.push(...s.captions);
+          if (Array.isArray(s.captions)) {
+            for (const c of s.captions) {
+              if (/^(en|eng|english)$/i.test(c.lang || '') || /\benglish\b/i.test(c.label || '')) {
+                extraCaps.push(c);
+              }
+            }
+          }
         }
         if (extraCaps.length) {
           setCaptionsList((prev) => {
@@ -675,7 +684,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
       if (activePlaybackUrlRef.current && existing.length > 0) {
         const currentUrl = activePlaybackUrlRef.current;
-        const idxInIncoming = incomingList.findIndex((s) => s.url === currentUrl);
+        const currentProviderId = existing[currentStreamIndex]?.provider || connectedProviderIdRef.current;
+        let idxInIncoming = currentProviderId
+          ? incomingList.findIndex((s) => s.provider === currentProviderId && s.url === currentUrl)
+          : -1;
+        if (idxInIncoming < 0) {
+          idxInIncoming = incomingList.findIndex((s) => s.url === currentUrl);
+        }
         if (idxInIncoming >= 0) {
           setStreams(incomingList);
           if (idxInIncoming !== currentStreamIndex) {
@@ -687,15 +702,26 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       }
 
       let targetIndex = 0;
+      let matchedManual = false;
       try {
         const manualPref = localStorage.getItem(`frosthub_manual_server_${media.id}`);
         if (manualPref) {
           const idx = incomingList.findIndex(
             (s) => s.provider === manualPref || s.providerName.toLowerCase() === manualPref.toLowerCase()
           );
-          if (idx >= 0) targetIndex = idx;
+          if (idx >= 0) {
+            targetIndex = idx;
+            matchedManual = true;
+          }
         }
       } catch {}
+
+      if (!matchedManual && connectedProviderIdRef.current) {
+        const connectedIdx = incomingList.findIndex((s) => s.provider === connectedProviderIdRef.current);
+        if (connectedIdx >= 0) {
+          targetIndex = connectedIdx;
+        }
+      }
 
       setStreams(incomingList);
       setCurrentStreamIndex(targetIndex);
@@ -722,11 +748,22 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       const pId = evt.providerId;
       const pName = evt.providerName;
       const st = evt.state;
+      if (st === 'connected' && pId && /^frostcloud-/i.test(pId)) {
+        if (!connectedProviderIdRef.current) {
+          connectedProviderIdRef.current = pId;
+        }
+        // If streams are already populated and video hasn't started yet, jump directly to this connected server
+        if (!hasStartedPlayingRef.current && streamsRef.current.length > 0) {
+          const idx = streamsRef.current.findIndex((s) => s.provider === pId);
+          if (idx >= 0) {
+            setCurrentStreamIndex(idx);
+          }
+        }
+      }
       if (
         pId &&
         pName &&
-        pId !== 'pstream' &&
-        pId !== 'fallback' &&
+        /^FrostCloud\b/.test(pName) &&
         (st === 'connecting' || st === 'checking' || st === 'connected' || st === 'unavailable')
       ) {
         setServerAttempts((prev) => {
@@ -844,23 +881,19 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     };
   }, [media.id, isTV, season, episode, retryCount, scanMode]);
 
-  // ---------- Mount and Play Stream Index ----------
+  // ---------- Mount and Play Active Stream URL (never tear down when SSE updates list with same URL) ----------
+  const activeStreamUrl = streams[currentStreamIndex]?.url || '';
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !streams.length) return;
+    const currentList = streamsRef.current.length ? streamsRef.current : streams;
+    const stream = currentList[currentStreamIndex];
+    if (!video || !activeStreamUrl || !stream) return;
 
     let cancelled = false;
     let streamStarted = false;
     let stallTimer: number | null = null;
     let mediaRecoveries = 0;
     let networkRecoveries = 0;
-
-    const stream = streams[currentStreamIndex];
-    if (!stream) {
-      setStatus('error');
-      setStatusMessage('Stream unavailable right now. Please try again.');
-      return;
-    }
 
     if (activePlaybackUrlRef.current === stream.url && hasStartedPlayingRef.current) {
       return;
@@ -895,7 +928,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     setHlsLevels([]);
     setDetectedHeight(null);
     setSelectedQuality('auto');
-    const qualityBadge = stream.quality ? ` (${stream.quality})` : '';
+    const qualityBadge =
+      stream.quality && !stream.providerName.includes(stream.quality) ? ` (${stream.quality})` : '';
     const connectingMsg = `Connecting to ${stream.providerName}${qualityBadge}...`;
     setConnectionPhase('player');
     setStatusMessage(connectingMsg);
@@ -968,6 +1002,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     let seekAttemptCount = 0;
     const tryApplyDesiredSeek = () => {
       if (cancelled) return;
+      if (lastManualSeekRef.current && Date.now() - lastManualSeekRef.current.at < 5000) {
+        initialResumeHandled.current = true;
+        pendingSeekTimeRef.current = null;
+        resumeTargetRef.current = null;
+        return;
+      }
       const target = pendingSeekTimeRef.current ?? (!initialResumeHandled.current ? resumeTargetRef.current : null);
       if (!target || target <= 5) {
         initialResumeHandled.current = true;
@@ -980,11 +1020,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if (target >= video.duration - 5) {
         initialResumeHandled.current = true;
         pendingSeekTimeRef.current = null;
+        resumeTargetRef.current = null;
         return;
       }
-      if (Math.abs(video.currentTime - target) <= 5) {
+      if (Math.abs(video.currentTime - target) <= 5 || video.currentTime >= target) {
         initialResumeHandled.current = true;
         pendingSeekTimeRef.current = null;
+        resumeTargetRef.current = null;
         lastSavedTime.current = video.currentTime;
         if (isFromSavedHistory) {
           setResumeToast({ time: target });
@@ -996,10 +1038,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       try {
         video.currentTime = target;
       } catch {}
-      if (seekAttemptCount >= 14) {
-        // Failsafe only if stream fundamentally refuses seeking after many retries
+      if (seekAttemptCount >= 6) {
         initialResumeHandled.current = true;
         pendingSeekTimeRef.current = null;
+        resumeTargetRef.current = null;
       }
     };
 
@@ -1027,6 +1069,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if (cancelled) return;
       streamStarted = true;
       hasStartedPlayingRef.current = true;
+      mediaRecoveries = 0;
+      networkRecoveries = 0;
       playingEpisodeKeyRef.current = activeEpisodeKey;
       setSwitchingServerLabel(null);
       if (stallTimer) {
@@ -1081,25 +1125,62 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if (Hls.isSupported()) {
         const hls = new Hls({
           enableWorker: true,
+          lowLatencyMode: false,
+          startFragPrefetch: true,
           backBufferLength: 90,
           maxBufferLength: 60,
           maxMaxBufferLength: 120,
-          fragLoadingTimeOut: 25000,
-          fragLoadingMaxRetry: 6,
-          fragLoadingRetryDelay: 600,
-          fragLoadingMaxRetryTimeout: 12000,
-          manifestLoadingTimeOut: 15000,
-          manifestLoadingMaxRetry: 4,
-          levelLoadingTimeOut: 15000,
-          levelLoadingMaxRetry: 4,
+          maxBufferHole: 1.5,
+          nudgeMaxRetry: 8,
+          fragLoadingTimeOut: 30000,
+          fragLoadingMaxRetry: 10,
+          fragLoadingRetryDelay: 500,
+          fragLoadingMaxRetryTimeout: 15000,
+          manifestLoadingTimeOut: 20000,
+          manifestLoadingMaxRetry: 6,
+          levelLoadingTimeOut: 20000,
+          levelLoadingMaxRetry: 6,
           startPosition: desiredResume && desiredResume > 5 ? desiredResume : -1,
         });
         hlsRef.current = hls;
         hls.loadSource(proxied);
         hls.attachMedia(video);
 
+        const enforceEnglishAudioTracks = (tracks: Array<{ lang?: string; name?: string }>) => {
+          if (cancelled || !Array.isArray(tracks) || tracks.length === 0) return true;
+          const isBadLang = (lang?: string, name?: string) =>
+            /^(zh|zho|chi|cmn|yue|es|spa|fr|fra|fre|de|deu|ger|hi|hin|ja|jpn|ko|kor|ru|rus|pt|por|ar|ara|it|ita|tr|tur|vi|vie|id|ind|th|tha|pl|pol|nl|nld|uk|ukr|ta|tam|te|tel|ur|urd|fa|fas)/i.test(
+              (lang || '').trim()
+            ) ||
+            /\b(chinese|mandarin|cantonese|pinyin|taiwanese|spanish|espanol|latino|castellano|french|vf|vostfr|german|hindi|japanese|korean|russian|portuguese|dublado|arabic|italian|turkish|vietnamese|indonesian|thai|polish|dutch|ukrainian|tamil|telugu|urdu)\b/i.test(
+              (name || '').trim()
+            );
+          const enIdx = tracks.findIndex(
+            (t) => /^(en|eng|english)$/i.test((t.lang || '').trim()) || /\b(english|original)\b/i.test(t.name || '')
+          );
+          if (enIdx >= 0) {
+            if (hls.audioTrack !== enIdx) hls.audioTrack = enIdx;
+            return true;
+          }
+          const safeIdx = tracks.findIndex((t) => !isBadLang(t.lang, t.name));
+          if (safeIdx < 0) {
+            // Exclusively non-English audio track — skip to another FrostCloud server
+            failoverToNext();
+            return false;
+          }
+          if (
+            hls.audioTrack >= 0 &&
+            isBadLang(tracks[hls.audioTrack]?.lang, tracks[hls.audioTrack]?.name) &&
+            hls.audioTrack !== safeIdx
+          ) {
+            hls.audioTrack = safeIdx;
+          }
+          return true;
+        };
+
         hls.on(Hls.Events.MANIFEST_PARSED, (_ev, data) => {
           if (cancelled) return;
+          if (!enforceEnglishAudioTracks(hls.audioTracks || [])) return;
           const seenHeights = new Set<number>();
           const levels = data.levels
             .map((lvl, idx) => {
@@ -1126,33 +1207,21 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         });
 
         hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_ev, data) => {
-          if (cancelled || !Array.isArray(data.audioTracks) || data.audioTracks.length <= 1) return;
-          const isBadLang = (lang?: string, name?: string) =>
-            /^(zh|zho|chi|cmn|yue|es|spa|fr|fra|fre|de|deu|ger|hi|hin|ja|jpn|ko|kor|ru|rus|pt|por|ar|ara|it|ita|tr|tur|vi|vie)/i.test((lang || '').trim()) ||
-            /\b(chinese|mandarin|cantonese|pinyin|taiwanese|spanish|french|german|hindi|japanese|korean|russian|portuguese|arabic|italian)\b/i.test((name || '').trim());
-          const enIdx = data.audioTracks.findIndex(
-            (t) => /^(en|eng|english)$/i.test((t.lang || '').trim()) || /\b(english|original)\b/i.test(t.name || '')
-          );
-          if (enIdx >= 0 && hls.audioTrack !== enIdx) {
-            hls.audioTrack = enIdx;
-          } else {
-            const safeIdx = data.audioTracks.findIndex((t) => !isBadLang(t.lang, t.name));
-            if (safeIdx >= 0 && hls.audioTrack !== safeIdx && isBadLang(data.audioTracks[hls.audioTrack]?.lang, data.audioTracks[hls.audioTrack]?.name)) {
-              hls.audioTrack = safeIdx;
-            }
-          }
+          enforceEnglishAudioTracks(data.audioTracks || []);
         });
 
         hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_ev, data) => {
           if (cancelled) return;
           if (Array.isArray(data.subtitleTracks) && data.subtitleTracks.length > 0) {
-            const hlsSubs: MovieCaption[] = data.subtitleTracks.map((t, idx) => ({
-              id: `hls-sub-${idx}`,
-              url: t.url || `hls-track-${idx}`,
-              label: t.name || t.lang || `Track ${idx + 1}`,
-              lang: t.lang || 'und',
-              source: 'hls',
-            }));
+            const hlsSubs: MovieCaption[] = data.subtitleTracks
+              .map((t, idx) => ({
+                id: `hls-sub-${idx}`,
+                url: t.url || `hls-track-${idx}`,
+                label: t.name || t.lang || `English #${idx + 1}`,
+                lang: t.lang || 'und',
+                source: 'hls',
+              }))
+              .filter((c) => /^(en|eng|english)$/i.test(c.lang) || /\benglish\b/i.test(c.label));
             setCaptionsList((prev) => {
               const known = new Set(prev.map((c) => c.url));
               const extra = hlsSubs.filter((c) => !known.has(c.url));
@@ -1182,7 +1251,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 for (let i = 0; i < video.buffered.length; i++) {
                   const start = video.buffered.start(i);
                   const end = video.buffered.end(i);
-                  if (start > cur && start - cur < 6) {
+                  if (start > cur && start - cur <= 0.6) {
                     try {
                       video.currentTime = start + 0.05;
                       void video.play().catch(() => {});
@@ -1198,7 +1267,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 }
                 if (!foundGap && hlsRef.current) {
                   try {
-                    hlsRef.current.startLoad();
+                    hlsRef.current.startLoad(cur);
                   } catch {}
                 }
               } else if (hlsRef.current) {
@@ -1218,7 +1287,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             initialResumeHandled.current = false;
           }
 
-          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 3) {
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 5) {
             mediaRecoveries += 1;
             hls.recoverMediaError();
             return;
@@ -1226,8 +1295,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
           if (
             data.type === Hls.ErrorTypes.NETWORK_ERROR &&
-            (streamStarted || hasStartedPlayingRef.current) &&
-            networkRecoveries < 4
+            networkRecoveries < 8
           ) {
             networkRecoveries += 1;
             const targetStart = recoverAt && recoverAt > 5 ? recoverAt : (desiredResume || -1);
@@ -1235,7 +1303,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               if (!cancelled && hlsRef.current === hls) {
                 hls.startLoad(targetStart);
               }
-            }, 500 * networkRecoveries);
+            }, Math.min(2500, 400 * networkRecoveries));
             return;
           }
 
@@ -1280,7 +1348,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       video.removeEventListener('error', onNativeError);
       stopCurrentPlayback();
     };
-  }, [currentStreamIndex, streams, media.id, isTV, season, episode, activeEpisodeKey, stopCurrentPlayback, getPreservedResumeTime]);
+  }, [activeStreamUrl, retryCount, media.id, isTV, season, episode, activeEpisodeKey, stopCurrentPlayback, getPreservedResumeTime]);
 
   // ---------- Load Selected Caption File ----------
   useEffect(() => {
@@ -1349,16 +1417,21 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     if (!initialResumeHandled.current || isScrubbingRef.current) {
       const target = pendingSeekTimeRef.current ?? resumeTargetRef.current;
       if (target && target > 5 && video.duration && isFinite(video.duration) && target < video.duration - 5) {
-        if (Math.abs(cur - target) <= 5) {
+        if (Math.abs(cur - target) <= 5 || cur >= target) {
           initialResumeHandled.current = true;
           pendingSeekTimeRef.current = null;
+          resumeTargetRef.current = null;
           lastSavedTime.current = cur;
           if (!isScrubbingRef.current) setCurrentTime(cur);
-        } else if (cur < target - 5) {
+        } else if (cur < target - 5 && !lastManualSeekRef.current) {
           try {
             video.currentTime = target;
           } catch {}
         }
+      } else {
+        initialResumeHandled.current = true;
+        pendingSeekTimeRef.current = null;
+        resumeTargetRef.current = null;
       }
       return;
     }
@@ -1452,9 +1525,45 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const skip = (delta: number) => {
     const video = videoRef.current;
     if (!video) return;
-    const nextPos = Math.max(0, Math.min(video.duration || 0, video.currentTime + delta));
-    video.currentTime = nextPos;
-    if (initialResumeHandled.current && video.duration && isFinite(video.duration) && nextPos >= 5) {
+
+    // Clear any initial auto-resume lock so it never snaps time back after user skips
+    initialResumeHandled.current = true;
+    pendingSeekTimeRef.current = null;
+    resumeTargetRef.current = null;
+
+    const now = Date.now();
+    const recentManual =
+      lastManualSeekRef.current && now - lastManualSeekRef.current.at < 700
+        ? lastManualSeekRef.current.time
+        : null;
+    const baseTime = recentManual !== null ? recentManual : (isFinite(video.currentTime) ? video.currentTime : 0);
+    const hasValidDuration = Boolean(video.duration && isFinite(video.duration) && video.duration > 0);
+    const maxTime = hasValidDuration ? video.duration : Math.max(baseTime + Math.max(0, delta), 0);
+    const nextPos = Math.max(0, Math.min(maxTime, baseTime + delta));
+
+    lastManualSeekRef.current = { time: nextPos, at: now };
+    setCurrentTime(nextPos);
+    try {
+      video.currentTime = nextPos;
+    } catch {}
+
+    // If target falls outside currently buffered HLS ranges, ensure HLS starts loading from nextPos
+    if (hlsRef.current && video.buffered) {
+      let inBuffered = false;
+      for (let i = 0; i < video.buffered.length; i++) {
+        if (nextPos >= video.buffered.start(i) && nextPos <= video.buffered.end(i)) {
+          inBuffered = true;
+          break;
+        }
+      }
+      if (!inBuffered) {
+        try {
+          hlsRef.current.startLoad(nextPos);
+        } catch {}
+      }
+    }
+
+    if (video.duration && isFinite(video.duration) && nextPos >= 5) {
       lastSavedTime.current = nextPos;
       latestSnapshotRef.current = {
         episodeKey: activeEpisodeKey,
@@ -1641,9 +1750,25 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if (video) {
         initialResumeHandled.current = true;
         pendingSeekTimeRef.current = null;
+        resumeTargetRef.current = null;
+        lastManualSeekRef.current = { time: latestTarget, at: Date.now() };
         try {
           video.currentTime = latestTarget;
         } catch {}
+        if (hlsRef.current && video.buffered) {
+          let inBuffered = false;
+          for (let i = 0; i < video.buffered.length; i++) {
+            if (latestTarget >= video.buffered.start(i) && latestTarget <= video.buffered.end(i)) {
+              inBuffered = true;
+              break;
+            }
+          }
+          if (!inBuffered) {
+            try {
+              hlsRef.current.startLoad(latestTarget);
+            } catch {}
+          }
+        }
         if (video.duration && isFinite(video.duration) && latestTarget >= 5) {
           lastSavedTime.current = latestTarget;
           watchHistoryService.saveProgress(media, latestTarget, video.duration, isTV, season, episode, {
@@ -2378,7 +2503,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   className="px-2.5 h-9 rounded-lg hover:bg-white/10 text-white/85 hover:text-white flex items-center gap-1.5 transition-all cursor-pointer text-xs font-semibold whitespace-nowrap shrink-0"
                 >
                   <Server className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
-                  <span className="hidden md:inline max-w-[140px] truncate">{currentStream?.providerName || 'Server'}</span>
+                  <span className="hidden md:inline max-w-[180px] truncate">{currentStream?.providerName || 'FrostCloud'}</span>
                   <span className="text-[10px] font-mono text-white/50 tabular-nums">({streams.length})</span>
                 </button>
 
@@ -2400,8 +2525,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                         </button>
                       </div>
                     </div>
-                    <div className="flex-1 overflow-y-auto mt-2 space-y-1 pr-1 scrollbar-thin">
+                    <div className="flex-1 max-h-64 overflow-y-auto overscroll-contain scroll-smooth mt-2 space-y-1 pr-1.5 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/20 hover:[&::-webkit-scrollbar-thumb]:bg-white/35">
                       {streams.map((s, idx) => {
+                        const labelQuality =
+                          s.quality && !s.providerName.toLowerCase().includes(s.quality.toLowerCase())
+                            ? ` (${s.quality})`
+                            : '';
                         return (
                           <React.Fragment key={`${s.provider}-${idx}`}>
                             {idx === 0 && (
@@ -2424,13 +2553,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                                   localStorage.setItem(`frosthub_manual_server_${media.id}`, s.provider);
                                 } catch {}
                               }}
-                              className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer ${
+                              className={`w-full text-left px-3 py-2.5 rounded-lg flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer ${
                                 idx === currentStreamIndex ? 'bg-white/15 text-[var(--brand-blue)] font-bold' : 'text-white/80'
                               }`}
                             >
                               <span className="truncate pr-2">
                                 {s.providerName}
-                                {s.quality ? ` · ${s.quality}` : ''}
+                                {labelQuality}
                               </span>
                               {idx === currentStreamIndex && <Check className="w-3.5 h-3.5 shrink-0" />}
                             </button>

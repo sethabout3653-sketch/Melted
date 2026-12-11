@@ -11,6 +11,7 @@ import {
 } from '@mzazimhenga/providers';
 
 import {
+  NON_ENGLISH_NAME_REGEX,
   isEnglishLanguageTag,
   resolveNumericTmdbId,
   type MovieCaption,
@@ -195,12 +196,17 @@ const pstreamControls = makeProviders({
 function mapCaptions(captions: Stream['captions'], prefix: string): MovieCaption[] {
   if (!Array.isArray(captions)) return [];
   return captions
-    .filter((c) => c?.url && /^https?:\/\//i.test(c.url))
+    .filter((c) => {
+      if (!c?.url || !/^https?:\/\//i.test(c.url)) return false;
+      const lang = String(c.language || '').trim().toLowerCase();
+      const disp = String(c.display || '').trim().toLowerCase();
+      return /^en(g|glish)?$/i.test(lang) || /\benglish\b/i.test(disp);
+    })
     .map((c, idx) => ({
       id: `${prefix}-cap-${idx}`,
       url: c.url,
-      label: c.display || c.language || 'Subtitle',
-      lang: String(c.language || 'en').toLowerCase().slice(0, 3),
+      label: c.display || 'English',
+      lang: 'en',
       source: prefix,
     }));
 }
@@ -213,7 +219,8 @@ function convertPstreamStreams(
   const out: MovieStream[] = [];
   for (const s of streams) {
     if (!s) continue;
-    if (/latino|castellano|spanish|hindi|arabic/i.test(s.id || '')) continue;
+    const tagText = `${s.id || ''} ${(Array.isArray(s.flags) ? s.flags.join(' ') : '')} ${(s as any).playlist || ''}`;
+    if (NON_ENGLISH_NAME_REGEX.test(tagText) || !isEnglishLanguageTag(s.id)) continue;
     const headers: Record<string, string | null> | undefined =
       s.headers || s.preferredHeaders
         ? { ...(s.preferredHeaders || {}), ...(s.headers || {}) }

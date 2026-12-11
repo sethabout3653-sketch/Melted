@@ -5,6 +5,7 @@ import {
   loginFrostedAccount,
   markOnboardingComplete,
   registerFrostedAccount,
+  resetFrostedPassword,
   type FrostedAccountSession,
 } from '../services/frostedAuthService';
 
@@ -246,8 +247,29 @@ export const FrostedWelcomeOverlay: React.FC<FrostedWelcomeOverlayProps> = ({
                 </div>
 
                 {error && (
-                  <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-300 leading-relaxed">
-                    {error}
+                  <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-300 leading-relaxed space-y-2">
+                    <p>{error}</p>
+                    {step === 'login' && /incorrect password|wrong password/i.test(error) && (
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={async () => {
+                          if (!username.trim() || !password) return;
+                          setError(null);
+                          setIsSubmitting(true);
+                          try {
+                            const session = await resetFrostedPassword(username.trim(), password);
+                            finishOnboarding(session);
+                          } catch (resetErr: any) {
+                            setError(String(resetErr?.message || 'Unable to reset password.'));
+                            setIsSubmitting(false);
+                          }
+                        }}
+                        className="w-full py-2 px-3 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/35 text-amber-200 font-semibold transition-colors cursor-pointer"
+                      >
+                        Wrong Password? Reset Password With This & Sign In
+                      </button>
+                    )}
                   </div>
                 )}
 

@@ -35,11 +35,13 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
   ]);
   const mainNodeExtractors = NODE_EXTRA_MOVIE_PROVIDERS.filter((p) => mainNodeIds.has(p.id)).map((p) => ({
     ...p,
-    timeout: Math.min(p.timeout || 12000, 12000),
+    timeout: p.id === 'hexa' ? 9000 : 14000,
   }));
-  const pstreamSources = PSTREAM_MOVIE_PROVIDERS.filter(
-    (p) => p.id.startsWith('pstream-') && !p.id.slice('pstream-'.length).includes('-')
-  );
+  const livePstreamIds = new Set(['pstream-vidnest']);
+  const pstreamSources = PSTREAM_MOVIE_PROVIDERS.filter((p) => livePstreamIds.has(p.id)).map((p) => ({
+    ...p,
+    timeout: 9000,
+  }));
   registerExtraMovieProviders([...mainNodeExtractors, ...pstreamSources]);
 
 

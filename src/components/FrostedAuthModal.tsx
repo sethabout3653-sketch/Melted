@@ -5,6 +5,7 @@ import {
   clearLocalAccountSession,
   loginFrostedAccount,
   registerFrostedAccount,
+  resetFrostedPassword,
   type FrostedAccountSession,
 } from '../services/frostedAuthService';
 
@@ -248,8 +249,32 @@ export const FrostedAuthModal: React.FC<FrostedAuthModalProps> = ({
                   </div>
 
                   {error && (
-                    <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-600 dark:text-rose-300">
-                      {error}
+                    <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-600 dark:text-rose-300 space-y-2">
+                      <p>{error}</p>
+                      {mode === 'login' && /incorrect password|wrong password/i.test(error) && (
+                        <button
+                          type="button"
+                          disabled={isSubmitting}
+                          onClick={async () => {
+                            if (!username.trim() || !password) return;
+                            setError(null);
+                            setIsSubmitting(true);
+                            try {
+                              await resetFrostedPassword(username.trim(), password);
+                              setSuccessMsg('Password updated & signed in.');
+                              setPassword('');
+                              window.setTimeout(() => onClose(), 450);
+                            } catch (resetErr: any) {
+                              setError(String(resetErr?.message || 'Unable to reset password.'));
+                            } finally {
+                              setIsSubmitting(false);
+                            }
+                          }}
+                          className="w-full py-2 px-3 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/35 text-amber-700 dark:text-amber-200 font-semibold transition-colors cursor-pointer"
+                        >
+                          Wrong Password? Reset Password With This & Sign In
+                        </button>
+                      )}
                     </div>
                   )}
 
