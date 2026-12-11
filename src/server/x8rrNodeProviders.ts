@@ -397,7 +397,8 @@ export async function hexaExtract(
           return {
             url,
             type: /\.mp4(\?|$)/i.test(url) ? 'file' : 'hls',
-            provider: 'hexa',
+            // Each Hexa CDN server is its own FrostCloud source.
+            provider: `hexa-${server}`,
             providerName: 'Hexa ' + server[0].toUpperCase() + server.slice(1),
             headers: { Referer: HEXA_SITE + '/', Origin: HEXA_SITE },
           };

@@ -14,11 +14,13 @@ import {
   renderX8rrEmbedHtml,
   listMovieProviders,
   listMovieProvidersAsync,
+  toClientStreams,
+  toClientProviders,
   isNonEnglishAudioLine,
   type ScrapeProgressEvent,
 } from './x8rrMoviesEngine';
 import { NODE_EXTRA_MOVIE_PROVIDERS } from './x8rrNodeProviders';
-import { PSTREAM_SOURCE_PROVIDERS } from './pstreamProviders';
+import { PSTREAM_SOURCE_PROVIDERS, PSTREAM_MOVIE_PROVIDERS } from './pstreamProviders';
 import { initX8rrMusicEngine } from './x8rrMusicEngine';
 
 export function initSethsrcEngine(app: express.Express, baseDir: string) {
@@ -44,7 +46,13 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
     ...p,
     timeout: p.id === 'pstream-vidnest' ? 9000 : 12000,
   }));
-  registerExtraMovieProviders([...mainNodeExtractors, ...pstreamSources]);
+  // Standalone embed tasks: each embed scraper (its own CDN family) run
+  // across every source — more distinct CDN coverage in wave 2.
+  const pstreamEmbeds = PSTREAM_MOVIE_PROVIDERS.filter((p) => p.id.startsWith('pstream-embed-')).map((p) => ({
+    ...p,
+    timeout: 12000,
+  }));
+  registerExtraMovieProviders([...mainNodeExtractors, ...pstreamSources, ...pstreamEmbeds]);
 
 
 
@@ -501,9 +509,9 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     try {
       const providers = await listMovieProvidersAsync();
-      res.json({ providers });
+      res.json({ providers: toClientProviders(providers) });
     } catch {
-      res.json({ providers: listMovieProviders() });
+      res.json({ providers: toClientProviders(listMovieProviders()) });
     }
   });
 
@@ -583,14 +591,14 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
           onPartialStreams: (partialStreams) => {
             if (partialStreams.length > 0) {
               partialSent = true;
-              sendEvent('streams', { streams: partialStreams, partial: true });
+              sendEvent('streams', { streams: toClientStreams(partialStreams), partial: true });
             }
           },
         }
       );
 
       if (!closed && !res.writableEnded) {
-        sendEvent('done', { streams, partialSent, providers: listMovieProviders() });
+        sendEvent('done', { streams: toClientStreams(streams), partialSent, providers: toClientProviders(listMovieProviders()) });
         res.end();
       }
     } catch {
@@ -621,7 +629,7 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
       res.setHeader('Access-Control-Allow-Origin', '*');
       const { bypassCache, requestedProvider, mode } = parseScrapeParams(req);
       const streams = await scrapeMovieStreams('movie', req.params.tmdbId, undefined, undefined, bypassCache, requestedProvider, { mode });
-      res.json({ streams, providers: listMovieProviders() });
+      res.json({ streams: toClientStreams(streams), providers: toClientProviders(listMovieProviders()) });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Stream scrape failed' });
     }
@@ -638,7 +646,7 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
       res.setHeader('Access-Control-Allow-Origin', '*');
       const { bypassCache, requestedProvider, mode } = parseScrapeParams(req);
       const streams = await scrapeMovieStreams('tv', tmdbId, season, episode, bypassCache, requestedProvider, { mode });
-      res.json({ streams, providers: listMovieProviders() });
+      res.json({ streams: toClientStreams(streams), providers: toClientProviders(listMovieProviders()) });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Stream scrape failed' });
     }

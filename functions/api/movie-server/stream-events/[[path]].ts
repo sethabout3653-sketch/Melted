@@ -1,4 +1,4 @@
-import { scrapeMovieStreams, listMovieProviders, type ScrapeProgressEvent } from '../../../../src/server/x8rrMoviesEngine';
+import { scrapeMovieStreams, listMovieProviders, toClientStreams, toClientProviders, type ScrapeProgressEvent } from '../../../../src/server/x8rrMoviesEngine';
 
 const SSE_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -93,13 +93,13 @@ export async function onRequest(context: {
           onPartialStreams: (partialStreams) => {
             if (partialStreams.length > 0) {
               partialSent = true;
-              sendEvent('streams', { streams: partialStreams, partial: true });
+              sendEvent('streams', { streams: toClientStreams(partialStreams), partial: true });
             }
           },
         }
       );
 
-      sendEvent('done', { streams, partialSent, providers: listMovieProviders() });
+      sendEvent('done', { streams: toClientStreams(streams), partialSent, providers: toClientProviders(listMovieProviders()) });
     } catch {
       sendEvent('error', { error: 'Stream resolution failed' });
     } finally {

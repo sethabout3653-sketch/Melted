@@ -1115,8 +1115,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     video.addEventListener('seeked', onSeeked);
     video.addEventListener('error', onNativeError);
 
-    let proxied = `/api/movie-server/proxy?url=${encodeURIComponent(stream.url)}`;
-    if (stream.headers && Object.keys(stream.headers).length > 0) {
+    // FrostCloud token URLs already point at our stream-through proxy
+    // with upstream headers bound server-side — use them as-is.
+    const isFrostProxy = stream.url.startsWith('/api/movie-server/proxy?');
+    let proxied = isFrostProxy ? stream.url : `/api/movie-server/proxy?url=${encodeURIComponent(stream.url)}`;
+    if (!isFrostProxy && stream.headers && Object.keys(stream.headers).length > 0) {
       proxied += `&headers=${encodeURIComponent(JSON.stringify(stream.headers))}`;
     }
 
@@ -1824,8 +1827,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       return;
     }
 
-    let proxied = `/api/movie-server/proxy?url=${encodeURIComponent(currentStream.url)}`;
-    if (currentStream.headers && Object.keys(currentStream.headers).length > 0) {
+    const isFrostProxy = currentStream.url.startsWith('/api/movie-server/proxy?');
+    let proxied = isFrostProxy ? currentStream.url : `/api/movie-server/proxy?url=${encodeURIComponent(currentStream.url)}`;
+    if (!isFrostProxy && currentStream.headers && Object.keys(currentStream.headers).length > 0) {
       proxied += `&headers=${encodeURIComponent(JSON.stringify(currentStream.headers))}`;
     }
 

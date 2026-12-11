@@ -1,4 +1,4 @@
-import { listMovieProvidersAsync } from '../../../src/server/x8rrMoviesEngine';
+import { listMovieProvidersAsync, toClientProviders } from '../../../src/server/x8rrMoviesEngine';
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -12,7 +12,7 @@ export async function onRequest(context?: { request?: Request }): Promise<Respon
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
   const providers = await listMovieProvidersAsync();
-  return new Response(JSON.stringify({ providers }), {
+  return new Response(JSON.stringify({ providers: toClientProviders(providers) }), {
     status: 200,
     headers: CORS_HEADERS,
   });

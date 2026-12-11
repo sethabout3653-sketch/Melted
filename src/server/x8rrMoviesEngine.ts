@@ -692,7 +692,8 @@ async function vidzeeExtract(
           return {
             url: String(data.url).trim(),
             type: /\.(mp4|mkv|webm)(\?|$)/i.test(data.url) ? 'file' : 'hls',
-            provider: 'vidzee',
+            // Each VidZee CDN server is its own FrostCloud source.
+            provider: `vidzee-${server.id.replace(/[^a-z0-9]/gi, '').toLowerCase()}`,
             providerName: 'VidZee ' + server.label,
             headers,
             englishVerified: /english/i.test(server.label) || /^(en|eng|english)$/i.test(String(data.language || data.lang || '').trim()),
@@ -773,7 +774,8 @@ async function vidrockExtract(
                     url: String(q.url).trim(),
                     type: /\.m3u8/i.test(q.url) ? 'hls' : 'file',
                     quality: q.resolution + 'p',
-                    provider: 'vidrock',
+                    // Each VidRock CDN list is its own FrostCloud source.
+                    provider: `vidrock-${String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'main'}`,
                     providerName: 'VidRock ' + name,
                     headers: PLAY_HEADERS,
                     englishVerified: isExplicitEn,
@@ -788,7 +790,7 @@ async function vidrockExtract(
           {
             url: url.trim(),
             type: src.type === 'mp4' ? 'file' : 'hls',
-            provider: 'vidrock',
+            provider: `vidrock-${String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'main'}`,
             providerName: 'VidRock ' + name,
             headers: PLAY_HEADERS,
             englishVerified: isExplicitEn,
@@ -974,7 +976,8 @@ function makeVidnestStream(
   const s: MovieStream = {
     url: url.trim().replace(/\s+/g, ''),
     type: opts.type === 'mp4' ? 'file' : 'hls',
-    provider: 'vidnest',
+    // Each VidNest CDN server (catflix/filxer/gama/...) is its own source.
+    provider: `vidnest-${server}`,
     providerName: `VidNest ${server[0].toUpperCase()}${server.slice(1)}${opts.label ? ` (${opts.label})` : ''}`,
     englishVerified: opts.englishVerified,
   };
@@ -1183,7 +1186,7 @@ async function vidprimeExtract(
   ];
   const res = await Promise.all(
     SERVERS.map(([key, label]) =>
-      vidoraBaseExtract('https://vidprime.top', 'vidprime', `VidPrime ${label}`, key, type, tmdbId, season, episode)
+      vidoraBaseExtract('https://vidprime.top', `vidprime-${key}`, `VidPrime ${label}`, key, type, tmdbId, season, episode)
     )
   );
   return res.flat();
@@ -1980,7 +1983,11 @@ export async function scrapeMovieStreams(
         : allProviders.filter((p) => !FAST_WAVE1_IDS.has(p.id));
 
     if (wave1.length > 0) {
-      await runBatchWithDeadline(wave1, 'pstream', 10_000, 1_500, 3);
+      // Single-server requests get a full provider timeout — the extract
+      // plus liveness check routinely exceeds the 10s auto-scan budget,
+      // which made ?provider= lookups return 0 streams.
+      const scoped = providerScope !== 'all';
+      await runBatchWithDeadline(wave1, 'pstream', scoped ? 25_000 : 10_000, scoped ? 3_000 : 1_500, scoped ? 1 : 3);
     }
 
     // Search EVERYWHERE, not just when wave 1 found nothing: wave 2 only
@@ -2024,6 +2031,84 @@ export async function scrapeMovieStreams(
 const BLOCKED_HEADERS = new Set(['host', 'content-length', 'connection', 'range']);
 const PASS_HEADERS = ['content-type', 'content-length', 'content-range', 'accept-ranges'];
 
+/**
+ * FrostCloud stream-through tokens.
+ *
+ * Media files stay on the upstream provider CDNs (nothing is hosted or
+ * stored here). Clients only ever receive FrostCloud proxy URLs with
+ * opaque tokens; the real upstream URL + required headers exist only
+ * in this server-side map.
+ */
+interface ProxyTokenEntry {
+  url: string;
+  headers?: Record<string, string | null>;
+  expiresAt: number;
+}
+const proxyTokens = new Map<string, ProxyTokenEntry>();
+const PROXY_TOKEN_TTL_MS = 4 * 3600 * 1000;
+const PROXY_TOKEN_MAX = 8000;
+
+function pruneProxyTokens(): void {
+  const now = Date.now();
+  for (const [k, v] of proxyTokens) {
+    if (v.expiresAt <= now) proxyTokens.delete(k);
+    else break;
+  }
+  if (proxyTokens.size > PROXY_TOKEN_MAX) {
+    const it = proxyTokens.keys();
+    let excess = proxyTokens.size - PROXY_TOKEN_MAX / 2;
+    while (excess-- > 0) {
+      const n = it.next();
+      if (n.done) break;
+      proxyTokens.delete(n.value);
+    }
+  }
+}
+
+export function mintProxyUrl(url: string, headers?: Record<string, string | null>): string {
+  pruneProxyTokens();
+  const token = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(18)));
+  proxyTokens.set(token, {
+    url,
+    headers: headers ? { ...headers } : undefined,
+    expiresAt: Date.now() + PROXY_TOKEN_TTL_MS,
+  });
+  return `/api/movie-server/proxy?t=${token}`;
+}
+
+function resolveProxyToken(token: string): ProxyTokenEntry | null {
+  const entry = proxyTokens.get(token);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    proxyTokens.delete(token);
+    return null;
+  }
+  return entry;
+}
+
+/**
+ * Edge transform: raw upstream streams -> client-safe FrostCloud streams.
+ * Strips the real provider id/name and upstream headers; replaces the
+ * upstream URL with a FrostCloud proxy token URL.
+ */
+export function toClientStreams(streams: MovieStream[]): MovieStream[] {
+  return (streams || []).map((s) => {
+    const copy: MovieStream = { ...s };
+    const headers = s.headers;
+    delete copy.sourceProvider;
+    delete copy.sourceProviderName;
+    delete copy.headers;
+    copy.url = mintProxyUrl(s.url, headers);
+    return copy;
+  });
+}
+
+export function toClientProviders(
+  providers: Array<{ id: string; name: string; sourceProvider?: string }>
+): Array<{ id: string; name: string }> {
+  return (providers || []).map((p) => ({ id: p.id, name: p.name }));
+}
+
 function parseProxyHeaders(raw: string | null): Record<string, string | null> {
   if (!raw) return {};
   try {
@@ -2052,7 +2137,20 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
   }
 
   const reqUrl = new URL(request.url);
-  const targetUrl = (reqUrl.searchParams.get('url') || '').trim();
+  let targetUrl = (reqUrl.searchParams.get('url') || '').trim();
+  let tokenHeaders: Record<string, string | null> | undefined;
+  const tokenParam = reqUrl.searchParams.get('t');
+  if (tokenParam) {
+    const entry = resolveProxyToken(tokenParam);
+    if (!entry) {
+      return new Response(JSON.stringify({ error: 'proxy token expired or unknown' }), {
+        status: 410,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    targetUrl = entry.url;
+    tokenHeaders = entry.headers;
+  }
   if (!targetUrl) {
     return new Response(JSON.stringify({ error: 'url required' }), {
       status: 400,
@@ -2077,7 +2175,8 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
   }
 
   const rawHeadersParam = reqUrl.searchParams.get('headers');
-  const headers = upstreamHeaders(targetUrl, parseProxyHeaders(rawHeadersParam));
+  // Token-bound headers (server-side) win over any client-supplied ones.
+  const headers = upstreamHeaders(targetUrl, { ...parseProxyHeaders(rawHeadersParam), ...(tokenHeaders || {}) });
   const reqRange = request.headers.get('range');
   const rangeMatch = reqRange?.match(/^bytes=(\d+)-(\d*)$/);
   if (rangeMatch) {
@@ -2131,10 +2230,15 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
       }
       const rawText = new TextDecoder().decode(merged);
       const hostToken = new URL(targetUrl).searchParams.get('token');
-      const hq = rawHeadersParam ? `&headers=${encodeURIComponent(rawHeadersParam)}` : '';
       const resolvedBase = r.url || targetUrl;
-      const wrap = (ref: string) =>
-        `/api/movie-server/proxy?url=${encodeURIComponent(childUrl(ref, resolvedBase, hostToken))}${hq}`;
+      // Segment/playlist URLs are tokenized too — the manifest served to
+      // the client contains only FrostCloud proxy tokens, never CDN URLs.
+      const wrap = (ref: string) => {
+        const abs = childUrl(ref, resolvedBase, hostToken);
+        const hdrs: Record<string, string | null> = { ...headers };
+        delete hdrs.Range;
+        return mintProxyUrl(abs, hdrs);
+      };
 
       let firstEnglishAudioAssigned = false;
       const text = rawText
@@ -2635,6 +2739,7 @@ export function renderX8rrEmbedHtml(
     let removeVideoHandlers = null;
 
     function proxyUrl(stream) {
+      if (typeof stream.url === 'string' && stream.url.startsWith('/api/movie-server/proxy?')) return stream.url;
       let url = '/api/movie-server/proxy?url=' + encodeURIComponent(stream.url);
       if (stream.headers) {
         url += '&headers=' + encodeURIComponent(JSON.stringify(stream.headers));

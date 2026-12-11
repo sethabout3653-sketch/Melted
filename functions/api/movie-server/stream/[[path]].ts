@@ -1,4 +1,4 @@
-import { scrapeMovieStreams, listMovieProviders } from '../../../../src/server/x8rrMoviesEngine';
+import { scrapeMovieStreams, listMovieProviders, toClientStreams, toClientProviders } from '../../../../src/server/x8rrMoviesEngine';
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -35,7 +35,7 @@ export async function onRequest(context: {
   try {
     if (parts[0] === 'movie' && parts[1]) {
       const streams = await scrapeMovieStreams('movie', decodeURIComponent(parts[1]), undefined, undefined, bypassCache, requestedProvider, { mode });
-      return new Response(JSON.stringify({ streams, providers: listMovieProviders() }), { status: 200, headers: CORS_HEADERS });
+      return new Response(JSON.stringify({ streams: toClientStreams(streams), providers: toClientProviders(listMovieProviders()) }), { status: 200, headers: CORS_HEADERS });
     }
     if (parts[0] === 'tv' && parts[1] && parts[2] && parts[3]) {
       const streams = await scrapeMovieStreams(
@@ -47,7 +47,7 @@ export async function onRequest(context: {
         requestedProvider,
         { mode }
       );
-      return new Response(JSON.stringify({ streams, providers: listMovieProviders() }), { status: 200, headers: CORS_HEADERS });
+      return new Response(JSON.stringify({ streams: toClientStreams(streams), providers: toClientProviders(listMovieProviders()) }), { status: 200, headers: CORS_HEADERS });
     }
     return new Response(JSON.stringify({ error: 'Invalid movie stream path' }), {
       status: 400,
