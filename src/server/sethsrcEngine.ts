@@ -11,7 +11,6 @@ import {
   handleMovieStreamProxy,
   handleMovieCaptionProxy,
   registerExtraMovieProviders,
-  renderX8rrEmbedHtml,
   listMovieProviders,
   listMovieProvidersAsync,
   toClientStreams,
@@ -20,7 +19,6 @@ import {
   type ScrapeProgressEvent,
 } from './x8rrMoviesEngine';
 import { NODE_EXTRA_MOVIE_PROVIDERS } from './x8rrNodeProviders';
-import { PSTREAM_SOURCE_PROVIDERS, PSTREAM_MOVIE_PROVIDERS } from './pstreamProviders';
 import { initX8rrMusicEngine } from './x8rrMusicEngine';
 
 export function initSethsrcEngine(app: express.Express, baseDir: string) {
@@ -32,31 +30,10 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
     ...p,
     timeout: p.id.startsWith('hexa') ? 9000 : 14000,
   }));
-  // Register EVERY P-Stream source (previously only pstream-vidnest was),
-  // so media is searched across all sources/embeds, not just one.
-  // Each source task internally tries all of its embeds already.
-  const pstreamSources = PSTREAM_SOURCE_PROVIDERS.map((p) => ({
-    ...p,
-    timeout: p.id === 'pstream-vidnest' ? 9000 : 12000,
-  }));
-  // Standalone embed tasks: each embed scraper (its own CDN family) run
-  // across every source — more distinct CDN coverage in wave 2.
-  const pstreamEmbeds = PSTREAM_MOVIE_PROVIDERS.filter((p) => p.id.startsWith('pstream-embed-')).map((p) => ({
-    ...p,
-    timeout: 12000,
-  }));
-  // Source×embed combo routes (308): each is a real distinct CDN route
-  // (this source's embed on that embed CDN). They run in wave 3 only when
-  // waves 1-2 found few live streams; source embed lists are cached, and
-  // results are deduped by URL downstream.
-  const pstreamCombos = PSTREAM_MOVIE_PROVIDERS.filter(
-    (p) => !p.id.startsWith('pstream-embed-') && !PSTREAM_SOURCE_PROVIDERS.some((s) => s.id === p.id)
-  ).map((p) => ({
-    ...p,
-    wave: 3 as const,
-    timeout: 12000,
-  }));
-  registerExtraMovieProviders([...mainNodeExtractors, ...pstreamSources, ...pstreamEmbeds, ...pstreamCombos]);
+  // x8rr/movies CDN providers only (P-Stream removed): every stream is
+  // resolved by the engine's own CDN extractors and served through the
+  // stream-through proxy — no direct embeds, nothing self-hosted.
+  registerExtraMovieProviders([...mainNodeExtractors]);
 
 
 
@@ -977,25 +954,6 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
     }
   });
 
-  // 5. Single-Server Embed Routes powered by x8rr/movies (/embed/movie/:id, /embed/tv/:id/:season?/:episode?)
-  app.get('/embed/movie/:id', (req, res) => {
-    const tmdbId = req.params.id;
-    const html = renderX8rrEmbedHtml(`Movie #${tmdbId}`, false, tmdbId);
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.send(html);
-  });
-
-  app.get('/embed/tv/:id/:season?/:episode?', (req, res) => {
-    const tmdbId = req.params.id;
-    const season = parseInt(req.params.season || '1', 10);
-    const episode = parseInt(req.params.episode || '1', 10);
-    const html = renderX8rrEmbedHtml(`Series #${tmdbId}`, true, tmdbId, season, episode);
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.send(html);
-  });
-
   // 8. Dynamic M3U Playlist Export for LG TV / VLC / IPTV Players (/api/playlist.m3u)
   app.get(['/api/playlist.m3u', '/api/playlist.m3u8'], (req, res) => {
     const host = req.get('host') || 'localhost:3000';
@@ -1082,7 +1040,5 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
 
   console.log('🚀 Sethsrc Streaming & Transcoding Engine initialized successfully');
   console.log(`📺 Sethsrc Stream directory: /stream`);
-  console.log(`🎬 Sethsrc Movie Embed: /embed/movie/:id`);
-  console.log(`📺 Sethsrc TV Embed: /embed/tv/:id/:season/:episode`);
   console.log(`📑 Sethsrc Live M3U Playlist: /api/playlist.m3u`);
 }

@@ -2028,6 +2028,7 @@ export async function scrapeMovieStreams(
     message: `Connecting to ${firstNode.name}...`,
   });
 
+  const runAllWaves = async () => {
   if (allProviders.length > 0) {
     const wave1 =
       providerScope !== 'all'
@@ -2061,7 +2062,7 @@ export async function scrapeMovieStreams(
         state: 'connecting',
         message: 'Searching deeper servers...',
       });
-      await runBatchWithDeadline(wave2, 'fallback', 15_000, 1_500, 6);
+      await runBatchWithDeadline(wave2, 'fallback', 20_000, 1_500, 6);
     }
 
     // Wave 3 (deep CDN mirrors, e.g. P-Stream source×embed routes): only
@@ -2075,7 +2076,7 @@ export async function scrapeMovieStreams(
         state: 'connecting',
         message: 'Searching deep CDN mirrors...',
       });
-      await runBatchWithDeadline(wave3, 'fallback', 20_000, 2_000, 8);
+      await runBatchWithDeadline(wave3, 'fallback', 25_000, 2_000, 8);
     }
 
     const livePrimary = collectLiveOnly();
@@ -2085,8 +2086,39 @@ export async function scrapeMovieStreams(
       } catch {}
     }
   }
+  };
 
-  const seedStreams = collect().filter((s) => !NON_ENGLISH_NAME_REGEX.test(`${s.providerName} ${s.url}`));
+  const collectSeeds = (): MovieStream[] =>
+    collect().filter((s) => !NON_ENGLISH_NAME_REGEX.test(`${s.providerName} ${s.url}`));
+
+  await runAllWaves();
+  let seedStreams = collectSeeds();
+
+  // Self-healing retry: transient upstream timeouts / rate-limits are the
+  // #1 cause of "no servers found". One full fresh retry (cleared slots
+  // and liveness verdicts) before giving up; attempt-1 unverified seeds
+  // are kept as a last resort if the retry also finds nothing live.
+  if (collectLiveOnly().length === 0 && !options?.signal?.aborted) {
+    const firstAttemptSeeds = seedStreams;
+    liveSlots.forEach((a) => (a.length = 0));
+    fallbackSlots.forEach((a) => (a.length = 0));
+    aliveCheckCache.clear();
+    emit({
+      phase: 'fallback',
+      providerId: firstNode.id,
+      providerName: firstNode.name,
+      state: 'connecting',
+      message: 'Servers timed out — retrying scan...',
+    });
+    await runAllWaves();
+    const retrySeeds = collectSeeds();
+    if (collectLiveOnly().length > 0 || retrySeeds.length > firstAttemptSeeds.length) {
+      seedStreams = retrySeeds;
+    } else if (firstAttemptSeeds.length > 0) {
+      seedStreams = firstAttemptSeeds;
+    }
+  }
+
   const streams = expandTo500(seedStreams);
 
   if (streams.length > 0) {
@@ -2759,214 +2791,3 @@ export async function handleMovieCaptionProxy(request: Request): Promise<Respons
   }
 }
 
-export function renderX8rrEmbedHtml(
-  title: string,
-  isTV: boolean,
-  tmdbId: string,
-  season = 1,
-  episode = 1
-): string {
-  const apiPath = isTV
-    ? `/api/movie-server/stream/tv/${encodeURIComponent(tmdbId)}/${season}/${episode}`
-    : `/api/movie-server/stream/movie/${encodeURIComponent(tmdbId)}`;
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${title}</title>
-  <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body, html { width: 100%; height: 100%; background: #000; color: #fff; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
-    #video { width: 100%; height: 100%; object-fit: contain; background: #000; }
-    #status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; font-size: 13px; color: #cbd5e1; pointer-events: none; background: rgba(0,0,0,0.62); z-index: 2; }
-    #status.hidden { display: none; }
-    #server-picker { position: absolute; top: 14px; left: 14px; z-index: 5; display: flex; align-items: center; gap: 9px; max-width: calc(100% - 28px); padding: 9px 11px; border: 1px solid rgba(255,255,255,.16); border-radius: 9px; background: rgba(15,15,18,.88); color: #fff; }
-    #server-picker[hidden] { display: none; }
-    #server-picker label { color: #cbd5e1; font-size: 12px; white-space: nowrap; }
-    #server-select { min-width: 150px; max-width: min(64vw, 340px); padding: 7px 28px 7px 9px; border: 1px solid #475569; border-radius: 6px; background: #18181b; color: #fff; font: inherit; font-size: 12px; }
-    #server-select:focus { outline: 2px solid #94a3b8; outline-offset: 2px; }
-  </style>
-</head>
-<body>
-  <video id="video" controls autoplay playsinline></video>
-  <div id="server-picker" hidden>
-    <label for="server-select">Server</label>
-    <select id="server-select" aria-label="Choose a streaming server"></select>
-  </div>
-  <div id="status">Loading available servers...</div>
-  <script>
-    const apiPath = ${JSON.stringify(apiPath)};
-    const video = document.getElementById('video');
-    const status = document.getElementById('status');
-    const serverPicker = document.getElementById('server-picker');
-    const serverSelect = document.getElementById('server-select');
-
-    let hls = null;
-    let streams = [];
-    let activeAttempt = 0;
-    let stallTimer = null;
-    let removeVideoHandlers = null;
-
-    function proxyUrl(stream) {
-      if (typeof stream.url === 'string' && stream.url.startsWith('/api/movie-server/proxy?')) return stream.url;
-      let url = '/api/movie-server/proxy?url=' + encodeURIComponent(stream.url);
-      if (stream.headers) {
-        url += '&headers=' + encodeURIComponent(JSON.stringify(stream.headers));
-      }
-      return url;
-    }
-
-    function showStatus(message) {
-      status.textContent = message;
-      status.classList.remove('hidden');
-    }
-
-    function stopCurrentPlayback() {
-      if (stallTimer !== null) {
-        clearTimeout(stallTimer);
-        stallTimer = null;
-      }
-
-      if (removeVideoHandlers) {
-        removeVideoHandlers();
-        removeVideoHandlers = null;
-      }
-
-      if (hls) {
-        hls.destroy();
-        hls = null;
-      }
-
-      video.pause();
-      video.removeAttribute('src');
-      video.load();
-    }
-
-    function failAttempt(attempt, message) {
-      if (attempt !== activeAttempt) return;
-      stopCurrentPlayback();
-      showStatus(message + ' Select another listed server to try it.');
-    }
-
-    function playAt(index) {
-      const stream = streams[index];
-      if (!stream) {
-        showStatus('That server is not available.');
-        return;
-      }
-
-      const attempt = ++activeAttempt;
-      stopCurrentPlayback();
-      serverSelect.value = String(index);
-      showStatus('Connecting to ' + (stream.providerName || ('Server ' + (index + 1))) + '...');
-
-      const onPlaying = () => {
-        if (attempt !== activeAttempt) return;
-        if (stallTimer !== null) {
-          clearTimeout(stallTimer);
-          stallTimer = null;
-        }
-        status.classList.add('hidden');
-      };
-
-      const onVideoError = () => {
-        failAttempt(attempt, 'The selected server could not play this stream.');
-      };
-
-      video.addEventListener('playing', onPlaying);
-      video.addEventListener('error', onVideoError);
-      removeVideoHandlers = () => {
-        video.removeEventListener('playing', onPlaying);
-        video.removeEventListener('error', onVideoError);
-      };
-
-      stallTimer = setTimeout(() => {
-        failAttempt(attempt, 'The selected server did not start in time.');
-      }, 12000);
-
-      const src = proxyUrl(stream);
-      if (stream.type === 'hls') {
-        if (window.Hls && window.Hls.isSupported()) {
-          hls = new window.Hls({ enableWorker: true });
-          hls.on(window.Hls.Events.ERROR, (_event, data) => {
-            if (data && data.fatal) {
-              failAttempt(attempt, 'The selected HLS server failed.');
-            }
-          });
-          hls.loadSource(src);
-          hls.attachMedia(video);
-          hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
-            if (attempt === activeAttempt) video.play().catch(() => {});
-          });
-        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-          video.src = src;
-          video.play().catch(() => {});
-        } else {
-          failAttempt(attempt, 'This browser does not support HLS playback.');
-        }
-      } else {
-        video.src = src;
-        video.play().catch(() => {});
-      }
-    }
-
-    function populateServerPicker(selectedIndex = 0) {
-      serverSelect.replaceChildren();
-      streams.forEach((stream, index) => {
-        const option = document.createElement('option');
-        option.value = String(index);
-        let label = stream.providerName || stream.provider || ('Server ' + (index + 1));
-        if (stream.quality) label += ' · ' + stream.quality;
-        if (stream.englishVerified) label += ' · English';
-        option.textContent = label;
-        serverSelect.appendChild(option);
-      });
-      serverSelect.value = String(selectedIndex);
-      serverPicker.hidden = streams.length === 0;
-    }
-
-    serverSelect.addEventListener('change', () => {
-      const val = serverSelect.value;
-      if (val.startsWith('provider:')) {
-        const providerId = val.slice('provider:'.length);
-        loadStreamsForProvider(providerId);
-        return;
-      }
-      const index = Number(val);
-      if (Number.isInteger(index) && index >= 0 && index < streams.length) {
-        playAt(index);
-      }
-    });
-
-    function loadStreamsForProvider(providerId) {
-      const url = providerId
-        ? apiPath + (apiPath.includes('?') ? '&' : '?') + 'provider=' + encodeURIComponent(providerId)
-        : apiPath;
-      showStatus(providerId ? ('Loading ' + providerId + ' server...') : 'Loading available servers...');
-      fetch(url, { cache: 'no-store' })
-        .then((response) => {
-          if (!response.ok) throw new Error('Stream request failed (' + response.status + ')');
-          return response.json();
-        })
-        .then((data) => {
-          streams = Array.isArray(data.streams) ? data.streams : [];
-          if (!streams.length) {
-            showStatus('No verified streaming servers were returned.');
-            return;
-          }
-          populateServerPicker(0);
-          playAt(0);
-        })
-        .catch((error) => {
-          showStatus(error && error.message ? error.message : 'Failed to connect to the movie server.');
-        });
-    }
-
-    loadStreamsForProvider('');
-  </script>
-</body>
-</html>`;
-}

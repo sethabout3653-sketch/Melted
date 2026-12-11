@@ -998,6 +998,25 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       }
     }, 30000);
 
+    // Mid-playback stall watchdog: playback started but the CDN stopped
+    // feeding the decoder (currentTime frozen + readyState low) — fail
+    // over to the next server after 12s instead of freezing forever.
+    let lastProgressAt = Date.now();
+    let lastSeenTime = 0;
+    const onTimeUpdate = () => {
+      if (video.currentTime > lastSeenTime + 0.05 || video.currentTime < lastSeenTime) {
+        lastSeenTime = video.currentTime;
+        lastProgressAt = Date.now();
+      }
+    };
+    video.addEventListener('timeupdate', onTimeUpdate);
+    const stallWatchdog = window.setInterval(() => {
+      if (cancelled || !streamStarted || video.paused || video.ended) return;
+      if (Date.now() - lastProgressAt > 12_000 && video.readyState < 3) {
+        failoverToNext();
+      }
+    }, 4000);
+
     let seekAttemptCount = 0;
     const tryApplyDesiredSeek = () => {
       if (cancelled) return;
@@ -1324,6 +1343,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     return () => {
       cancelled = true;
+      window.clearInterval(stallWatchdog);
+      video.removeEventListener('timeupdate', onTimeUpdate);
       if (stallTimer) clearTimeout(stallTimer);
       // Save live video position BEFORE stopCurrentPlayback resets video.currentTime to 0
       if (
