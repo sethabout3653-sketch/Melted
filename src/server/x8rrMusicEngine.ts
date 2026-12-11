@@ -614,7 +614,10 @@ async function resolvePlayableAudio(params: {
 
   const cacheKey = `${params.id || ''}|${resolvedScId}|${resolvedYtmId}|${params.artist}::${params.title}`;
   const cached = resolvedAudioCache.get(cacheKey);
-  if (cached) return cached;
+  // Never reuse a cached YTM-only outcome: it usually means direct
+  // matching timed out once, and yt-stream throttling then poisoned
+  // every play of that song for the cache TTL (stalls/disconnects).
+  if (cached && cached.kind !== 'ytm') return cached;
 
   const cleanTitle = cleanTrackTitleForSearch(params.title);
   const rawArtist = isBogusArtistName(params.artist) ? '' : params.artist;
@@ -797,13 +800,24 @@ async function resolvePlayableAudio(params: {
       return out;
     }
 
+    // YTM-only outcome: attach a broad direct-AAC fallback (title+duration
+    // matched) so the player switches off the throttled yt-stream instead
+    // of disconnecting when it stalls mid-song.
+    const broadDirect = searchTitle
+      ? await resolveNonYoutubeFallbackAudio({ title: searchTitle, artist: '', duration: params.duration }).catch(() => null)
+      : null;
     const out = {
       streamUrl: `/api/yt-stream?v=${encodeURIComponent(resolvedYtmId)}&audio=1${ytHintQs}`,
       kind: 'ytm' as const,
       source: 'ytm',
       ytmId: resolvedYtmId,
       altYtmIds,
-      fallbackStreams: [],
+      fallbackStreams: broadDirect?.streamUrl
+        ? [
+            { url: broadDirect.streamUrl, isHls: broadDirect.isHls, source: broadDirect.source, matchedDuration: broadDirect.matchedDuration },
+            ...(broadDirect.fallbackStreams || []),
+          ]
+        : [],
       altDurations: altSearch.durationById,
       matchedDuration: primaryDur,
       bitrate: 'YouTube Music',
@@ -1393,12 +1407,21 @@ export function initX8rrMusicEngine(app: express.Express): void {
     }
 
     try {
-      const fb = await resolveNonYoutubeFallbackAudio({
-        scId,
-        title: cleanTrackTitleForSearch(title) || title,
-        artist,
-        duration,
-      });
+      const cleanTitle = cleanTrackTitleForSearch(title) || title;
+      // Strict artist+title match first; broad title+duration retry so the
+      // player always has a real direct stream to fall back to.
+      const fb =
+        (await resolveNonYoutubeFallbackAudio({
+          scId,
+          title: cleanTitle,
+          artist,
+          duration,
+        }).catch(() => null)) ||
+        (await resolveNonYoutubeFallbackAudio({
+          title: cleanTitle,
+          artist: '',
+          duration,
+        }).catch(() => null));
       if (!fb) {
         return res.status(404).json({ ok: false, error: 'No matching SoundCloud stream found' });
       }

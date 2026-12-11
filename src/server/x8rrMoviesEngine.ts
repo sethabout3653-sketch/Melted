@@ -1554,7 +1554,54 @@ async function looksLikeMedia(r: Response): Promise<boolean> {
 const isEdgeWorkerRuntime = (): boolean =>
   typeof (globalThis as any).WebSocketPair !== 'undefined' || typeof process === 'undefined';
 
-async function isAlive(stream: MovieStream): Promise<'live' | 'unverified' | 'dead'> {
+// Expected runtime (seconds) from TMDB, used to reject decoy/troll clips
+// and trailers whose duration wildly mismatches the requested title
+// (e.g. a 2:46 clip served for an 11-minute cartoon episode).
+const expectedRuntimeCache = new Map<string, { at: number; sec: number | null }>();
+async function getExpectedRuntimeSec(
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season?: number | string,
+  episode?: number | string
+): Promise<number | null> {
+  const key = `${type}:${tmdbId}:${season ?? ''}:${episode ?? ''}`;
+  const hit = expectedRuntimeCache.get(key);
+  if (hit && Date.now() - hit.at < 3600_000) return hit.sec;
+  let sec: number | null = null;
+  try {
+    const apiKey = getEnvVar('TMDB_API_KEY') || getEnvVar('VITE_TMDB_API_KEY') || TMDB_DEFAULT_KEY;
+    const url =
+      type === 'movie'
+        ? `https://api.themoviedb.org/3/movie/${tmdbId}?api_key=${encodeURIComponent(apiKey)}`
+        : `https://api.themoviedb.org/3/tv/${tmdbId}/season/${Number(season) || 1}/episode/${Number(episode) || 1}?api_key=${encodeURIComponent(apiKey)}`;
+    const resp = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(5000) });
+    if (resp.ok) {
+      const data = (await resp.json()) as any;
+      const mins = Number(data?.runtime) || 0;
+      if (mins > 0) sec = mins * 60;
+      else if (type === 'tv') {
+        // Episode runtime missing: fall back to the show's episode runtime via details.
+        const showResp = await fetch(`https://api.themoviedb.org/3/tv/${tmdbId}?api_key=${encodeURIComponent(apiKey)}`, {
+          headers: { 'User-Agent': UA },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (showResp.ok) {
+          const show = (await showResp.json()) as any;
+          const avg = Array.isArray(show?.episode_runtime) ? Number(show.episode_runtime[0]) || 0 : 0;
+          if (avg > 0) sec = avg * 60;
+        }
+      }
+    }
+  } catch {}
+  expectedRuntimeCache.set(key, { at: Date.now(), sec });
+  if (expectedRuntimeCache.size > 500) {
+    const oldest = expectedRuntimeCache.keys().next().value;
+    if (oldest) expectedRuntimeCache.delete(oldest);
+  }
+  return sec;
+}
+
+async function isAlive(stream: MovieStream, expectedSec?: number | null): Promise<'live' | 'unverified' | 'dead'> {
   if (!isValidMediaUrl(stream.url)) return 'dead';
   if (NON_ENGLISH_NAME_REGEX.test(`${stream.providerName} ${stream.url}`)) {
     return 'dead';
@@ -1616,7 +1663,10 @@ async function isAlive(stream: MovieStream): Promise<'live' | 'unverified' | 'de
 
       const next = childUrl(ref, r.url || url, new URL(url).searchParams.get('token'));
       if (!text.includes('#EXT-X-STREAM-INF')) {
-        // Reject known decoy / anti-bot troll clips (e.g. 90s anime OP clips on missing episodes)
+        // Duration verification: reject decoy/troll clips and trailers whose
+        // playlist runtime wildly mismatches the requested title/episode
+        // (e.g. a 2:46 clip for an 11-minute episode). Falls back to the
+        // legacy short-clip heuristics when TMDB runtime is unknown.
         if (text.includes('#EXTINF:')) {
           let totalSec = 0;
           const matches = text.matchAll(/#EXTINF:(\d+(?:\.\d+)?)/g);
@@ -1625,7 +1675,11 @@ async function isAlive(stream: MovieStream): Promise<'live' | 'unverified' | 'de
           }
           const isEndList = text.includes('#EXT-X-ENDLIST');
           const isDecoyHost = /dragonballzfans\.xyz/i.test(url) || /dragonballzfans\.xyz/i.test(stream.url);
-          if (totalSec > 0 && ((isDecoyHost && totalSec <= 135) || (isEndList && totalSec <= 95))) {
+          if (totalSec > 0 && expectedSec && expectedSec > 120) {
+            if (totalSec < expectedSec * 0.55 || totalSec > expectedSec * 1.9) {
+              return 'dead';
+            }
+          } else if (totalSec > 0 && ((isDecoyHost && totalSec <= 135) || (isEndList && totalSec <= 95))) {
             return 'dead';
           }
         }
@@ -1724,6 +1778,9 @@ export async function scrapeMovieStreams(
 
   const cleanSeason = type === 'tv' ? Math.max(1, Number(season) || 1) : undefined;
   const cleanEpisode = type === 'tv' ? Math.max(1, Number(episode) || 1) : undefined;
+  // Started now, awaited lazily inside the first liveness check — decoy
+  // clips with a wildly wrong runtime never reach the player.
+  const expectedRuntimePromise = getExpectedRuntimeSec(type, cleanId, cleanSeason, cleanEpisode).catch(() => null);
   const cleanProvider = (requestedProvider || '').trim().toLowerCase();
   const providerScope = cleanProvider && cleanProvider !== 'all' && cleanProvider !== 'auto' ? cleanProvider : 'all';
   const mode = options?.mode || 'auto';
@@ -1791,7 +1848,10 @@ export async function scrapeMovieStreams(
   const checkStreamAlive = (stream: MovieStream) => {
     const existing = aliveCheckCache.get(stream.url);
     if (existing) return existing;
-    const p = isAlive(stream);
+    const p = (async () => {
+      const expectedSec = await expectedRuntimePromise;
+      return isAlive(stream, expectedSec);
+    })();
     aliveCheckCache.set(stream.url, p);
     return p;
   };

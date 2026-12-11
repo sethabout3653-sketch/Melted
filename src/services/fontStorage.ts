@@ -132,8 +132,8 @@ export async function applyFontConfig(config: FontConfig): Promise<void> {
   let styleTag = document.getElementById(STYLE_TAG_ID) as HTMLStyleElement | null;
 
   if (config.preset === 'default') {
-    root.style.setProperty('--app-font-family', "'Google Sans', 'Google Sans Text', system-ui, -apple-system, sans-serif");
-    root.style.setProperty('--app-font-heading', "'Google Sans', 'Outfit', sans-serif");
+    root.style.setProperty('--app-font-family', "'Outfit', system-ui, -apple-system, sans-serif");
+    root.style.setProperty('--app-font-heading', "'Bricolage Grotesque', 'Outfit', sans-serif");
     root.style.setProperty('--app-font-heading-weight', '700');
     document.body.classList.remove('font-custom', 'font-modern-clean');
 

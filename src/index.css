@@ -12,9 +12,10 @@
   :root {
     --bg-light: #f8fafc;
     --bg-white: #ffffff;
-    --brand-blue: #2563eb;
-    --brand-blue-hover: #1d4ed8;
-    --brand-blue-glow: rgba(37, 99, 235, 0.4);
+    /* Frosty teal brand (was corporate SaaS blue #2563eb) */
+    --brand-blue: #0891b2;
+    --brand-blue-hover: #0e7490;
+    --brand-blue-glow: rgba(8, 145, 178, 0.45);
     --brand-accent-tint: color-mix(in srgb, var(--brand-blue) 76%, #ffffff);
     --brand-navy-bg: color-mix(in srgb, var(--brand-blue) 14%, #050609);
     --brand-navy-surface: color-mix(in srgb, var(--brand-blue) 10%, #090a0f);
@@ -32,8 +33,8 @@
     --color-blue-800: var(--brand-blue-hover);
     --color-blue-900: var(--brand-blue-hover);
     /* App Dynamic Font Configuration */
-    --app-font-family: 'Google Sans', 'Google Sans Text', system-ui, -apple-system, sans-serif;
-    --app-font-heading: 'Google Sans', 'Outfit', sans-serif;
+    --app-font-family: 'Outfit', system-ui, -apple-system, sans-serif;
+    --app-font-heading: 'Bricolage Grotesque', 'Outfit', sans-serif;
     --app-font-heading-weight: 700;
   }
 
@@ -47,15 +48,47 @@
     @variant dark {
       background-color: var(--brand-navy-bg);
       color: #f1f5f9;
+      /* Soft organic glows instead of flat robotic black */
+      background-image:
+        radial-gradient(1100px 560px at 12% -10%, rgba(8, 145, 178, 0.16), transparent 62%),
+        radial-gradient(900px 520px at 92% 112%, rgba(245, 158, 11, 0.06), transparent 58%);
+      background-attachment: fixed;
     }
     color: var(--text-slate);
     overflow-x: hidden;
-    scrollbar-width: none; /* Hide scrollbar for Firefox */
+    scrollbar-width: thin;
+    scrollbar-color: rgba(8, 145, 178, 0.55) transparent;
     letter-spacing: -0.015em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     -webkit-overflow-scrolling: touch;
     text-rendering: optimizeSpeed;
+  }
+
+  /* Characterful headings (Bricolage) instead of uniform sans everywhere */
+  h1, h2, h3 {
+    font-family: var(--app-font-heading);
+    letter-spacing: -0.02em;
+  }
+
+  ::selection {
+    background: var(--brand-blue);
+    color: #fff;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(8, 145, 178, 0.45);
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(8, 145, 178, 0.75);
   }
 
   /* Locked 60 FPS GPU-Composited Animation Rules (scoped to heavy media/layers) */

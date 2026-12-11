@@ -60,7 +60,7 @@ const NavLinks: React.FC<NavLinksProps> = ({ currentTab, onTabChange, onlineCoun
                 onNavigate?.();
               }}
               aria-current={isActive ? 'page' : undefined}
-              className={`group relative flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:translate-x-1 active:scale-[0.98] cursor-pointer ${
+              className={`group relative flex items-center gap-3 w-full px-4 py-[0.7rem] rounded-[1.15rem] text-[15px] font-medium transition duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:translate-x-1 active:scale-[0.98] cursor-pointer ${
                 isActive
                   ? 'text-[var(--brand-blue)]'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
@@ -74,7 +74,7 @@ const NavLinks: React.FC<NavLinksProps> = ({ currentTab, onTabChange, onlineCoun
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
                     transition={{ type: 'spring', stiffness: 500, damping: 36, mass: 0.7 }}
-                    className="pointer-events-none absolute inset-0 rounded-xl bg-slate-100/90 dark:bg-white/[0.07]"
+                    className="pointer-events-none absolute inset-0 rounded-[1.15rem] bg-slate-100/90 dark:bg-white/[0.07]"
                   />
                 )}
               </AnimatePresence>
@@ -82,7 +82,7 @@ const NavLinks: React.FC<NavLinksProps> = ({ currentTab, onTabChange, onlineCoun
                 <motion.span
                   layoutId="sidebar-active-pill"
                   transition={{ type: 'spring', stiffness: 460, damping: 35, mass: 0.8 }}
-                  className="pointer-events-none absolute inset-0 rounded-xl bg-[var(--brand-blue)]/12 ring-1 ring-inset ring-[var(--brand-blue)]/25"
+                  className="pointer-events-none absolute inset-0 rounded-[1.15rem] bg-[var(--brand-blue)]/12 ring-1 ring-inset ring-[var(--brand-blue)]/25"
                 />
               )}
               <Icon
@@ -177,7 +177,7 @@ const UtilityButton: React.FC<UtilityButtonProps> = ({ icon: Icon, label, onClic
     type="button"
     onClick={onClick}
     aria-pressed={active}
-    className={`group flex items-center gap-3 w-full px-3 py-2 rounded-xl text-sm font-medium transition duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:translate-x-1 active:scale-[0.98] cursor-pointer ${
+    className={`group flex items-center gap-3 w-full px-4 py-2.5 rounded-[1.15rem] text-[15px] font-medium transition duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:translate-x-1 active:scale-[0.98] cursor-pointer ${
       active
         ? 'bg-rose-500/15 text-rose-500 dark:text-rose-400'
         : 'text-slate-500 hover:bg-slate-100/90 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.07] dark:hover:text-white'
@@ -226,7 +226,7 @@ const UtilityActions: React.FC<NavigationProps & { onNavigate?: () => void }> = 
 export const AppSidebar: React.FC<NavigationProps> = (props) => (
   <aside
     aria-label="Sidebar"
-    className="hidden lg:flex flex-col w-60 shrink-0 h-full border-r border-slate-200/70 dark:border-white/10 bg-white/95 dark:bg-[#090d16]/95 transition-colors duration-[250ms]"
+    className="hidden lg:flex flex-col w-60 shrink-0 h-full border-r border-slate-200/70 dark:border-white/10 bg-white/85 dark:bg-[#090d16]/85 backdrop-blur-xl transition-colors duration-[250ms]"
   >
     <div className="h-[4.25rem] flex items-center px-5 shrink-0">
       <button

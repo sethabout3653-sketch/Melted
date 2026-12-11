@@ -915,7 +915,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
       if (!el || el.paused) return;
       if (el.currentTime <= snapTime + 0.05 && (el.readyState < 3 || el.networkState === 2)) {
         const resumeSec = Math.max(lastKnownTimeRef.current, el.currentTime || 0);
-        if (midSongRetryCountRef.current < 1 && activeSourceRef.current.src) {
+        // yt-stream upstreams throttle to a trickle after the first chunk;
+        // reloading the same URL never recovers — advance to the next
+        // fallback source immediately instead of burning a retry cycle.
+        const isThrottledYtStream = activeSourceRef.current.src.includes('/api/yt-stream');
+        if (midSongRetryCountRef.current < 1 && activeSourceRef.current.src && !isThrottledYtStream) {
           midSongRetryCountRef.current += 1;
           void loadHtmlAudioSource(
             activeSourceRef.current.src,
