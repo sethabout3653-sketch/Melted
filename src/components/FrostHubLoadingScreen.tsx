@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { FrostHubLogo } from './FrostHubLogo';
 
 type BootPhase = 'entering' | 'active' | 'fading' | 'done';
 
@@ -77,7 +76,7 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
       />
 
       <div
-        className="relative flex w-full max-w-sm flex-col items-center rounded-[2rem] border border-white/[0.09] bg-white/[0.045] px-8 py-12 text-center shadow-[0_32px_100px_rgba(0,0,0,0.28)] backdrop-blur-xl sm:px-12 sm:py-14"
+        className="relative flex w-full max-w-sm flex-col items-center text-center"
         style={{
           opacity: isEntering || isFading ? 0 : 1,
           transform: isEntering
@@ -93,31 +92,30 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
         }}
       >
         <div
-          className="mb-9"
+          className="mb-8"
           style={{
             animation: 'winBootBreathe 3.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite',
           }}
         >
-          <FrostHubLogo size="lg" />
-        </div>
-
-        <h1 className="text-xl font-semibold tracking-tight text-white sm:text-2xl">
-          Your space is almost ready
-        </h1>
-        <p className="mt-2 max-w-[260px] text-sm leading-relaxed text-slate-400">
-          Just getting everything in place. Make yourself at home.
-        </p>
-
-        <div className="mt-9 flex items-center gap-2 text-xs font-medium text-slate-300">
-          <span
+          <svg
             aria-hidden="true"
-            className="h-1.5 w-1.5 rounded-full bg-blue-400 shadow-[0_0_12px_rgba(96,165,250,0.8)]"
-            style={{ animation: 'winBootBreathe 1.4s ease-in-out infinite' }}
-          />
-          Getting things ready
+            viewBox="0 0 100 100"
+            className="h-[76px] w-[76px] sm:h-[88px] sm:w-[88px]"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            style={{ filter: 'drop-shadow(0 8px 26px rgba(59,130,246,0.24))' }}
+          >
+            <path d="M8 18 45 13v35H8V18Z" fill="#60A5FA" />
+            <path d="m51 12 41-6v42H51V12Z" fill="#3B82F6" />
+            <path d="M8 54h37v35L8 84V54Z" fill="#3B82F6" />
+            <path d="M51 54h41v42l-41-6V54Z" fill="#2563EB" />
+          </svg>
         </div>
 
-        <div className="relative mt-4 h-1 w-full overflow-hidden rounded-full bg-white/[0.09]">
+        <h1 className="text-lg font-medium tracking-tight text-white sm:text-xl">
+          Getting your space ready
+        </h1>
+        <div className="relative mt-7 h-[3px] w-48 overflow-hidden rounded-full bg-white/[0.16] sm:w-56">
           <div
             className="absolute inset-y-0 w-1/3 rounded-full"
             style={{
