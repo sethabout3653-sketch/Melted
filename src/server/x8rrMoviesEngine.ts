@@ -1345,6 +1345,35 @@ function vidrockServerTask(serverKey: string, serverLabel: string): ProviderTask
   };
 }
 
+// Shared memoized extracts for VidSrc/AutoEmbed/2Embed: their combined
+// tasks and per-index server tasks run one underlying scrape per title.
+const familyMemoCache = new Map<string, { at: number; promise: Promise<MovieStream[]> }>();
+function memoizedFamilyExtract(
+  family: string,
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season: number | string | undefined,
+  episode: number | string | undefined,
+  fn: () => Promise<MovieStream[]>
+): Promise<MovieStream[]> {
+  const key = `${family}:${type}:${tmdbId}:${season ?? ''}:${episode ?? ''}`;
+  const hit = familyMemoCache.get(key);
+  if (hit && Date.now() - hit.at < 60_000) return hit.promise;
+  const promise = fn().catch(() => [] as MovieStream[]);
+  familyMemoCache.set(key, { at: Date.now(), promise });
+  if (familyMemoCache.size > 200) {
+    const oldest = familyMemoCache.keys().next().value;
+    if (oldest) familyMemoCache.delete(oldest);
+  }
+  return promise;
+}
+const vidsrcExtractMemo = (t: 'movie' | 'tv', id: string, s?: number | string, e?: number | string) =>
+  memoizedFamilyExtract('vidsrc', t, id, s, e, () => vidsrcExtract(t, id, s, e));
+const autoembedExtractMemo = (t: 'movie' | 'tv', id: string, s?: number | string, e?: number | string) =>
+  memoizedFamilyExtract('autoembed', t, id, s, e, () => autoembedExtract(t, id, s, e));
+const twoembedExtractMemo = (t: 'movie' | 'tv', id: string, s?: number | string, e?: number | string) =>
+  memoizedFamilyExtract('twoembed', t, id, s, e, () => twoembedExtract(t, id, s, e));
+
 function indexedServerTask(
   providerId: string,
   providerLabel: string,
@@ -1362,16 +1391,34 @@ function indexedServerTask(
     timeout: 25000,
     extract: async (type, tmdbId, season, episode) => {
       const all = await extractFn(type, tmdbId, season, episode);
-      if (all[index - 1]) return [all[index - 1]];
-      return all.length ? [all[0]] : [];
+      // Matched only — an index beyond the returned list yields nothing
+      // (no borrowing another server's stream).
+      return all[index - 1] ? [all[index - 1]] : [];
     },
   };
 }
 
 const CORE_PROVIDERS: ProviderTask[] = [
-  { id: 'vidsrc', name: 'VidSrc', extract: vidsrcExtract },
-  { id: 'autoembed', name: 'AutoEmbed', extract: autoembedExtract },
-  { id: 'twoembed', name: '2Embed', extract: twoembedExtract },
+  { id: 'vidsrc', name: 'VidSrc', extract: vidsrcExtractMemo },
+  { id: 'autoembed', name: 'AutoEmbed', extract: autoembedExtractMemo },
+  { id: 'twoembed', name: '2Embed', extract: twoembedExtractMemo },
+  // Indexed per-stream servers (shared memoized scrape, matched-only).
+  ...[1, 2, 3, 4, 5, 6].map((i) => indexedServerTask('vidsrc', 'VidSrc', vidsrcExtractMemo, i)),
+  ...[1, 2, 3, 4, 5, 6].map((i) => indexedServerTask('autoembed', 'AutoEmbed', autoembedExtractMemo, i)),
+  ...[1, 2, 3, 4].map((i) => indexedServerTask('twoembed', '2Embed', twoembedExtractMemo, i)),
+  // VidPrime per-server tasks (Helix/Orion/Zenith).
+  ...(
+    [
+      ['x9pv', 'Helix'],
+      ['w7dn', 'Orion'],
+      ['vjej', 'Zenith'],
+    ] as Array<[string, string]>
+  ).map(([key, label]) => ({
+    id: `vidprime-${key}`,
+    name: `VidPrime ${label}`,
+    timeout: 25000,
+    extract: vidprimeServerExtract(key, label),
+  })),
   { id: 'vidrock', name: 'VidRock', extract: vidrockExtractMemo },
   // VidRock's 15 named CDN lists as individual servers (shared memoized scrape).
   ...VIDROCK_LISTS.map((name) => vidrockServerTask(name, name)),

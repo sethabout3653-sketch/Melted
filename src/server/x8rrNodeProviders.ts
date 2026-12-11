@@ -1211,6 +1211,10 @@ export const vidfastXyzExtract = (t: 'movie' | 'tv', id: string, s?: number | st
 export const vidfastIoPlayerExtract = (t: 'movie' | 'tv', id: string, s?: number | string, e?: number | string) =>
   vidfastFamilyExtract({ base: 'https://vidfast.io', id: 'vidfast-ioplayer', name: 'VidFast.io' }, t, id, s, e);
 
+// vidfast.net verified serving the same player app (probe: /movie/550 -> 200, 81KB).
+export const vidfastNetExtract = (t: 'movie' | 'tv', id: string, s?: number | string, e?: number | string) =>
+  vidfastFamilyExtract({ base: 'https://vidfast.net', id: 'vidfast-net', name: 'VidFast.net' }, t, id, s, e);
+
 // ---------- 5. CineSrc (cinesrc.st) ----------
 
 const CINE_BASE = 'https://cinesrc.st';
@@ -1987,6 +1991,7 @@ export const NODE_EXTRA_MOVIE_PROVIDERS: ProviderTask[] = [
   { id: 'vidlink', name: 'VidLink', extract: vidlinkExtractMemo, timeout: 45000 },
   { id: 'vidfast-xyz', name: 'VidFast.xyz', extract: vidfastXyzExtract, timeout: 120000 },
   { id: 'vidfast-ioplayer', name: 'VidFast.io', extract: vidfastIoPlayerExtract, timeout: 120000 },
+  { id: 'vidfast-net', name: 'VidFast.net', extract: vidfastNetExtract, timeout: 120000 },
   { id: 'vidfast', name: 'VidFast', extract: vidfastExtract, timeout: 120000 },
   { id: 'vidcore', name: 'VidCore', extract: vidcoreExtract, timeout: 120000 },
   { id: 'vidup', name: 'VidUp', extract: vidupExtract, timeout: 120000 },
