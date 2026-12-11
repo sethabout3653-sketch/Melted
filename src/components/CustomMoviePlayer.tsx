@@ -178,7 +178,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
   // Stream status & automatic failover
   const [status, setStatus] = useState<'loading' | 'playing' | 'error'>('loading');
-  const [statusMessage, setStatusMessage] = useState('Searching FrostCloud servers...');
+  const [statusMessage, setStatusMessage] = useState('Searching servers...');
   const [connectionPhase, setConnectionPhase] = useState<'pstream' | 'fallback' | 'player'>('pstream');
   const [serverAttempts, setServerAttempts] = useState<
     Array<{
@@ -634,7 +634,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     setConnectionPhase(scanMode === 'fallback' ? 'fallback' : 'pstream');
     setServerAttempts([]);
     setSwitchingServerLabel(null);
-    setStatusMessage('Searching FrostCloud servers...');
+    setStatusMessage('Searching servers...');
 
     const params = new URLSearchParams();
     if (retryCount > 0) params.set('refresh', '1');
@@ -748,7 +748,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       const pId = evt.providerId;
       const pName = evt.providerName;
       const st = evt.state;
-      if (st === 'connected' && pId && /^frostcloud-/i.test(pId)) {
+      if (st === 'connected' && pId) {
         if (!connectedProviderIdRef.current) {
           connectedProviderIdRef.current = pId;
         }
@@ -763,7 +763,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if (
         pId &&
         pName &&
-        /^FrostCloud\b/.test(pName) &&
         (st === 'connecting' || st === 'checking' || st === 'connected' || st === 'unavailable')
       ) {
         setServerAttempts((prev) => {
@@ -781,12 +780,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     const handleEmptyResult = () => {
       if (cancelled) return;
       if (scanMode === 'auto' && retryCount === 0) {
-        setStatusMessage('Expanding search across FrostCloud global servers...');
+        setStatusMessage('Expanding search across all servers...');
         setRetryCount(1);
         return;
       }
       setStatus('error');
-      setStatusMessage('No working FrostCloud stream responded yet. Click Retry to scan again.');
+      setStatusMessage('No working stream responded yet. Click Retry to scan again.');
     };
 
     const runSseStream = async () => {
@@ -983,12 +982,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         setSwitchingServerLabel(null);
         setStatus('loading');
         setConnectionPhase('fallback');
-        setStatusMessage('Expanding search across FrostCloud servers...');
+        setStatusMessage('Expanding search across all servers...');
         setScanMode('fallback');
       } else {
         setSwitchingServerLabel(null);
         setStatus('error');
-        setStatusMessage('All tested FrostCloud servers were unavailable. Click Retry to scan again.');
+        setStatusMessage('All tested servers were unavailable. Click Retry to scan again.');
       }
 
     };
@@ -1115,7 +1114,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     video.addEventListener('seeked', onSeeked);
     video.addEventListener('error', onNativeError);
 
-    // FrostCloud token URLs already point at our stream-through proxy
+    // Proxy token URLs already point at our stream-through proxy
     // with upstream headers bound server-side — use them as-is.
     const isFrostProxy = stream.url.startsWith('/api/movie-server/proxy?');
     let proxied = isFrostProxy ? stream.url : `/api/movie-server/proxy?url=${encodeURIComponent(stream.url)}`;
@@ -1167,7 +1166,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           }
           const safeIdx = tracks.findIndex((t) => !isBadLang(t.lang, t.name));
           if (safeIdx < 0) {
-            // Exclusively non-English audio track — skip to another FrostCloud server
+            // Exclusively non-English audio track — skip to another server
             failoverToNext();
             return false;
           }
@@ -2148,7 +2147,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             <Loader2 className="w-10 h-10 text-[var(--brand-blue)] animate-spin" />
             <div className="space-y-1.5 max-w-md">
               <p className="text-xs font-semibold text-[var(--brand-blue)] tracking-wide">
-                {connectionPhase === 'player' ? 'Opening Stream' : 'FrostCloud Global Servers'}
+                {connectionPhase === 'player' ? 'Opening Stream' : 'Searching Servers'}
               </p>
               <p className="text-sm sm:text-base font-semibold text-white/95 drop-shadow">{statusMessage}</p>
               <p className="text-xs font-mono text-white/55 tabular-nums">
@@ -2507,14 +2506,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   className="px-2.5 h-9 rounded-lg hover:bg-white/10 text-white/85 hover:text-white flex items-center gap-1.5 transition-all cursor-pointer text-xs font-semibold whitespace-nowrap shrink-0"
                 >
                   <Server className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
-                  <span className="hidden md:inline max-w-[180px] truncate">{currentStream?.providerName || 'FrostCloud'}</span>
+                  <span className="hidden md:inline max-w-[180px] truncate">{currentStream?.providerName || 'Server'}</span>
                   <span className="text-[10px] font-mono text-white/50 tabular-nums">({streams.length})</span>
                 </button>
 
                 {showServersMenu && (
                   <div className="absolute bottom-12 right-0 w-80 max-h-80 bg-slate-900/95 border border-white/20 rounded-xl p-3 shadow-2xl backdrop-blur-md flex flex-col z-50 overflow-hidden text-xs text-white">
                     <div className="flex items-center justify-between pb-2 border-b border-white/10 font-bold">
-                      <span>FrostCloud Servers ({streams.length})</span>
+                      <span>Servers ({streams.length})</span>
                       <div className="flex items-center gap-3">
                         <button
                           type="button"
@@ -2539,7 +2538,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                           <React.Fragment key={`${s.provider}-${idx}`}>
                             {idx === 0 && (
                               <div className="px-2 pt-1 pb-0.5 text-[11px] font-semibold text-white/45">
-                                FrostCloud Edge Network
+                                Available Servers
                               </div>
                             )}
                             <button

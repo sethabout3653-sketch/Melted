@@ -2,11 +2,7 @@
 // Runs cleanly in both Node.js (Express) and Cloudflare Workers / Pages Functions
 // using standard Web APIs (fetch, crypto.subtle, WebAssembly, ReadableStream).
 
-import {
-  generateResilientMovieStreams,
-  getFrostCloudNodeByIndex,
-  getFrostCloudNodeForProvider,
-} from './expandedServerRegistry';
+import { generateResilientMovieStreams } from './expandedServerRegistry';
 
 const UA =
 
@@ -42,9 +38,9 @@ export interface MovieStream {
   headers?: Record<string, string | null>;
   englishVerified?: boolean;
   captions?: MovieCaption[];
-  /** Real extractor/provider id before FrostCloud node labelling (e.g. "vidrock", "pstream-vidnest-filemoon"). */
+  /** Real extractor/provider id (e.g. "vidrock-nova", "pstream-vidnest-filemoon") — internal only, stripped at the API edge. */
   sourceProvider?: string;
-  /** Real provider display name before FrostCloud labelling. */
+  /** Real provider display name — internal only. */
   sourceProviderName?: string;
 }
 
@@ -694,7 +690,7 @@ async function vidzeeExtract(
           return {
             url: String(data.url).trim(),
             type: /\.(mp4|mkv|webm)(\?|$)/i.test(data.url) ? 'file' : 'hls',
-            // Each VidZee CDN server is its own FrostCloud source.
+            // Each VidZee CDN server is its own server source.
             provider: `vidzee-${server.id.replace(/[^a-z0-9]/gi, '').toLowerCase()}`,
             providerName: 'VidZee ' + server.label,
             headers,
@@ -776,7 +772,7 @@ async function vidrockExtract(
                     url: String(q.url).trim(),
                     type: /\.m3u8/i.test(q.url) ? 'hls' : 'file',
                     quality: q.resolution + 'p',
-                    // Each VidRock CDN list is its own FrostCloud source.
+                    // Each VidRock CDN list is its own server source.
                     provider: `vidrock-${String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'main'}`,
                     providerName: 'VidRock ' + name,
                     headers: PLAY_HEADERS,
@@ -1373,18 +1369,18 @@ function indexedServerTask(
 }
 
 const CORE_PROVIDERS: ProviderTask[] = [
-  { id: 'vidsrc', name: 'FrostCloud · US East (1080p)', extract: vidsrcExtract },
-  { id: 'autoembed', name: 'FrostCloud · US West (1080p)', extract: autoembedExtract },
-  { id: 'twoembed', name: 'FrostCloud · US Central (1080p)', extract: twoembedExtract },
-  { id: 'vidrock', name: 'FrostCloud · US East Direct (HD)', extract: vidrockExtractMemo },
+  { id: 'vidsrc', name: 'VidSrc', extract: vidsrcExtract },
+  { id: 'autoembed', name: 'AutoEmbed', extract: autoembedExtract },
+  { id: 'twoembed', name: '2Embed', extract: twoembedExtract },
+  { id: 'vidrock', name: 'VidRock', extract: vidrockExtractMemo },
   // VidRock's 15 named CDN lists as individual servers (shared memoized scrape).
   ...VIDROCK_LISTS.map((name) => vidrockServerTask(name, name)),
-  { id: 'vidspark', name: 'FrostCloud · US West Direct (HD)', extract: vidsparkExtract },
-  { id: 'vidnest', name: 'FrostCloud · UK London (1080p)', extract: vidnestExtract },
-  { id: 'vidzee', name: 'FrostCloud · US Dallas (1080p)', extract: vidzeeExtract },
-  { id: 'vidprime', name: 'FrostCloud · US Miami (1080p)', extract: vidprimeExtract },
+  { id: 'vidspark', name: 'VidSpark', extract: vidsparkExtract },
+  { id: 'vidnest', name: 'VidNest', extract: vidnestExtract },
+  { id: 'vidzee', name: 'VidZee', extract: vidzeeExtract },
+  { id: 'vidprime', name: 'VidPrime', extract: vidprimeExtract },
   // vixsrcExtract existed but was never registered — real streams were missed.
-  { id: 'vixsrc', name: 'FrostCloud · US Central Edge (1080p)', extract: vixsrcExtract },
+  { id: 'vixsrc', name: 'VixSrc', extract: vixsrcExtract },
   // Per-CDN-server tasks: each VidNest segment server and each VidZee
   // server probed individually (slower servers cut off by the combined
   // task's race still get their own attempt in wave 2).
@@ -1467,11 +1463,7 @@ function getActiveProviders(requestedProvider?: string): ProviderTask[] {
   const filter = (requestedProvider || '').trim().toLowerCase();
   if (filter && filter !== 'auto' && filter !== 'all') {
     const exact = ordered.filter(
-      (p) =>
-        p.id.toLowerCase() === filter ||
-        p.name.toLowerCase() === filter ||
-        // A FrostCloud node id resolves to every real provider hashing to it.
-        getFrostCloudNodeForProvider(p.id).id === filter
+      (p) => p.id.toLowerCase() === filter || p.name.toLowerCase() === filter
     );
     if (exact.length > 0) return exact;
   }
@@ -1479,25 +1471,9 @@ function getActiveProviders(requestedProvider?: string): ProviderTask[] {
 }
 
 export function listMovieProviders(): Array<{ id: string; name: string; sourceProvider?: string }> {
-  // Real providers only — one FrostCloud node per actual extractor task,
-  // never the 120 synthetic nodes. On a hash collision the later provider
-  // gets a suffixed id so every real provider stays listed (all of them
-  // are still scraped under "all" regardless).
-  const seen = new Set<string>();
-  const out: Array<{ id: string; name: string; sourceProvider: string }> = [];
-  for (const p of getActiveProviders('all')) {
-    const node = getFrostCloudNodeForProvider(p.id);
-    let id = node.id;
-    if (seen.has(id)) {
-      const slug = p.id.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-      id = `${node.id}-${slug}`;
-      let n = 2;
-      while (seen.has(id)) id = `${node.id}-${slug}-${n++}`;
-    }
-    seen.add(id);
-    out.push({ id, name: node.name, sourceProvider: p.id });
-  }
-  return out;
+  // Normal servers only: every real extractor task under its own real
+  // id/name (e.g. { id: 'vidsrc', name: 'VidSrc' }). No synthetic nodes.
+  return getActiveProviders('all').map((p) => ({ id: p.id, name: p.name, sourceProvider: p.id }));
 }
 
 export async function listMovieProvidersAsync(): Promise<Array<{ id: string; name: string }>> {
@@ -1787,34 +1763,13 @@ export async function scrapeMovieStreams(
   const key = ['en', type, cleanId, cleanSeason ?? '', cleanEpisode ?? '', providerScope, mode].join(':');
   const fullAutoKey = ['en', type, cleanId, cleanSeason ?? '', cleanEpisode ?? '', 'all', 'auto'].join(':');
 
-  // Node identity is derived from the REAL provider id (same hash the
-  // final stream list uses), not from batch position — so the
-  // "connected" event's id always matches a stream in the final list.
-  const formatNumberedFrostCloud = (providerKey: string) => {
-    const node = getFrostCloudNodeForProvider(providerKey);
-    return {
-      id: node.id,
-      name: node.name,
-    };
-  };
+  // Progress events carry the REAL provider id/name — the same identity
+  // the final stream list uses, so "connected" always matches a stream.
+  const providerIdentity = (p: ProviderTask) => ({ id: p.id, name: p.name });
 
   const emit = (event: ScrapeProgressEvent) => {
     try {
-      const isValidFrostCloud = /^FrostCloud\b/.test(event.providerName) && !/^FrostCloud \d+$/.test(event.providerName);
-      const fallbackNode = getFrostCloudNodeByIndex(0);
-      const safeName = isValidFrostCloud ? event.providerName : fallbackNode.name;
-      const safeId = /^frostcloud-[a-z0-9-]+$/i.test(event.providerId) ? event.providerId : fallbackNode.id;
-      const masked: ScrapeProgressEvent = {
-        ...event,
-        providerId: safeId,
-        providerName: safeName,
-        message: event.message
-          .replace(/P-Stream/gi, 'FrostCloud')
-          .replace(/Connecting to .+\.\.\./i, `Connecting to ${safeName}...`)
-          .replace(/Verifying .+ stream\.\.\./i, `Verifying ${safeName}...`)
-          .replace(/Connected to .+/i, `Connected to ${safeName}`),
-      };
-      options?.onProgress?.(masked);
+      options?.onProgress?.(event);
     } catch {}
   };
 
@@ -1915,7 +1870,7 @@ export async function scrapeMovieStreams(
   ) => {
     return batch.map((provider) => {
       const providerIndex = providerIndexMap.get(provider.id)!;
-      const fc = formatNumberedFrostCloud(provider.id);
+      const fc = providerIdentity(provider);
       return withTimeout(
         Promise.resolve()
           .then(async () => {
@@ -1966,7 +1921,7 @@ export async function scrapeMovieStreams(
                     hadLive = true;
                     // Announce with the LIVE STREAM's own provider node so the
                     // player can find this exact stream in the final list.
-                    const liveFc = formatNumberedFrostCloud(stream.provider || provider.id);
+                    const liveFc = { id: stream.provider || provider.id, name: stream.providerName || fc.name };
                     emit({
                       phase,
                       providerId: liveFc.id,
@@ -2064,7 +2019,7 @@ export async function scrapeMovieStreams(
     });
   };
 
-  const firstNode = getFrostCloudNodeByIndex(0);
+  const firstNode = allProviders[0] ? providerIdentity(allProviders[0]) : { id: 'server', name: 'Server' };
   emit({
     phase: 'pstream',
     providerId: firstNode.id,
@@ -2104,7 +2059,7 @@ export async function scrapeMovieStreams(
         providerId: firstNode.id,
         providerName: firstNode.name,
         state: 'connecting',
-        message: 'Searching deeper FrostCloud mirrors...',
+        message: 'Searching deeper servers...',
       });
       await runBatchWithDeadline(wave2, 'fallback', 15_000, 1_500, 6);
     }
@@ -2118,7 +2073,7 @@ export async function scrapeMovieStreams(
         providerId: firstNode.id,
         providerName: firstNode.name,
         state: 'connecting',
-        message: 'Searching FrostCloud deep CDN mirrors...',
+        message: 'Searching deep CDN mirrors...',
       });
       await runBatchWithDeadline(wave3, 'fallback', 20_000, 2_000, 8);
     }
@@ -2149,10 +2104,10 @@ const BLOCKED_HEADERS = new Set(['host', 'content-length', 'connection', 'range'
 const PASS_HEADERS = ['content-type', 'content-length', 'content-range', 'accept-ranges'];
 
 /**
- * FrostCloud stream-through tokens.
+ * Stream-through proxy tokens.
  *
  * Media files stay on the upstream provider CDNs (nothing is hosted or
- * stored here). Clients only ever receive FrostCloud proxy URLs with
+ * stored here). Clients only ever receive proxy URLs with
  * opaque tokens; the real upstream URL + required headers exist only
  * in this server-side map.
  */
@@ -2204,9 +2159,9 @@ function resolveProxyToken(token: string): ProxyTokenEntry | null {
 }
 
 /**
- * Edge transform: raw upstream streams -> client-safe FrostCloud streams.
+ * Edge transform: raw upstream streams -> client-safe streams.
  * Strips the real provider id/name and upstream headers; replaces the
- * upstream URL with a FrostCloud proxy token URL.
+ * upstream URL with a proxy token URL.
  */
 export function toClientStreams(streams: MovieStream[]): MovieStream[] {
   return (streams || []).map((s) => {
@@ -2349,7 +2304,7 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
       const hostToken = new URL(targetUrl).searchParams.get('token');
       const resolvedBase = r.url || targetUrl;
       // Segment/playlist URLs are tokenized too — the manifest served to
-      // the client contains only FrostCloud proxy tokens, never CDN URLs.
+      // the client contains only proxy tokens, never CDN URLs.
       const wrap = (ref: string) => {
         const abs = childUrl(ref, resolvedBase, hostToken);
         const hdrs: Record<string, string | null> = { ...headers };
