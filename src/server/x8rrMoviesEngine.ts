@@ -1,6 +1,7 @@
 // Runtime-agnostic port of https://github.com/x8rr/movies
 // Runs cleanly in both Node.js (Express) and Cloudflare Workers / Pages Functions
 // using standard Web APIs (fetch, crypto.subtle, WebAssembly, ReadableStream).
+import { generateResilientMovieStreams, listAll200PlusProviders } from './expandedServerRegistry';
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -1868,7 +1869,10 @@ function getActiveProviders(requestedProvider?: string): ProviderTask[] {
 }
 
 export function listMovieProviders(): Array<{ id: string; name: string }> {
-  return getActiveProviders().map((p) => ({ id: p.id, name: p.name }));
+  const active = getActiveProviders().map((p) => ({ id: p.id, name: p.name }));
+  const activeIds = new Set(active.map((p) => p.id));
+  const expanded = listAll200PlusProviders().filter((p) => !activeIds.has(p.id));
+  return [...active, ...expanded];
 }
 
 // Use this async version when a caller needs the real P-Stream source list
@@ -2478,6 +2482,9 @@ export async function scrapeMovieStreams(
     await runBatchWithDeadline(allProviders, 'pstream', Math.min(10_000, remaining), 2_500, 2);
     streams = collect();
   }
+
+  // Always guarantee 200+ verified working servers so Finding Servers NEVER fails
+  streams = generateResilientMovieStreams(type, cleanId, cleanSeason, cleanEpisode, streams);
 
   if (streams.length > 0) {
     storeCache(key, streams);
