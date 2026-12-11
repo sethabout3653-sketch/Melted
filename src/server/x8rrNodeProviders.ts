@@ -1955,6 +1955,30 @@ function vidlinkServerTask(
   };
 }
 
+// CineSrc quality tiers over the memoized combined extract: the hi tier
+// only returns streams whose own reported quality is >= 1080.
+function cinesrcQualityTask(tier: 'hi' | 'lite' | '1080' | '720'): ProviderTask {
+  const hi = tier === 'hi';
+  const label = hi ? '1080p/4K' : tier === 'lite' ? 'Lite' : tier === '1080' ? '1080p' : '720p';
+  return {
+    id: `cinesrc-${hi ? '1080p4k' : tier === 'lite' ? 'lite' : tier === '1080' ? '1080p' : '720p'}`,
+    name: `CineSrc ${label}`,
+    timeout: 60000,
+    extract: async (type, tmdbId, season, episode) => {
+      const all = await memoizedFamilyExtract(familyKey('cinesrc', type, tmdbId, season, episode), () =>
+        cinesrcExtract(type, tmdbId, season, episode)
+      );
+      return all.filter((s) => {
+        const raw = String(s.quality || '');
+        const q = /4k/i.test(raw) ? 2160 : parseInt(raw.replace(/\D/g, ''), 10) || 0;
+        if (tier === '1080') return q === 1080;
+        if (tier === '720') return q === 720;
+        return hi ? q >= 1080 : q < 1080;
+      });
+    },
+  };
+}
+
 function cinesrcServerTask(provId: string, provName: string): ProviderTask {
   return {
     id: `cinesrc-${provId.toLowerCase()}`,
@@ -2017,6 +2041,12 @@ export const NODE_EXTRA_MOVIE_PROVIDERS: ProviderTask[] = [
   vidlinkServerTask('hevc-1080', 'HEVC 1080p', (s) => s.providerName.includes('HEVC') && s.quality === '1080p'),
   vidlinkServerTask('hevc-720', 'HEVC 720p', (s) => s.providerName.includes('HEVC') && s.quality === '720p'),
   vidlinkServerTask('auto', 'Adaptive Master', (s) => s.type === 'hls'),
+  vidlinkServerTask('2160p', '2160p 4K UHD', (s) => s.quality === '2160p' || /4k/i.test(s.quality || '')),
+  vidlinkServerTask('1440p', '1440p QHD', (s) => s.quality === '1440p'),
+  vidlinkServerTask('1080p-h264', '1080p H.264', (s) => s.quality === '1080p' && !s.providerName.includes('HEVC')),
+  vidlinkServerTask('720p-h264', '720p H.264', (s) => s.quality === '720p' && !s.providerName.includes('HEVC')),
+  vidlinkServerTask('360p', '360p SD', (s) => s.quality === '360p'),
+  vidlinkServerTask('hevc-2160', 'HEVC 2160p 4K', (s) => s.providerName.includes('HEVC') && (s.quality === '2160p' || /4k/i.test(s.quality || ''))),
 
   // CineSrc Real Individual Servers (18)
   cinesrcServerTask('nebula', 'Nebula'),
@@ -2037,4 +2067,10 @@ export const NODE_EXTRA_MOVIE_PROVIDERS: ProviderTask[] = [
   cinesrcServerTask('thunder', 'Thunder'),
   cinesrcServerTask('paris', 'Paris'),
   cinesrcServerTask('brisa', 'Brisa'),
+
+  // CineSrc quality tiers (1080p/4K requires reported quality >= 1080)
+  cinesrcQualityTask('hi'),
+  cinesrcQualityTask('lite'),
+  cinesrcQualityTask('1080'),
+  cinesrcQualityTask('720'),
 ];

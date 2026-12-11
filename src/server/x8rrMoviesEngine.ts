@@ -1374,6 +1374,26 @@ const autoembedExtractMemo = (t: 'movie' | 'tv', id: string, s?: number | string
 const twoembedExtractMemo = (t: 'movie' | 'tv', id: string, s?: number | string, e?: number | string) =>
   memoizedFamilyExtract('twoembed', t, id, s, e, () => twoembedExtract(t, id, s, e));
 
+// VidRock per-list quality tiers: only streams whose own reported quality
+// qualifies (1080p/4K tier requires parsed quality >= 1080).
+function vidrockQualityTask(listName: string, tier: 'hi' | 'lite'): ProviderTask {
+  const hi = tier === 'hi';
+  return {
+    id: `vidrock-${listName.toLowerCase()}-${hi ? '1080p4k' : 'lite'}`,
+    name: `VidRock ${listName} ${hi ? '1080p/4K' : 'Lite'}`,
+    timeout: 25000,
+    extract: async (type, tmdbId, season, episode) => {
+      const all = await vidrockExtractMemo(type, tmdbId, season, episode);
+      return all.filter((s) => {
+        if (!s.providerName.toLowerCase().includes(listName.toLowerCase())) return false;
+        const raw = String(s.quality || '');
+        const q = /4k/i.test(raw) ? 2160 : parseInt(raw.replace(/\D/g, ''), 10) || 0;
+        return hi ? q >= 1080 : q < 1080;
+      });
+    },
+  };
+}
+
 function indexedServerTask(
   providerId: string,
   providerLabel: string,
@@ -1403,9 +1423,9 @@ const CORE_PROVIDERS: ProviderTask[] = [
   { id: 'autoembed', name: 'AutoEmbed', extract: autoembedExtractMemo },
   { id: 'twoembed', name: '2Embed', extract: twoembedExtractMemo },
   // Indexed per-stream servers (shared memoized scrape, matched-only).
-  ...[1, 2, 3, 4, 5, 6].map((i) => indexedServerTask('vidsrc', 'VidSrc', vidsrcExtractMemo, i)),
-  ...[1, 2, 3, 4, 5, 6].map((i) => indexedServerTask('autoembed', 'AutoEmbed', autoembedExtractMemo, i)),
-  ...[1, 2, 3, 4].map((i) => indexedServerTask('twoembed', '2Embed', twoembedExtractMemo, i)),
+  ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => indexedServerTask('vidsrc', 'VidSrc', vidsrcExtractMemo, i)),
+  ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => indexedServerTask('autoembed', 'AutoEmbed', autoembedExtractMemo, i)),
+  ...[1, 2, 3, 4, 5, 6, 7, 8].map((i) => indexedServerTask('twoembed', '2Embed', twoembedExtractMemo, i)),
   // VidPrime per-server tasks (Helix/Orion/Zenith).
   ...(
     [
@@ -1420,8 +1440,10 @@ const CORE_PROVIDERS: ProviderTask[] = [
     extract: vidprimeServerExtract(key, label),
   })),
   { id: 'vidrock', name: 'VidRock', extract: vidrockExtractMemo },
-  // VidRock's 15 named CDN lists as individual servers (shared memoized scrape).
+  // VidRock's 15 named CDN lists as individual servers (shared memoized scrape),
+  // each split into honest quality tiers (1080p/4K requires reported quality >=1080).
   ...VIDROCK_LISTS.map((name) => vidrockServerTask(name, name)),
+  ...VIDROCK_LISTS.flatMap((name) => [vidrockQualityTask(name, 'hi'), vidrockQualityTask(name, 'lite')]),
   { id: 'vidspark', name: 'VidSpark', extract: vidsparkExtract },
   { id: 'vidnest', name: 'VidNest', extract: vidnestExtract },
   { id: 'vidzee', name: 'VidZee', extract: vidzeeExtract },
