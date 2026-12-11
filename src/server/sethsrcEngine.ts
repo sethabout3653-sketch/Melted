@@ -18,7 +18,7 @@ import {
   type ScrapeProgressEvent,
 } from './x8rrMoviesEngine';
 import { NODE_EXTRA_MOVIE_PROVIDERS } from './x8rrNodeProviders';
-import { PSTREAM_MOVIE_PROVIDERS } from './pstreamProviders';
+import { PSTREAM_SOURCE_PROVIDERS } from './pstreamProviders';
 import { initX8rrMusicEngine } from './x8rrMusicEngine';
 
 export function initSethsrcEngine(app: express.Express, baseDir: string) {
@@ -37,10 +37,12 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
     ...p,
     timeout: p.id === 'hexa' ? 9000 : 14000,
   }));
-  const livePstreamIds = new Set(['pstream-vidnest']);
-  const pstreamSources = PSTREAM_MOVIE_PROVIDERS.filter((p) => livePstreamIds.has(p.id)).map((p) => ({
+  // Register EVERY P-Stream source (previously only pstream-vidnest was),
+  // so media is searched across all sources/embeds, not just one.
+  // Each source task internally tries all of its embeds already.
+  const pstreamSources = PSTREAM_SOURCE_PROVIDERS.map((p) => ({
     ...p,
-    timeout: 9000,
+    timeout: p.id === 'pstream-vidnest' ? 9000 : 12000,
   }));
   registerExtraMovieProviders([...mainNodeExtractors, ...pstreamSources]);
 

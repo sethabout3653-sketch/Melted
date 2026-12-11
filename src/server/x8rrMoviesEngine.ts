@@ -5,7 +5,7 @@
 import {
   generateResilientMovieStreams,
   getFrostCloudNodeByIndex,
-  listAll500Providers,
+  getFrostCloudNodeForProvider,
 } from './expandedServerRegistry';
 
 const UA =
@@ -42,6 +42,10 @@ export interface MovieStream {
   headers?: Record<string, string | null>;
   englishVerified?: boolean;
   captions?: MovieCaption[];
+  /** Real extractor/provider id before FrostCloud node labelling (e.g. "vidrock", "pstream-vidnest-filemoon"). */
+  sourceProvider?: string;
+  /** Real provider display name before FrostCloud labelling. */
+  sourceProviderName?: string;
 }
 
 export interface ScrapeProgressEvent {
@@ -1345,6 +1349,8 @@ const CORE_PROVIDERS: ProviderTask[] = [
   { id: 'vidnest', name: 'FrostCloud · UK London (1080p)', extract: vidnestExtract },
   { id: 'vidzee', name: 'FrostCloud · US Dallas (1080p)', extract: vidzeeExtract },
   { id: 'vidprime', name: 'FrostCloud · US Miami (1080p)', extract: vidprimeExtract },
+  // vixsrcExtract existed but was never registered — real streams were missed.
+  { id: 'vixsrc', name: 'FrostCloud · US Central Edge (1080p)', extract: vixsrcExtract },
 ];
 
 const EXTRA_PROVIDERS = new Map<string, ProviderTask>();
@@ -1355,6 +1361,9 @@ const FAST_WAVE1_IDS = new Set([
   'hexa',
   'vidprime',
   'vidnest',
+  'vixsrc',
+  'vidlink',
+  'cinesrc',
   'pstream-vidnest',
 ]);
 
@@ -1364,9 +1373,10 @@ const PROVIDER_ORDER = [
   'hexa',
   'vidprime',
   'vidnest',
-  'pstream-vidnest',
+  'vixsrc',
   'vidlink',
   'cinesrc',
+  'pstream-vidnest',
   'vidfast',
   'vidcore',
   'vidup',
@@ -1412,14 +1422,38 @@ function getActiveProviders(requestedProvider?: string): ProviderTask[] {
 
   const filter = (requestedProvider || '').trim().toLowerCase();
   if (filter && filter !== 'auto' && filter !== 'all') {
-    const exact = ordered.filter((p) => p.id.toLowerCase() === filter || p.name.toLowerCase() === filter);
+    const exact = ordered.filter(
+      (p) =>
+        p.id.toLowerCase() === filter ||
+        p.name.toLowerCase() === filter ||
+        // A FrostCloud node id resolves to every real provider hashing to it.
+        getFrostCloudNodeForProvider(p.id).id === filter
+    );
     if (exact.length > 0) return exact;
   }
   return ordered;
 }
 
-export function listMovieProviders(): Array<{ id: string; name: string }> {
-  return listAll500Providers();
+export function listMovieProviders(): Array<{ id: string; name: string; sourceProvider?: string }> {
+  // Real providers only — one FrostCloud node per actual extractor task,
+  // never the 120 synthetic nodes. On a hash collision the later provider
+  // gets a suffixed id so every real provider stays listed (all of them
+  // are still scraped under "all" regardless).
+  const seen = new Set<string>();
+  const out: Array<{ id: string; name: string; sourceProvider: string }> = [];
+  for (const p of getActiveProviders('all')) {
+    const node = getFrostCloudNodeForProvider(p.id);
+    let id = node.id;
+    if (seen.has(id)) {
+      const slug = p.id.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+      id = `${node.id}-${slug}`;
+      let n = 2;
+      while (seen.has(id)) id = `${node.id}-${slug}-${n++}`;
+    }
+    seen.add(id);
+    out.push({ id, name: node.name, sourceProvider: p.id });
+  }
+  return out;
 }
 
 export async function listMovieProvidersAsync(): Promise<Array<{ id: string; name: string }>> {
@@ -1652,8 +1686,11 @@ export async function scrapeMovieStreams(
   const key = ['en', type, cleanId, cleanSeason ?? '', cleanEpisode ?? '', providerScope, mode].join(':');
   const fullAutoKey = ['en', type, cleanId, cleanSeason ?? '', cleanEpisode ?? '', 'all', 'auto'].join(':');
 
-  const formatNumberedFrostCloud = (idx: number) => {
-    const node = getFrostCloudNodeByIndex(idx);
+  // Node identity is derived from the REAL provider id (same hash the
+  // final stream list uses), not from batch position — so the
+  // "connected" event's id always matches a stream in the final list.
+  const formatNumberedFrostCloud = (providerKey: string) => {
+    const node = getFrostCloudNodeForProvider(providerKey);
     return {
       id: node.id,
       name: node.name,
@@ -1726,7 +1763,7 @@ export async function scrapeMovieStreams(
     const isHevc = (stream: MovieStream) =>
       /\(HEVC\)|h265|hevc/i.test(stream.providerName + ' ' + stream.url);
     const isPrimaryPstream = (stream: MovieStream) =>
-      stream.provider.startsWith('pstream-');
+      (stream.sourceProvider || stream.provider).startsWith('pstream-');
 
     const qualityRank = (stream: MovieStream) => {
       const label = `${stream.quality || ''} ${stream.providerName || ''}`.toLowerCase();
@@ -1774,7 +1811,7 @@ export async function scrapeMovieStreams(
   ) => {
     return batch.map((provider) => {
       const providerIndex = providerIndexMap.get(provider.id)!;
-      const fc = formatNumberedFrostCloud(providerIndex);
+      const fc = formatNumberedFrostCloud(provider.id);
       return withTimeout(
         Promise.resolve()
           .then(async () => {
@@ -1823,12 +1860,15 @@ export async function scrapeMovieStreams(
                   liveSlots[providerIndex][streamIndex] = stream;
                   if (!hadLive) {
                     hadLive = true;
+                    // Announce with the LIVE STREAM's own provider node so the
+                    // player can find this exact stream in the final list.
+                    const liveFc = formatNumberedFrostCloud(stream.provider || provider.id);
                     emit({
                       phase,
-                      providerId: fc.id,
-                      providerName: fc.name,
+                      providerId: liveFc.id,
+                      providerName: liveFc.name,
                       state: 'connected',
-                      message: `Connected to ${fc.name}`,
+                      message: `Connected to ${liveFc.name}`,
                     });
                     onLiveProvider(provider);
                   }
@@ -1848,7 +1888,11 @@ export async function scrapeMovieStreams(
   const expandTo500 = (seeds: MovieStream[]): MovieStream[] => {
     const expanded = generateResilientMovieStreams(type, cleanId, cleanSeason, cleanEpisode, seeds);
     if (providerScope !== 'all') {
-      const matched = expanded.filter((s) => s.provider.toLowerCase() === providerScope);
+      const matched = expanded.filter(
+        (s) =>
+          s.provider.toLowerCase() === providerScope ||
+          (s.sourceProvider || '').toLowerCase() === providerScope
+      );
       if (matched.length > 0) return matched;
     }
     return expanded;
@@ -1936,10 +1980,15 @@ export async function scrapeMovieStreams(
         : allProviders.filter((p) => !FAST_WAVE1_IDS.has(p.id));
 
     if (wave1.length > 0) {
-      await runBatchWithDeadline(wave1, 'pstream', 8_500, 250, 2);
+      await runBatchWithDeadline(wave1, 'pstream', 10_000, 1_500, 3);
     }
 
-    if (collect().length === 0 && wave2.length > 0 && !options?.signal?.aborted) {
+    // Search EVERYWHERE, not just when wave 1 found nothing: wave 2 only
+    // runs when we don't already have plenty of distinct live streams.
+    // (Live partials are streamed to the player as they arrive, so the
+    // deeper scan never blocks playback.)
+    const distinctLiveCount = collectLiveOnly().length;
+    if (distinctLiveCount < 8 && wave2.length > 0 && !options?.signal?.aborted) {
       emit({
         phase: 'fallback',
         providerId: firstNode.id,
@@ -1947,7 +1996,7 @@ export async function scrapeMovieStreams(
         state: 'connecting',
         message: 'Searching deeper FrostCloud mirrors...',
       });
-      await runBatchWithDeadline(wave2, 'fallback', 12_000, 300, 1);
+      await runBatchWithDeadline(wave2, 'fallback', 15_000, 1_500, 6);
     }
 
     const livePrimary = collectLiveOnly();

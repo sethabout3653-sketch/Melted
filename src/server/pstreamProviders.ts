@@ -382,8 +382,9 @@ function makePstreamEmbedTask(
   };
 }
 
-function buildAllPstreamProviders(): ProviderTask[] {
+function buildAllPstreamProviders(): { tasks: ProviderTask[]; sources: ProviderTask[] } {
   const tasks: ProviderTask[] = [];
+  const sources: ProviderTask[] = [];
   const registeredIds = new Set<string>();
 
   const allSources = [...getBuiltinSources(), ...getBuiltinExternalSources()];
@@ -400,12 +401,15 @@ function buildAllPstreamProviders(): ProviderTask[] {
     }
   }
 
-  // 1. Standalone Source Servers
+  // 1. Standalone Source Servers — each runs EVERY embed for that source
+  // internally, so these alone already cover the combo tasks below.
   for (const src of allSources) {
     const fullId = `pstream-${src.id}`;
     if (!registeredIds.has(fullId)) {
       registeredIds.add(fullId);
-      tasks.push(makePstreamSourceTask(src.id, `P-Stream · ${src.name || src.id}`));
+      const task = makePstreamSourceTask(src.id, `P-Stream · ${src.name || src.id}`);
+      tasks.push(task);
+      sources.push(task);
     }
   }
 
@@ -457,8 +461,11 @@ function buildAllPstreamProviders(): ProviderTask[] {
     }
   }
 
-  return tasks;
+  return { tasks, sources };
 }
 
-export const PSTREAM_MOVIE_PROVIDERS: ProviderTask[] = buildAllPstreamProviders();
+const PSTREAM_BUILT = buildAllPstreamProviders();
+export const PSTREAM_MOVIE_PROVIDERS: ProviderTask[] = PSTREAM_BUILT.tasks;
+/** Standalone source tasks only (each internally tries all its embeds). */
+export const PSTREAM_SOURCE_PROVIDERS: ProviderTask[] = PSTREAM_BUILT.sources;
 
