@@ -1204,6 +1204,13 @@ export const vidupExtract = (t: 'movie' | 'tv', id: string, s?: number | string,
 export const vidupLiveExtract = (t: 'movie' | 'tv', id: string, s?: number | string, e?: number | string) =>
   vidfastFamilyExtract({ base: 'https://vidup.la', id: 'vidup-live', name: 'VidUp Mirror' }, t, id, s, e);
 
+export const vidfastXyzExtract = (t: 'movie' | 'tv', id: string, s?: number | string, e?: number | string) =>
+  vidfastFamilyExtract({ base: 'https://vidfast.xyz', id: 'vidfast-xyz', name: 'VidFast.xyz' }, t, id, s, e);
+
+// vidfast.io verified serving the same player app (probe: /movie/550 -> 200, 81KB).
+export const vidfastIoPlayerExtract = (t: 'movie' | 'tv', id: string, s?: number | string, e?: number | string) =>
+  vidfastFamilyExtract({ base: 'https://vidfast.io', id: 'vidfast-ioplayer', name: 'VidFast.io' }, t, id, s, e);
+
 // ---------- 5. CineSrc (cinesrc.st) ----------
 
 const CINE_BASE = 'https://cinesrc.st';
@@ -1888,13 +1895,33 @@ export async function cinesrcExtract(
 
 // ---------- Helper Server Task Constructors ----------
 
+// Per-server tasks share ONE underlying family extract per title (60s TTL),
+// so registering e.g. 18 CineSrc server tasks costs one CineSrc scrape.
+const familyExtractCache = new Map<string, { at: number; promise: Promise<MovieStream[]> }>();
+function memoizedFamilyExtract(key: string, fn: () => Promise<MovieStream[]>): Promise<MovieStream[]> {
+  const hit = familyExtractCache.get(key);
+  if (hit && Date.now() - hit.at < 60_000) return hit.promise;
+  const promise = fn().catch(() => [] as MovieStream[]);
+  familyExtractCache.set(key, { at: Date.now(), promise });
+  if (familyExtractCache.size > 200) {
+    const oldest = familyExtractCache.keys().next().value;
+    if (oldest) familyExtractCache.delete(oldest);
+  }
+  return promise;
+}
+function familyKey(family: string, type: 'movie' | 'tv', tmdbId: string, season?: number | string, episode?: number | string): string {
+  return `${family}:${type}:${tmdbId}:${season ?? ''}:${episode ?? ''}`;
+}
+
 function hexaServerTask(serverKey: string, serverLabel: string): ProviderTask {
   return {
     id: `hexa-${serverKey.toLowerCase()}`,
     name: `Hexa ${serverLabel}`,
     timeout: 45000,
     extract: async (type, tmdbId, season, episode) => {
-      const all = await hexaExtract(type, tmdbId, season, episode);
+      const all = await memoizedFamilyExtract(familyKey('hexa', type, tmdbId, season, episode), () =>
+        hexaExtract(type, tmdbId, season, episode)
+      );
       const matched = all.filter(
         (s) =>
           s.providerName.toLowerCase().includes(serverKey.toLowerCase()) ||
@@ -1915,7 +1942,9 @@ function vidlinkServerTask(
     name: `VidLink ${label}`,
     timeout: 45000,
     extract: async (type, tmdbId, season, episode) => {
-      const all = await vidlinkExtract(type, tmdbId, season, episode);
+      const all = await memoizedFamilyExtract(familyKey('vidlink', type, tmdbId, season, episode), () =>
+        vidlinkExtract(type, tmdbId, season, episode)
+      );
       const matched = all.filter(filterFn);
       return matched.length ? matched : all.length ? [all[0]] : [];
     },
@@ -1928,7 +1957,9 @@ function cinesrcServerTask(provId: string, provName: string): ProviderTask {
     name: `CineSrc ${provName}`,
     timeout: 60000,
     extract: async (type, tmdbId, season, episode) => {
-      const all = await cinesrcExtract(type, tmdbId, season, episode);
+      const all = await memoizedFamilyExtract(familyKey('cinesrc', type, tmdbId, season, episode), () =>
+        cinesrcExtract(type, tmdbId, season, episode)
+      );
       const matched = all.filter(
         (s) =>
           s.providerName.toLowerCase().includes(provId.toLowerCase()) ||
@@ -1939,12 +1970,23 @@ function cinesrcServerTask(provId: string, provName: string): ProviderTask {
   };
 }
 
+// Combined family tasks share the same memoized extract as their
+// per-server tasks, so a scrape runs each family extraction once.
+const hexaExtractMemo = (t: 'movie' | 'tv', id: string, s?: number | string, e?: number | string) =>
+  memoizedFamilyExtract(familyKey('hexa', t, id, s, e), () => hexaExtract(t, id, s, e));
+const vidlinkExtractMemo = (t: 'movie' | 'tv', id: string, s?: number | string, e?: number | string) =>
+  memoizedFamilyExtract(familyKey('vidlink', t, id, s, e), () => vidlinkExtract(t, id, s, e));
+const cinesrcExtractMemo = (t: 'movie' | 'tv', id: string, s?: number | string, e?: number | string) =>
+  memoizedFamilyExtract(familyKey('cinesrc', t, id, s, e), () => cinesrcExtract(t, id, s, e));
+
 // ---------- Registry Export for sethsrcEngine.ts ----------
 
 export const NODE_EXTRA_MOVIE_PROVIDERS: ProviderTask[] = [
-  { id: 'cinesrc', name: 'CineSrc', extract: cinesrcExtract, timeout: 60000 },
-  { id: 'hexa', name: 'Hexa', extract: hexaExtract, timeout: 45000 },
-  { id: 'vidlink', name: 'VidLink', extract: vidlinkExtract, timeout: 45000 },
+  { id: 'cinesrc', name: 'CineSrc', extract: cinesrcExtractMemo, timeout: 60000 },
+  { id: 'hexa', name: 'Hexa', extract: hexaExtractMemo, timeout: 45000 },
+  { id: 'vidlink', name: 'VidLink', extract: vidlinkExtractMemo, timeout: 45000 },
+  { id: 'vidfast-xyz', name: 'VidFast.xyz', extract: vidfastXyzExtract, timeout: 120000 },
+  { id: 'vidfast-ioplayer', name: 'VidFast.io', extract: vidfastIoPlayerExtract, timeout: 120000 },
   { id: 'vidfast', name: 'VidFast', extract: vidfastExtract, timeout: 120000 },
   { id: 'vidcore', name: 'VidCore', extract: vidcoreExtract, timeout: 120000 },
   { id: 'vidup', name: 'VidUp', extract: vidupExtract, timeout: 120000 },

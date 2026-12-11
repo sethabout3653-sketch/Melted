@@ -112,6 +112,8 @@ export interface ProviderTask {
   id: string;
   name: string;
   timeout?: number;
+  /** Search wave: 1 = fast first, 2 = main scan, 3 = deep CDN mirrors (only when few live streams found). */
+  wave?: 1 | 2 | 3;
   extract: (
     type: 'movie' | 'tv',
     tmdbId: string,
@@ -1303,19 +1305,46 @@ export function firstNonEmpty(
   };
 }
 
+// VidRock CDN list names (verified live against /api/movie/550 and /api/tv/1399/1/1).
+const VIDROCK_LISTS = [
+  'Nova', 'Atlas', 'Astra', 'Orion', 'Luna', 'Lyra', 'Elara', 'Vega',
+  'Aether', 'Solara', 'Altair', 'Cyra', 'Seren', 'Aeris', 'Vela',
+];
+
+// One shared VidRock scrape per title (60s TTL) for the combined task and
+// all 15 per-list tasks.
+const vidrockMemoCache = new Map<string, { at: number; promise: Promise<MovieStream[]> }>();
+function vidrockExtractMemo(
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season?: number | string,
+  episode?: number | string
+): Promise<MovieStream[]> {
+  const key = `${type}:${tmdbId}:${season ?? ''}:${episode ?? ''}`;
+  const hit = vidrockMemoCache.get(key);
+  if (hit && Date.now() - hit.at < 60_000) return hit.promise;
+  const promise = vidrockExtract(type, tmdbId, season, episode).catch(() => [] as MovieStream[]);
+  vidrockMemoCache.set(key, { at: Date.now(), promise });
+  if (vidrockMemoCache.size > 100) {
+    const oldest = vidrockMemoCache.keys().next().value;
+    if (oldest) vidrockMemoCache.delete(oldest);
+  }
+  return promise;
+}
+
 function vidrockServerTask(serverKey: string, serverLabel: string): ProviderTask {
   return {
     id: `vidrock-${serverKey.toLowerCase()}`,
     name: `VidRock ${serverLabel}`,
     timeout: 25000,
     extract: async (type, tmdbId, season, episode) => {
-      const all = await vidrockExtract(type, tmdbId, season, episode);
-      const matched = all.filter(
+      const all = await vidrockExtractMemo(type, tmdbId, season, episode);
+      // Matched only — no fallback to another list's stream.
+      return all.filter(
         (s) =>
           s.providerName.toLowerCase().includes(serverKey.toLowerCase()) ||
           s.providerName.toLowerCase().includes(serverLabel.toLowerCase())
       );
-      return matched.length ? matched : all.length ? [all[0]] : [];
     },
   };
 }
@@ -1347,13 +1376,25 @@ const CORE_PROVIDERS: ProviderTask[] = [
   { id: 'vidsrc', name: 'FrostCloud · US East (1080p)', extract: vidsrcExtract },
   { id: 'autoembed', name: 'FrostCloud · US West (1080p)', extract: autoembedExtract },
   { id: 'twoembed', name: 'FrostCloud · US Central (1080p)', extract: twoembedExtract },
-  { id: 'vidrock', name: 'FrostCloud · US East Direct (HD)', extract: vidrockExtract },
+  { id: 'vidrock', name: 'FrostCloud · US East Direct (HD)', extract: vidrockExtractMemo },
+  // VidRock's 15 named CDN lists as individual servers (shared memoized scrape).
+  ...VIDROCK_LISTS.map((name) => vidrockServerTask(name, name)),
   { id: 'vidspark', name: 'FrostCloud · US West Direct (HD)', extract: vidsparkExtract },
   { id: 'vidnest', name: 'FrostCloud · UK London (1080p)', extract: vidnestExtract },
   { id: 'vidzee', name: 'FrostCloud · US Dallas (1080p)', extract: vidzeeExtract },
   { id: 'vidprime', name: 'FrostCloud · US Miami (1080p)', extract: vidprimeExtract },
   // vixsrcExtract existed but was never registered — real streams were missed.
   { id: 'vixsrc', name: 'FrostCloud · US Central Edge (1080p)', extract: vixsrcExtract },
+  // Per-CDN-server tasks: each VidNest segment server and each VidZee
+  // server probed individually (slower servers cut off by the combined
+  // task's race still get their own attempt in wave 2).
+  ...Object.entries(VIDNEST_SERVERS).map(([server]) =>
+    vidnestServerTask(server, server[0].toUpperCase() + server.slice(1))
+  ),
+  vidzeeServerTask('v6:English', 'English'),
+  vidzeeServerTask('peak', 'Peak', true),
+  vidzeeServerTask('dcloud', 'Dcloud'),
+  vidzeeServerTask('tik', 'TCloud'),
 ];
 
 const EXTRA_PROVIDERS = new Map<string, ProviderTask>();
@@ -1980,7 +2021,9 @@ export async function scrapeMovieStreams(
     const wave2 =
       providerScope !== 'all'
         ? []
-        : allProviders.filter((p) => !FAST_WAVE1_IDS.has(p.id));
+        : allProviders.filter((p) => !FAST_WAVE1_IDS.has(p.id) && p.wave !== 3);
+    const wave3 =
+      providerScope !== 'all' ? [] : allProviders.filter((p) => p.wave === 3);
 
     if (wave1.length > 0) {
       // Single-server requests get a full provider timeout — the extract
@@ -2004,6 +2047,20 @@ export async function scrapeMovieStreams(
         message: 'Searching deeper FrostCloud mirrors...',
       });
       await runBatchWithDeadline(wave2, 'fallback', 15_000, 1_500, 6);
+    }
+
+    // Wave 3 (deep CDN mirrors, e.g. P-Stream source×embed routes): only
+    // when waves 1-2 found few live streams. Partial streams have already
+    // been sent to the player, so this never blocks playback.
+    if (collectLiveOnly().length < 12 && wave3.length > 0 && !options?.signal?.aborted) {
+      emit({
+        phase: 'fallback',
+        providerId: firstNode.id,
+        providerName: firstNode.name,
+        state: 'connecting',
+        message: 'Searching FrostCloud deep CDN mirrors...',
+      });
+      await runBatchWithDeadline(wave3, 'fallback', 20_000, 2_000, 8);
     }
 
     const livePrimary = collectLiveOnly();

@@ -24,20 +24,13 @@ import { PSTREAM_SOURCE_PROVIDERS, PSTREAM_MOVIE_PROVIDERS } from './pstreamProv
 import { initX8rrMusicEngine } from './x8rrMusicEngine';
 
 export function initSethsrcEngine(app: express.Express, baseDir: string) {
-  const mainNodeIds = new Set([
-    'hexa',
-    'cinesrc',
-    'vidlink',
-    'vidfast',
-    'vidcore',
-    'vidup',
-    'vidcore-net',
-    'vidfast-io',
-    'vidup-live',
-  ]);
-  const mainNodeExtractors = NODE_EXTRA_MOVIE_PROVIDERS.filter((p) => mainNodeIds.has(p.id)).map((p) => ({
+  // Register EVERY node provider task: the 9 family tasks plus all
+  // per-server tasks (Hexa ×8 servers, VidLink ×7, CineSrc ×18) and the
+  // VidFast mirrors. Per-server tasks share memoized family extracts, so
+  // this adds coverage without re-fetching each family per server.
+  const mainNodeExtractors = NODE_EXTRA_MOVIE_PROVIDERS.map((p) => ({
     ...p,
-    timeout: p.id === 'hexa' ? 9000 : 14000,
+    timeout: p.id.startsWith('hexa') ? 9000 : 14000,
   }));
   // Register EVERY P-Stream source (previously only pstream-vidnest was),
   // so media is searched across all sources/embeds, not just one.
@@ -52,7 +45,18 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
     ...p,
     timeout: 12000,
   }));
-  registerExtraMovieProviders([...mainNodeExtractors, ...pstreamSources, ...pstreamEmbeds]);
+  // Source×embed combo routes (308): each is a real distinct CDN route
+  // (this source's embed on that embed CDN). They run in wave 3 only when
+  // waves 1-2 found few live streams; source embed lists are cached, and
+  // results are deduped by URL downstream.
+  const pstreamCombos = PSTREAM_MOVIE_PROVIDERS.filter(
+    (p) => !p.id.startsWith('pstream-embed-') && !PSTREAM_SOURCE_PROVIDERS.some((s) => s.id === p.id)
+  ).map((p) => ({
+    ...p,
+    wave: 3 as const,
+    timeout: 12000,
+  }));
+  registerExtraMovieProviders([...mainNodeExtractors, ...pstreamSources, ...pstreamEmbeds, ...pstreamCombos]);
 
 
 
