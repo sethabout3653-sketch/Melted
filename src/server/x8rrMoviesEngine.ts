@@ -71,7 +71,7 @@ export function isEnglishLanguageTag(lang?: string | null): boolean {
   return true;
 }
 
-function isNonEnglishAudioLine(trimmedLine: string): boolean {
+export function isNonEnglishAudioLine(trimmedLine: string): boolean {
   if (!trimmedLine.startsWith('#EXT-X-MEDIA:') || !trimmedLine.includes('TYPE=AUDIO')) return false;
   const langMatch = trimmedLine.match(/LANGUAGE="([^"]+)"/i);
   const nameMatch = trimmedLine.match(/NAME="([^"]+)"/i);
@@ -1519,6 +1519,10 @@ function getActiveProviders(requestedProvider?: string): ProviderTask[] {
 
 export function listMovieProviders(): Array<{ id: string; name: string }> {
   return getActiveProviders().map((p) => ({ id: p.id, name: p.name }));
+}
+
+export async function listMovieProvidersAsync(): Promise<Array<{ id: string; name: string }>> {
+  return listMovieProviders();
 }
 
 export function childUrl(ref: string, base: string, token: string | null): string {
