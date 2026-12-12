@@ -2009,7 +2009,31 @@ export async function scrapeMovieStreams(
     }
   }
 
-  const allProviders = getActiveProviders(providerScope);
+  // Cloudflare Workers/Pages cap subrequests per invocation (~50 on free
+  // plans): a full 119-provider scan blows that budget and every server
+  // fails there while local Node (no cap) works. On edge runtimes, limit
+  // full scans to the cheap subset — providers whose whole family shares
+  // one memoized scrape (VidRock lists, VidZee servers, indexed mirrors)
+  // plus the light core extractors. VM/heavy families (Hexa, CineSrc,
+  // VidFast, VidLink sandbox) and VidNest (dead origin) are skipped on
+  // edge; scoped single-server requests are unaffected.
+  const EDGE_LIGHT_PROVIDER_IDS = new Set([
+    'vidrock',
+    'vidzee',
+    'vidprime',
+    'vixsrc',
+    'vidsrc',
+    'autoembed',
+    'twoembed',
+    'vidspark',
+  ]);
+  const isEdgeAllowedProvider = (p: ProviderTask): boolean =>
+    EDGE_LIGHT_PROVIDER_IDS.has(p.id) || p.id.startsWith('vidrock-') || p.id.startsWith('vidzee-');
+  const allProvidersRaw = getActiveProviders(providerScope);
+  const allProviders =
+    providerScope === 'all' && isEdgeWorkerRuntime()
+      ? allProvidersRaw.filter(isEdgeAllowedProvider)
+      : allProvidersRaw;
   if (!allProviders.length) return [];
 
   const startedAt = Date.now();
