@@ -173,12 +173,39 @@
     "updatedAt": 1797081291605
   },
   "guest_1797081775723": {
-    "items": [],
+    "items": [
+      {
+        "id": "movie-677638",
+        "tmdbId": "677638",
+        "mediaType": "movie",
+        "title": "We Bare Bears: The Movie",
+        "posterPath": "/khtIr0Gxtz52T10RRQZ42o1a5Ry.jpg",
+        "backdropPath": "/pO1SnM5a1fEsYrFaVZW78Wb0zRJ.jpg",
+        "currentTime": 2,
+        "duration": 4138,
+        "progress": 0,
+        "updatedAt": 1797082102471
+      },
+      {
+        "id": "tv-63401",
+        "tmdbId": "63401",
+        "mediaType": "tv",
+        "title": "We Bare Bears",
+        "posterPath": "/3xWzlLZ0kAD6SkVZTekFM9lxZyP.jpg",
+        "backdropPath": "/cl5FVcBEgddaC7dUL8HDMH6m2tp.jpg",
+        "season": 1,
+        "episode": 1,
+        "currentTime": 39,
+        "duration": 696,
+        "progress": 6,
+        "updatedAt": 1797082095965
+      }
+    ],
     "removedIds": {
       "tv-4630": 1797081971421,
       "movie-550": 1797081971913,
       "tv-1434": 1797081972281
     },
-    "updatedAt": 1797081972281
+    "updatedAt": 1797082102471
   }
 }

@@ -35,9 +35,12 @@ let jsdomImportPromise: Promise<any | null> | null = null;
 
 function getJsdom(): Promise<any | null> {
   if (!jsdomImportPromise) {
-    // @ts-ignore
-    jsdomImportPromise = import('jsdom')
-      .then((m) => m.JSDOM || (m as any).default?.JSDOM || null)
+    // Variable specifier: bundlers (wrangler/esbuild) must NOT statically
+    // bundle jsdom into the Cloudflare bundle — it stays a runtime import
+    // that resolves locally in Node and fails gracefully (null) on CF.
+    const specifier: string = 'jsdom';
+    jsdomImportPromise = import(/* @vite-ignore */ specifier)
+      .then((m: any) => m.JSDOM || m.default?.JSDOM || null)
       .catch(() => null);
   }
   return jsdomImportPromise;
@@ -2102,9 +2105,6 @@ export const NODE_EXTRA_MOVIE_PROVIDERS: ProviderTask[] = [
   cinesrcServerTask('paris', 'Paris'),
   cinesrcServerTask('brisa', 'Brisa'),
 
-  // CineSrc quality tiers (1080p/4K requires reported quality >= 1080)
-  cinesrcQualityTask('hi'),
-  cinesrcQualityTask('lite'),
-  cinesrcQualityTask('1080'),
-  cinesrcQualityTask('720'),
+  // (CineSrc quality-tier tasks removed: subsets of the same memoized
+  // streams, deduped away downstream — only added scan-progress noise.)
 ];

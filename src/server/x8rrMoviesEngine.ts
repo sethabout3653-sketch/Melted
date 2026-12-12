@@ -1558,10 +1558,10 @@ const CORE_PROVIDERS: ProviderTask[] = [
     extract: vidprimeServerExtract(key, label),
   })),
   { id: 'vidrock', name: 'VidRock', extract: vidrockExtractMemo },
-  // VidRock's 15 named CDN lists as individual servers (shared memoized scrape),
-  // each split into honest quality tiers (1080p/4K requires reported quality >=1080).
+  // VidRock's 15 named CDN lists as individual servers (shared memoized scrape).
+  // (Quality-tier tasks were removed: they return subsets of the same
+  // memoized streams — deduped away — while flooding scan progress.)
   ...VIDROCK_LISTS.map((name) => vidrockServerTask(name, name)),
-  ...VIDROCK_LISTS.flatMap((name) => [vidrockQualityTask(name, 'hi'), vidrockQualityTask(name, 'lite')]),
   { id: 'vidspark', name: 'VidSpark', extract: vidsparkExtract },
   { id: 'vidnest', name: 'VidNest', extract: vidnestExtract },
   { id: 'vidzee', name: 'VidZee', extract: vidzeeExtract },
@@ -2277,7 +2277,7 @@ export async function scrapeMovieStreams(
       // plus liveness check routinely exceeds the 10s auto-scan budget,
       // which made ?provider= lookups return 0 streams.
       const scoped = providerScope !== 'all';
-      await runBatchWithDeadline(wave1, 'pstream', scoped ? 75_000 : 10_000, scoped ? 3_000 : 3_000, scoped ? 1 : 3);
+      await runBatchWithDeadline(wave1, 'pstream', scoped ? 75_000 : 14_000, scoped ? 3_000 : 3_000, scoped ? 1 : 3);
     }
 
     // Search EVERYWHERE, not just when wave 1 found nothing: wave 2 only
