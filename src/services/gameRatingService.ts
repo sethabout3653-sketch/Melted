@@ -3,7 +3,7 @@ import { normalizeRatingLookupKey } from '../utils/esrbRatingCore';
 
 export type { GameRatingInfo };
 
-const LIVE_STORAGE_KEY = 'frosthub_esrb_live_v3';
+const LIVE_STORAGE_KEY = 'frosthub_esrb_live_v4';
 const LIVE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 interface EsrbCacheSnapshot {
@@ -94,13 +94,9 @@ export function initEsrbRatingsCache(): Promise<void> {
           }
         }
       }
-      if (Array.isArray(data?.unrated)) {
-        for (const k of data.unrated) {
-          if (!ratingsMap.has(k)) {
-            unratedSet.add(k);
-          }
-        }
-      }
+      // Snapshot "unrated" intentionally ignored: generated with older
+      // stricter matching, it would block valid live matches. Titles with
+      // no ESRB match get marked unrated by the live lookup instead.
       if (changed) notifyListeners();
     })
     .catch(() => {})

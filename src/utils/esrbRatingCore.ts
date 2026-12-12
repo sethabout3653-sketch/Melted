@@ -189,6 +189,13 @@ export function pickBestEsrbMatch(
 
   const qBase = stripEditionWords(qNorm);
   const qBaseCompact = qBase.replace(/\s+/g, '');
+  const qBeforeColon = normalizeEsrbTitle(cleaned.split(':')[0] || cleaned);
+  const STOP = new Set(['the', 'a', 'an', 'of']);
+  const ALLOWED_EXTRA = new Set(['battle','royale','world','war','festival','online','multiplayer','mode','game','season','pass','volume','chapter','complete','collection','trilogy','anniversary','special','digital','bundle','pack','core','deluxe','edition','ultimate','definitive','enhanced','remastered','remake','hd','vr','dx','goty','year','save']);
+  const isNumeralToken = (t: string) => /^(?:[0-9]+|i|ii|iii|iv|v|vi|vii|viii|ix|x)$/.test(t);
+  const coreTokens = (s: string) => s.split(/\s+/).filter(Boolean).filter((t) => !STOP.has(t));
+  const qCore = coreTokens(qBase);
+  const qCoreKey = [...qCore].sort().join(' ');
 
   let best: ParsedEsrbResult | null = null;
   let bestScore = 0;
@@ -201,6 +208,7 @@ export function pickBestEsrbMatch(
       const rCompact = rNorm.replace(/\s+/g, '');
       const rBase = stripEditionWords(rNorm);
       const rBaseCompact = rBase.replace(/\s+/g, '');
+      const rBeforeColon = normalizeEsrbTitle(seg.split(':')[0] || seg);
       const isBundleSeg = sIdx > 0;
 
       let score = 0;
@@ -212,13 +220,16 @@ export function pickBestEsrbMatch(
         score = isBundleSeg ? 87 : 92;
       } else if (qBaseCompact.length >= 3 && rBaseCompact === qBaseCompact) {
         score = isBundleSeg ? 85 : 90;
-      } else if (
-        !isBundleSeg &&
-        qCompact.length >= 4 &&
-        rNorm.startsWith(qNorm + ' ') &&
-        stripEditionWords(rNorm.slice(qNorm.length)).length === 0
-      ) {
-        score = 88;
+      } else if (qNorm.length >= 3 && (rBeforeColon === qNorm || qBeforeColon === rNorm)) {
+        score = isBundleSeg ? 85 : 90;
+      } else if (qCore.length >= 2 && [...coreTokens(rBase)].sort().join(' ') === qCoreKey) {
+        score = isBundleSeg ? 82 : 88;
+      } else if (!isBundleSeg && qCompact.length >= 4 && rNorm.startsWith(qNorm + ' ')) {
+        const extra = rNorm.slice(qNorm.length + 1).split(/\s+/).filter(Boolean);
+        if (extra.length <= 3 && extra.every((t) => ALLOWED_EXTRA.has(t)) && !extra.some(isNumeralToken)) score = 86;
+      } else if (!isBundleSeg && qNorm.startsWith(rNorm + ' ') && rNorm.length >= 4) {
+        const extra = qNorm.slice(rNorm.length + 1).split(/\s+/).filter(Boolean);
+        if (extra.length <= 3 && extra.every((t) => ALLOWED_EXTRA.has(t)) && !extra.some(isNumeralToken)) score = 84;
       }
 
       if (score > bestScore) {
@@ -228,7 +239,7 @@ export function pickBestEsrbMatch(
     }
   }
 
-  return best;
+  return bestScore >= 84 ? best : null;
 }
 
 export function buildEsrbProxyImageUrl(badgePath: string): string {
@@ -304,32 +315,50 @@ export async function fetchEsrbRatingDetailed(gameName: string): Promise<EsrbFet
     return { status: 'unrated', rating: null };
   }
 
-  try {
-    const url = `${ESRB_SEARCH_ENDPOINT}?searchKeyword=${encodeURIComponent(query)}`;
-    const res = await fetch(url, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        Accept: 'application/json',
-      },
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) {
-      return { status: 'unavailable', rating: null };
+  const variantSet = new Set<string>();
+  const queries: string[] = [];
+  for (const v of [query, `"${query}"`, (query.split(':')[0] || '').trim(), stripEditionWords(normalizeEsrbTitle(query))]) {
+    const k = v.toLowerCase();
+    if (v && !variantSet.has(k)) {
+      variantSet.add(k);
+      queries.push(v);
     }
-    const data = (await res.json()) as { html_results?: string; code?: string };
-    if (typeof data?.html_results !== 'string') {
-      return { status: 'unavailable', rating: null };
-    }
-    const parsed = parseEsrbSearchHtml(data.html_results);
-    const best = pickBestEsrbMatch(gameName, parsed);
-    if (!best) {
-      return { status: 'unrated', rating: null };
-    }
-    return { status: 'matched', rating: buildGameRatingInfoFromEsrb(best) };
-  } catch {
-    return { status: 'unavailable', rating: null };
   }
+
+  const all: ParsedEsrbResult[] = [];
+  const seenCand = new Set<string>();
+  let sawResponse = false;
+  for (const qv of queries) {
+    try {
+      const url = `${ESRB_SEARCH_ENDPOINT}?searchKeyword=${encodeURIComponent(qv)}`;
+      const res = await fetch(url, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) continue;
+      sawResponse = true;
+      const data = (await res.json().catch(() => null)) as { html_results?: string; code?: string } | null;
+      if (typeof data?.html_results !== 'string') continue;
+      for (const cand of parseEsrbSearchHtml(data.html_results)) {
+        const key = `${cand.esrbUrl}|${cand.code}|${cand.title}`;
+        if (!seenCand.has(key)) {
+          seenCand.add(key);
+          all.push(cand);
+        }
+      }
+      const early = pickBestEsrbMatch(gameName, all);
+      if (early) {
+        return { status: 'matched', rating: buildGameRatingInfoFromEsrb(early) };
+      }
+    } catch {
+      // try next query variant
+    }
+  }
+  return sawResponse ? { status: 'unrated', rating: null } : { status: 'unavailable', rating: null };
 }
 
 export async function fetchEsrbRatingForTitle(gameName: string): Promise<GameRatingInfo | null> {

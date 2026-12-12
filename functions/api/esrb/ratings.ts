@@ -61,9 +61,9 @@ async function resolveTitle(
   if (key in snapshot.ratings) {
     return { key, rating: snapshot.ratings[key], status: 'matched' };
   }
-  if (snapshot.unrated.has(key)) {
-    return { key, rating: null, status: 'unrated' };
-  }
+  // NOTE: snapshot "unrated" list is intentionally not trusted — it was
+  // generated with older, stricter matching and blocks valid matches.
+  // Always fall through to a live ESRB lookup for uncached titles.
   if (liveMemoryCache.has(key)) {
     const cached = liveMemoryCache.get(key) || null;
     return { key, rating: cached, status: cached ? 'matched' : 'unrated' };
