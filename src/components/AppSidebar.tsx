@@ -25,6 +25,8 @@ export interface NavigationProps {
 const NAV_ITEMS: { id: AppTab; label: string; icon: LucideIcon }[] = [
   { id: 'games', label: 'Games', icon: Gamepad2 },
   { id: 'movies', label: 'Movies', icon: Film },
+  { id: 'videos', label: 'Videos', icon: PlaySquare },
+  { id: 'shorts', label: 'Shorts', icon: Smartphone },
   { id: 'music', label: 'Music', icon: Music },
   { id: 'tv', label: 'Live TV', icon: Tv },
   { id: 'ai', label: 'AI Assistant', icon: Sparkles },

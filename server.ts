@@ -37,6 +37,7 @@ import {
   extractYouTubeStreamsFastDetailed,
   getYouTubeShortsFeed,
   getYouTubeWatchData,
+  handleInvidiousExtract,
   parseYouTubeOAuthHeader,
   pollYouTubeTvOAuth,
   proxyYouTubeCaptionVtt,
@@ -2509,6 +2510,18 @@ app.get('/api/yt-innertube/watch', async (req, res) => {
     res.json(data);
   } catch (err: any) {
     res.status(502).json({ error: String(err?.message || 'Innertube watch lookup failed') });
+  }
+});
+
+app.get('/api/yt-invidious', async (req, res) => {
+  try {
+    const fullUrl = `${req.protocol}://${req.get('host') || 'localhost'}${req.originalUrl}`;
+    const webRes = await handleInvidiousExtract(new Request(fullUrl, { method: 'GET' }));
+    res.status(webRes.status);
+    webRes.headers.forEach((value, key) => res.setHeader(key, value));
+    res.send(await webRes.text());
+  } catch (err: any) {
+    if (!res.headersSent) res.status(502).json({ error: String(err?.message || 'Invidious extraction failed') });
   }
 });
 

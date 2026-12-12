@@ -28,6 +28,7 @@ export const YouTubePlayerApp: React.FC<YouTubePlayerAppProps> = ({ onClose }) =
   const [videos, setVideos] = useState<YoutubeVideoItem[]>(DEFAULT_TRENDING_VIDEOS);
   const [selectedVideo, setSelectedVideo] = useState<YoutubeVideoItem | null>(DEFAULT_TRENDING_VIDEOS[0]);
   const [streamFailedId, setStreamFailedId] = useState<string | null>(null);
+  const [resolvedSrc, setResolvedSrc] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -46,6 +47,33 @@ export const YouTubePlayerApp: React.FC<YouTubePlayerAppProps> = ({ onClose }) =
       } catch {}
     })();
   }, []);
+
+  // Playback src: try Invidious extraction first (invidious.tiekoetter.com
+  // via /api/yt-invidious), fall back to the Innertube yt-stream proxy.
+  // Never a direct YouTube iframe embed.
+  useEffect(() => {
+    setResolvedSrc(null);
+    setStreamFailedId(null);
+    if (!selectedVideo?.id) return;
+    let cancelled = false;
+    const fallback = `/api/yt-stream?v=${encodeURIComponent(selectedVideo.id)}`;
+    void (async () => {
+      let url = fallback;
+      try {
+        const res = await fetch(`/api/yt-invidious?v=${encodeURIComponent(selectedVideo.id)}`, {
+          signal: AbortSignal.timeout(3500),
+        });
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data?.url) url = String(data.url);
+        }
+      } catch {}
+      if (!cancelled) setResolvedSrc(url);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedVideo?.id]);
 
   const handleSearch = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -161,11 +189,7 @@ export const YouTubePlayerApp: React.FC<YouTubePlayerAppProps> = ({ onClose }) =
                       type="button"
                       onClick={() => {
                         setStreamFailedId(null);
-                        if (videoRef.current) {
-                          videoRef.current.src = `/api/yt-stream?v=${encodeURIComponent(selectedVideo.id)}&refresh=1`;
-                          videoRef.current.load();
-                          void videoRef.current.play().catch(() => {});
-                        }
+                        setResolvedSrc(`/api/yt-stream?v=${encodeURIComponent(selectedVideo.id)}&refresh=1`);
                       }}
                       className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer transition-colors"
                     >
@@ -178,7 +202,7 @@ export const YouTubePlayerApp: React.FC<YouTubePlayerAppProps> = ({ onClose }) =
                     controls
                     autoPlay
                     playsInline
-                    src={`/api/yt-stream?v=${encodeURIComponent(selectedVideo.id)}`}
+                    src={resolvedSrc || undefined}
                     poster={selectedVideo.thumbnail}
                     onError={() => setStreamFailedId(selectedVideo.id)}
                     className="w-full h-full object-contain"

@@ -273,3 +273,69 @@ export async function startYouTubeTvOAuth(_fetchFn: any) {
 export async function pollYouTubeTvOAuth(_creds: any, _fetchFn?: any) {
   return { access_token: null };
 }
+
+// ---- Invidious extraction (https://invidious.tiekoetter.com) ----
+// Returns a muxed (audio+video) format URL proxied through our own
+// stream-through proxy — never a direct YouTube iframe embed. Only muxed
+// formatStreams are accepted; video-only adaptive formats are rejected so
+// the caller falls back to the Innertube yt-stream path (server-muxed).
+export async function handleInvidiousExtract(req: Request, instanceOverride?: string): Promise<Response> {
+  const cors: Record<string, string> = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Headers': '*',
+    'Content-Type': 'application/json',
+  };
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  const urlObj = new URL(req.url);
+  const videoId = String(urlObj.searchParams.get('v') || '').trim();
+  if (!/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) {
+    return new Response(JSON.stringify({ error: 'invalid video id' }), { status: 400, headers: cors });
+  }
+  const UA =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  const instances = [instanceOverride, 'https://invidious.tiekoetter.com'].filter(
+    (v, i, a): v is string => !!v && a.indexOf(v) === i
+  );
+  for (const instance of instances) {
+    const apiUrl = `${instance.replace(/\/+$/, '')}/api/v1/videos/${encodeURIComponent(videoId)}?fields=title,formatStreams,adaptiveFormats`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const r = await fetch(apiUrl, {
+          headers: { 'User-Agent': UA, Accept: 'application/json' },
+          signal: AbortSignal.timeout(12000),
+        });
+        if (!r.ok) {
+          if ((r.status === 429 || r.status >= 500) && attempt === 0) {
+            await new Promise((res) => setTimeout(res, 600));
+            continue;
+          }
+          break;
+        }
+        const data: any = await r.json().catch(() => null);
+        const formats: any[] = Array.isArray(data?.formatStreams) ? data.formatStreams : [];
+        const muxed =
+          formats.find((f) => f?.url && /mp4/i.test(String(f.type || f.mimeType || '')) && Number(f.itag) === 22) ||
+          formats.find((f) => f?.url && /mp4/i.test(String(f.type || f.mimeType || ''))) ||
+          formats.find((f) => f?.url);
+        if (muxed?.url) {
+          const proxied = `/api/movie-server/proxy?url=${encodeURIComponent(String(muxed.url))}&headers=${encodeURIComponent(
+            JSON.stringify({ Referer: 'https://www.youtube.com/' })
+          )}`;
+          return new Response(
+            JSON.stringify({ url: proxied, title: data.title || 'YouTube Video', source: 'invidious', height: muxed.height || null }),
+            { status: 200, headers: cors }
+          );
+        }
+        break;
+      } catch {
+        if (attempt === 0) {
+          await new Promise((res) => setTimeout(res, 400));
+          continue;
+        }
+        break;
+      }
+    }
+  }
+  return new Response(JSON.stringify({ error: 'Invidious extraction unavailable' }), { status: 502, headers: cors });
+}
