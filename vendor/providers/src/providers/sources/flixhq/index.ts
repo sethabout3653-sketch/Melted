@@ -11,7 +11,6 @@ export const flixhqScraper = makeSourcerer({
   name: 'FlixHQ',
   rank: 230,
   flags: [flags.CORS_ALLOWED],
-  disabled: true,
   async scrapeMovie(ctx) {
     const id = await getFlixhqId(ctx, ctx.media);
     if (!id) throw new NotFoundError('no search results match');

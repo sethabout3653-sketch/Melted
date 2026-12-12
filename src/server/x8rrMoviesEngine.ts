@@ -546,9 +546,13 @@ function ensureMoviewebRegistered(): Promise<void> {
         const v = await import('./vidlinkExtractor');
         if (v.VIDLINK_PROVIDER) EXTRA_PROVIDERS.set(v.VIDLINK_PROVIDER.id, v.VIDLINK_PROVIDER);
       } catch {}
+      try {
+        const a = await import('./moviewebAllProviders');
+        for (const t of a.MOVIEWEB_ALL_TASKS) EXTRA_PROVIDERS.set(t.id, t);
+      } catch {}
       // If MovieWeb registration failed (e.g. cold-isolate CPU limit),
       // allow a retry on the next invocation instead of caching the miss.
-      if (![...EXTRA_PROVIDERS.keys()].some((id) => id.startsWith('mw-'))) moviewebRegistration = null;
+      if (![...EXTRA_PROVIDERS.keys()].some((id) => id.startsWith('mw-') || id.startsWith('mwsrc-'))) moviewebRegistration = null;
     })();
   }
   return moviewebRegistration;

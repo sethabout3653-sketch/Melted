@@ -426,7 +426,6 @@ var whvxScraper = makeSourcerer({
   id: "whvx",
   name: "VidBinge",
   rank: 270,
-  disabled: true,
   externalSource: true,
   flags: [flags.CORS_ALLOWED],
   scrapeMovie: comboScraper,
@@ -1944,7 +1943,6 @@ var bombtheirishScraper = makeSourcerer({
   id: "bombtheirish",
   name: "bombthe.irish",
   rank: 100,
-  disabled: true,
   flags: [flags.CORS_ALLOWED],
   scrapeMovie: comboScraper3,
   scrapeShow: comboScraper3
@@ -2020,7 +2018,6 @@ var catflixScraper = makeSourcerer({
   id: "catflix",
   name: "Catflix",
   rank: 170,
-  disabled: true,
   flags: [],
   scrapeMovie: comboScraper4,
   scrapeShow: comboScraper4
@@ -2278,7 +2275,6 @@ var flixhqScraper = makeSourcerer({
   name: "FlixHQ",
   rank: 230,
   flags: [flags.CORS_ALLOWED],
-  disabled: true,
   async scrapeMovie(ctx) {
     const id = await getFlixhqId(ctx, ctx.media);
     if (!id) throw new NotFoundError("no search results match");
@@ -2479,7 +2475,6 @@ var goMoviesScraper = makeSourcerer({
   id: "gomovies",
   name: "GOmovies",
   rank: 50,
-  disabled: true,
   flags: [flags.CORS_ALLOWED],
   async scrapeShow(ctx) {
     const search3 = await ctx.proxiedFetcher(`/search/${ctx.media.title.replaceAll(/[^a-z0-9A-Z]/g, "-")}`, {
@@ -2679,7 +2674,6 @@ var insertunitScraper = makeSourcerer({
   id: "insertunit",
   name: "Insertunit",
   rank: 110,
-  disabled: true,
   flags: [flags.CORS_ALLOWED],
   async scrapeShow(ctx) {
     const playerData = await ctx.fetcher(`/embed/imdb/${ctx.media.imdbId}`, {
@@ -2842,7 +2836,6 @@ var kissAsianScraper = makeSourcerer({
   name: "KissAsian",
   rank: 40,
   flags: [flags.CORS_ALLOWED],
-  disabled: true,
   async scrapeShow(ctx) {
     const seasonNumber = ctx.media.season.number;
     const episodeNumber = ctx.media.episode.number;
@@ -2991,7 +2984,6 @@ async function universalScraper(ctx) {
 var lookmovieScraper = makeSourcerer({
   id: "lookmovie",
   name: "LookMovie",
-  disabled: true,
   rank: 60,
   flags: [flags.IP_LOCKED],
   scrapeShow: universalScraper,
@@ -3079,7 +3071,6 @@ var nsbxScraper = makeSourcerer({
   name: "NSBX",
   rank: 290,
   flags: [flags.CORS_ALLOWED],
-  disabled: true,
   externalSource: true,
   scrapeMovie: comboScraper8,
   scrapeShow: comboScraper8
@@ -3115,7 +3106,6 @@ var universalScraper2 = async (ctx) => {
 var redStarScraper = makeSourcerer({
   id: "redstar",
   name: "redStar",
-  disabled: true,
   externalSource: true,
   rank: 280,
   flags: [flags.CORS_ALLOWED],
@@ -3130,7 +3120,6 @@ var referer2 = "https://remotestre.am/";
 var remotestreamScraper = makeSourcerer({
   id: "remotestream",
   name: "Remote Stream",
-  disabled: true,
   rank: 30,
   flags: [flags.CORS_ALLOWED],
   async scrapeShow(ctx) {
@@ -3228,7 +3217,6 @@ var showboxScraper = makeSourcerer({
   id: "showbox",
   name: "Showbox",
   rank: 250,
-  disabled: true,
   flags: [flags.CORS_ALLOWED, flags.CF_BLOCKED],
   scrapeShow: comboScraper9,
   scrapeMovie: comboScraper9
@@ -3281,7 +3269,6 @@ var TASFScraper = makeSourcerer({
   id: "tasf",
   name: "theyallsayflix.su",
   rank: 225,
-  disabled: true,
   flags: [flags.CORS_ALLOWED],
   scrapeMovie: comboScraper10,
   scrapeShow: comboScraper10
@@ -3503,7 +3490,6 @@ var vidsrcScraper = makeSourcerer({
   id: "vidsrc",
   name: "VidSrc",
   rank: 130,
-  disabled: true,
   flags: [],
   scrapeMovie,
   scrapeShow
@@ -3784,7 +3770,6 @@ var zoechipScraper = makeSourcerer({
   name: "ZoeChip",
   rank: 240,
   flags: [flags.CORS_ALLOWED],
-  disabled: true,
   scrapeMovie: scrapeMovie2,
   scrapeShow: scrapeShow2
 });
@@ -4797,7 +4782,6 @@ var goojaraScraper = makeSourcerer({
   name: "Goojara",
   rank: 180,
   flags: [],
-  disabled: true,
   scrapeShow: universalScraper3,
   scrapeMovie: universalScraper3
 });
@@ -5046,7 +5030,6 @@ var m4uScraper = makeSourcerer({
   id: "m4ufree",
   name: "M4UFree",
   rank: 200,
-  disabled: true,
   flags: [],
   scrapeMovie: universalScraper5,
   scrapeShow: universalScraper5
@@ -5109,7 +5092,6 @@ var universalScraper6 = async (ctx) => {
 var nepuScraper = makeSourcerer({
   id: "nepu",
   name: "Nepu",
-  disabled: true,
   rank: 210,
   flags: [],
   scrapeMovie: universalScraper6,
@@ -5166,7 +5148,6 @@ async function comboScraper12(ctx) {
 var nitesScraper = makeSourcerer({
   id: "nites",
   name: "Nites",
-  disabled: true,
   rank: 80,
   flags: [],
   scrapeMovie: comboScraper12,
@@ -6519,7 +6500,6 @@ var primewireScraper = makeSourcerer({
   id: "primewire",
   name: "Primewire",
   rank: 10,
-  disabled: true,
   flags: [flags.CORS_ALLOWED],
   async scrapeMovie(ctx) {
     if (!ctx.media.imdbId) throw new Error("No imdbId provided");
@@ -6640,7 +6620,6 @@ var smashyStreamScraper = makeSourcerer({
   id: "smashystream",
   name: "SmashyStream",
   rank: 20,
-  disabled: true,
   flags: [flags.CORS_ALLOWED],
   scrapeMovie: universalScraper8,
   scrapeShow: universalScraper8
@@ -6835,7 +6814,6 @@ var universalScraper10 = async (ctx) => {
 var vidSrcToScraper = makeSourcerer({
   id: "vidsrcto",
   name: "VidSrcTo",
-  disabled: true,
   scrapeMovie: universalScraper10,
   scrapeShow: universalScraper10,
   flags: [flags.PROXY_BLOCKED],
@@ -7261,6 +7239,8 @@ export {
   NotFoundError,
   buildProviders,
   flags,
+  gatherAllEmbeds,
+  gatherAllSources,
   getBuiltinEmbeds,
   getBuiltinExternalSources,
   getBuiltinSources,

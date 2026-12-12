@@ -172,6 +172,8 @@ export declare function buildProviders(): ProviderBuilder;
 export declare function getBuiltinSources(): any[];
 export declare function getBuiltinExternalSources(): any[];
 export declare function getBuiltinEmbeds(): any[];
+export declare function gatherAllSources(): any[];
+export declare function gatherAllEmbeds(): any[];
 export declare function makeStandardFetcher(f: typeof fetch): Fetcher;
 export declare function makeSimpleProxyFetcher(url: string, f: typeof fetch): Fetcher;
 `;

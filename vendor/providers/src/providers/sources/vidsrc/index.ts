@@ -6,7 +6,6 @@ export const vidsrcScraper = makeSourcerer({
   id: 'vidsrc',
   name: 'VidSrc',
   rank: 130,
-  disabled: true,
   flags: [],
   scrapeMovie,
   scrapeShow,

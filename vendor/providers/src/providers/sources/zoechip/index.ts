@@ -8,7 +8,6 @@ export const zoechipScraper = makeSourcerer({
   name: 'ZoeChip',
   rank: 240,
   flags: [flags.CORS_ALLOWED],
-  disabled: true,
   scrapeMovie,
   scrapeShow,
 });
