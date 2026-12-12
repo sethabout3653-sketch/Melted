@@ -8,7 +8,6 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { FrostHubLogo } from './components/FrostHubLogo';
 import { FrostHubLoadingScreen } from './components/FrostHubLoadingScreen';
 import { FrostedWelcomeOverlay } from './components/FrostedWelcomeOverlay';
-import { FrostedAuthModal } from './components/FrostedAuthModal';
 import {
   clearLocalAccountSession,
   getStoredFrostedAccount,
@@ -223,8 +222,7 @@ export default function App() {
   const [hasOpenedThemeModal, setHasOpenedThemeModal] = useState(false);
   const [frostedAccount, setFrostedAccount] = useState<FrostedAccountSession | null>(() => getStoredFrostedAccount());
   const [showWelcomeOnboarding, setShowWelcomeOnboarding] = useState<boolean>(() => !hasCompletedOnboarding());
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
-  const [authModalMode, setAuthModalMode] = useState<'login' | 'signup'>('login');
+
 
   useEffect(() => {
     const onAccountUpdated = (e: Event) => {
@@ -239,9 +237,9 @@ export default function App() {
     return () => window.removeEventListener('frosthub:account_updated', onAccountUpdated);
   }, []);
 
-  const handleOpenAuthModal = useCallback((mode: 'login' | 'signup' = 'login') => {
-    setAuthModalMode(mode);
-    setIsAuthModalOpen(true);
+  // Login screen deleted — the sidebar button reopens the welcome overlay.
+  const handleOpenAuthModal = useCallback((_mode: 'login' | 'signup' = 'login') => {
+    setShowWelcomeOnboarding(true);
   }, []);
 
   const handleFrostedSignOut = useCallback(() => {
@@ -1023,14 +1021,6 @@ export default function App() {
           />
         </Suspense>
       )}
-
-      {/* Login & Account Menu Modal */}
-      <FrostedAuthModal
-        isOpen={isAuthModalOpen}
-        initialMode={authModalMode}
-        onClose={() => setIsAuthModalOpen(false)}
-        frostedAccount={frostedAccount}
-      />
 
       </div>
     </>

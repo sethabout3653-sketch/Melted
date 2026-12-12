@@ -1,4 +1,8 @@
-import { scrapeMovieStreams, listMovieProviders, toClientStreams, toClientProviders, type ScrapeProgressEvent } from '../../../../src/server/x8rrMoviesEngine';
+import { scrapeMovieStreams, listMovieProviders, toClientStreams, toClientProviders, registerDefaultNodeProviders, type ScrapeProgressEvent } from '../../../../src/server/x8rrMoviesEngine';
+import { NODE_EXTRA_MOVIE_PROVIDERS } from '../../../../src/server/x8rrNodeProviders';
+
+// Cloudflare: register Hexa/VidLink/CineSrc/VidFast CDN providers.
+registerDefaultNodeProviders(NODE_EXTRA_MOVIE_PROVIDERS);
 
 const SSE_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',

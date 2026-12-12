@@ -1629,6 +1629,28 @@ export function registerExtraMovieProviders(
   }
 }
 
+// Registers the node CDN providers (Hexa/VidLink/CineSrc/VidFast families)
+// with the same timeouts the local Express server uses. The local server
+// registers them in sethsrcEngine; Cloudflare functions call this once at
+// module load instead (previously CF only had the core providers).
+let defaultNodeProvidersRegistered = false;
+export function registerDefaultNodeProviders(tasks: ProviderTask[]): void {
+  if (defaultNodeProvidersRegistered) return;
+  defaultNodeProvidersRegistered = true;
+  registerExtraMovieProviders(
+    tasks.map((p) => ({
+      ...p,
+      timeout: p.id.startsWith('hexa')
+        ? 9000
+        : p.id.startsWith('cinesrc')
+          ? 90000
+          : /^(vidfast|vidcore|vidup)/.test(p.id)
+            ? 45000
+            : 14000,
+    }))
+  );
+}
+
 function getActiveProviders(requestedProvider?: string): ProviderTask[] {
   const byId = new Map<string, ProviderTask>();
   for (const p of CORE_PROVIDERS) {

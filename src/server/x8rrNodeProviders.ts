@@ -1,4 +1,3 @@
-import vm from 'node:vm';
 import {
   firstNonEmpty,
   isEnglishLanguageTag,
@@ -429,6 +428,14 @@ async function getVidlinkText(url: string): Promise<string> {
 }
 
 async function buildVidlinkSandbox(): Promise<(id: string) => string> {
+  // Dynamic import: node:vm is unavailable on Cloudflare Workers — there
+  // the sandbox (and thus VidLink extraction) fails gracefully to [].
+  let vm: any;
+  try {
+    vm = (await import('node:vm')).default;
+  } catch {
+    throw new Error('node:vm unavailable in this runtime');
+  }
   const html = await getVidlinkText(`${VIDLINK_BASE}/movie/550`);
   const chunks = [...new Set(html.match(/\/_next\/static\/chunks\/[\w%./-]+?\.js/g) || [])].filter(
     (p) => !/\/(webpack|polyfills|main-app)-/.test(p)

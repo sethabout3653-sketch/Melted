@@ -1,4 +1,8 @@
-import { listMovieProvidersAsync, toClientProviders } from '../../../src/server/x8rrMoviesEngine';
+import { listMovieProvidersAsync, toClientProviders, registerDefaultNodeProviders } from '../../../src/server/x8rrMoviesEngine';
+import { NODE_EXTRA_MOVIE_PROVIDERS } from '../../../src/server/x8rrNodeProviders';
+
+// Cloudflare: register Hexa/VidLink/CineSrc/VidFast CDN providers.
+registerDefaultNodeProviders(NODE_EXTRA_MOVIE_PROVIDERS);
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',

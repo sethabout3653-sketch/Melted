@@ -158,7 +158,7 @@ const AccountSection: React.FC<NavigationProps & { onNavigate?: () => void }> = 
           }}
           className="flex items-center justify-center gap-2 w-full px-3 py-2 rounded-xl bg-[var(--brand-blue)] hover:bg-[var(--brand-blue-hover)] text-white text-xs font-semibold shadow-sm transition duration-150 active:scale-[0.98] cursor-pointer"
         >
-          <span>Log in</span>
+          <span>Get started</span>
         </button>
       )}
     </div>
