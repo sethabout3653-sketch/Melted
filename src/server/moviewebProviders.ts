@@ -17,7 +17,9 @@ import {
   type ProviderTask,
 } from './x8rrMoviesEngine';
 import { vidrockExtractRaw, vidzeeExtractRaw } from './x8rrExtractors';
-import { vidlinkExtract } from './vidlinkExtractor';
+// NOTE: vidlinkExtractor (node:vm + Go-WASM) is imported lazily below so
+// this module stays loadable on Cloudflare Workers, where node:vm and
+// dynamic WASM compilation are unavailable.
 
 const TMDB_DEFAULT_KEY = 'e378bd904d6b4952f9261f8f27882a9c';
 const BANNED_SERVER_REGEX = /vidprime|2embed|twoembed|vidora/i;
@@ -56,7 +58,10 @@ function cachedExtract(keyPrefix: string, fn: RawExtractFn): RawExtractFn {
 
 const getVidrockCached = cachedExtract('vidrock', vidrockExtractRaw);
 const getVidzeeCached = cachedExtract('vidzee', vidzeeExtractRaw);
-const getVidlinkCached = cachedExtract('vidlink', vidlinkExtract);
+const getVidlinkCached = cachedExtract('vidlink', async (type, tmdbId, season, episode) => {
+  const m = await import('./vidlinkExtractor');
+  return m.vidlinkExtract(type, tmdbId, season, episode);
+});
 
 const rawHeadersByUrl = new Map<string, Record<string, string | null>>();
 

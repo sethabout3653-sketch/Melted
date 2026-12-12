@@ -530,7 +530,29 @@ export function listMovieProviders(): Array<{ id: string; name: string; sourcePr
   return out;
 }
 
+// Register the local server's extra providers (MovieWeb-wrapped tasks +
+// VidLink) on every runtime, including Cloudflare. Dynamic import keeps
+// node:vm/WASM-only pieces from breaking the Worker at load time; any
+// failure just leaves the own extractors active.
+let moviewebRegistration: Promise<void> | null = null;
+function ensureMoviewebRegistered(): Promise<void> {
+  if (!moviewebRegistration) {
+    moviewebRegistration = (async () => {
+      try {
+        const m = await import('./moviewebProviders');
+        for (const t of m.MOVIEWEB_PROVIDERS) EXTRA_PROVIDERS.set(t.id, t);
+      } catch {}
+      try {
+        const v = await import('./vidlinkExtractor');
+        if (v.VIDLINK_PROVIDER) EXTRA_PROVIDERS.set(v.VIDLINK_PROVIDER.id, v.VIDLINK_PROVIDER);
+      } catch {}
+    })();
+  }
+  return moviewebRegistration;
+}
+
 export async function listMovieProvidersAsync(): Promise<Array<{ id: string; name: string }>> {
+  await ensureMoviewebRegistered();
   return listMovieProviders();
 }
 
@@ -633,6 +655,7 @@ export async function scrapeMovieStreams(
     }
   }
 
+  await ensureMoviewebRegistered();
   const scoped = providerScope !== 'all';
   let allProviders = getActiveProviders(type, providerScope);
   if (!scoped && edge) {
