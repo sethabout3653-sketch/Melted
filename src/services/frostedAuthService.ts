@@ -63,6 +63,23 @@ const SESSION_STORAGE_KEY = 'frosthub_account_session';
 const ONBOARDING_STORAGE_KEY = 'frosthub_onboarding_done';
 const AVATAR_COLORS = ['#2563eb', '#0ea5e9', '#6366f1', '#10b981', '#8b5cf6', '#f59e0b'];
 
+// One-time wipe of every locally stored session/account (paired with the
+// server-side account deletion): runs once per browser, then never again,
+// so accounts created afterwards persist normally.
+const ACCOUNTS_WIPED_STORAGE_KEY = 'frosthub_accounts_wiped_v2';
+try {
+  if (typeof window !== 'undefined' && localStorage.getItem(ACCOUNTS_WIPED_STORAGE_KEY) !== '1') {
+    [
+      SESSION_STORAGE_KEY,
+      ONBOARDING_STORAGE_KEY,
+      'frosthub_chat_user_id',
+      'frosthub_chat_username',
+      'frosthub_chat_usercolor',
+    ].forEach((k) => localStorage.removeItem(k));
+    localStorage.setItem(ACCOUNTS_WIPED_STORAGE_KEY, '1');
+  }
+} catch {}
+
 let connectionTested = false;
 
 export async function testFirestoreAccountConnection(): Promise<void> {
@@ -184,9 +201,11 @@ export function getStoredFrostedAccount(): FrostedAccountSession | null {
 export function hasCompletedOnboarding(): boolean {
   if (typeof window === 'undefined') return true;
   try {
-    if (localStorage.getItem(ONBOARDING_STORAGE_KEY) === '1') return true;
-    if (localStorage.getItem(SESSION_STORAGE_KEY)) return true;
-    return false;
+    // Only real accounts skip the welcome. Guests (guest_* sessions) and
+    // skippers (no session) see it again on every visit until they
+    // create or sign into an account.
+    const sess = getStoredFrostedAccount();
+    return !!sess && !String(sess.uid || '').startsWith('guest_');
   } catch {
     return true;
   }
