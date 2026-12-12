@@ -170,7 +170,10 @@ const timeoutFetch = (url: any, init: any = {}) => {
 const providers = makeProviders({
   fetcher: makeStandardFetcher(timeoutFetch as any) as any,
   target: targets.NATIVE,
-  proxyStreams: true,
+  // consistentIp: our extractor + stream proxy share the same egress IP
+  // per deployment, and this also registers IP_LOCKED-flagged sources
+  // (lookmovie/hdrezka/tugaflix/vidsrcto) that the default filtering drops.
+  consistentIpForRequests: true,
   externalSources: 'all',
 } as any);
 
@@ -184,10 +187,22 @@ function makeAllSourceTask(spec: { id: string; name: string }): ProviderTask {
       try {
         const media = await resolveScrapeMedia(type, tmdbId, season, episode);
         if (!media) return [];
-        // Documented runner: runAll resolves source -> embed -> stream
-        // internally (with this source first in the order).
-        const out: any = await providers.runAll({ media, sourceOrder: [spec.id] } as any);
-        const streams: any[] = out?.stream || [];
+        // Per-source isolation (runAll would fall through to other sources
+        // and mislabel their streams): run this source only, then resolve
+        // its embeds through the runner when it returns embed pages.
+        const res: any = await providers.runSourceScraper({ id: spec.id, media } as any);
+        let streams: any[] = res?.stream || [];
+        if (!streams.length && Array.isArray(res?.embeds) && res.embeds.length) {
+          for (const emb of res.embeds.slice(0, 3)) {
+            try {
+              const er: any = await providers.runEmbedScraper({ id: emb.embedId, url: emb.url, media } as any);
+              if (er?.stream?.length) {
+                streams = er.stream;
+                break;
+              }
+            } catch {}
+          }
+        }
         return streams.flatMap((s: any) => convertStream(s, providerId, spec.name));
       } catch {
         return [];
