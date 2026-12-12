@@ -861,6 +861,9 @@ export const OWN_PROVIDERS: ProviderTask[] = [
   { id: 'vixsrc', name: 'VixSrc', extract: (type, tmdbId, season, episode) => vixsrcAttempt(tmdbId, type !== 'movie', season, episode) },
   { id: 'vidrock', name: 'VidRock', extract: vidrockExtractRaw },
   { id: 'vidzee', name: 'VidZee', extract: vidzeeExtractRaw },
+  { id: 'vidprime', name: 'VidPrime', extract: vidprimeExtractRaw },
+  { id: 'vidspark', name: 'VidSpark', extract: vidsparkExtractRaw },
+  { id: 'twoembed', name: '2Embed', extract: (type, tmdbId, season, episode) => twoembedAttempt(tmdbId, type !== 'movie', season, episode) },
 ];
 
 export { vidsrcExtractRaw, autoembedExtractRaw, vidrockExtractRaw, vidzeeExtractRaw };
