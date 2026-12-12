@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
-import { Film, Gamepad2, Heart, LogOut, LucideIcon, MessageSquare, Moon, Music, Palette, PlaySquare, Shuffle, Smartphone, Sparkles, Sun, Tv, X } from 'lucide-react';
+import { Film, Gamepad2, Heart, LogOut, LucideIcon, MessageSquare, Moon, Music, Palette, Shuffle, Sparkles, Sun, Tv, X } from 'lucide-react';
 import { FrostHubLogo } from './FrostHubLogo';
 import type { FrostedAccountSession } from '../services/frostedAuthService';
 
-export type AppTab = 'games' | 'chat' | 'ai' | 'movies' | 'tv' | 'music' | 'videos' | 'shorts';
+export type AppTab = 'games' | 'chat' | 'ai' | 'movies' | 'tv' | 'music';
 
 export interface NavigationProps {
   currentTab: AppTab;
@@ -25,8 +25,6 @@ export interface NavigationProps {
 const NAV_ITEMS: { id: AppTab; label: string; icon: LucideIcon }[] = [
   { id: 'games', label: 'Games', icon: Gamepad2 },
   { id: 'movies', label: 'Movies', icon: Film },
-  { id: 'videos', label: 'Videos', icon: PlaySquare },
-  { id: 'shorts', label: 'Shorts', icon: Smartphone },
   { id: 'music', label: 'Music', icon: Music },
   { id: 'tv', label: 'Live TV', icon: Tv },
   { id: 'ai', label: 'AI Assistant', icon: Sparkles },

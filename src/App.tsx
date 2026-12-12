@@ -41,8 +41,6 @@ import { AIAssistantView } from './components/AIAssistantView';
 import { MovieView } from './components/MovieView';
 import { MusicView } from './components/MusicView';
 import { LiveTVView } from './components/LiveTVView';
-import { VideosView } from './components/VideosView';
-import { ShortsView } from './components/ShortsView';
 import { ThemeSelectorModal } from './components/ThemeSelectorModal';
 import { PersistentVoiceDock } from './components/PersistentVoiceDock';
 
@@ -721,32 +719,6 @@ export default function App() {
                 onReturnToMusic={() => setCurrentTab('music')}
                 onActiveTrackChange={setActiveMusicTrack}
               />
-            </Suspense>
-          </motion.div>
-        ) : currentTab === 'videos' ? (
-          <motion.div
-            key="videos-tab-view"
-            variants={tabTransition}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-            className="flex-1 flex flex-col min-h-0 h-full w-full overflow-hidden"
-          >
-            <Suspense fallback={<TabLoadingFallback />}>
-              <VideosView />
-            </Suspense>
-          </motion.div>
-        ) : currentTab === 'shorts' ? (
-          <motion.div
-            key="shorts-tab-view"
-            variants={tabTransition}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-            className="flex-1 flex flex-col min-h-0 h-full w-full overflow-hidden"
-          >
-            <Suspense fallback={<TabLoadingFallback />}>
-              <ShortsView />
             </Suspense>
           </motion.div>
         ) : currentTab === 'games' ? (
