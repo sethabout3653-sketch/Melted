@@ -4,7 +4,7 @@ import { normalizeRatingLookupKey, cleanGameTitleForEsrbQuery } from '../utils/e
 // (empty / placeholder / generated), look up the actual Steam store
 // capsule. Results (including "no match") are cached in localStorage so
 // each title is only fetched once. Never invents imagery.
-const STORAGE_KEY = 'frosthub_steam_covers_v1';
+const STORAGE_KEY = 'frosthub_steam_covers_v2';
 
 const cache = new Map<string, string | null>();
 const pending = new Map<string, string>();
@@ -55,10 +55,10 @@ function normalizeForMatch(s: string): string {
 async function fetchSteamCover(title: string): Promise<string | null> {
   const q = cleanGameTitleForEsrbQuery(title).trim();
   if (!q) return null;
-  const res = await fetch(
-    `https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(q)}&l=en&cc=US`,
-    { signal: AbortSignal.timeout(8000) }
-  );
+  // Via same-origin proxy: store.steampowered.com sends no CORS headers.
+  const res = await fetch(`/api/steam-cover?title=${encodeURIComponent(q)}`, {
+    signal: AbortSignal.timeout(10000),
+  });
   if (!res.ok) return null;
   const data: any = await res.json().catch(() => null);
   const items: any[] = Array.isArray(data?.items) ? data.items : [];

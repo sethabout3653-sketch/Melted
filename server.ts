@@ -46,6 +46,7 @@ import {
   startYouTubeTvOAuth,
   type ExtractedYouTubeStreamResponse,
 } from './src/server/youtubeInnertubeEngine';
+import { handleSteamCover } from './functions/api/steam-cover';
 import {
   createYoutubeBotguardChallenge,
   resolveWithInvidious,
@@ -2522,6 +2523,18 @@ app.get('/api/yt-invidious', async (req, res) => {
     res.send(await webRes.text());
   } catch (err: any) {
     if (!res.headersSent) res.status(502).json({ error: String(err?.message || 'Invidious extraction failed') });
+  }
+});
+
+app.get('/api/steam-cover', async (req, res) => {
+  try {
+    const fullUrl = `${req.protocol}://${req.get('host') || 'localhost'}${req.originalUrl}`;
+    const webRes = await handleSteamCover(new Request(fullUrl, { method: 'GET' }));
+    res.status(webRes.status);
+    webRes.headers.forEach((value, key) => res.setHeader(key, value));
+    res.send(await webRes.text());
+  } catch (err: any) {
+    if (!res.headersSent) res.status(502).json({ items: [] });
   }
 });
 

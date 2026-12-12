@@ -17,7 +17,7 @@ import {
 import { InAppNotificationToast } from './components/InAppNotificationToast';
 import { VoiceAudioEngine } from './components/VoiceAudioEngine';
 import { getAllGames, getUGSGames, getCKVGames, mergeUgsGames, deduplicateAcrossLibraries } from './services/gameService';
-import { initEsrbRatingsCache, getCachedGameRating, subscribeToGameRatings } from './services/gameRatingService';
+import { initEsrbRatingsCache, getCachedGameRating, requestEsrbRating, subscribeToGameRatings } from './services/gameRatingService';
 import { tabTransition } from './utils/animations';
 import { useCloak } from './hooks/useCloak';
 
@@ -198,6 +198,8 @@ export default function App() {
     };
   }, []);
 
+  // (ESRB backfill effect is below the libraryBuckets declaration.)
+
 
   // Deferred background prefetch for Live TV EPG so Home and Games render with top priority
   useEffect(() => {
@@ -352,6 +354,23 @@ export default function App() {
   }, [allGames]);
 
   const libraryGames = libraryBuckets[selectedLibrary];
+
+  // Backfill REAL ESRB ratings for every game that doesn't have one yet.
+  // requestEsrbRating dedupes against cache/unrated/inflight; lookups run
+  // in batches through /api/esrb/ratings and persist to the v3 cache.
+  // Games ESRB has never rated stay badge-less (accurate, not invented).
+  const esrbBackfillDoneRef = useRef(false);
+  useEffect(() => {
+    if (esrbBackfillDoneRef.current) return;
+    const all = libraryBuckets.all;
+    if (!all || all.length === 0) return;
+    esrbBackfillDoneRef.current = true;
+    void initEsrbRatingsCache().then(() => {
+      for (const g of all) {
+        if (g?.name && !getCachedGameRating(g.name)) requestEsrbRating(g.name);
+      }
+    });
+  }, [libraryBuckets]);
 
   // Stable Fisher-Yates random order per session / reshuffle so games appear randomized without flickering on filter/favorite changes
   const randomRankMap = useMemo(() => {

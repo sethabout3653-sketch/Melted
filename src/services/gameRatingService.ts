@@ -62,8 +62,8 @@ function persistLiveCache() {
   if (typeof window === 'undefined') return;
   try {
     // Store live entries cleanly (cap size so localStorage stays lean)
-    const entries = Array.from(ratingsMap.entries()).slice(-400);
-    const unrated = Array.from(unratedSet).slice(-1200);
+    const entries = Array.from(ratingsMap.entries()).slice(-2500);
+    const unrated = Array.from(unratedSet).slice(-4000);
     localStorage.setItem(
       LIVE_STORAGE_KEY,
       JSON.stringify({

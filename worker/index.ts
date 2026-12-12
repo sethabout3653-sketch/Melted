@@ -190,6 +190,10 @@ const routes: Array<{ pattern: RegExp; handler: Handler }> = [
     handler: async ({ request }) => (await import('../functions/api/yt-bg-token')).onRequest({ request }),
   },
   {
+    pattern: /^\/api\/steam-cover\/?$/,
+    handler: async ({ request }) => (await import('../functions/api/steam-cover')).onRequest({ request }),
+  },
+  {
     pattern: /^\/api\/yt-invidious\/?$/,
     handler: async ({ request, env }) =>
       (await import('../functions/api/yt-invidious')).onRequest({ request, env: env as any, params: {} }),
