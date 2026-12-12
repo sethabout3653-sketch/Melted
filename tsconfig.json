@@ -17,6 +17,21 @@
     "allowJs": true,
     "jsx": "react-jsx",
     "paths": {
+      "@/providers/*": [
+        "./node_modules/@p-stream/providers/src/providers/*"
+      ],
+      "@/fetchers/*": [
+        "./node_modules/@p-stream/providers/src/fetchers/*"
+      ],
+      "@/runners/*": [
+        "./node_modules/@p-stream/providers/src/runners/*"
+      ],
+      "@/entrypoint/*": [
+        "./node_modules/@p-stream/providers/src/entrypoint/*"
+      ],
+      "@/utils/*": [
+        "./node_modules/@p-stream/providers/src/utils/*"
+      ],
       "@/*": [
         "./*"
       ]

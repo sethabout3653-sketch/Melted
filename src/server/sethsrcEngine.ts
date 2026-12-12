@@ -18,47 +18,13 @@ import {
   isNonEnglishAudioLine,
   type ScrapeProgressEvent,
 } from './x8rrMoviesEngine';
-import { NODE_EXTRA_MOVIE_PROVIDERS } from './x8rrNodeProviders';
-import { PSTREAM_SOURCE_PROVIDERS, PSTREAM_MOVIE_PROVIDERS } from './pstreamProviders';
+
 import { initX8rrMusicEngine } from './x8rrMusicEngine';
 
 export function initSethsrcEngine(app: express.Express, baseDir: string) {
-  // Register EVERY node provider task: the 9 family tasks plus all
-  // per-server tasks (Hexa ×8 servers, VidLink ×7, CineSrc ×18) and the
-  // VidFast mirrors. Per-server tasks share memoized family extracts, so
-  // this adds coverage without re-fetching each family per server.
-  const mainNodeExtractors = NODE_EXTRA_MOVIE_PROVIDERS.map((p) => ({
-    ...p,
-    // Slow-but-real families (CineSrc wasm/actions, VidFast player runtime)
-    // get a longer leash; wave budgets still cap them during full scans.
-    timeout: p.id.startsWith('hexa')
-      ? 9000
-      : p.id.startsWith('cinesrc')
-        ? 90000
-        : /^(vidfast|vidcore|vidup)/.test(p.id)
-          ? 45000
-          : 14000,
-  }));
-  // P-Stream providers (restored): every source (each internally tries all
-  // its embeds), standalone embed scrapers, and source×embed combos in
-  // wave 3. All streams still go through the stream-through proxy — no
-  // direct embeds, nothing self-hosted.
-  const pstreamSources = PSTREAM_SOURCE_PROVIDERS.map((p) => ({
-    ...p,
-    timeout: p.id === 'pstream-vidnest' ? 9000 : 12000,
-  }));
-  const pstreamEmbeds = PSTREAM_MOVIE_PROVIDERS.filter((p) => p.id.startsWith('pstream-embed-')).map((p) => ({
-    ...p,
-    timeout: 12000,
-  }));
-  const pstreamCombos = PSTREAM_MOVIE_PROVIDERS.filter(
-    (p) => !p.id.startsWith('pstream-embed-') && !PSTREAM_SOURCE_PROVIDERS.some((s) => s.id === p.id)
-  ).map((p) => ({
-    ...p,
-    wave: 3 as const,
-    timeout: 12000,
-  }));
-  registerExtraMovieProviders([...mainNodeExtractors, ...pstreamSources, ...pstreamEmbeds, ...pstreamCombos]);
+  // Fresh x8rr/movies clone (src/server/x8rr/) is self-contained: the
+  // engine registers its upstream providers + pstream sources internally.
+  // No external provider registration needed here.
 
 
 

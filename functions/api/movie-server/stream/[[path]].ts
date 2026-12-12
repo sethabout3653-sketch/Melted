@@ -1,15 +1,8 @@
-import { scrapeMovieStreams, listMovieProviders, toClientStreams, toClientProviders, registerDefaultNodeProviders, registerExtraMovieProviders } from '../../../../src/server/x8rrMoviesEngine';
-import { NODE_EXTRA_MOVIE_PROVIDERS } from '../../../../src/server/x8rrNodeProviders';
-import { PSTREAM_SOURCE_PROVIDERS, PSTREAM_MOVIE_PROVIDERS } from '../../../../src/server/pstreamProviders';
+import { scrapeMovieStreams, listMovieProviders, toClientStreams, toClientProviders } from '../../../../src/server/x8rrMoviesEngine';
 
-// Cloudflare: register Hexa/VidLink/CineSrc/VidFast CDN providers (the
-// local Express server does this in sethsrcEngine; CF had core only).
-registerDefaultNodeProviders(NODE_EXTRA_MOVIE_PROVIDERS);
-// P-Stream sources + embed scrapers (combos excluded: subrequest budget).
-registerExtraMovieProviders([
-  ...PSTREAM_SOURCE_PROVIDERS,
-  ...PSTREAM_MOVIE_PROVIDERS.filter((p) => p.id.startsWith('pstream-embed-')),
-]);
+// Fresh x8rr/movies clone is self-contained (upstream providers + pstream
+// included internally); edge full scans are subsetted in the engine for
+// the Cloudflare subrequest budget.
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
