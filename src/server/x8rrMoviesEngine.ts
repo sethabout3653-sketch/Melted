@@ -4,8 +4,24 @@
 // subsetting, scan retry, and the stateless stream-through proxy
 // (media stays on provider CDNs; nothing is hosted or stored here).
 
-import { PROVIDERS as UPSTREAM_PROVIDERS, childUrl, upstreamHeaders } from './x8rr/providers.js';
-import { pstreamTasks, listPstream } from './x8rr/pstream.js';
+import { OWN_PROVIDERS, vixsrcAttempt, twoembedAttempt } from './x8rrExtractors';
+
+// Playlist URL resolution (token carry-over, as upstream childUrl) and
+// upstream request headers (stream's own headers win, null drops a header).
+export function childUrl(ref: string, base: string, token: string | null): string {
+  let abs = new URL(ref, base).href;
+  if (token && !abs.includes('token=')) abs += (abs.includes('?') ? '&' : '?') + 'token=' + token;
+  return abs;
+}
+
+export function upstreamHeaders(url: string, extra: Record<string, string | null> = {}): Record<string, string> {
+  const out: Record<string, string> = { 'User-Agent': UA, Referer: new URL(url).origin + '/' };
+  for (const [k, v] of Object.entries(extra)) {
+    for (const have of Object.keys(out)) if (have.toLowerCase() === k.toLowerCase()) delete out[have];
+    if (v !== null) out[k] = v;
+  }
+  return out;
+}
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36';
@@ -368,25 +384,35 @@ export function registerExtraMovieProviders(
 // Compat no-op: the fresh engine registers everything internally now.
 export function registerDefaultNodeProviders(_tasks: ProviderTask[]): void {}
 
-function getAllTasks(type: 'movie' | 'tv'): ProviderTask[] {
-  const core: ProviderTask[] = (UPSTREAM_PROVIDERS as any[]).map((p) => ({
-    id: String(p.id),
-    name: String(p.name),
-    timeout: typeof p.timeout === 'number' ? p.timeout : undefined,
-    extract: p.extract,
-  }));
-  let pstream: ProviderTask[] = [];
-  try {
-    pstream = (pstreamTasks(type) as any[]).map((p) => ({
-      id: `pstream-${p.id}`,
-      name: String(p.name),
-      timeout: 15000,
-      extract: p.extract,
-    }));
-  } catch {}
+// IMDb-first wrappers: convert TMDB -> IMDb (cached), try IMDb path, fall back to TMDB path.
+const vixsrcTaskExtract: ProviderTask['extract'] = async (type, tmdbId, season, episode) => {
+  const isTV = type !== 'movie';
+  const imdbId = await resolveImdbIdFromTmdb(type, tmdbId).catch(() => null);
+  if (imdbId) {
+    const byImdb = await vixsrcAttempt(imdbId, isTV, season, episode);
+    if (byImdb.length) return byImdb;
+  }
+  return vixsrcAttempt(tmdbId, isTV, season, episode);
+};
+
+const twoembedTaskExtract: ProviderTask['extract'] = async (type, tmdbId, season, episode) => {
+  const isTV = type !== 'movie';
+  const imdbId = await resolveImdbIdFromTmdb(type, tmdbId).catch(() => null);
+  if (imdbId) {
+    const byImdb = await twoembedAttempt(imdbId, isTV, season, episode);
+    if (byImdb.length) return byImdb;
+  }
+  return twoembedAttempt(tmdbId, isTV, season, episode);
+};
+
+function getAllTasks(_type: 'movie' | 'tv'): ProviderTask[] {
+  const core: ProviderTask[] = OWN_PROVIDERS.map((p) => {
+    if (p.id === 'vixsrc') return { ...p, extract: vixsrcTaskExtract };
+    if (p.id === 'twoembed') return { ...p, extract: twoembedTaskExtract };
+    return p;
+  });
   const byId = new Map<string, ProviderTask>();
   for (const t of core) byId.set(t.id, t);
-  for (const t of pstream) byId.set(t.id, t);
   for (const t of EXTRA_PROVIDERS.values()) byId.set(t.id, t);
   return [...byId.values()];
 }

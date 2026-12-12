@@ -57,7 +57,7 @@ if (typeof window !== 'undefined') {
   }, true);
 }
 
-const SCRAMJET_SW_VERSION = 'v2.0.2';
+const SCRAMJET_SW_VERSION = 'v2.0.3';
 
 async function autoCleanScramjet(version: string): Promise<boolean> {
   if (typeof window === 'undefined') return false;

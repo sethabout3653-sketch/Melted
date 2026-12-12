@@ -219,10 +219,10 @@
         "backdropPath": "/3UviYOlhn8EgXMBuiT6MnUuo1w9.jpg",
         "season": 1,
         "episode": 1,
-        "currentTime": 14,
-        "duration": 1332,
-        "progress": 1,
-        "updatedAt": 1797087187319
+        "currentTime": 84,
+        "duration": 1465,
+        "progress": 6,
+        "updatedAt": 1797087302700
       },
       {
         "id": "movie-550",
@@ -257,6 +257,71 @@
       "tv-1720": 1797084133304,
       "movie-677638": 1797084133782
     },
-    "updatedAt": 1797087187319
+    "updatedAt": 1797087302700
+  },
+  "guest_1797087418517": {
+    "items": [
+      {
+        "id": "tv-158300",
+        "tmdbId": "158300",
+        "mediaType": "tv",
+        "title": "Knuckles",
+        "posterPath": "/sK6Nr6KNUA4WlAHyNBTioz9FK87.jpg",
+        "backdropPath": "/aMpNvgWjPimLldhKgwtCt5NjLen.jpg",
+        "season": 1,
+        "episode": 1,
+        "currentTime": 7,
+        "duration": 2077,
+        "progress": 0,
+        "updatedAt": 1797087595561
+      },
+      {
+        "id": "tv-2190",
+        "tmdbId": "2190",
+        "mediaType": "tv",
+        "title": "South Park",
+        "posterPath": "/k7n2EVge7G77eMr3brztRGG1fFU.jpg",
+        "backdropPath": "/3UviYOlhn8EgXMBuiT6MnUuo1w9.jpg",
+        "season": 1,
+        "episode": 1,
+        "currentTime": 188,
+        "duration": 1332,
+        "progress": 14,
+        "updatedAt": 1797087546677
+      },
+      {
+        "id": "movie-550",
+        "tmdbId": "550",
+        "mediaType": "movie",
+        "title": "Fight Club",
+        "posterPath": "/jSziioSwPVrOy9Yow3XhWIBDjq1.jpg",
+        "backdropPath": "/c6OLXfKAk5BKeR6broC8pYiCquX.jpg",
+        "currentTime": 27,
+        "duration": 8348,
+        "progress": 0,
+        "updatedAt": 1797087153706
+      },
+      {
+        "id": "tv-63401",
+        "tmdbId": "63401",
+        "mediaType": "tv",
+        "title": "We Bare Bears",
+        "posterPath": "/3xWzlLZ0kAD6SkVZTekFM9lxZyP.jpg",
+        "backdropPath": "/cl5FVcBEgddaC7dUL8HDMH6m2tp.jpg",
+        "season": 1,
+        "episode": 1,
+        "currentTime": 95,
+        "duration": 696,
+        "progress": 14,
+        "updatedAt": 1797086288280
+      }
+    ],
+    "removedIds": {
+      "tv-4630": 1797081971421,
+      "tv-1434": 1797081972281,
+      "tv-1720": 1797084133304,
+      "movie-677638": 1797084133782
+    },
+    "updatedAt": 1797087595561
   }
 }
