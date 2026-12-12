@@ -232,7 +232,7 @@ const builder = buildProviders()
   .setFetcher(makeStandardFetcher(fetch));
 
 for (const spec of INDIVIDUAL_SOURCES) {
-  builder.addSource(makeIndividualSourcer(spec));
+  builder.addSource(makeIndividualSourcer(spec) as any);
 }
 
 for (const embed of getBuiltinEmbeds()) {
