@@ -191,19 +191,34 @@ function makeAllSourceTask(spec: { id: string; name: string }): ProviderTask {
         // and mislabel their streams): run this source only, then resolve
         // its embeds through the runner when it returns embed pages.
         const res: any = await providers.runSourceScraper({ id: spec.id, media } as any);
-        let streams: any[] = res?.stream || [];
-        if (!streams.length && Array.isArray(res?.embeds) && res.embeds.length) {
-          for (const emb of res.embeds.slice(0, 3)) {
-            try {
-              const er: any = await providers.runEmbedScraper({ id: emb.embedId, url: emb.url, media } as any);
-              if (er?.stream?.length) {
-                streams = er.stream;
-                break;
-              }
-            } catch {}
-          }
+        const direct: any[] = res?.stream || [];
+        if (direct.length) return direct.flatMap((s: any) => convertStream(s, providerId, spec.name));
+        if (!Array.isArray(res?.embeds) || !res.embeds.length) return [];
+        // Label embed-resolved streams by their actual host ("Server
+        // UpCloud", "Server VidCloud", ...) like source sites present them.
+        const EMBED_DISPLAY: Record<string, string> = {
+          upcloud: 'UpCloud', vidcloud: 'VidCloud', vidplay: 'VidPlay', filemoon: 'FileMoon',
+          streamwish: 'StreamWish', streamsb: 'StreamSB', voe: 'Voe', dood: 'DoodStream',
+          dropload: 'DropLoad', filelions: 'FileLions', mixdrop: 'MixDrop', mp4upload: 'Mp4Upload',
+          streamtape: 'StreamTape', turbovid: 'TurboVid', upstream: 'UpStream', vidmoly: 'Vidmoly',
+          vidcore: 'Vidcore', frostcloud: 'FrostCloud', streambucket: 'StreamBucket', wootly: 'Wootly', vtube: 'VTube',
+          hydrax: 'HydraX', closeload: 'CloseLoad', ridoo: 'Ridoo',
+        };
+        const out: MovieStream[] = [];
+        for (const emb of res.embeds.slice(0, 4)) {
+          try {
+            const er: any = await providers.runEmbedScraper({ id: emb.embedId, url: emb.url, media } as any);
+            const list: any[] = er?.stream || [];
+            if (!list.length) continue;
+            let metaName: string | undefined;
+            try { metaName = providers.getMetadata(emb.embedId)?.name; } catch {}
+            const display = EMBED_DISPLAY[String(emb.embedId).toLowerCase()] || metaName || String(emb.embedId);
+            const serverName = `Server ${display}`;
+            const serverId = `${providerId}-${String(emb.embedId).replace(/[^a-z0-9]+/gi, '').toLowerCase()}`;
+            out.push(...list.flatMap((s: any) => convertStream(s, serverId, serverName)));
+          } catch {}
         }
-        return streams.flatMap((s: any) => convertStream(s, providerId, spec.name));
+        return out;
       } catch {
         return [];
       }
