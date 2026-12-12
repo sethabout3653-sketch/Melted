@@ -5419,10 +5419,37 @@ async function startServer() {
   // Prevent escaped relative navigations or search queries inside a SethJet frame from falling back to Frosted's SPA
   app.use((req, res, next) => {
     const reqPath = req.path || '';
+    // Proxy-route escapes must NEVER fall through to the SPA shell below
+    // (that renders Frosted inside the proxy frame). Resolve them via the
+    // referer redirect when possible, otherwise a plain 404.
+    const isProxyEscapePath =
+      reqPath.startsWith('/scramjet/') ||
+      reqPath.startsWith('/scramjet-http/') ||
+      reqPath.startsWith('/sethjet/') ||
+      reqPath.startsWith('/sethjet-http/') ||
+      reqPath.startsWith('/proxy-transports/') ||
+      reqPath.startsWith('/libcurl/') ||
+      reqPath === WISP_BASE ||
+      reqPath.startsWith(WISP_BASE + '/') ||
+      /^\/[a-f0-9]{32}(?:\/|$)/i.test(reqPath);
+    if (isProxyEscapePath) {
+      const ref = String(req.headers.referer || '');
+      const matched = ['/scramjet-http/', '/scramjet/', '/sethjet-http/', '/sethjet/'].find((p) => ref.includes(p));
+      if (matched) {
+        try {
+          const refUrl = new URL(ref);
+          const encoded = refUrl.pathname.slice(refUrl.pathname.indexOf(matched) + matched.length);
+          const decodedUpstream = decodeURIComponent(encoded);
+          if (/^https?:\/\//i.test(decodedUpstream)) {
+            const base = new URL(decodedUpstream);
+            const resolved = new URL(req.originalUrl || reqPath, base.origin);
+            return res.redirect(307, `${matched}${encodeURIComponent(resolved.href)}`);
+          }
+        } catch {}
+      }
+      return res.status(404).type('text/plain').send('Not Found');
+    }
     if (
-      reqPath.startsWith('/sethjet') ||
-      reqPath.startsWith('/proxy-transports') ||
-      reqPath.startsWith('/libcurl') ||
       reqPath === '/__sethjet_cookie' ||
       reqPath === '/sw.js' ||
       reqPath === '/sethjet.sw.js' ||

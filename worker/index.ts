@@ -259,7 +259,10 @@ export default {
       const apiOrigin = (env as any)?.API_ORIGIN as string | undefined;
       if (apiOrigin && reqPath.startsWith('/api/movie-server/')) {
         const target = `${apiOrigin.replace(/\/+$/, '')}${reqPath}${url.search}`;
-        const init: RequestInit = { method: request.method, headers: request.headers, redirect: 'manual' };
+        // Host must be the tunnel hostname, not this Worker's host.
+        const fwdHeaders = new Headers(request.headers);
+        fwdHeaders.delete('host');
+        const init: RequestInit = { method: request.method, headers: fwdHeaders, redirect: 'manual' };
         if (request.method !== 'GET' && request.method !== 'HEAD') init.body = request.body;
         try {
           const upstream = await fetch(target, init);

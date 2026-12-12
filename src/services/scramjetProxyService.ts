@@ -870,9 +870,6 @@ class ResilientScramjetTransport {
   }
 }
 
-let cachedBestWispUrl: string | null = null;
-let wispSelectionPromise: Promise<string> | null = null;
-
 export async function getConfiguredWispUrl(): Promise<string> {
   const env = (import.meta as any).env || {};
   // Secret Wisp path: must match the server's WISP_PATH (build-time env
@@ -882,28 +879,10 @@ export async function getConfiguredWispUrl(): Promise<string> {
     const core = raw.replace(/^\/+/, '').replace(/\/+$/, '');
     return core ? `/${core}/` : '/wisp-secret-9482/';
   })();
-  const customConfigured = String(env.VITE_WISP_URL || '').trim();
-  if (customConfigured) {
-    try {
-      const u = new URL(customConfigured, window.location.origin);
-      if (u.protocol === 'https:') u.protocol = 'wss:';
-      if (u.protocol === 'http:') u.protocol = 'ws:';
-      if (!u.pathname || u.pathname === '/') {
-        u.pathname = wispPath;
-      } else if (!u.pathname.endsWith('/')) {
-        u.pathname = `${u.pathname}/`;
-      }
-      return u.href;
-    } catch {}
-  }
-
-  if (cachedBestWispUrl) return cachedBestWispUrl;
-  if (wispSelectionPromise) return wispSelectionPromise;
-
+  // Always our own self-hosted Wisp server on this origin (no external
+  // endpoints, no env override): same host, secret path, wss:// on https.
   const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const localWisp = `${wsProto}//${window.location.host}${wispPath}`;
-  cachedBestWispUrl = localWisp;
-  return localWisp;
+  return `${wsProto}//${window.location.host}${wispPath}`;
 }
 
 function probeWispEndpoint(wispUrl: string, timeoutMs = 2500): Promise<boolean> {

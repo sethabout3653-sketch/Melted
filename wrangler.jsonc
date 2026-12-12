@@ -5,6 +5,9 @@
   "compatibility_date": "2026-01-01",
   "compatibility_flags": ["nodejs_compat"],
   "vars": {
+    // Optional: cloudflared tunnel URL -> local server (residential IP).
+    // When set, /api/movie-server/* is proxied there so extraction/playback
+    // avoid CF-egress IP blocks. Leave empty to run edge functions only.
     "API_ORIGIN": ""
   },
   "durable_objects": {

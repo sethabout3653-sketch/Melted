@@ -15,10 +15,35 @@ export function childUrl(ref: string, base: string, token: string | null): strin
 }
 
 export function upstreamHeaders(url: string, extra: Record<string, string | null> = {}): Record<string, string> {
-  const out: Record<string, string> = { 'User-Agent': UA, Referer: new URL(url).origin + '/' };
+  let mediaOrigin = '/';
+  try {
+    mediaOrigin = new URL(url).origin + '/';
+  } catch {}
+  // Full browser-like profile: many CDNs 403 bare server-side fetches
+  // (missing Accept-Language / Sec-Fetch-*), especially from CF egress IPs.
+  const out: Record<string, string> = {
+    'User-Agent': UA,
+    Accept: '*/*',
+    'Accept-Language': 'en-US,en;q=0.9',
+    Referer: mediaOrigin,
+    'Sec-Fetch-Mode': 'cors',
+    'Sec-Fetch-Site': 'cross-site',
+    'Sec-Fetch-Dest': 'empty',
+  };
+  let originDropped = false;
   for (const [k, v] of Object.entries(extra)) {
     for (const have of Object.keys(out)) if (have.toLowerCase() === k.toLowerCase()) delete out[have];
+    if (k.toLowerCase() === 'origin' && v === null) originDropped = true;
     if (v !== null) out[k] = v;
+  }
+  // Origin must match the effective Referer (player origin for extractor
+  // streams), not the media CDN origin — mismatches are a common 403 cause.
+  const hasOrigin = Object.keys(out).some((k) => k.toLowerCase() === 'origin');
+  const refKey = Object.keys(out).find((k) => k.toLowerCase() === 'referer');
+  if (!hasOrigin && !originDropped && refKey) {
+    try {
+      out['Origin'] = new URL(out[refKey]).origin;
+    } catch {}
   }
   return out;
 }
@@ -29,7 +54,10 @@ const TMDB_DEFAULT_KEY = 'e378bd904d6b4952f9261f8f27882a9c';
 const PROVIDER_TIMEOUT = 22_000;
 const CHECK_TIMEOUT = 5_000;
 const MIN_SEGMENT_BYTES = 512;
-const CACHE_TTL = 20 * 60 * 1000;
+const CACHE_TTL =
+  typeof (globalThis as any).WebSocketPair !== 'undefined' || typeof process === 'undefined'
+    ? 6 * 60 * 1000 // edge: signed stream URLs expire fast; long caches serve dead links
+    : 20 * 60 * 1000;
 const CACHE_MAX = 250;
 
 export interface MovieCaption {
@@ -195,7 +223,21 @@ export async function resolveNumericTmdbId(type: 'movie' | 'tv', rawId: string):
   return resolved;
 }
 
+// In-flight dedupe: parallel provider wrappers (VixSrc + 2Embed + captions)
+// would otherwise each spend a subrequest on the same TMDB lookup.
+const imdbInflight = new Map<string, Promise<string | null>>();
 async function resolveImdbIdFromTmdb(type: 'movie' | 'tv', tmdbId: string): Promise<string | null> {
+  const key = `${type}:${tmdbId}`;
+  const hit = imdbIdCache.get(key);
+  if (hit && Date.now() - hit.at < 3600_000) return hit.imdbId;
+  const existing = imdbInflight.get(key);
+  if (existing) return existing;
+  const p = resolveImdbIdFromTmdbUncached(type, tmdbId).finally(() => imdbInflight.delete(key));
+  imdbInflight.set(key, p);
+  return p;
+}
+
+async function resolveImdbIdFromTmdbUncached(type: 'movie' | 'tv', tmdbId: string): Promise<string | null> {
   if (/^tt\d+$/.test(tmdbId)) return tmdbId;
   const key = `${type}:${tmdbId}`;
   const hit = imdbIdCache.get(key);
@@ -215,7 +257,24 @@ async function resolveImdbIdFromTmdb(type: 'movie' | 'tv', tmdbId: string): Prom
   }
 }
 
-async function getExpectedRuntimeSec(
+const runtimeInflight = new Map<string, Promise<number | null>>();
+async function getExpectedRuntimeSecDeduped(
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season?: number | string,
+  episode?: number | string
+): Promise<number | null> {
+  const key = `${type}:${tmdbId}:${season ?? ''}:${episode ?? ''}`;
+  const hit = expectedRuntimeCache.get(key);
+  if (hit && Date.now() - hit.at < 3600_000) return hit.sec;
+  const existing = runtimeInflight.get(key);
+  if (existing) return existing;
+  const p = getExpectedRuntimeSecUncached(type, tmdbId, season, episode).finally(() => runtimeInflight.delete(key));
+  runtimeInflight.set(key, p);
+  return p;
+}
+
+async function getExpectedRuntimeSecUncached(
   type: 'movie' | 'tv',
   tmdbId: string,
   season?: number | string,
@@ -279,7 +338,11 @@ async function looksLikeMedia(r: Response): Promise<boolean> {
   return !head.startsWith('<') && !head.startsWith('{');
 }
 
-async function isAlive(stream: MovieStream, expectedSec?: number | null): Promise<'live' | 'unverified' | 'dead'> {
+async function isAlive(
+  stream: MovieStream,
+  expectedSec?: number | null,
+  opts?: { edgeVariantCheck?: boolean }
+): Promise<'live' | 'unverified' | 'dead'> {
   if (!isValidMediaUrl(stream.url)) return 'dead';
   if (NON_ENGLISH_NAME_REGEX.test(`${stream.providerName} ${stream.url}`)) return 'dead';
   const edge = isEdgeWorkerRuntime();
@@ -304,10 +367,27 @@ async function isAlive(stream: MovieStream, expectedSec?: number | null): Promis
     let url = stream.url;
     const maxDepth = edge ? 1 : 3;
     for (let depth = 0; depth < maxDepth; depth++) {
-      const r = await get(url);
+      let r = await get(url);
       if (r.status === 404 || r.status === 410) return 'dead';
-      const ct = (r.headers.get('content-type') || '').toLowerCase();
-      const text = r.ok ? await r.text() : '';
+      let ct = (r.headers.get('content-type') || '').toLowerCase();
+      let text = r.ok ? await r.text() : '';
+      if (r.status === 401 || r.status === 403) {
+        // One retry with media-origin Referer/Origin: some CDNs reject the
+        // player-origin profile. Still blocked after that = dead on edge
+        // (datacenter IP block), unverified locally (proxy retries anyway).
+        r.body?.cancel().catch(() => {});
+        const mediaOrigin = new URL(url).origin;
+        const alt = await get(url, { Referer: mediaOrigin + '/', Origin: mediaOrigin }).catch(() => null);
+        if (!alt) return 'unverified';
+        if (alt.status === 401 || alt.status === 403) {
+          alt.body?.cancel().catch(() => {});
+          return edge ? 'dead' : 'unverified';
+        }
+        if (alt.status === 404 || alt.status === 410) return 'dead';
+        r = alt;
+        ct = (r.headers.get('content-type') || '').toLowerCase();
+        text = r.ok ? await r.text() : '';
+      }
       if (!text) return 'unverified';
       if (ct.includes('text/html') || text.trimStart().startsWith('<')) return 'dead';
       if (!text.trimStart().startsWith('#EXTM3U')) return 'unverified';
@@ -329,7 +409,27 @@ async function isAlive(stream: MovieStream, expectedSec?: number | null): Promis
         .map((l) => l.trim())
         .find((l) => l && !l.startsWith('#'));
       if (!ref) return 'unverified';
-      if (edge) return 'live';
+      if (edge) {
+        // Cheap availability probe: master playlists often pass while every
+        // variant/segment is blocked from CF IPs (false-live otherwise).
+        // Budgeted to the first streams per provider by the caller.
+        if (!opts?.edgeVariantCheck) return 'live';
+        const vUrl = childUrl(ref, r.url || url, new URL(url).searchParams.get('token'));
+        try {
+          const vr = await get(vUrl);
+          if (vr.status === 404 || vr.status === 410 || vr.status === 401 || vr.status === 403) {
+            vr.body?.cancel().catch(() => {});
+            return 'dead';
+          }
+          if (!vr.ok) return 'unverified';
+          const vct = (vr.headers.get('content-type') || '').toLowerCase();
+          const vtext = await vr.text();
+          if (vct.includes('text/html') || vtext.trimStart().startsWith('<') || !vtext.trimStart().startsWith('#EXTM3U')) return 'dead';
+          return 'live';
+        } catch (e: any) {
+          return e?.name === 'TimeoutError' ? 'unverified' : 'dead';
+        }
+      }
 
       const next = childUrl(ref, r.url || url, new URL(url).searchParams.get('token'));
       if (!text.includes('#EXT-X-STREAM-INF')) {
@@ -352,7 +452,11 @@ async function isAlive(stream: MovieStream, expectedSec?: number | null): Promis
       url = next;
     }
     return 'unverified';
-  } catch {
+  } catch (e: any) {
+    // On the edge a non-timeout network error (reset/refused) almost always
+    // means the origin blocks CF egress IPs — dead, don't feed it to the
+    // player as an "unverified" fallback it will stall on.
+    if (edge && e?.name !== 'TimeoutError' && e?.name !== 'AbortError') return 'dead';
     return 'unverified';
   }
 }
@@ -459,7 +563,11 @@ function storeCache(key: string, streams: MovieStream[]) {
 const FAST_WAVE1_IDS = new Set(['vidrock', 'vidzee', 'vixsrc', 'vidprime']);
 // On edge runtimes a full scan must stay inside the subrequest budget:
 // only light, shared-scrape providers (plus scoped single-server requests).
-const EDGE_LIGHT_PROVIDER_IDS = new Set(['vidrock', 'vidzee', 'vidprime', 'vixsrc', 'vidsrc', 'autoembed', 'twoembed', 'vidspark']);
+// Note: vidsrc/autoembed excluded — both need dynamic WASM compilation,
+// which workerd bans ("Wasm code generation disallowed"), so on the edge
+// auto-scan they only waste subrequests before failing. Scoped single-
+// provider requests still attempt them (and now fail fast, see extractor).
+const EDGE_LIGHT_PROVIDER_IDS = new Set(['vidrock', 'vidzee', 'vidprime', 'vixsrc', 'twoembed', 'vidspark']);
 
 function sortAndDedupeStreams(list: MovieStream[]): MovieStream[] {
   const seenUrls = new Set<string>();
@@ -505,7 +613,7 @@ export async function scrapeMovieStreams(
   const fullAutoKey = ['en', type, cleanId, cleanSeason ?? '', cleanEpisode ?? '', 'all', 'auto'].join(':');
   const edge = isEdgeWorkerRuntime();
   const edgeScale = edge ? 0.6 : 1;
-  const expectedRuntimePromise = getExpectedRuntimeSec(type, cleanId, cleanSeason, cleanEpisode).catch(() => null);
+  const expectedRuntimePromise = getExpectedRuntimeSecDeduped(type, cleanId, cleanSeason, cleanEpisode).catch(() => null);
 
   const emit = (event: ScrapeProgressEvent) => {
     try {
@@ -542,11 +650,12 @@ export async function scrapeMovieStreams(
   const liveSlots: Array<Array<MovieStream | undefined>> = allProviders.map(() => []);
   const fallbackSlots: Array<Array<MovieStream | undefined>> = allProviders.map(() => []);
   const aliveCheckCache = new Map<string, Promise<'live' | 'unverified' | 'dead'>>();
-  const checkStreamAlive = (stream: MovieStream) => {
-    const existing = aliveCheckCache.get(stream.url);
+  const checkStreamAlive = (stream: MovieStream, edgeVariantCheck = false) => {
+    const cacheKey = edgeVariantCheck ? `${stream.url}#deep` : stream.url;
+    const existing = aliveCheckCache.get(cacheKey);
     if (existing) return existing;
-    const p = (async () => isAlive(stream, await expectedRuntimePromise))();
-    aliveCheckCache.set(stream.url, p);
+    const p = (async () => isAlive(stream, await expectedRuntimePromise, { edgeVariantCheck }))();
+    aliveCheckCache.set(cacheKey, p);
     return p;
   };
 
@@ -580,10 +689,14 @@ export async function scrapeMovieStreams(
                 fallbackSlots[idx][si] = { ...stream, sourceProvider: stream.provider, sourceProviderName: stream.providerName };
               }
             });
+            // Edge: deep variant probe only for the first 2 streams of each
+            // provider (siblings share the CDN); keeps subrequests in budget.
+            let edgeVariantBudget = 2;
             await Promise.all(
               extracted.map(async (stream, si) => {
                 if (!stream || !isValidMediaUrl(stream.url)) return;
-                const verdict = await checkStreamAlive(stream);
+                const deepCheck = !edge || edgeVariantBudget-- > 0;
+                const verdict = await checkStreamAlive(stream, deepCheck);
                 if (verdict === 'live') {
                   const stamped: MovieStream = { ...stream, sourceProvider: stream.provider, sourceProviderName: stream.providerName };
                   liveSlots[idx][si] = stamped;
@@ -824,17 +937,50 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 28000);
+  // Header-profile fallback: if the extractor (player-origin) profile is
+  // 401/403'd — common from CF egress IPs — retry once with media-origin
+  // Referer/Origin before giving up. Segment calls are separate Worker
+  // invocations, so the extra subrequest stays within budget.
+  let activeHeaders = headers;
   try {
     let r: Response | null = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        r = await fetch(targetUrl, { headers, redirect: 'follow', signal: controller.signal });
-        if (r.ok || (r.status !== 429 && r.status !== 502 && r.status !== 503 && r.status !== 504)) break;
-        r.body?.cancel().catch(() => {});
-      } catch (fetchErr) {
-        if (attempt === 1 || controller.signal.aborted) throw fetchErr;
+    const mediaOrigin = parsed.origin;
+    const primaryIsMediaProfile =
+      headers.Referer === mediaOrigin + '/' && headers.Origin === mediaOrigin;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const useHeaders =
+        attempt === 2
+          ? { ...headers, Referer: mediaOrigin + '/', Origin: mediaOrigin }
+          : headers;
+      if (attempt === 2) {
+        if (primaryIsMediaProfile) break;
+        activeHeaders = useHeaders;
       }
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      try {
+        r = await fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
+      } catch (fetchErr) {
+        if (attempt === 2 || controller.signal.aborted) throw fetchErr;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        continue;
+      }
+      if (r.ok) break;
+      const status = r.status;
+      r.body?.cancel().catch(() => {});
+      if (status === 401 || status === 403 || status === 407) {
+        if (attempt < 2) {
+          attempt = 1; // next iteration (attempt 2) = alternate profile
+          continue;
+        }
+        break;
+      }
+      if (status === 429 || status === 502 || status === 503 || status === 504) {
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          continue;
+        }
+        break;
+      }
+      break;
     }
     clearTimeout(timer);
     if (!r || !r.ok) return new Response(null, { status: r?.status || 502, headers: corsHeaders });
@@ -864,7 +1010,7 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
       const resolvedBase = r.url || targetUrl;
       const wrap = (ref: string) => {
         const abs = childUrl(ref, resolvedBase, hostToken);
-        const hdrs: Record<string, string | null> = { ...headers };
+        const hdrs: Record<string, string | null> = { ...activeHeaders };
         delete hdrs.Range;
         return mintProxyUrl(abs, hdrs);
       };

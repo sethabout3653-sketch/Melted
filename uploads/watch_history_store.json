@@ -268,10 +268,10 @@
         "title": "Fight Club",
         "posterPath": "/jSziioSwPVrOy9Yow3XhWIBDjq1.jpg",
         "backdropPath": "/c6OLXfKAk5BKeR6broC8pYiCquX.jpg",
-        "currentTime": 38,
+        "currentTime": 66,
         "duration": 8348,
-        "progress": 0,
-        "updatedAt": 1797090407522
+        "progress": 1,
+        "updatedAt": 1797095596558
       }
     ],
     "removedIds": {
@@ -283,7 +283,7 @@
       "tv-63401": 1797090397361,
       "tv-158300": 1797090397723
     },
-    "updatedAt": 1797090407522
+    "updatedAt": 1797095596558
   },
   "guest_1797090552969": {
     "items": [

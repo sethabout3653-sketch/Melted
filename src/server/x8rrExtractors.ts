@@ -42,6 +42,30 @@ function isValidMediaUrl(raw: unknown): raw is string {
   return true;
 }
 
+function isEdgeRuntime(): boolean {
+  return typeof (globalThis as any).WebSocketPair !== 'undefined';
+}
+
+// Browser-like headers for page/API fetches. Bare UA+Referer fetches from
+// Cloudflare egress IPs get 403'd by bot checks far more often.
+function apiBrowserHeaders(referer: string, extra: Record<string, string> = {}): Record<string, string> {
+  let origin = '';
+  try {
+    origin = new URL(referer).origin;
+  } catch {}
+  return {
+    'User-Agent': UA,
+    Referer: referer,
+    ...(origin ? { Origin: origin } : {}),
+    Accept: '*/*',
+    'Accept-Language': 'en-US,en;q=0.9',
+    'Sec-Fetch-Mode': 'cors',
+    'Sec-Fetch-Site': 'same-origin',
+    'Sec-Fetch-Dest': 'empty',
+    ...extra,
+  };
+}
+
 function base64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
@@ -67,14 +91,16 @@ function bytesToHex(bytes: Uint8Array): string {
 
 async function fetchPageScripts(pageUrl: string): Promise<string[]> {
   const get = (u: string) =>
-    fetch(u, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15000) }).then((r) => {
+    fetch(u, { headers: apiBrowserHeaders(u), signal: AbortSignal.timeout(15000) }).then((r) => {
       if (!r.ok) throw new Error(`${u} ${r.status}`);
       return r.text();
     });
   const html = await get(pageUrl);
-  const srcs = [...new Set([...html.matchAll(/<script[^>]+src="([^"]+\.js[^"]*)"/g)].map((m) => m[1]))]
+  const allSrcs = [...new Set([...html.matchAll(/<script[^>]+src="([^"]+\.js[^"]*)"/g)].map((m) => m[1]))]
     .map((s) => new URL(s, pageUrl))
     .filter((u) => u.origin === new URL(pageUrl).origin);
+  // Edge subrequest budget: key discovery only needs the main bundles.
+  const srcs = isEdgeRuntime() ? allSrcs.slice(0, 6) : allSrcs;
   const scripts = await Promise.all(srcs.map((u) => get(u.href).catch(() => '')));
   return [html, ...scripts];
 }
@@ -131,6 +157,9 @@ class RotatingKey {
 // WASM stream-url decryption (VidSrc/AutoEmbed encrypted stream_urls blobs).
 const wasmModuleCache = new Map<string, Promise<WebAssembly.Module>>();
 async function decryptWasmUrls(encB64: string, cfg: { wasm_url?: string; w?: string; wasm?: string }): Promise<string[]> {
+  // workerd bans dynamic WASM compilation — fail fast instead of burning
+  // fetches + timeouts on VidSrc/AutoEmbed encrypted payloads at the edge.
+  if (isEdgeRuntime()) throw new Error('WASM decryption unavailable on edge runtime');
   let modPromise = wasmModuleCache.get(cfg.wasm_url || cfg.w || '');
   if (!modPromise) {
     modPromise = (async () => {
@@ -188,7 +217,7 @@ async function vidsrcExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
     const isTV = type !== 'movie';
     const srcPath = isTV ? `${tmdbId}/${season}/${episode}` : String(tmdbId);
     const apiResp = await fetch(`https://vidsrc.sh/vs_src.php?type=${isTV ? 'tv' : 'movie'}&id=${srcPath}`, {
-      headers: { 'User-Agent': UA, Referer: 'https://vidsrc.sh/' },
+      headers: apiBrowserHeaders('https://vidsrc.sh/', { Accept: 'application/json, text/plain, */*' }),
       signal: AbortSignal.timeout(6000),
     });
     const srcText = await apiResp.text();
@@ -201,7 +230,7 @@ async function vidsrcExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
     if (!src) return [];
 
     const landHtml = await fetch(src, {
-      headers: { 'User-Agent': UA, Referer: 'https://vidsrc.sh/' },
+      headers: apiBrowserHeaders('https://vidsrc.sh/', { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' }),
       signal: AbortSignal.timeout(6000),
     }).then((r) => r.text());
 
@@ -211,7 +240,7 @@ async function vidsrcExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
     const origin = new URL(src).origin;
 
     const playerHtml = await fetch(origin + cfg.playerUrl, {
-      headers: { 'User-Agent': UA, Referer: origin + '/' },
+      headers: apiBrowserHeaders(origin + '/', { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' }),
       signal: AbortSignal.timeout(6000),
     }).then((r) => r.text());
 
@@ -225,7 +254,7 @@ async function vidsrcExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
       : `https://data.vidsrc.sh/api.php?type=movie&tmdb=${tmdbId}&stream_urls&api_token=${encodeURIComponent(config.apiToken)}`;
 
     const json = await fetch(streamApiUrl, {
-      headers: { 'User-Agent': UA, Referer: origin + '/' },
+      headers: apiBrowserHeaders(origin + '/', { Accept: 'application/json' }),
       signal: AbortSignal.timeout(6000),
     }).then((r) => r.json());
 
@@ -240,7 +269,7 @@ async function vidsrcExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
     if (!urls.length) return [];
 
     const quality = json.data.file_name?.match(/\b(2160|1080|720|480)p\b/)?.[0];
-    const hostHeaders = { 'User-Agent': UA, Accept: 'application/json', Origin: origin, Referer: origin + '/' };
+    const hostHeaders = apiBrowserHeaders(origin + '/', { Accept: 'application/json' });
     const hostTokens = new Map<string, Promise<string>>();
     for (const u of urls) {
       if (!isValidMediaUrl(u)) continue;
@@ -287,7 +316,7 @@ async function autoembedExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?
     const isTV = type !== 'movie';
     const path = isTV ? `/embed/tv/${tmdbId}/${season}/${episode}` : `/embed/movie/${tmdbId}`;
     const srcResp = await fetch(`${PLAYER}/embed/va_src.php?path=${encodeURIComponent(path)}`, {
-      headers: { 'User-Agent': UA, Referer: PLAYER + path },
+      headers: apiBrowserHeaders(PLAYER + path, { Accept: 'application/json, text/plain, */*' }),
       signal: AbortSignal.timeout(6000),
     });
     if (!srcResp.ok) return [];
@@ -295,9 +324,9 @@ async function autoembedExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?
     if (!src) return [];
 
     const origin = new URL(src).origin;
-    const hostHeaders = { 'User-Agent': UA, Referer: origin + '/', Origin: origin };
+    const hostHeaders = apiBrowserHeaders(origin + '/');
     const page = await fetch(src, {
-      headers: { 'User-Agent': UA, Referer: PLAYER + '/' },
+      headers: apiBrowserHeaders(PLAYER + '/', { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' }),
       signal: AbortSignal.timeout(6000),
     }).then((r) => r.text());
 
@@ -342,7 +371,7 @@ async function autoembedExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?
     const streams = await Promise.all(
       urls.filter(isValidMediaUrl).map(async (u, i): Promise<MovieStream> => {
         const tk = await tokenFor(new URL(u).origin);
-        const url = !tk ? u : u.includes('__TOKEN__') ? u.split('__TOKEN__').join(tk) : u + (url.includes('?') ? '&' : '?') + 'token=' + tk;
+        const url = !tk ? u : u.includes('__TOKEN__') ? u.split('__TOKEN__').join(tk) : u + (u.includes('?') ? '&' : '?') + 'token=' + tk;
         return {
           url,
           type: /\.mp4(\?|$)/i.test(u) ? 'file' : 'hls',
@@ -365,12 +394,17 @@ export async function vixsrcAttempt(pathId: string, isTV: boolean, season?: numb
   const BASE = 'https://vixsrc.to';
   try {
     const path = isTV ? `/tv/${pathId}/${season}/${episode}` : `/movie/${pathId}`;
-    const headers = { 'User-Agent': UA, Referer: BASE + path };
-    const api = await fetch(BASE + '/api' + path, { headers, signal: AbortSignal.timeout(7000) });
+    const api = await fetch(BASE + '/api' + path, {
+      headers: apiBrowserHeaders(BASE + path, { Accept: 'application/json' }),
+      signal: AbortSignal.timeout(7000),
+    });
     if (!api.ok) return [];
     const { src } = (await api.json()) as { src?: string };
     if (!src) return [];
-    const embed = await fetch(src.startsWith('http') ? src : BASE + src, { headers, signal: AbortSignal.timeout(7000) });
+    const embed = await fetch(src.startsWith('http') ? src : BASE + src, {
+      headers: apiBrowserHeaders(BASE + path, { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' }),
+      signal: AbortSignal.timeout(7000),
+    });
     if (!embed.ok) return [];
     const html = await embed.text();
     const token = html.match(/['"]token['"]\s*:\s*['"]([^'"]+)['"]/)?.[1];
@@ -425,7 +459,7 @@ async function vidrockExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: 
   try {
     const isTV = type !== 'movie';
     const path = isTV ? `tv/${tmdbId}/${season}/${episode}` : `movie/${tmdbId}`;
-    const headers = { 'User-Agent': UA, Referer: `${BASE}/${path}`, Origin: BASE };
+    const headers = apiBrowserHeaders(`${BASE}/${path}`, { Accept: 'application/json' });
     const resp = await fetch(`${BASE}/api/${path}`, { headers, signal: AbortSignal.timeout(10000) });
     if (!resp.ok) return [];
     const data = (await resp.json()) as Record<string, any>;
@@ -487,7 +521,7 @@ async function vidrockExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: 
 async function vidzeeExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: number | string, episode?: number | string): Promise<MovieStream[]> {
   const PLAYER = 'https://player.vidzee.wtf';
   const CORE = 'https://core.vidzee.wtf';
-  const HEADERS = { 'User-Agent': UA, Referer: PLAYER + '/', Origin: PLAYER };
+  const HEADERS = apiBrowserHeaders(PLAYER + '/', { Accept: 'application/json' });
   try {
     const isTV = type !== 'movie';
     const path = isTV ? `tv/${tmdbId}/${season}/${episode}` : `movie/${tmdbId}`;
@@ -562,7 +596,7 @@ async function vidoraExtract(
   const qs = sourceKey ? `?source=${encodeURIComponent(sourceKey)}` : '';
   try {
     const r = await fetch(`${base}/api/vidora${path}${qs}`, {
-      headers: { 'User-Agent': UA, Referer: page, 'x-player-key': keyOverride || VIDORA_PLAYER_KEY },
+      headers: apiBrowserHeaders(page, { 'x-player-key': keyOverride || VIDORA_PLAYER_KEY, Accept: 'application/json' }),
       signal: AbortSignal.timeout(8000),
     });
     if (!r.ok) return [];
@@ -615,7 +649,7 @@ async function vidsparkExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?:
   try {
     const resp = await VIDSPARK_KEY.use(async (key) => {
       const r = await fetch(`${BASE}/api/vidora/v1${path}`, {
-        headers: { 'User-Agent': UA, Referer: BASE + path, 'x-player-key': key },
+        headers: apiBrowserHeaders(BASE + path, { 'x-player-key': key, Accept: 'application/json' }),
         signal: AbortSignal.timeout(8000),
       });
       if (r.status === 401) throw new Error('api 401');
@@ -642,7 +676,9 @@ async function vidsparkExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?:
 async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | string, episode?: number | string): Promise<MovieStream[]> {
   const BASE = 'https://vidsrc.buzz';
   const API = BASE + '/pl/api.php';
-  const MAX_MINTS = 4;
+  // Edge: race results only — per-candidate mint/check fetches blow the
+  // 50-subrequest invocation budget.
+  const MAX_MINTS = isEdgeRuntime() ? 0 : 4;
   const browserHeaders = {
     'User-Agent': UA,
     Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -655,7 +691,7 @@ async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | 
   const getJson = async (url: string) => {
     try {
       const r = await fetch(url, {
-        headers: { 'User-Agent': UA, Referer: BASE + '/', Origin: BASE, Accept: 'application/json, text/plain, */*' },
+        headers: apiBrowserHeaders(BASE + '/', { Accept: 'application/json, text/plain, */*' }),
         signal: AbortSignal.timeout(7000),
       });
       return r.ok ? await r.json() : null;
@@ -754,7 +790,7 @@ async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | 
       allCands.map(async (c) => {
         const url = new URL(c.url, BASE + '/').href;
         if (!isValidMediaUrl(url)) return null;
-        if (!url.startsWith(BASE + '/_stream?')) {
+        if (!isEdgeRuntime() && !url.startsWith(BASE + '/_stream?')) {
           try {
             const r = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(5000) });
             if (!r.ok || !(await r.text()).startsWith('#EXTM3U')) return null;

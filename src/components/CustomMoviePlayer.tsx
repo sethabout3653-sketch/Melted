@@ -558,6 +558,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   }, [activeEpisodeKey]);
 
   const streamsRef = useRef<ResolvedMovieStream[]>([]);
+  const autoRefreshedRef = useRef(false);
   useEffect(() => {
     streamsRef.current = streams;
   }, [streams]);
@@ -572,6 +573,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       pendingSeekTimeRef.current = null;
       latestSnapshotRef.current = null;
       lastManualSeekRef.current = null;
+      autoRefreshedRef.current = false;
     } else {
       const preserved = getPreservedResumeTime();
       if (preserved && preserved > 5) {
@@ -788,6 +790,91 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       setStatusMessage('No working stream responded yet. Click Retry to scan again.');
     };
 
+    // Separate per-provider jobs: each /stream?provider=<id> request is its
+    // own Worker invocation, so extraction stays well under Cloudflare's
+    // free-tier 50-subrequest / 10ms-CPU limits (one all-provider scan in a
+    // single invocation blows both and loses most providers mid-flight).
+    // Two jobs run in parallel; results apply incrementally as they land.
+    const runProviderJobs = async (): Promise<boolean> => {
+      const nameById = new Map<string, string>();
+      let listedIds: string[] = [];
+      try {
+        const r = await fetch('/api/movie-server/providers', { signal: abortCtrl.signal, cache: 'no-store' });
+        if (r.ok) {
+          const d = (await r.json()) as { providers?: Array<{ id?: string; name?: string }> };
+          for (const p of d.providers || []) {
+            if (p?.id) {
+              nameById.set(p.id, p.name || p.id);
+              listedIds.push(p.id);
+            }
+          }
+        }
+      } catch {}
+      const WAVE1 = ['vidrock', 'vidzee', 'vixsrc', 'vidprime'];
+      const WAVE2 = ['twoembed', 'vidspark', 'vidsrc'];
+      const ordered = [...WAVE1, ...WAVE2].filter((id) => !listedIds.length || listedIds.includes(id));
+      const jobs = [...ordered, ...listedIds.filter((id) => !ordered.includes(id))];
+      if (!jobs.length) return false;
+
+      const collected: ResolvedMovieStream[] = [];
+      let responded = false;
+      const pretty = (id: string) => nameById.get(id) || id.replace(/^./, (c) => c.toUpperCase());
+
+      const runJob = async (pid: string, phase: 'pstream' | 'fallback') => {
+        if (cancelled) return;
+        setConnectionPhase(phase);
+        if (!activePlaybackUrlRef.current) setStatusMessage(`Connecting to ${pretty(pid)}...`);
+        setServerAttempts((prev) =>
+          [...prev.filter((item) => item.id !== pid), { id: pid, name: pretty(pid), phase, state: 'connecting' as const }].slice(-8)
+        );
+        const base = isTV
+          ? `/api/movie-server/stream/tv/${media.id}/${season}/${episode}`
+          : `/api/movie-server/stream/movie/${media.id}`;
+        const p = new URLSearchParams();
+        p.set('provider', pid);
+        if (retryCount > 0) p.set('refresh', '1');
+        if (scanMode === 'fallback') p.set('mode', 'fallback');
+        try {
+          const r = await fetch(`${base}?${p.toString()}`, { signal: abortCtrl.signal, cache: 'no-store' });
+          responded = true;
+          if (!r.ok) return;
+          const list = ((await r.json()) as { streams?: ResolvedMovieStream[] }).streams || [];
+          if (list.length) {
+            collected.push(...list);
+            setServerAttempts((prev) =>
+              prev.map((item) => (item.id === pid ? { ...item, state: 'connected' as const } : item))
+            );
+            applyResolvedStreams([...collected], false);
+          }
+        } catch (err: any) {
+          if (err?.name === 'AbortError') throw err;
+        }
+      };
+
+      const runPairs = async (ids: string[], phase: 'pstream' | 'fallback', enough: () => boolean) => {
+        for (let i = 0; i < ids.length; i += 2) {
+          if (cancelled || enough()) return;
+          await Promise.all(ids.slice(i, i + 2).map((pid) => runJob(pid, phase)));
+        }
+      };
+
+      await runPairs(jobs.filter((id) => WAVE1.includes(id)), 'pstream', () => false);
+      if (!cancelled && collected.length < 3) {
+        await runPairs(
+          jobs.filter((id) => !WAVE1.includes(id)),
+          'fallback',
+          () => collected.length >= 3
+        );
+      }
+      if (cancelled) return responded;
+      if (collected.length) {
+        applyResolvedStreams([...collected], true);
+      } else if (responded) {
+        handleEmptyResult();
+      }
+      return responded;
+    };
+
     const runSseStream = async () => {
       const resp = await fetch(eventsUrl, { signal: abortCtrl.signal, cache: 'no-store' });
       if (!resp.ok || !resp.body) {
@@ -851,20 +938,26 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       }
     };
 
-    runSseStream()
+    runProviderJobs()
+      .then((responded) => (responded ? undefined : runSseStream()))
       .catch(async (err) => {
         if (cancelled || err?.name === 'AbortError') return;
-        // JSON fallback if SSE stream wasn't available
+        // Separated jobs unreachable — legacy all-in-one SSE scan, then JSON.
         try {
-          const r = await fetch(jsonFallbackUrl, { signal: abortCtrl.signal, cache: 'no-store' });
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          const data = (await r.json()) as { streams?: ResolvedMovieStream[] };
-          const list = Array.isArray(data.streams) ? data.streams : [];
-          if (list.length > 0) applyResolvedStreams(list, true);
-          else handleEmptyResult();
-        } catch (err2: any) {
-          if (cancelled || err2?.name === 'AbortError') return;
-          handleEmptyResult();
+          await runSseStream();
+        } catch {
+          if (cancelled) return;
+          try {
+            const r = await fetch(jsonFallbackUrl, { signal: abortCtrl.signal, cache: 'no-store' });
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            const data = (await r.json()) as { streams?: ResolvedMovieStream[] };
+            const list = Array.isArray(data.streams) ? data.streams : [];
+            if (list.length > 0) applyResolvedStreams(list, true);
+            else handleEmptyResult();
+          } catch (err2: any) {
+            if (cancelled || err2?.name === 'AbortError') return;
+            handleEmptyResult();
+          }
         }
       })
       .finally(() => {
@@ -968,22 +1061,39 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       setServerAttempts((prev) =>
         prev.map((item) => (item.id === stream.provider ? { ...item, state: 'unavailable' } : item))
       );
-      const distinctNextIdx = streams.findIndex((s, idx) => idx > currentStreamIndex && s.url !== stream.url);
-      const nextIdx = distinctNextIdx >= 0 ? distinctNextIdx : currentStreamIndex + 1;
-      if (nextIdx < streams.length) {
-        const nextStream = streams[nextIdx];
+      // Use the live ref list (closure `streams`/`currentStreamIndex` go stale
+      // when SSE/job updates land mid-playback).
+      const list = streamsRef.current.length ? streamsRef.current : streams;
+      const curIdx = Math.max(
+        0,
+        list.findIndex((s) => s.url === stream.url)
+      );
+      const distinctNextIdx = list.findIndex((s, idx) => idx > curIdx && s.url !== stream.url);
+      const nextIdx = distinctNextIdx >= 0 ? distinctNextIdx : curIdx + 1;
+      if (nextIdx < list.length) {
+        const nextStream = list[nextIdx];
         const nextMsg = `${stream.providerName} unavailable — trying ${nextStream.providerName}...`;
         setStatusMessage(nextMsg);
         if (!hasStartedPlayingRef.current) setStatus('loading');
         else setSwitchingServerLabel(nextMsg);
         setCurrentStreamIndex(nextIdx);
-      } else if (scanMode === 'auto' && streams.every((s) => s.provider.startsWith('pstream-'))) {
+      } else if (scanMode === 'auto') {
+        // Every known server died (e.g. CF IP-blocked): expand the search
+        // once instead of dead-ending on the first list.
         hasStartedPlayingRef.current = false;
         setSwitchingServerLabel(null);
         setStatus('loading');
         setConnectionPhase('fallback');
         setStatusMessage('Expanding search across all servers...');
         setScanMode('fallback');
+      } else if (!autoRefreshedRef.current) {
+        // Signed URLs expire (esp. on edge): one fresh re-scan before giving up.
+        autoRefreshedRef.current = true;
+        hasStartedPlayingRef.current = false;
+        setSwitchingServerLabel(null);
+        setStatus('loading');
+        setStatusMessage('Servers expired — refreshing...');
+        setRetryCount((c) => c + 1);
       } else {
         setSwitchingServerLabel(null);
         setStatus('error');
@@ -996,7 +1106,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if (!streamStarted) {
         failoverToNext();
       }
-    }, 12000);
+    }, 9000);
 
     // Mid-playback stall watchdog: playback started but the CDN stopped
     // feeding the decoder (currentTime frozen + readyState low) — fail
@@ -1157,11 +1267,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           fragLoadingMaxRetry: 10,
           fragLoadingRetryDelay: 500,
           fragLoadingMaxRetryTimeout: 15000,
-          manifestLoadingTimeOut: 20000,
-          manifestLoadingMaxRetry: 6,
-          levelLoadingTimeOut: 20000,
-          levelLoadingMaxRetry: 6,
           startPosition: desiredResume && desiredResume > 5 ? desiredResume : -1,
+          // Fast dead-server detection before playback starts: a blocked
+          // manifest should fail over in seconds, not after 6x20s retries.
+          manifestLoadingTimeOut: 9000,
+          manifestLoadingMaxRetry: 2,
+          levelLoadingTimeOut: 12000,
+          levelLoadingMaxRetry: 3,
         });
         hlsRef.current = hls;
         hls.loadSource(proxied);
@@ -1306,6 +1418,28 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             pendingSeekTimeRef.current = recoverAt;
             resumeTargetRef.current = recoverAt;
             initialResumeHandled.current = false;
+          }
+
+          // Pre-playback manifest/level failures (403 IP-block, 404 dead
+          // CDN): one quick retry, then move to the next server instead of
+          // burning through 8 network recoveries while the player sits idle.
+          if (!streamStarted && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            const code = (data as any)?.response?.code;
+            const isLoadError =
+              data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR ||
+              data.details === Hls.ErrorDetails.LEVEL_LOAD_ERROR ||
+              data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR;
+            if (isLoadError || (typeof code === 'number' && code >= 400)) {
+              if (networkRecoveries >= 1) {
+                failoverToNext();
+                return;
+              }
+              networkRecoveries += 1;
+              window.setTimeout(() => {
+                if (!cancelled && hlsRef.current === hls) hls.startLoad();
+              }, 400);
+              return;
+            }
           }
 
           if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 5) {
