@@ -524,11 +524,6 @@ export function listMovieProviders(): Array<{ id: string; name: string; sourcePr
   const out: Array<{ id: string; name: string; sourceProvider: string }> = [];
   for (const p of getAllTasks('movie')) {
     if (seen.has(p.id)) continue;
-    // On the CF edge these can never succeed (VidSrc needs banned WASM
-    // compilation; VidRock serves CF IPs dummy suspended-CDN sources) —
-    // listing them only burdens the player with dead jobs/menu entries.
-    // Local server (and tunnel-origin requests) are unaffected.
-    if (isEdgeWorkerRuntime() && (p.id === 'vidsrc' || p.id === 'vidrock')) continue;
     seen.add(p.id);
     out.push({ id: p.id, name: p.name, sourceProvider: p.id });
   }
