@@ -1,7 +1,6 @@
 import {
   buildProviders,
   flags,
-  getBuiltinEmbeds,
   makeStandardFetcher,
   targets,
   type MovieMedia,
@@ -22,7 +21,6 @@ import { vidrockExtractRaw, vidzeeExtractRaw } from './x8rrExtractors';
 // dynamic WASM compilation are unavailable.
 
 const TMDB_DEFAULT_KEY = 'e378bd904d6b4952f9261f8f27882a9c';
-const BANNED_SERVER_REGEX = /vidprime|2embed|twoembed|vidora/i;
 
 function getTmdbKey(): string {
   try {
@@ -240,12 +238,10 @@ for (const spec of INDIVIDUAL_SOURCES) {
   builder.addSource(makeIndividualSourcer(spec) as any);
 }
 
-for (const embed of getBuiltinEmbeds()) {
-  if (BANNED_SERVER_REGEX.test(`${embed.id} ${embed.name}`)) continue;
-  try {
-    builder.addEmbed(embed);
-  } catch {}
-}
+// NOTE: builtin embeds are intentionally not registered — the individual
+// sourcers above return direct streams (embeds: []), and registering 33
+// embed scrapers at module load risks blowing the Cloudflare free-tier
+// per-invocation CPU budget on cold isolates.
 
 const providers = builder.build();
 const mediaCache = new Map<string, { at: number; media: ScrapeMedia | null }>();
