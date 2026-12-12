@@ -856,6 +856,7 @@ function firstNonEmpty(...fns: ExtractFn[]): ExtractFn {
 
 export const OWN_PROVIDERS: ProviderTask[] = [
   { id: 'vidsrc', name: 'VidSrc', extract: firstNonEmpty(vidsrcExtractRaw, autoembedExtractRaw) },
+  { id: 'autoembed', name: 'AutoEmbed', extract: autoembedExtractRaw },
   // VixSrc: TMDB-direct flow as in SimoneFelici/vixsrc-scraper
   // (/api/movie/{tmdbId} -> embed page -> masterPlaylist?token&expires).
   { id: 'vixsrc', name: 'VixSrc', extract: (type, tmdbId, season, episode) => vixsrcAttempt(tmdbId, type !== 'movie', season, episode) },
