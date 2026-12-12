@@ -1590,8 +1590,9 @@ const FAST_WAVE1_IDS = new Set([
   'vidnest',
   'vixsrc',
   'vidlink',
-  'cinesrc',
   'pstream-vidnest',
+  // cinesrc deliberately not fast-wave: its wasm challenge flow needs
+  // >10s; it runs in wave 2 (20s budget) and full 75s when scoped.
 ]);
 
 const PROVIDER_ORDER = [
@@ -2242,7 +2243,7 @@ export async function scrapeMovieStreams(
       // plus liveness check routinely exceeds the 10s auto-scan budget,
       // which made ?provider= lookups return 0 streams.
       const scoped = providerScope !== 'all';
-      await runBatchWithDeadline(wave1, 'pstream', scoped ? 25_000 : 10_000, scoped ? 3_000 : 1_500, scoped ? 1 : 3);
+      await runBatchWithDeadline(wave1, 'pstream', scoped ? 75_000 : 10_000, scoped ? 3_000 : 1_500, scoped ? 1 : 3);
     }
 
     // Search EVERYWHERE, not just when wave 1 found nothing: wave 2 only

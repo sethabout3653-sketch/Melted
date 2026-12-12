@@ -28,7 +28,15 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
   // this adds coverage without re-fetching each family per server.
   const mainNodeExtractors = NODE_EXTRA_MOVIE_PROVIDERS.map((p) => ({
     ...p,
-    timeout: p.id.startsWith('hexa') ? 9000 : 14000,
+    // Slow-but-real families (CineSrc wasm/actions, VidFast player runtime)
+    // get a longer leash; wave budgets still cap them during full scans.
+    timeout: p.id.startsWith('hexa')
+      ? 9000
+      : p.id.startsWith('cinesrc')
+        ? 90000
+        : /^(vidfast|vidcore|vidup)/.test(p.id)
+          ? 45000
+          : 14000,
   }));
   // x8rr/movies CDN providers only (P-Stream removed): every stream is
   // resolved by the engine's own CDN extractors and served through the

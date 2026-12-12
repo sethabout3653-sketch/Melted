@@ -1887,12 +1887,13 @@ export async function cinesrcExtract(
               ...(captions.length ? { captions } : {}),
             });
           }
-        } catch {}
+        } catch (e: any) {
+        }
         return results;
       })
     );
     return perServer.flat();
-  } catch {
+  } catch (e: any) {
     return [];
   }
 }
