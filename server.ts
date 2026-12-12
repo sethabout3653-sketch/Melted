@@ -5323,8 +5323,17 @@ try {
   }
 });
 
-// Non-WebSocket GET/HEAD check on /wisp and /wisp/
-app.all(['/wisp', '/wisp/*'], (_req, res) => {
+// Secret Wisp path (self-hosted behind Cloudflare Tunnel): WebSocket
+// upgrades are only accepted here; every other upgrade path gets a 404.
+const WISP_PATH = (() => {
+  const raw = String(process.env.WISP_PATH || '/wisp-secret-9482/').trim();
+  const core = raw.replace(/^\/+/, '').replace(/\/+$/, '');
+  return core ? `/${core}/` : '/wisp-secret-9482/';
+})();
+const WISP_BASE = WISP_PATH.replace(/\/$/, '');
+
+// Non-WebSocket GET/HEAD check on the secret Wisp path
+app.all([WISP_BASE, `${WISP_BASE}/*`], (_req, res) => {
   res.status(200).type('text/plain').send('Wisp Server Active');
 });
 
@@ -5344,6 +5353,10 @@ async function startServer() {
     wispServer.options.allow_tcp_streams = true;
     wispServer.options.allow_udp_streams = true;
     wispServer.options.allow_direct_ip = true;
+    // Block private/local targets (SSRF guard): 127/8, 10/8, 172.16/12,
+    // 192.168/16, carrier-grade NAT, link-local/reserved/multicast + loopback.
+    wispServer.options.allow_private_ips = false;
+    wispServer.options.allow_loopback_ips = false;
     wispServer.options.dns_result_order = 'ipv4first';
     wispServer.options.dns_method = async (hostname: string) => {
       const mapped = mapSafeSearchRestrictedHost(String(hostname || '').trim());
@@ -5374,9 +5387,10 @@ async function startServer() {
       return;
     }
 
-    // Route /wisp/ specifically to wisp-js with split-routing SOCKS5 support for Google/YouTube/CAPTCHA
-    if (req.url && (req.url.endsWith('/wisp/') || pathname.endsWith('/wisp/') || pathname === '/wisp' || pathname.startsWith('/wisp/'))) {
-      req.url = '/wisp/';
+    // Route ONLY the secret Wisp path to wisp-js (split-routing SOCKS5 for
+    // Google/YouTube/CAPTCHA); every other upgrade path is rejected below.
+    if (pathname === WISP_BASE || pathname.startsWith(WISP_BASE + '/')) {
+      req.url = WISP_PATH;
       const reqProto = String(req.headers['sec-websocket-protocol'] || '').toLowerCase();
       if (wispServer.options) {
         wispServer.options.wisp_version = reqProto.includes('wisp-v2') ? 2 : 1;
@@ -5389,6 +5403,10 @@ async function startServer() {
       return;
     }
 
+    // Unknown upgrade path: reject with a plain 404 (no upgrade performed).
+    try {
+      socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    } catch {}
     socket.destroy();
   });
 
@@ -5510,7 +5528,7 @@ async function startServer() {
 
   server.listen(Number(PORT), '0.0.0.0', () => {
     console.log(`🔥 Frosted server running on http://0.0.0.0:${PORT} (Mode: ${IS_PROD ? 'Production' : 'Development'})`);
-    console.log(`Scramjet runtime mounted at /scram/ with the local Wisp route at /wisp/.`);
+    console.log(`Scramjet runtime mounted at /scram/ with the local Wisp route at ${WISP_PATH}.`);
 
   });
 }

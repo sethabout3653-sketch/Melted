@@ -875,6 +875,13 @@ let wispSelectionPromise: Promise<string> | null = null;
 
 export async function getConfiguredWispUrl(): Promise<string> {
   const env = (import.meta as any).env || {};
+  // Secret Wisp path: must match the server's WISP_PATH (build-time env
+  // VITE_WISP_PATH, default mirrors the server default). Same host, wss://.
+  const wispPath = (() => {
+    const raw = String(env.VITE_WISP_PATH || '/wisp-secret-9482/').trim();
+    const core = raw.replace(/^\/+/, '').replace(/\/+$/, '');
+    return core ? `/${core}/` : '/wisp-secret-9482/';
+  })();
   const customConfigured = String(env.VITE_WISP_URL || '').trim();
   if (customConfigured) {
     try {
@@ -882,7 +889,7 @@ export async function getConfiguredWispUrl(): Promise<string> {
       if (u.protocol === 'https:') u.protocol = 'wss:';
       if (u.protocol === 'http:') u.protocol = 'ws:';
       if (!u.pathname || u.pathname === '/') {
-        u.pathname = '/wisp/';
+        u.pathname = wispPath;
       } else if (!u.pathname.endsWith('/')) {
         u.pathname = `${u.pathname}/`;
       }
@@ -894,7 +901,7 @@ export async function getConfiguredWispUrl(): Promise<string> {
   if (wispSelectionPromise) return wispSelectionPromise;
 
   const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const localWisp = `${wsProto}//${window.location.host}/wisp/`;
+  const localWisp = `${wsProto}//${window.location.host}${wispPath}`;
   cachedBestWispUrl = localWisp;
   return localWisp;
 }

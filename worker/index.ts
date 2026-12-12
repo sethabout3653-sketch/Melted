@@ -27,6 +27,10 @@ interface Env {
   COBALT_API_URL?: string;
   COBALT_API_KEY?: string;
   COBALT_ONLY?: string;
+  // Optional tunnel origin (cloudflared -> local server). When set, movie
+  // API requests are proxied there so extraction runs from the local
+  // residential IP instead of Cloudflare egress (many providers block CF IPs).
+  API_ORIGIN?: string;
 }
 
 type HandlerContext = { request: Request; env: Env; params: Record<string, string> };
@@ -250,6 +254,26 @@ export default {
       if (reqPath.startsWith('/scramjet-http/')) {
         const { handleScramjetEdgeProxy } = await import('./scramjetEdgeProxy');
         return handleScramjetEdgeProxy(request, env, waitUntil);
+      }
+
+      const apiOrigin = (env as any)?.API_ORIGIN as string | undefined;
+      if (apiOrigin && reqPath.startsWith('/api/movie-server/')) {
+        const target = `${apiOrigin.replace(/\/+$/, '')}${reqPath}${url.search}`;
+        const init: RequestInit = { method: request.method, headers: request.headers, redirect: 'manual' };
+        if (request.method !== 'GET' && request.method !== 'HEAD') init.body = request.body;
+        try {
+          const upstream = await fetch(target, init);
+          const headers = new Headers(upstream.headers);
+          headers.set('Access-Control-Allow-Origin', '*');
+          headers.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+          return new Response(NULL_BODY_STATUSES.has(upstream.status) ? null : upstream.body, {
+            status: upstream.status,
+            statusText: upstream.statusText,
+            headers,
+          });
+        } catch {
+          // Tunnel/local server unreachable — fall through to edge functions.
+        }
       }
 
       for (const { pattern, handler } of routes) {
