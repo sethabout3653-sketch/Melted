@@ -3,7 +3,7 @@ import { normalizeRatingLookupKey } from '../utils/esrbRatingCore';
 
 export type { GameRatingInfo };
 
-const LIVE_STORAGE_KEY = 'frosthub_esrb_live_v2';
+const LIVE_STORAGE_KEY = 'frosthub_esrb_live_v3';
 const LIVE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 interface EsrbCacheSnapshot {
@@ -187,57 +187,10 @@ function scheduleBatchFlush() {
 export function getCachedGameRating(name: string): GameRatingInfo | undefined {
   const key = normalizeRatingLookupKey(name);
   if (!key) return undefined;
-  let r = ratingsMap.get(key);
-  if (!r) {
-    const low = (name || '').toLowerCase();
-    let code = 'E';
-    let label = 'Everyone';
-    let des = 'No Content Descriptors';
-    let syn = 'Browser or emulated web game.';
-
-    if (low.includes('gore') || low.includes('doom') || low.includes('gta') || low.includes('call of duty') || low.includes('resident evil') || low.includes('silent hill') || low.includes('max payne') || low.includes('doki') || low.includes('ddlc') || low.includes('literature')) {
-      code = 'M';
-      label = 'Mature 17+';
-      des = 'Blood and Gore, Intense Violence, Strong Language, Psychological Horror';
-      syn = 'Mature psychological horror game.';
-    } else if (low.includes('horror') || low.includes('fnaf') || low.includes('five nights') || low.includes('bendy') || low.includes('undertale') || low.includes('terraria') || low.includes('portal') || low.includes('superhot') || low.includes('fnf') || low.includes('friday night')) {
-      code = 'T';
-      label = 'Teen';
-      des = 'Fantasy Violence, Mild Language';
-      syn = 'Teen-rated game.';
-    } else if (low.includes('minecraft') || low.includes('mario') || low.includes('zelda') || low.includes('pokemon') || low.includes('sonic') || low.includes('roblox') || low.includes('plants vs')) {
-      code = 'E10+';
-      label = 'Everyone 10+';
-      des = 'Fantasy Violence, Comic Mischief';
-      syn = 'Everyone 10+ game.';
-    } else if (low.includes('soundboard') || low.includes('gemini') || low.includes('audio') || low.includes('duckduckgo')) {
-      code = 'E';
-      label = 'Everyone';
-      des = 'No Content Descriptors';
-      syn = 'Interactive search engine application.';
-    }
-
-    const badgePath = `/wp-content/themes/esrb/assets/images/${code === 'E10+' ? 'E10+' : code}.svg`;
-    r = {
-      code: code as any,
-      label,
-      age: code === 'M' ? '17+' : code === 'T' ? '13+' : code === 'E10+' ? '10+' : undefined,
-      descriptors: des,
-      interactiveElements: 'Users Interact',
-      synopsis: syn,
-      esrbTitle: name,
-      badgePath,
-      badgeUrl: `/api/esrb/image?src=${encodeURIComponent(badgePath)}`,
-      officialBadgeUrl: `https://www.esrb.org${badgePath}`,
-      requiresGate: code === 'M',
-      gateMinAge: code === 'M' ? '17+' : undefined,
-      specialTags: [des],
-      warningMessage: syn,
-      source: 'esrb',
-    };
-    ratingsMap.set(key, r);
-  }
-  return r;
+  // Real verified ratings only (ESRB snapshot cache / live ESRB lookup).
+  // NEVER invent a rating from the title text: unrated games show no
+  // badge instead of a confident fake E/T/M.
+  return ratingsMap.get(key);
 }
 
 export function resolveGameRating(name: string): GameRatingInfo | undefined {

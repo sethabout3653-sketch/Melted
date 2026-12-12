@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Play, Heart, Gamepad2 } from 'lucide-react';
 import { GameItem, GameRatingInfo } from '../types/game';
-import { generateGameSvgCover } from '../services/gameService';
+import { requestSteamCover, subscribeSteamCovers, getCachedSteamCover } from '../services/steamCoverService';
 import {
   getCachedGameRating,
   requestEsrbRating,
@@ -58,31 +58,51 @@ export const GameCard: React.FC<GameCardProps & { variant?: 'standard' | 'large'
   }, [game.id, primaryCover]);
 
   const handleImageError = () => {
-    if (fallbackLevel === 0) {
-      if (game.fallbackCover && game.fallbackCover !== currentCover) {
-        setFallbackLevel(1);
-        setCurrentCover(game.fallbackCover);
-      } else {
-        setFallbackLevel(2);
-        setCurrentCover(game.localCover || generateGameSvgCover(game.name, game.category));
-      }
-    } else if (fallbackLevel === 1) {
+    // Real covers only: try the game's real fallback/local art, then give
+    // up to the neutral tile. Never substitute generated gradient art.
+    const isFakeCover = (c?: string) => !c || c.startsWith('data:image/svg') || c.includes('placeholder');
+    if (fallbackLevel === 0 && !isFakeCover(game.fallbackCover) && game.fallbackCover !== currentCover) {
+      setFallbackLevel(1);
+      setCurrentCover(game.fallbackCover);
+    } else if (
+      (fallbackLevel === 0 || fallbackLevel === 1) &&
+      !isFakeCover(game.localCover) &&
+      game.localCover !== currentCover
+    ) {
       setFallbackLevel(2);
-      setCurrentCover(game.localCover || generateGameSvgCover(game.name, game.category));
-    } else if (fallbackLevel === 2 && game.localCover && currentCover === game.localCover) {
-      setFallbackLevel(3);
-      setCurrentCover(generateGameSvgCover(game.name, game.category));
+      setCurrentCover(game.localCover);
     } else {
       setImageError(true);
     }
   };
+
+  // Steam cover enrichment for games with no real cover upstream.
+  const [steamCover, setSteamCover] = useState<string | null>(() => getCachedSteamCover(game.name));
+  useEffect(() => {
+    const sync = () => {
+      const c = getCachedSteamCover(game.name);
+      if (c) setSteamCover(c);
+    };
+    sync();
+    const needsCover =
+      !primaryCover || primaryCover.startsWith('data:image/svg') || primaryCover.includes('placeholder');
+    if (needsCover) requestSteamCover(game.name);
+    return subscribeSteamCovers(sync);
+  }, [game.name, primaryCover]);
+  useEffect(() => {
+    if (steamCover) {
+      setCurrentCover(steamCover);
+      setImageError(false);
+      setFallbackLevel(2);
+    }
+  }, [steamCover]);
 
   const entryDelayMs = index < 12 ? index * 16 : 0;
 
   return (
     <div 
       style={entryDelayMs > 0 ? { animationDelay: `${entryDelayMs}ms` } : undefined}
-      className={`group relative bg-white/90 dark:bg-[#10101a] border border-slate-200/80 dark:border-white/10 shadow-sm dark:shadow-none hover:border-[var(--brand-blue)] rounded-2xl p-2 flex flex-col card-smooth-in card-smooth-hover [contain:layout_style] ${
+      className={`group relative bg-gradient-to-b from-white to-slate-50 dark:from-[#12121e] dark:to-[#0c0c15] ring-1 ring-slate-200/70 dark:ring-white/10 shadow-sm hover:shadow-xl hover:ring-[var(--brand-blue)]/40 rounded-[1.35rem] p-2 flex flex-col card-smooth-in card-smooth-hover [contain:layout_style] ${
         variant === 'large' ? 'md:col-span-2 md:row-span-2' : ''
       }`}
     >
@@ -126,6 +146,9 @@ export const GameCard: React.FC<GameCardProps & { variant?: 'standard' | 'large'
           />
         )}
 
+        {/* Soft depth gradient over cover art */}
+        <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/25 via-black/5 to-transparent pointer-events-none" />
+
         {/* Favorite Button overlay */}
         <button
           type="button"
@@ -165,7 +188,7 @@ export const GameCard: React.FC<GameCardProps & { variant?: 'standard' | 'large'
       <div className="px-2 py-2 sm:p-2.5 space-y-0.5 sm:space-y-1">
         <h3 
           onClick={() => onPlay(game)}
-          className="font-semibold text-slate-900 dark:text-white text-sm hover:text-[var(--brand-blue)] transition-colors leading-snug line-clamp-1 cursor-pointer"
+          className="font-semibold tracking-tight text-slate-900 dark:text-white text-sm hover:text-[var(--brand-blue)] transition-colors leading-snug line-clamp-1 cursor-pointer"
           title={game.name}
         >
           {game.name}

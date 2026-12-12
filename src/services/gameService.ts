@@ -579,7 +579,9 @@ export function transformUgsEntry(
   } else if (entry.img && entry.img.startsWith('/ckv/')) {
     resolvedCover = `https://wanocapy.github.io/ChickenKingsVault/${entry.img.replace('/ckv/', '')}`;
   } else {
-    resolvedCover = generateGameSvgCover(trimmedName, category);
+    // No real cover upstream: leave empty (neutral tile in UI) instead of
+    // inventing generated gradient art that pretends to be cover art.
+    resolvedCover = '';
   }
 
   return {
@@ -908,8 +910,8 @@ const BUILTIN_SCRAMJET_GAMES: GameItem[] = [
     library: 'gn-math',
     category: 'Emulators & Ports',
     resolvedCover: FEATURED_APP_CONFIG.undertale.coverUrl,
-    fallbackCover: generateGameSvgCover('Undertale', 'Emulators & Ports'),
-    localCover: generateGameSvgCover('Undertale', 'Emulators & Ports'),
+    fallbackCover: '',
+    localCover: '',
     resolvedUrl: FEATURED_APP_CONFIG.undertale.url,
   },
 ];
