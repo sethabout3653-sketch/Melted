@@ -1,10 +1,30 @@
+import type vm from 'node:vm';
 import {
-  firstNonEmpty,
   isEnglishLanguageTag,
   type MovieCaption,
   type MovieStream,
   type ProviderTask,
 } from './x8rrMoviesEngine';
+
+// Lazy node:vm loader. Static `import vm from 'node:vm'` breaks the
+// Cloudflare Workers/Pages bundle (no vm there); a type-only import plus
+// this runtime shim keeps types intact and fails gracefully per-provider.
+let vmRuntime: any = null;
+const vmReady: Promise<any> = import('node:vm')
+  .then((m: any) => {
+    vmRuntime = m.default || m;
+    return vmRuntime;
+  })
+  .catch(() => null);
+const vm: any = new Proxy(
+  {},
+  {
+    get: (_t, prop) => {
+      if (!vmRuntime) throw new Error('node:vm unavailable in this runtime');
+      return vmRuntime[prop as any];
+    },
+  }
+);
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -361,6 +381,7 @@ export async function hexaExtract(
   episode?: number | string
 ): Promise<MovieStream[]> {
   try {
+    await vmReady;
     const isTV = type !== 'movie';
     const path = isTV ? `/api/tmdb/tv/${tmdbId}/season/${season}/episode/${episode}/images` : `/api/tmdb/movie/${tmdbId}/images`;
     const [wasm, ts] = await Promise.all([getHexaWasm(), hexaServerTime()]);
@@ -1149,6 +1170,7 @@ async function vidfastFamilyExtract(
 ): Promise<MovieStream[]> {
   try {
     if (Date.now() < (vfCoolingUntil.get(opts.base) || 0)) return [];
+    await vmReady;
     const isTV = type !== 'movie';
     const path = isTV ? `/tv/${tmdbId}/${season}/${episode}` : `/movie/${tmdbId}`;
     const { base: origin, found } = await runVfPlayer(opts.base, path).catch((e) => {
@@ -1806,6 +1828,7 @@ export async function cinesrcExtract(
   episode?: number | string
 ): Promise<MovieStream[]> {
   try {
+    await vmReady;
     const config = await cineDiscoverConfig();
     const isTV = type !== 'movie';
     const encoded = cineEncodeQuery(type, tmdbId, season, episode);
