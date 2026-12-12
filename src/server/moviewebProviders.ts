@@ -232,7 +232,11 @@ function makeIndividualSourcer(spec: IndividualSourceSpec) {
 
 const builder = buildProviders()
   .setTarget(targets.NATIVE)
-  .setFetcher(makeStandardFetcher(fetch));
+  .setFetcher(makeStandardFetcher(fetch))
+  // Must enable consistent IP here too: otherwise builder.build() pushes
+  // IP_LOCKED into the library's shared target-features table, which then
+  // filters IP-locked sources out of every later makeProviders() call.
+  .enableConsistentIpForRequests();
 
 for (const spec of INDIVIDUAL_SOURCES) {
   builder.addSource(makeIndividualSourcer(spec) as any);
