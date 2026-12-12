@@ -1976,6 +1976,9 @@ export async function scrapeMovieStreams(
   // Started now, awaited lazily inside the first liveness check — decoy
   // clips with a wildly wrong runtime never reach the player.
   const expectedRuntimePromise = getExpectedRuntimeSec(type, cleanId, cleanSeason, cleanEpisode).catch(() => null);
+  // Cloudflare requests have wall-clock limits: scale scan budgets down on
+  // edge runtimes so a scan finishes (with partials) instead of being killed.
+  const edgeScale = isEdgeWorkerRuntime() ? 0.6 : 1;
   const cleanProvider = (requestedProvider || '').trim().toLowerCase();
   const providerScope = cleanProvider && cleanProvider !== 'all' && cleanProvider !== 'auto' ? cleanProvider : 'all';
   const mode = options?.mode || 'auto';
@@ -2301,7 +2304,7 @@ export async function scrapeMovieStreams(
       // plus liveness check routinely exceeds the 10s auto-scan budget,
       // which made ?provider= lookups return 0 streams.
       const scoped = providerScope !== 'all';
-      await runBatchWithDeadline(wave1, 'pstream', scoped ? 75_000 : 14_000, scoped ? 3_000 : 3_000, scoped ? 1 : 3);
+      await runBatchWithDeadline(wave1, 'pstream', Math.round((scoped ? 75_000 : 14_000) * edgeScale), scoped ? 3_000 : 3_000, scoped ? 1 : 3);
     }
 
     // Search EVERYWHERE, not just when wave 1 found nothing: wave 2 only
@@ -2317,7 +2320,7 @@ export async function scrapeMovieStreams(
         state: 'connecting',
         message: 'Searching deeper servers...',
       });
-      await runBatchWithDeadline(wave2, 'fallback', 20_000, 1_500, 6);
+      await runBatchWithDeadline(wave2, 'fallback', Math.round(20_000 * edgeScale), 1_500, 6);
     }
 
     // Wave 3 (deep CDN mirrors, e.g. P-Stream source×embed routes): only
@@ -2331,7 +2334,7 @@ export async function scrapeMovieStreams(
         state: 'connecting',
         message: 'Searching deep CDN mirrors...',
       });
-      await runBatchWithDeadline(wave3, 'fallback', 25_000, 2_000, 8);
+      await runBatchWithDeadline(wave3, 'fallback', Math.round(25_000 * edgeScale), 2_000, 8);
     }
 
     const livePrimary = collectLiveOnly();
@@ -2353,7 +2356,8 @@ export async function scrapeMovieStreams(
   // #1 cause of "no servers found". One full fresh retry (cleared slots
   // and liveness verdicts) before giving up; attempt-1 unverified seeds
   // are kept as a last resort if the retry also finds nothing live.
-  if (collectLiveOnly().length === 0 && !options?.signal?.aborted) {
+  // (Skipped on edge runtimes: a doubled scan exceeds Cloudflare request limits.)
+  if (collectLiveOnly().length === 0 && !options?.signal?.aborted && !isEdgeWorkerRuntime()) {
     const firstAttemptSeeds = seedStreams;
     liveSlots.forEach((a) => (a.length = 0));
     fallbackSlots.forEach((a) => (a.length = 0));
