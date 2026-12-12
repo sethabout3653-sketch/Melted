@@ -1,0 +1,1 @@
+This folder contains the built output assets for the worker "melted" generated at 2026-12-12T14:30:51.458Z.

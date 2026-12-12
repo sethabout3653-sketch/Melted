@@ -219,10 +219,10 @@
         "backdropPath": "/cl5FVcBEgddaC7dUL8HDMH6m2tp.jpg",
         "season": 1,
         "episode": 1,
-        "currentTime": 66,
+        "currentTime": 93,
         "duration": 670,
-        "progress": 10,
-        "updatedAt": 1797085622006
+        "progress": 14,
+        "updatedAt": 1797085812428
       }
     ],
     "removedIds": {
@@ -232,6 +232,6 @@
       "tv-1720": 1797084133304,
       "movie-677638": 1797084133782
     },
-    "updatedAt": 1797085622006
+    "updatedAt": 1797085812428
   }
 }
