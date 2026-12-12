@@ -416,6 +416,17 @@ async function isAlive(
         if (!opts?.edgeVariantCheck) return 'live';
         const vUrl = childUrl(ref, r.url || url, new URL(url).searchParams.get('token'));
         try {
+          if (!text.includes('#EXT-X-STREAM-INF')) {
+            // Media playlist: first ref is a segment — probe it with a small
+            // Range and require binary media bytes back.
+            const vr = await get(vUrl, { Range: 'bytes=0-2047' });
+            if (vr.status === 404 || vr.status === 410 || vr.status === 401 || vr.status === 403) {
+              vr.body?.cancel().catch(() => {});
+              return 'dead';
+            }
+            if (!vr.ok) return 'unverified';
+            return (await looksLikeMedia(vr)) ? 'live' : 'dead';
+          }
           const vr = await get(vUrl);
           if (vr.status === 404 || vr.status === 410 || vr.status === 401 || vr.status === 403) {
             vr.body?.cancel().catch(() => {});

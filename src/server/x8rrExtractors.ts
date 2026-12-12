@@ -468,10 +468,17 @@ async function vidrockExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: 
       Object.entries(data || {}).map(async ([name, src]): Promise<MovieStream[]> => {
         if (!src?.url || !isEnglishLanguageTag(src.language)) return [];
         let url: string;
-        try {
-          url = await VIDROCK_KEY.use((k) => decryptVidrockUrl(src.url, k));
-        } catch {
-          return [];
+        if (isValidMediaUrl(src.url)) {
+          // Some egress routes (e.g. Cloudflare IPs) are served plaintext
+          // sources instead of the encrypted list — use them directly
+          // instead of dropping them via a failed decrypt.
+          url = src.url;
+        } else {
+          try {
+            url = await VIDROCK_KEY.use((k) => decryptVidrockUrl(src.url, k));
+          } catch {
+            return [];
+          }
         }
         if (!isValidMediaUrl(url)) return [];
         const providerId = `vidrock-${slug(name)}`;
@@ -595,10 +602,20 @@ async function vidoraExtract(
   const page = isTV ? `${base}/tv/${tmdbId}/${season}/${episode}` : `${base}/movie/${tmdbId}`;
   const qs = sourceKey ? `?source=${encodeURIComponent(sourceKey)}` : '';
   try {
-    const r = await fetch(`${base}/api/vidora${path}${qs}`, {
-      headers: apiBrowserHeaders(page, { 'x-player-key': keyOverride || VIDORA_PLAYER_KEY, Accept: 'application/json' }),
-      signal: AbortSignal.timeout(8000),
-    });
+    const doFetch = () =>
+      fetch(`${base}/api/vidora${path}${qs}`, {
+        headers: apiBrowserHeaders(page, { 'x-player-key': keyOverride || VIDORA_PLAYER_KEY, Accept: 'application/json' }),
+        signal: AbortSignal.timeout(8000),
+      });
+    let r = await doFetch().catch(() => null);
+    if (!r) return [];
+    if (r.status === 429 || r.status === 503) {
+      // Shared CF egress ranges get throttled — one delayed retry.
+      r.body?.cancel().catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      r = await doFetch().catch(() => null);
+      if (!r) return [];
+    }
     if (!r.ok) return [];
     const data = await r.json().catch(() => null);
     if (!data?.result) return [];
