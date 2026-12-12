@@ -8,6 +8,7 @@
   },
   "allowScripts": {
     "@firebase/util": true,
+    "@movie-web/providers": true,
     "bufferutil": true,
     "esbuild": true,
     "protobufjs": true
