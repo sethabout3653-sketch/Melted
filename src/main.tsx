@@ -123,6 +123,37 @@ async function autoCleanScramjet(version: string): Promise<boolean> {
   return false;
 }
 
+// Self-healing bundle update: if the deployed index.html references newer
+// hashed assets than this page loaded (stale service-worker/HTTP cache),
+// reload once onto the fresh bundle. Touches no storage or cookies.
+function initBundleAutoUpdate(): void {
+  if (typeof window === 'undefined') return;
+  const KEY = 'frost_bundle_last_reload';
+  const check = async (): Promise<void> => {
+    try {
+      const res = await fetch('/index.html?__v=' + Date.now(), { cache: 'no-store' });
+      if (!res.ok) return;
+      const html = await res.text();
+      const remote = new Set([...html.matchAll(/(?:src|href)="(\/assets\/[^"]+\.(?:js|css))"/g)].map((m) => m[1]));
+      if (!remote.size) return;
+      const local = new Set(
+        [...document.querySelectorAll('script[src^="/assets/"], link[href^="/assets/"]')].map((el) =>
+          new URL((el as HTMLScriptElement).src || (el as HTMLLinkElement).href, window.location.href).pathname
+        )
+      );
+      const stale = [...remote].some((p) => !local.has(p));
+      if (!stale) return;
+      const last = Number(sessionStorage.getItem(KEY) || '0');
+      if (Date.now() - last < 120_000) return;
+      sessionStorage.setItem(KEY, String(Date.now()));
+      window.location.reload();
+    } catch {}
+  };
+  void check();
+  window.setInterval(() => void check(), 120_000);
+}
+initBundleAutoUpdate();
+
 let isNestedFrostHubEmbed = false;
 try {
   isNestedFrostHubEmbed =
