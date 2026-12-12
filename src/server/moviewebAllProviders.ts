@@ -182,7 +182,7 @@ function makeAllSourceTask(spec: { id: string; name: string }): ProviderTask {
   return {
     id: providerId,
     name: spec.name,
-    timeout: 9000,
+    timeout: 20000,
     extract: async (type, tmdbId, season, episode) => {
       try {
         const media = await resolveScrapeMedia(type, tmdbId, season, episode);

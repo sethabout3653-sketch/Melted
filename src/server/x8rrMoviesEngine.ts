@@ -316,6 +316,37 @@ async function getExpectedRuntimeSecUncached(
   return sec;
 }
 
+// Title original language: non-English titles must not have their streams
+// killed by the English-audio filters (liveness + proxy playlist rewrite).
+const titleLangCache = new Map<string, { at: number; lang: string | null }>();
+const titleLangInflight = new Map<string, Promise<string | null>>();
+async function getTitleLanguage(type: 'movie' | 'tv', tmdbId: string): Promise<string | null> {
+  const key = `${type}:${tmdbId}`;
+  const hit = titleLangCache.get(key);
+  if (hit && Date.now() - hit.at < 3600_000) return hit.lang;
+  const existing = titleLangInflight.get(key);
+  if (existing) return existing;
+  const p = (async () => {
+    try {
+      const resp = await fetch(
+        `https://api.themoviedb.org/3/${type}/${encodeURIComponent(tmdbId)}?api_key=${encodeURIComponent(tmdbKey())}`,
+        { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(5000) }
+      );
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as { original_language?: string | null };
+      const lang = data?.original_language ? String(data.original_language).toLowerCase() : null;
+      titleLangCache.set(key, { at: Date.now(), lang });
+      return lang;
+    } catch {
+      return null;
+    } finally {
+      titleLangInflight.delete(key);
+    }
+  })();
+  titleLangInflight.set(key, p);
+  return p;
+}
+
 // ---------- Liveness + duration verification (adapted from upstream isAlive) ----------
 
 async function looksLikeMedia(r: Response): Promise<boolean> {
@@ -341,7 +372,7 @@ async function looksLikeMedia(r: Response): Promise<boolean> {
 async function isAlive(
   stream: MovieStream,
   expectedSec?: number | null,
-  opts?: { edgeVariantCheck?: boolean }
+  opts?: { edgeVariantCheck?: boolean; allowNonEnglishAudio?: boolean }
 ): Promise<'live' | 'unverified' | 'dead'> {
   if (!isValidMediaUrl(stream.url)) return 'dead';
   if (NON_ENGLISH_NAME_REGEX.test(`${stream.providerName} ${stream.url}`)) return 'dead';
@@ -394,9 +425,13 @@ async function isAlive(
         .filter((l) => l.startsWith('#EXT-X-MEDIA:') && l.includes('TYPE=AUDIO'));
       if (audioLines.length > 0) {
         const survivingAudio = audioLines.filter((l) => !isNonEnglishAudioLine(l));
-        if (survivingAudio.length === 0) return 'dead';
-        const hadForeignTrack = audioLines.some((l) => isNonEnglishAudioLine(l));
-        if (hadForeignTrack && !survivingAudio.some(isExplicitEnglishAudioLine)) return 'dead';
+        // Non-English-original titles legitimately have foreign audio only —
+        // don't kill their streams for lacking an English track.
+        if (!opts?.allowNonEnglishAudio) {
+          if (survivingAudio.length === 0) return 'dead';
+          const hadForeignTrack = audioLines.some((l) => isNonEnglishAudioLine(l));
+          if (hadForeignTrack && !survivingAudio.some(isExplicitEnglishAudioLine)) return 'dead';
+        }
         if (survivingAudio.some(isExplicitEnglishAudioLine)) stream.englishVerified = true;
       }
 
@@ -638,6 +673,7 @@ export async function scrapeMovieStreams(
   const edge = isEdgeWorkerRuntime();
   const edgeScale = edge ? 0.6 : 1;
   const expectedRuntimePromise = getExpectedRuntimeSecDeduped(type, cleanId, cleanSeason, cleanEpisode).catch(() => null);
+  const titleLangPromise = getTitleLanguage(type, cleanId).catch(() => null);
 
   const emit = (event: ScrapeProgressEvent) => {
     try {
@@ -679,7 +715,13 @@ export async function scrapeMovieStreams(
     const cacheKey = edgeVariantCheck ? `${stream.url}#deep` : stream.url;
     const existing = aliveCheckCache.get(cacheKey);
     if (existing) return existing;
-    const p = (async () => isAlive(stream, await expectedRuntimePromise, { edgeVariantCheck }))();
+    const p = (async () => {
+      const lang = await titleLangPromise;
+      return isAlive(stream, await expectedRuntimePromise, {
+        edgeVariantCheck,
+        allowNonEnglishAudio: !!lang && lang !== 'en',
+      });
+    })();
     aliveCheckCache.set(cacheKey, p);
     return p;
   };
@@ -830,6 +872,12 @@ export async function scrapeMovieStreams(
   }
 
   const streams = sortAndDedupeStreams(seedStreams);
+  // Stamp non-English-original titles so the stream proxy keeps their
+  // original audio tracks instead of filtering them out of playlists.
+  const titleLang = await titleLangPromise;
+  if (titleLang && titleLang !== 'en') {
+    for (const s of streams) s.headers = { ...(s.headers || {}), '__frostAllowNonEnglishAudio': '1' };
+  }
   if (streams.length > 0) {
     storeCache(key, streams);
     if (providerScope === 'all' && mode === 'auto') storeCache(fullAutoKey, streams);
@@ -951,6 +999,9 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
 
   const rawHeadersParam = reqUrl.searchParams.get('headers');
   const headers = upstreamHeaders(targetUrl, { ...parseProxyHeaders(rawHeadersParam), ...(tokenHeaders || {}) });
+  // Non-English-original titles: keep original audio tracks in playlists.
+  const allowNonEnglishAudio = headers['__frostAllowNonEnglishAudio'] === '1';
+  delete headers['__frostAllowNonEnglishAudio'];
   const reqRange = request.headers.get('range');
   const rangeMatch = reqRange?.match(/^bytes=(\d+)-(\d*)$/);
   if (rangeMatch) {
@@ -1046,7 +1097,7 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
         .split(/\r?\n/)
         .filter((line) => {
           const t = line.trim();
-          if (isNonEnglishAudioLine(t)) return false;
+          if (!allowNonEnglishAudio && isNonEnglishAudioLine(t)) return false;
           if (t.startsWith('#EXT-X-MEDIA:') && t.includes('TYPE=SUBTITLES')) {
             return !isNonEnglishAudioLine(t.replace('TYPE=SUBTITLES', 'TYPE=AUDIO'));
           }
