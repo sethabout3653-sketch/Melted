@@ -2052,8 +2052,16 @@ export async function scrapeMovieStreams(
 
   const collect = (): MovieStream[] => {
     const live = sortStreams(liveSlots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s))));
-    if (live.length > 0) return live;
-    return sortStreams(fallbackSlots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s))));
+    const fallback = sortStreams(fallbackSlots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s))));
+    if (!live.length) return fallback;
+    // Verified-live first, then unverified fallbacks appended. Previously
+    // fallbacks were discarded whenever any live stream existed — but a
+    // provider whose liveness check was still in flight when the wave's
+    // early-exit fired (e.g. VixSrc) landed in fallback and was silently
+    // dropped from the final list even though its stream works. The player
+    // failovers through unverified entries only after live ones fail.
+    const liveUrls = new Set(live.map((s) => s.url));
+    return [...live, ...fallback.filter((s) => !liveUrls.has(s.url))];
   };
 
   const collectLiveOnly = (): MovieStream[] =>
@@ -2243,7 +2251,7 @@ export async function scrapeMovieStreams(
       // plus liveness check routinely exceeds the 10s auto-scan budget,
       // which made ?provider= lookups return 0 streams.
       const scoped = providerScope !== 'all';
-      await runBatchWithDeadline(wave1, 'pstream', scoped ? 75_000 : 10_000, scoped ? 3_000 : 1_500, scoped ? 1 : 3);
+      await runBatchWithDeadline(wave1, 'pstream', scoped ? 75_000 : 10_000, scoped ? 3_000 : 3_000, scoped ? 1 : 3);
     }
 
     // Search EVERYWHERE, not just when wave 1 found nothing: wave 2 only
