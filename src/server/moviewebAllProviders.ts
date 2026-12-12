@@ -1,15 +1,11 @@
-// All @movie-web/providers sources (vendored pool: gatherAllSources +
-// gatherAllEmbeds) registered as individual provider tasks. Each source
-// is searched as its own Cloudflare-safe job (separate invocation), with
-// embed resolution for sources that return embed pages instead of direct
-// streams. Sources whose upstream sites are dead simply return [].
+// All @movie-web/providers sources registered the documented way
+// (makeProviders + runAll per source) as individual provider tasks. Each
+// source is searched as its own Cloudflare-safe job (separate invocation)
+// with a hard fetcher timeout; dead upstream sites simply return [].
 import {
-  buildProviders,
-  gatherAllSources,
-  gatherAllEmbeds,
+  makeProviders,
   makeStandardFetcher,
   targets,
-  flags,
   type MovieMedia,
   type ShowMedia,
   type ScrapeMedia,
@@ -155,22 +151,28 @@ function convertStream(stream: Stream, providerId: string, providerName: string)
   return out;
 }
 
-const builder = buildProviders()
-  .setTarget((targets as any).ANY)
-  .setFetcher(makeStandardFetcher(fetch));
-for (const s of gatherAllSources()) {
+// Documented setup (@movie-web/providers quick start): makeProviders with
+// the standard fetcher. proxyStreams expands target features to 'any' and
+// externalSources:'all' registers the full pool. The fetcher wrapper adds
+// a hard 6s timeout per request so dead/slow upstream sites can't hang a
+// Cloudflare invocation or burn the subrequest budget.
+const timeoutFetch = (url: any, init: any = {}) => {
   try {
-    builder.addSource(s as any);
-  } catch {}
-}
-for (const e of gatherAllEmbeds()) {
-  try {
-    builder.addEmbed(e as any);
-  } catch {}
-}
-const providers = builder.build();
-
-void flags;
+    const timeoutSignal = AbortSignal.timeout(6000);
+    const signal = init.signal && typeof (AbortSignal as any).any === 'function'
+      ? (AbortSignal as any).any([init.signal, timeoutSignal])
+      : timeoutSignal;
+    return fetch(url, { ...init, signal });
+  } catch {
+    return fetch(url, init);
+  }
+};
+const providers = makeProviders({
+  fetcher: makeStandardFetcher(timeoutFetch as any) as any,
+  target: targets.NATIVE,
+  proxyStreams: true,
+  externalSources: 'all',
+} as any);
 
 function makeAllSourceTask(spec: { id: string; name: string }): ProviderTask {
   const providerId = `mwsrc-${spec.id}`;
@@ -182,19 +184,10 @@ function makeAllSourceTask(spec: { id: string; name: string }): ProviderTask {
       try {
         const media = await resolveScrapeMedia(type, tmdbId, season, episode);
         if (!media) return [];
-        const res: any = await providers.runSourceScraper({ id: spec.id, media });
-        let streams: any[] = res?.stream || [];
-        if (!streams.length && Array.isArray(res?.embeds) && res.embeds.length) {
-          for (const emb of res.embeds.slice(0, 3)) {
-            try {
-              const er: any = await providers.runEmbedScraper({ url: emb.url, media } as any);
-              if (er?.stream?.length) {
-                streams = er.stream;
-                break;
-              }
-            } catch {}
-          }
-        }
+        // Documented runner: runAll resolves source -> embed -> stream
+        // internally (with this source first in the order).
+        const out: any = await providers.runAll({ media, sourceOrder: [spec.id] } as any);
+        const streams: any[] = out?.stream || [];
         return streams.flatMap((s: any) => convertStream(s, providerId, spec.name));
       } catch {
         return [];
@@ -203,6 +196,6 @@ function makeAllSourceTask(spec: { id: string; name: string }): ProviderTask {
   };
 }
 
-export const MOVIEWEB_ALL_TASKS: ProviderTask[] = gatherAllSources().map((s: any) =>
-  makeAllSourceTask({ id: String(s.id), name: String(s.name || s.id) })
-);
+export const MOVIEWEB_ALL_TASKS: ProviderTask[] = providers
+  .listSources()
+  .map((s: any) => makeAllSourceTask({ id: String(s.id), name: String(s.name || s.id) }));
