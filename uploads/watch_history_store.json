@@ -312,26 +312,24 @@
         "title": "South Park",
         "posterPath": "/k7n2EVge7G77eMr3brztRGG1fFU.jpg",
         "backdropPath": "/3UviYOlhn8EgXMBuiT6MnUuo1w9.jpg",
-        "season": 8,
-        "episode": 6,
-        "currentTime": 24,
+        "season": 5,
+        "episode": 7,
+        "currentTime": 1123,
         "duration": 1327,
-        "progress": 2,
-        "updatedAt": 1797103307326
+        "progress": 85,
+        "updatedAt": 1797103841094
       },
       {
-        "id": "tv-1434",
-        "tmdbId": "1434",
-        "mediaType": "tv",
-        "title": "Family Guy",
-        "posterPath": "/3PFsEuAiyLkWsP4GG6dIV37Q6gu.jpg",
-        "backdropPath": "/jbTqU6BJMufoMnPSlO4ThrcXs3Y.jpg",
-        "season": 1,
-        "episode": 1,
-        "currentTime": 136,
-        "duration": 1351,
-        "progress": 10,
-        "updatedAt": 1797103166690
+        "id": "movie-969681",
+        "tmdbId": "969681",
+        "mediaType": "movie",
+        "title": "Spider-Man: Brand New Day",
+        "posterPath": "/bjiS5ipwxb9JFy3XRRN4OAilSeX.jpg",
+        "backdropPath": "/subj7knTn4DeS6KS7qI66EQKe9i.jpg",
+        "currentTime": 1,
+        "duration": 8700,
+        "progress": 0,
+        "updatedAt": 1797103579781
       }
     ],
     "removedIds": {
@@ -339,8 +337,9 @@
       "movie-1137888": 1796764175336,
       "tv-79061": 1796764935879,
       "tv-4630": 1796765116990,
-      "tv-63401": 1797103132357
+      "tv-63401": 1797103132357,
+      "tv-1434": 1797103388914
     },
-    "updatedAt": 1797103307326
+    "updatedAt": 1797103841094
   }
 }

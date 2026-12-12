@@ -747,7 +747,10 @@ export async function scrapeMovieStreams(
       void Promise.all(tasks).then(finish);
       onHit = () => {
         if (finished) return;
-        if (scoped) return finish();
+        if (scoped) {
+          if (!graceTimer) graceTimer = setTimeout(finish, Math.min(graceMs, 1500));
+          return;
+        }
         if (liveIds.size >= earlyDoneLive) return finish();
         if (!graceTimer) graceTimer = setTimeout(finish, graceMs);
       };

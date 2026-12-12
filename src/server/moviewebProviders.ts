@@ -20,6 +20,7 @@ import { vidrockExtractRaw, vidzeeExtractRaw } from './x8rrExtractors';
 import { vidlinkExtract } from './vidlinkExtractor';
 
 const TMDB_DEFAULT_KEY = 'e378bd904d6b4952f9261f8f27882a9c';
+const BANNED_SERVER_REGEX = /vidprime|2embed|twoembed|vidora/i;
 
 function getTmdbKey(): string {
   try {
@@ -45,7 +46,7 @@ function cachedExtract(keyPrefix: string, fn: RawExtractFn): RawExtractFn {
     if (hit && Date.now() - hit.at < 30_000) return hit.promise;
     const p = fn(type, tmdbId, season, episode).catch(() => [] as MovieStream[]);
     rawCache.set(key, { at: Date.now(), promise: p });
-    if (rawCache.size > 150) {
+    if (rawCache.size > 200) {
       const oldest = rawCache.keys().next().value;
       if (oldest) rawCache.delete(oldest);
     }
@@ -122,57 +123,78 @@ const INDIVIDUAL_SOURCES: IndividualSourceSpec[] = [
   {
     id: 'mw-vidrock-nova',
     name: 'VidRock Nova (MovieWeb)',
-    rank: 310,
+    rank: 350,
     fetchAll: getVidrockCached,
     match: (s) => s.provider === 'vidrock-nova' || /\bnova\b/i.test(s.providerName),
   },
   {
     id: 'mw-vidrock-lyra',
     name: 'VidRock Lyra (MovieWeb)',
-    rank: 305,
+    rank: 345,
     fetchAll: getVidrockCached,
     match: (s) => s.provider === 'vidrock-lyra' || /\blyra\b/i.test(s.providerName),
   },
   {
     id: 'mw-vidrock-elara',
     name: 'VidRock Elara (MovieWeb)',
-    rank: 300,
+    rank: 340,
     fetchAll: getVidrockCached,
     match: (s) => s.provider === 'vidrock-elara' || /\belara\b/i.test(s.providerName),
   },
   {
     id: 'mw-vidrock-vega',
     name: 'VidRock Vega (MovieWeb)',
-    rank: 295,
+    rank: 335,
     fetchAll: getVidrockCached,
     match: (s) => s.provider === 'vidrock-vega' || /\bvega\b/i.test(s.providerName),
   },
   {
     id: 'mw-vidrock-aether',
     name: 'VidRock Aether (MovieWeb)',
-    rank: 290,
+    rank: 330,
     fetchAll: getVidrockCached,
     match: (s) => s.provider === 'vidrock-aether' || /\baether\b/i.test(s.providerName),
   },
   {
     id: 'mw-vidzee-english',
     name: 'VidZee English (MovieWeb)',
-    rank: 280,
+    rank: 320,
     fetchAll: getVidzeeCached,
     match: (s) => s.provider === 'vidzee-v6english' || /vidzee english/i.test(s.providerName),
   },
   {
     id: 'mw-vidzee-peak',
     name: 'VidZee Peak (MovieWeb)',
-    rank: 275,
+    rank: 315,
     fetchAll: getVidzeeCached,
     match: (s) => s.provider === 'vidzee-peak' || /\bpeak\b/i.test(s.providerName),
   },
   {
     id: 'mw-vidlink',
     name: 'VidLink (MovieWeb)',
-    rank: 265,
+    rank: 300,
     fetchAll: getVidlinkCached,
+  },
+  {
+    id: 'mw-vidlink-hevc',
+    name: 'VidLink 1080p HEVC (MovieWeb)',
+    rank: 295,
+    fetchAll: getVidlinkCached,
+    match: (s) => s.quality === '1080p' || /hevc/i.test(s.providerName),
+  },
+  {
+    id: 'mw-vidlink-hd',
+    name: 'VidLink 720p (MovieWeb)',
+    rank: 290,
+    fetchAll: getVidlinkCached,
+    match: (s) => s.quality === '720p',
+  },
+  {
+    id: 'mw-vidlink-sd',
+    name: 'VidLink 480p (MovieWeb)',
+    rank: 285,
+    fetchAll: getVidlinkCached,
+    match: (s) => s.quality === '480p',
   },
 ];
 
@@ -214,13 +236,13 @@ for (const spec of INDIVIDUAL_SOURCES) {
 }
 
 for (const embed of getBuiltinEmbeds()) {
+  if (BANNED_SERVER_REGEX.test(`${embed.id} ${embed.name}`)) continue;
   try {
     builder.addEmbed(embed);
   } catch {}
 }
 
 const providers = builder.build();
-
 const mediaCache = new Map<string, { at: number; media: ScrapeMedia | null }>();
 
 async function resolveScrapeMedia(

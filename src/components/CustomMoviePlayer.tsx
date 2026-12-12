@@ -822,6 +822,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         'mw-vidzee-english',
         'mw-vidzee-peak',
         'mw-vidlink',
+        'mw-vidlink-hevc',
+        'mw-vidlink-hd',
+        'mw-vidlink-sd',
         'vidsrc',
       ];
       const ordered = WAVE1.filter((id) => !listedIds.length || listedIds.includes(id));
@@ -836,10 +839,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       const runJob = async (pid: string, phase: 'pstream' | 'fallback', perJobTimeoutMs: number) => {
         if (cancelled) return;
         setConnectionPhase(phase);
-        if (!activePlaybackUrlRef.current) setStatusMessage(`Connecting to ${pretty(pid)}...`);
-        setServerAttempts((prev) =>
-          [...prev.filter((item) => item.id !== pid), { id: pid, name: pretty(pid), phase, state: 'connecting' as const }].slice(-8)
-        );
+        if (!activePlaybackUrlRef.current && collected.length === 0) {
+          setStatusMessage(`Connecting to ${pretty(pid)}...`);
+          setServerAttempts((prev) =>
+            [...prev.filter((item) => item.id !== pid), { id: pid, name: pretty(pid), phase, state: 'connecting' as const }].slice(-8)
+          );
+        }
         const base = isTV
           ? `/api/movie-server/stream/tv/${media.id}/${season}/${episode}`
           : `/api/movie-server/stream/movie/${media.id}`;
@@ -883,15 +888,15 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         }
       };
 
-      // Wave 1: launch core fast providers simultaneously
+      // Wave 1: launch core fast working servers simultaneously
       const wave1Jobs = jobs.filter((id) => WAVE1.includes(id));
       await Promise.all(wave1Jobs.map((pid) => runJob(pid, 'pstream', 14_000)));
 
-      // Wave 2: scan remaining servers in parallel batches of 5 without blocking playback
+      // Wave 2: only probe remaining package servers if Wave 1 didn't already get enough live streams
       const wave2Jobs = jobs.filter((id) => !WAVE1.includes(id));
-      for (let i = 0; i < wave2Jobs.length; i += 5) {
-        if (cancelled || collected.length >= 30) break;
-        await Promise.all(wave2Jobs.slice(i, i + 5).map((pid) => runJob(pid, 'fallback', 8_000)));
+      for (let i = 0; i < wave2Jobs.length; i += 10) {
+        if (cancelled || collected.length >= 6) break;
+        await Promise.all(wave2Jobs.slice(i, i + 10).map((pid) => runJob(pid, 'fallback', 5_500)));
       }
 
       if (cancelled) return responded;
@@ -2777,9 +2782,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 </button>
 
                 {showServersMenu && (
-                  <div className="absolute bottom-12 right-0 w-80 max-h-80 bg-slate-900/95 border border-white/20 rounded-xl p-3 shadow-2xl backdrop-blur-md flex flex-col z-50 overflow-hidden text-xs text-white">
+                  <div className="absolute bottom-12 right-0 w-80 max-h-96 bg-slate-900/95 border border-white/20 rounded-xl p-3 shadow-2xl backdrop-blur-md flex flex-col z-50 overflow-hidden text-xs text-white">
                     <div className="flex items-center justify-between pb-2 border-b border-white/10 font-bold">
-                      <span>Servers ({streams.length})</span>
+                      <span>Working Servers ({streams.length})</span>
                       <div className="flex items-center gap-3">
                         <button
                           type="button"
@@ -2794,7 +2799,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                         </button>
                       </div>
                     </div>
-                    <div className="flex-1 max-h-64 overflow-y-auto overscroll-contain scroll-smooth mt-2 space-y-1 pr-1.5 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/20 hover:[&::-webkit-scrollbar-thumb]:bg-white/35">
+                    <div className="flex-1 max-h-72 overflow-y-auto overscroll-contain scroll-smooth mt-2 space-y-1 pr-1.5 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/20 hover:[&::-webkit-scrollbar-thumb]:bg-white/35">
                       {streams.map((s, idx) => {
                         const labelQuality =
                           s.quality && !s.providerName.toLowerCase().includes(s.quality.toLowerCase())
@@ -2803,8 +2808,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                         return (
                           <React.Fragment key={`${s.provider}-${idx}`}>
                             {idx === 0 && (
-                              <div className="px-2 pt-1 pb-0.5 text-[11px] font-semibold text-white/45">
-                                Available Servers
+                              <div className="px-2 pt-1 pb-0.5 text-[11px] font-semibold text-emerald-400/90">
+                                Verified Working Servers
                               </div>
                             )}
                             <button

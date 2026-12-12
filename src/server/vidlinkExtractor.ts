@@ -193,7 +193,12 @@ export async function vidlinkExtract(
       return h && Object.keys(h).length ? { ...out, headers: h } : out;
     };
 
-    if (stream.type === 'hls' && stream.playlist) {
+    const isPlayableDirectUrl = (u: unknown): u is string =>
+      typeof u === 'string' &&
+      /^https?:\/\//i.test(u) &&
+      !/\.html?(?:$|\?|\/)|\/info\/|fzmovies\./i.test(u);
+
+    if (stream.type === 'hls' && isPlayableDirectUrl(stream.playlist)) {
       return [
         {
           provider: 'vidlink',
@@ -208,7 +213,7 @@ export async function vidlinkExtract(
 
     if (stream.type === 'file' && stream.qualities) {
       return Object.entries(stream.qualities)
-        .filter(([, q]: [string, any]) => q?.url)
+        .filter(([, q]: [string, any]) => isPlayableDirectUrl(q?.url))
         .sort(([a], [b]) => (parseInt(b, 10) || 0) - (parseInt(a, 10) || 0))
         .map(([q, v]: [string, any]) => ({
           provider: 'vidlink',
