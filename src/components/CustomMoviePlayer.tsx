@@ -996,7 +996,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if (!streamStarted) {
         failoverToNext();
       }
-    }, 30000);
+    }, 12000);
 
     // Mid-playback stall watchdog: playback started but the CDN stopped
     // feeding the decoder (currentTime frozen + readyState low) — fail

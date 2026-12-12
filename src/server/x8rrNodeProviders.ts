@@ -453,7 +453,10 @@ async function buildVidlinkSandbox(): Promise<(id: string) => string> {
   // the sandbox (and thus VidLink extraction) fails gracefully to [].
   let vm: any;
   try {
-    vm = (await import('node:vm')).default;
+    const m: any = await import('node:vm');
+    // Workers exposes node:vm as named exports (no .default) — accept either shape.
+    vm = m.default || m;
+    if (!vm?.createContext) throw new Error('node:vm shape unavailable');
   } catch {
     throw new Error('node:vm unavailable in this runtime');
   }
@@ -537,7 +540,7 @@ async function buildVidlinkSandbox(): Promise<(id: string) => string> {
   const go = new ctx.Go();
   const { instance } = await WebAssembly.instantiate(wasm, go.importObject);
   go.run(instance);
-  for (let i = 0; i < 50 && typeof ctx.getAdv !== 'function'; i++) {
+  for (let i = 0; i < 300 && typeof ctx.getAdv !== 'function'; i++) {
     await new Promise((r) => setTimeout(r, 20));
   }
   if (typeof ctx.getAdv !== 'function') throw new Error('getAdv not exposed');

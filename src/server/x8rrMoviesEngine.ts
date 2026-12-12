@@ -2045,10 +2045,14 @@ export async function scrapeMovieStreams(
 
     const qualityRank = (stream: MovieStream) => {
       const label = `${stream.quality || ''} ${stream.providerName || ''}`.toLowerCase();
-      if (/\b1080p?\b/.test(label)) return 0;
-      if (/\b(hd|720p?)\b/.test(label)) return 1;
-      if (/\b(4k|2160p?)\b/.test(label)) return 2;
-      return 1;
+      let rank = 1;
+      if (/\b1080p?\b/.test(label)) rank = 0;
+      else if (/\b(4k|2160p?)\b/.test(label)) rank = 0;
+      else if (/\b(hd|720p?)\b/.test(label)) rank = 1;
+      // CineSrc extraction is slow (wasm challenge flow) and its streams
+      // stall more often — try fast CDNs first, CineSrc as backup.
+      if (stream.provider === 'cinesrc') rank += 2;
+      return rank;
     };
 
     const seenPrimaryUrls = new Set<string>();
