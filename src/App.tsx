@@ -245,6 +245,8 @@ export default function App() {
   const handleFrostedSignOut = useCallback(() => {
     clearLocalAccountSession();
     setFrostedAccount(null);
+    // Straight back to the welcome/account screen after signing out.
+    setShowWelcomeOnboarding(true);
   }, []);
 
   const [activeGame, setActiveGame] = useState<GameItem | null>(null);

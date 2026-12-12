@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { ArrowRight } from 'lucide-react';
 import {
@@ -34,6 +34,18 @@ export const FrostedWelcomeOverlay: React.FC<FrostedWelcomeOverlayProps> = ({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exiting, setExiting] = useState(false);
+
+  // Reset the exit-fade whenever the overlay is reopened (sidebar button,
+  // sign-out, new visit). Without this, `exiting` stays true forever and
+  // the reopened overlay is stuck invisible + unclickable.
+  useEffect(() => {
+    if (visible) {
+      setExiting(false);
+      setBusy(false);
+      setError(null);
+      setPassword('');
+    }
+  }, [visible]);
 
   if (!visible) return null;
 

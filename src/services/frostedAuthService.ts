@@ -66,7 +66,7 @@ const AVATAR_COLORS = ['#2563eb', '#0ea5e9', '#6366f1', '#10b981', '#8b5cf6', '#
 // One-time wipe of every locally stored session/account (paired with the
 // server-side account deletion): runs once per browser, then never again,
 // so accounts created afterwards persist normally.
-const ACCOUNTS_WIPED_STORAGE_KEY = 'frosthub_accounts_wiped_v2';
+const ACCOUNTS_WIPED_STORAGE_KEY = 'frosthub_accounts_wiped_v3';
 try {
   if (typeof window !== 'undefined' && localStorage.getItem(ACCOUNTS_WIPED_STORAGE_KEY) !== '1') {
     [
