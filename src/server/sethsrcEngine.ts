@@ -19,6 +19,7 @@ import {
   type ScrapeProgressEvent,
 } from './x8rrMoviesEngine';
 import { NODE_EXTRA_MOVIE_PROVIDERS } from './x8rrNodeProviders';
+import { PSTREAM_SOURCE_PROVIDERS, PSTREAM_MOVIE_PROVIDERS } from './pstreamProviders';
 import { initX8rrMusicEngine } from './x8rrMusicEngine';
 
 export function initSethsrcEngine(app: express.Express, baseDir: string) {
@@ -38,10 +39,26 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
           ? 45000
           : 14000,
   }));
-  // x8rr/movies CDN providers only (P-Stream removed): every stream is
-  // resolved by the engine's own CDN extractors and served through the
-  // stream-through proxy — no direct embeds, nothing self-hosted.
-  registerExtraMovieProviders([...mainNodeExtractors]);
+  // P-Stream providers (restored): every source (each internally tries all
+  // its embeds), standalone embed scrapers, and source×embed combos in
+  // wave 3. All streams still go through the stream-through proxy — no
+  // direct embeds, nothing self-hosted.
+  const pstreamSources = PSTREAM_SOURCE_PROVIDERS.map((p) => ({
+    ...p,
+    timeout: p.id === 'pstream-vidnest' ? 9000 : 12000,
+  }));
+  const pstreamEmbeds = PSTREAM_MOVIE_PROVIDERS.filter((p) => p.id.startsWith('pstream-embed-')).map((p) => ({
+    ...p,
+    timeout: 12000,
+  }));
+  const pstreamCombos = PSTREAM_MOVIE_PROVIDERS.filter(
+    (p) => !p.id.startsWith('pstream-embed-') && !PSTREAM_SOURCE_PROVIDERS.some((s) => s.id === p.id)
+  ).map((p) => ({
+    ...p,
+    wave: 3 as const,
+    timeout: 12000,
+  }));
+  registerExtraMovieProviders([...mainNodeExtractors, ...pstreamSources, ...pstreamEmbeds, ...pstreamCombos]);
 
 
 

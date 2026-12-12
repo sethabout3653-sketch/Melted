@@ -1,8 +1,14 @@
-import { listMovieProvidersAsync, toClientProviders, registerDefaultNodeProviders } from '../../../src/server/x8rrMoviesEngine';
+import { listMovieProvidersAsync, toClientProviders, registerDefaultNodeProviders, registerExtraMovieProviders } from '../../../src/server/x8rrMoviesEngine';
 import { NODE_EXTRA_MOVIE_PROVIDERS } from '../../../src/server/x8rrNodeProviders';
+import { PSTREAM_SOURCE_PROVIDERS, PSTREAM_MOVIE_PROVIDERS } from '../../../src/server/pstreamProviders';
 
 // Cloudflare: register Hexa/VidLink/CineSrc/VidFast CDN providers.
 registerDefaultNodeProviders(NODE_EXTRA_MOVIE_PROVIDERS);
+// P-Stream sources + embed scrapers (combos excluded: subrequest budget).
+registerExtraMovieProviders([
+  ...PSTREAM_SOURCE_PROVIDERS,
+  ...PSTREAM_MOVIE_PROVIDERS.filter((p) => p.id.startsWith('pstream-embed-')),
+]);
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
