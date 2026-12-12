@@ -723,6 +723,32 @@ export default function App() {
               />
             </Suspense>
           </motion.div>
+        ) : currentTab === 'videos' ? (
+          <motion.div
+            key="videos-tab-view"
+            variants={tabTransition}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            className="flex-1 flex flex-col min-h-0 h-full w-full overflow-hidden"
+          >
+            <Suspense fallback={<TabLoadingFallback />}>
+              <VideosView />
+            </Suspense>
+          </motion.div>
+        ) : currentTab === 'shorts' ? (
+          <motion.div
+            key="shorts-tab-view"
+            variants={tabTransition}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            className="flex-1 flex flex-col min-h-0 h-full w-full overflow-hidden"
+          >
+            <Suspense fallback={<TabLoadingFallback />}>
+              <ShortsView />
+            </Suspense>
+          </motion.div>
         ) : currentTab === 'games' ? (
           <motion.main
             key="games-tab-view"
