@@ -7,7 +7,7 @@ const MAX_MINTS = 4;
 async function getJson(url) {
   try {
     const r = await fetch(url, {
-      headers: { "User-Agent": UA },
+      headers: { "User-Agent": UA, Referer: BASE + "/", Origin: BASE, Accept: "application/json, text/plain, */*" },
       signal: AbortSignal.timeout(8000),
     });
     if (!r.ok) return null;
@@ -32,7 +32,7 @@ async function usable(c) {
   if (!url.startsWith(BASE + "/_stream?")) {
     try {
       const r = await fetch(url, {
-        headers: { "User-Agent": UA },
+        headers: { "User-Agent": UA, Referer: BASE + "/", Origin: BASE },
         signal: AbortSignal.timeout(5000),
       });
       if (!r.ok || !(await r.text()).startsWith("#EXTM3U")) return null;
@@ -48,13 +48,52 @@ export async function twoembedExtract(type, tmdbId, season, episode) {
     const isTV = type !== "movie";
     const path = isTV ? `/embed/tv/${tmdbId}/${season}/${episode}` : `/embed/movie/${tmdbId}`;
     const resp = await fetch(BASE + path, {
-      headers: { "User-Agent": UA, Referer: "https://www.2embed.cc/" },
+      headers: {
+        "User-Agent": UA,
+        Referer: "https://www.2embed.cc/",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Sec-Fetch-Dest": "iframe",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "cross-site",
+        "Upgrade-Insecure-Requests": "1",
+      },
+      signal: AbortSignal.timeout(10000),
     });
     if (!resp.ok) throw new Error("embed " + resp.status);
     const html = await resp.text();
-    const m = html.match(/var Q = (\{.*?\});\n/s);
-    if (!m) throw new Error("no config");
-    const q = JSON.parse(m[1]);
+    // Balanced-brace extract of `var Q = {...}` (nested braces truncate a regex).
+    let q = null;
+    {
+      const qStart = html.indexOf("var Q =");
+      if (qStart >= 0) {
+        const open = html.indexOf("{", qStart);
+        if (open >= 0) {
+          let depth = 0;
+          let inStr = false;
+          let esc = false;
+          for (let j = open; j < html.length; j++) {
+            const ch = html[j];
+            if (inStr) {
+              if (esc) esc = false;
+              else if (ch === "\\") esc = true;
+              else if (ch === '"') inStr = false;
+            } else if (ch === '"') inStr = true;
+            else if (ch === "{") depth++;
+            else if (ch === "}") {
+              depth--;
+              if (depth === 0) {
+                try {
+                  q = JSON.parse(html.slice(open, j + 1));
+                } catch {}
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+    if (!q) throw new Error("no config");
     const servers = q.ssr?.servers || [];
     if (!q.t || !servers.length) return [];
 
