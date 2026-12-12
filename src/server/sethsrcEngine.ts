@@ -19,12 +19,12 @@ import {
   type ScrapeProgressEvent,
 } from './x8rrMoviesEngine';
 
+import { MOVIEWEB_PROVIDERS } from './moviewebProviders';
+import { VIDLINK_PROVIDER } from './vidlinkExtractor';
 import { initX8rrMusicEngine } from './x8rrMusicEngine';
 
 export function initSethsrcEngine(app: express.Express, baseDir: string) {
-  // Fresh x8rr/movies clone (src/server/x8rr/) is self-contained: the
-  // engine registers its upstream providers + pstream sources internally.
-  // No external provider registration needed here.
+  registerExtraMovieProviders([VIDLINK_PROVIDER, ...MOVIEWEB_PROVIDERS]);
 
 
 

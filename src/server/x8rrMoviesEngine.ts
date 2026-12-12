@@ -4,7 +4,7 @@
 // subsetting, scan retry, and the stateless stream-through proxy
 // (media stays on provider CDNs; nothing is hosted or stored here).
 
-import { OWN_PROVIDERS, vixsrcAttempt, twoembedAttempt } from './x8rrExtractors';
+import { OWN_PROVIDERS } from './x8rrExtractors';
 
 // Playlist URL resolution (token carry-over, as upstream childUrl) and
 // upstream request headers (stream's own headers win, null drops a header).
@@ -368,29 +368,25 @@ async function isAlive(
     const maxDepth = edge ? 1 : 3;
     for (let depth = 0; depth < maxDepth; depth++) {
       let r = await get(url);
-      if (r.status === 404 || r.status === 410) return 'dead';
+      if (r.status === 404 || r.status === 410 || r.status === 400 || r.status >= 500) return 'dead';
       let ct = (r.headers.get('content-type') || '').toLowerCase();
       let text = r.ok ? await r.text() : '';
       if (r.status === 401 || r.status === 403) {
-        // One retry with media-origin Referer/Origin: some CDNs reject the
-        // player-origin profile. Still blocked after that = dead on edge
-        // (datacenter IP block), unverified locally (proxy retries anyway).
         r.body?.cancel().catch(() => {});
         const mediaOrigin = new URL(url).origin;
         const alt = await get(url, { Referer: mediaOrigin + '/', Origin: mediaOrigin }).catch(() => null);
-        if (!alt) return 'unverified';
-        if (alt.status === 401 || alt.status === 403) {
+        if (!alt) return 'dead';
+        if (alt.status >= 400) {
           alt.body?.cancel().catch(() => {});
-          return edge ? 'dead' : 'unverified';
+          return 'dead';
         }
-        if (alt.status === 404 || alt.status === 410) return 'dead';
         r = alt;
         ct = (r.headers.get('content-type') || '').toLowerCase();
         text = r.ok ? await r.text() : '';
       }
-      if (!text) return 'unverified';
+      if (!text) return 'dead';
       if (ct.includes('text/html') || text.trimStart().startsWith('<')) return 'dead';
-      if (!text.trimStart().startsWith('#EXTM3U')) return 'unverified';
+      if (!text.trimStart().startsWith('#EXTM3U')) return 'dead';
 
       const audioLines = text
         .split(/\r?\n/)
@@ -457,13 +453,20 @@ async function isAlive(
             return 'dead';
           }
         }
-        const ok = await looksLikeMedia(await get(next, { Range: 'bytes=0-2047' })).catch(() => false);
-        return ok ? 'live' : 'unverified';
+        const segRes = await get(next, { Range: 'bytes=0-2047' }).catch(() => null);
+        if (!segRes || segRes.status >= 400) {
+          segRes?.body?.cancel().catch(() => {});
+          return 'dead';
+        }
+        const ok = await looksLikeMedia(segRes).catch(() => false);
+        return ok ? 'live' : 'dead';
       }
       url = next;
     }
     return 'unverified';
   } catch (e: any) {
+    const code = e?.cause?.code || e?.code;
+    if (code === 'ENOTFOUND' || code === 'ECONNREFUSED') return 'dead';
     // On the edge a non-timeout network error (reset/refused) almost always
     // means the origin blocks CF egress IPs — dead, don't feed it to the
     // player as an "unverified" fallback it will stall on.
@@ -499,35 +502,9 @@ export function registerExtraMovieProviders(
 // Compat no-op: the fresh engine registers everything internally now.
 export function registerDefaultNodeProviders(_tasks: ProviderTask[]): void {}
 
-// IMDb-first wrappers: convert TMDB -> IMDb (cached), try IMDb path, fall back to TMDB path.
-const vixsrcTaskExtract: ProviderTask['extract'] = async (type, tmdbId, season, episode) => {
-  const isTV = type !== 'movie';
-  const imdbId = await resolveImdbIdFromTmdb(type, tmdbId).catch(() => null);
-  if (imdbId) {
-    const byImdb = await vixsrcAttempt(imdbId, isTV, season, episode);
-    if (byImdb.length) return byImdb;
-  }
-  return vixsrcAttempt(tmdbId, isTV, season, episode);
-};
-
-const twoembedTaskExtract: ProviderTask['extract'] = async (type, tmdbId, season, episode) => {
-  const isTV = type !== 'movie';
-  const imdbId = await resolveImdbIdFromTmdb(type, tmdbId).catch(() => null);
-  if (imdbId) {
-    const byImdb = await twoembedAttempt(imdbId, isTV, season, episode);
-    if (byImdb.length) return byImdb;
-  }
-  return twoembedAttempt(tmdbId, isTV, season, episode);
-};
-
 function getAllTasks(_type: 'movie' | 'tv'): ProviderTask[] {
-  const core: ProviderTask[] = OWN_PROVIDERS.map((p) => {
-    if (p.id === 'vixsrc') return { ...p, extract: vixsrcTaskExtract };
-    if (p.id === 'twoembed') return { ...p, extract: twoembedTaskExtract };
-    return p;
-  });
   const byId = new Map<string, ProviderTask>();
-  for (const t of core) byId.set(t.id, t);
+  for (const t of OWN_PROVIDERS) byId.set(t.id, t);
   for (const t of EXTRA_PROVIDERS.values()) byId.set(t.id, t);
   return [...byId.values()];
 }
@@ -571,14 +548,21 @@ function storeCache(key: string, streams: MovieStream[]) {
   }
 }
 
-const FAST_WAVE1_IDS = new Set(['vidrock', 'vidzee', 'vixsrc', 'vidprime']);
-// On edge runtimes a full scan must stay inside the subrequest budget:
-// only light, shared-scrape providers (plus scoped single-server requests).
-// Note: vidsrc/autoembed excluded — both need dynamic WASM compilation,
-// which workerd bans ("Wasm code generation disallowed"), so on the edge
-// auto-scan they only waste subrequests before failing. Scoped single-
-// provider requests still attempt them (and now fail fast, see extractor).
-const EDGE_LIGHT_PROVIDER_IDS = new Set(['vidrock', 'vidzee', 'vidprime', 'vixsrc', 'twoembed', 'vidspark']);
+const FAST_WAVE1_IDS = new Set([
+  'vidrock',
+  'vidzee',
+  'vidlink',
+  'mw-vidrock-nova',
+  'mw-vidrock-lyra',
+  'mw-vidrock-elara',
+  'mw-vidrock-vega',
+  'mw-vidrock-aether',
+  'mw-vidzee-english',
+  'mw-vidzee-peak',
+  'mw-vidlink',
+  'vidsrc',
+]);
+const EDGE_LIGHT_PROVIDER_IDS = new Set(['vidrock', 'vidzee', 'vidsrc']);
 
 function sortAndDedupeStreams(list: MovieStream[]): MovieStream[] {
   const seenUrls = new Set<string>();
@@ -676,10 +660,8 @@ export async function scrapeMovieStreams(
     collect().filter((s) => !NON_ENGLISH_NAME_REGEX.test(`${s.providerName} ${s.url}`));
   function collect(): MovieStream[] {
     const live = sortAndDedupeStreams(liveSlots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s))));
-    const fallback = sortAndDedupeStreams(fallbackSlots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s))));
-    if (!live.length) return fallback;
-    const liveUrls = new Set(live.map((s) => s.url));
-    return [...live, ...fallback.filter((s) => !liveUrls.has(s.url))];
+    if (live.length > 0) return live;
+    return sortAndDedupeStreams(fallbackSlots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s))));
   }
 
   const executeBatch = (batch: ProviderTask[], phase: 'pstream' | 'fallback', waveBudgetMs: number, onLive: (p: ProviderTask) => void) =>

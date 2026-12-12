@@ -238,6 +238,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const previewHlsRef = useRef<Hls | null>(null);
   const previewTargetTimeRef = useRef<number | null>(null);
   const previewSeekingRef = useRef(false);
+  const thumbnailCacheRef = useRef<Map<number, HTMLCanvasElement>>(new Map());
+  const lastPreviewHlsJumpRef = useRef<number>(-999);
 
   // Continue Watching & playback resilience
   const [resumeToast, setResumeToast] = useState<{ time: number } | null>(null);
@@ -624,6 +626,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     }
 
     if (scanMode === 'auto') {
+      streamsRef.current = [];
       setStreams([]);
       setCurrentStreamIndex(0);
       activePlaybackUrlRef.current = null;
@@ -678,6 +681,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         const seenUrls = new Set(existing.map((s) => s.url));
         const merged = [...existing, ...incomingList.filter((s) => !seenUrls.has(s.url))];
         const nextIdx = merged.length > existing.length ? existing.length : 0;
+        streamsRef.current = merged;
         setStreams(merged);
         setCurrentStreamIndex(nextIdx);
         harvestCaptions(incomingList);
@@ -694,6 +698,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           idxInIncoming = incomingList.findIndex((s) => s.url === currentUrl);
         }
         if (idxInIncoming >= 0) {
+          streamsRef.current = incomingList;
           setStreams(incomingList);
           if (idxInIncoming !== currentStreamIndex) {
             setCurrentStreamIndex(idxInIncoming);
@@ -725,6 +730,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         }
       }
 
+      streamsRef.current = incomingList;
       setStreams(incomingList);
       setCurrentStreamIndex(targetIndex);
       harvestCaptions(incomingList);
@@ -754,7 +760,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         if (!connectedProviderIdRef.current) {
           connectedProviderIdRef.current = pId;
         }
-        // If streams are already populated and video hasn't started yet, jump directly to this connected server
         if (!hasStartedPlayingRef.current && streamsRef.current.length > 0) {
           const idx = streamsRef.current.findIndex((s) => s.provider === pId);
           if (idx >= 0) {
@@ -780,7 +785,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     };
 
     const handleEmptyResult = () => {
-      if (cancelled) return;
+      if (cancelled || streamsRef.current.length > 0 || activePlaybackUrlRef.current) return;
       if (scanMode === 'auto' && retryCount === 0) {
         setStatusMessage('Expanding search across all servers...');
         setRetryCount(1);
@@ -790,11 +795,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       setStatusMessage('No working stream responded yet. Click Retry to scan again.');
     };
 
-    // Separate per-provider jobs: each /stream?provider=<id> request is its
-    // own Worker invocation, so extraction stays well under Cloudflare's
-    // free-tier 50-subrequest / 10ms-CPU limits (one all-provider scan in a
-    // single invocation blows both and loses most providers mid-flight).
-    // Two jobs run in parallel; results apply incrementally as they land.
     const runProviderJobs = async (): Promise<boolean> => {
       const nameById = new Map<string, string>();
       let listedIds: string[] = [];
@@ -810,17 +810,30 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           }
         }
       } catch {}
-      const WAVE1 = ['vidrock', 'vidzee', 'vixsrc', 'vidprime'];
-      const WAVE2 = ['twoembed', 'vidspark', 'vidsrc'];
-      const ordered = [...WAVE1, ...WAVE2].filter((id) => !listedIds.length || listedIds.includes(id));
+      const WAVE1 = [
+        'vidrock',
+        'vidzee',
+        'vidlink',
+        'mw-vidrock-nova',
+        'mw-vidrock-lyra',
+        'mw-vidrock-elara',
+        'mw-vidrock-vega',
+        'mw-vidrock-aether',
+        'mw-vidzee-english',
+        'mw-vidzee-peak',
+        'mw-vidlink',
+        'vidsrc',
+      ];
+      const ordered = WAVE1.filter((id) => !listedIds.length || listedIds.includes(id));
       const jobs = [...ordered, ...listedIds.filter((id) => !ordered.includes(id))];
       if (!jobs.length) return false;
 
       const collected: ResolvedMovieStream[] = [];
+      const seenCollectedUrls = new Set<string>();
       let responded = false;
       const pretty = (id: string) => nameById.get(id) || id.replace(/^./, (c) => c.toUpperCase());
 
-      const runJob = async (pid: string, phase: 'pstream' | 'fallback') => {
+      const runJob = async (pid: string, phase: 'pstream' | 'fallback', perJobTimeoutMs: number) => {
         if (cancelled) return;
         setConnectionPhase(phase);
         if (!activePlaybackUrlRef.current) setStatusMessage(`Connecting to ${pretty(pid)}...`);
@@ -834,41 +847,56 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         p.set('provider', pid);
         if (retryCount > 0) p.set('refresh', '1');
         if (scanMode === 'fallback') p.set('mode', 'fallback');
+        const jobCtrl = new AbortController();
+        const onParentAbort = () => jobCtrl.abort();
+        abortCtrl.signal.addEventListener('abort', onParentAbort, { once: true });
+        const jobTimer = window.setTimeout(() => jobCtrl.abort(), perJobTimeoutMs);
         try {
-          const r = await fetch(`${base}?${p.toString()}`, { signal: abortCtrl.signal, cache: 'no-store' });
+          const r = await fetch(`${base}?${p.toString()}`, { signal: jobCtrl.signal, cache: 'no-store' });
           responded = true;
           if (!r.ok) return;
           const list = ((await r.json()) as { streams?: ResolvedMovieStream[] }).streams || [];
-          if (list.length) {
-            collected.push(...list);
+          if (list.length > 0) {
             setServerAttempts((prev) =>
               prev.map((item) => (item.id === pid ? { ...item, state: 'connected' as const } : item))
             );
-            applyResolvedStreams([...collected], false);
+            const fresh = list.filter((s) => s?.url && !seenCollectedUrls.has(s.url));
+            if (fresh.length) {
+              fresh.forEach((s) => seenCollectedUrls.add(s.url));
+              collected.push(...fresh);
+              applyResolvedStreams([...collected], false);
+            }
+          } else {
+            setServerAttempts((prev) => {
+              if (collected.length > 0 || streamsRef.current.length > 0) {
+                return prev.filter((item) => item.id !== pid);
+              }
+              return prev.map((item) => (item.id === pid ? { ...item, state: 'unavailable' as const } : item));
+            });
           }
         } catch (err: any) {
-          if (err?.name === 'AbortError') throw err;
+          if (abortCtrl.signal.aborted) throw err;
+          responded = true;
+        } finally {
+          window.clearTimeout(jobTimer);
+          abortCtrl.signal.removeEventListener('abort', onParentAbort);
         }
       };
 
-      const runPairs = async (ids: string[], phase: 'pstream' | 'fallback', enough: () => boolean) => {
-        for (let i = 0; i < ids.length; i += 2) {
-          if (cancelled || enough()) return;
-          await Promise.all(ids.slice(i, i + 2).map((pid) => runJob(pid, phase)));
-        }
-      };
+      // Wave 1: launch core fast providers simultaneously
+      const wave1Jobs = jobs.filter((id) => WAVE1.includes(id));
+      await Promise.all(wave1Jobs.map((pid) => runJob(pid, 'pstream', 14_000)));
 
-      await runPairs(jobs.filter((id) => WAVE1.includes(id)), 'pstream', () => false);
-      if (!cancelled && collected.length < 3) {
-        await runPairs(
-          jobs.filter((id) => !WAVE1.includes(id)),
-          'fallback',
-          () => collected.length >= 3
-        );
+      // Wave 2: scan remaining servers in parallel batches of 5 without blocking playback
+      const wave2Jobs = jobs.filter((id) => !WAVE1.includes(id));
+      for (let i = 0; i < wave2Jobs.length; i += 5) {
+        if (cancelled || collected.length >= 30) break;
+        await Promise.all(wave2Jobs.slice(i, i + 5).map((pid) => runJob(pid, 'fallback', 8_000)));
       }
+
       if (cancelled) return responded;
-      if (collected.length) {
-        applyResolvedStreams([...collected], true);
+      if (collected.length > 0 || streamsRef.current.length > 0) {
+        if (collected.length > 0) applyResolvedStreams([...collected], true);
       } else if (responded) {
         handleEmptyResult();
       }
@@ -1958,7 +1986,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         ? `${IMAGE_BASE_URL}/w300${media.poster_path}`
         : null;
 
-  // Bind a lightweight low-res preview video instance for true timestamp frame thumbnails
+  // Bind a lightweight low-res preview video instance for instant timestamp frame thumbnails
   useEffect(() => {
     const pv = previewVideoRef.current;
     if (previewHlsRef.current) {
@@ -1967,6 +1995,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       } catch {}
       previewHlsRef.current = null;
     }
+    thumbnailCacheRef.current.clear();
+    lastPreviewHlsJumpRef.current = -999;
     setHasPreviewFrame(false);
     previewSeekingRef.current = false;
     previewTargetTimeRef.current = null;
@@ -1988,6 +2018,27 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     }
 
     let cancelled = false;
+    const getBucket = (sec: number) => Math.round(sec / Math.max(2, Math.round((duration || 3600) / 120)));
+
+    const storeFrame = (sourceVideo: HTMLVideoElement, atTime: number) => {
+      if (sourceVideo.readyState < 2 || sourceVideo.videoWidth === 0) return;
+      const bucket = getBucket(atTime);
+      if (thumbnailCacheRef.current.size > 160 && !thumbnailCacheRef.current.has(bucket)) {
+        const oldest = thumbnailCacheRef.current.keys().next().value;
+        if (oldest !== undefined) thumbnailCacheRef.current.delete(oldest);
+      }
+      const off = thumbnailCacheRef.current.get(bucket) || document.createElement('canvas');
+      off.width = 256;
+      off.height = 144;
+      try {
+        const octx = off.getContext('2d');
+        if (octx) {
+          octx.drawImage(sourceVideo, 0, 0, 256, 144);
+          thumbnailCacheRef.current.set(bucket, off);
+        }
+      } catch {}
+    };
+
     const drawPreviewFrame = () => {
       const canvas = previewCanvasRef.current;
       if (!canvas || pv.readyState < 2 || pv.videoWidth === 0) return;
@@ -1997,18 +2048,34 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           ctx.drawImage(pv, 0, 0, canvas.width, canvas.height);
           setHasPreviewFrame(true);
         }
+        storeFrame(pv, pv.currentTime);
       } catch {}
     };
+
+    const mainVideo = videoRef.current;
+    const onMainTimeUpdate = () => {
+      if (mainVideo && mainVideo.readyState >= 2 && mainVideo.videoWidth > 0) {
+        const b = getBucket(mainVideo.currentTime);
+        if (!thumbnailCacheRef.current.has(b)) {
+          storeFrame(mainVideo, mainVideo.currentTime);
+        }
+      }
+    };
+    mainVideo?.addEventListener('timeupdate', onMainTimeUpdate);
 
     const onSeeked = () => {
       previewSeekingRef.current = false;
       drawPreviewFrame();
       const pending = previewTargetTimeRef.current;
-      if (pending !== null && Math.abs(pv.currentTime - pending) > 1.2) {
+      if (pending !== null && Math.abs(pv.currentTime - pending) > 0.6) {
         previewTargetTimeRef.current = null;
         previewSeekingRef.current = true;
         try {
-          pv.currentTime = pending;
+          if (typeof (pv as any).fastSeek === 'function') {
+            (pv as any).fastSeek(pending);
+          } else {
+            pv.currentTime = pending;
+          }
         } catch {
           previewSeekingRef.current = false;
         }
@@ -2023,7 +2090,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         previewTargetTimeRef.current = null;
         try {
           previewSeekingRef.current = true;
-          pv.currentTime = target;
+          if (typeof (pv as any).fastSeek === 'function') {
+            (pv as any).fastSeek(target);
+          } else {
+            pv.currentTime = target;
+          }
         } catch {
           previewSeekingRef.current = false;
         }
@@ -2034,16 +2105,16 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     pv.addEventListener('loadeddata', onLoadedData);
 
     if (currentStream.type === 'hls' && Hls.isSupported()) {
-
       const phls = new Hls({
         enableWorker: true,
-        maxBufferLength: 2,
-        maxMaxBufferLength: 4,
+        maxBufferLength: 1,
+        maxMaxBufferLength: 2,
         backBufferLength: 0,
         startLevel: 0,
         autoStartLoad: true,
-        fragLoadingTimeOut: 10000,
-        manifestLoadingTimeOut: 10000,
+        fragLoadingTimeOut: 5000,
+        manifestLoadingTimeOut: 6000,
+        fragLoadingMaxRetry: 2,
       });
       previewHlsRef.current = phls;
       phls.on(Hls.Events.MANIFEST_PARSED, (_ev, data) => {
@@ -2071,6 +2142,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     return () => {
       cancelled = true;
+      mainVideo?.removeEventListener('timeupdate', onMainTimeUpdate);
       pv.removeEventListener('seeked', onSeeked);
       pv.removeEventListener('loadeddata', onLoadedData);
       if (previewHlsRef.current) {
@@ -2082,29 +2154,68 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     };
   }, [currentStream, status]);
 
-  // Seek preview video whenever hoverTime changes while hovering/scrolling the timeline
+  // Seek preview video immediately whenever hoverTime changes (0ms cache draw + instant seek)
   useEffect(() => {
     if (hoverPosition === null || duration <= 0) return;
-    const pv = previewVideoRef.current;
-    if (!pv) return;
-
     const clamped = Math.max(0.5, Math.min(duration - 0.5, hoverTime));
-    previewTargetTimeRef.current = clamped;
+    const bucketUnit = Math.max(2, Math.round(duration / 120));
+    const targetBucket = Math.round(clamped / bucketUnit);
+    const canvas = previewCanvasRef.current;
+    const mainVideo = videoRef.current;
 
-    const timer = window.setTimeout(() => {
-      if (pv.readyState >= 1 && !previewSeekingRef.current) {
-        if (Math.abs(pv.currentTime - clamped) > 0.8) {
-          previewSeekingRef.current = true;
+    // 1. Instant 0ms frame draw from live playing video or cached nearby frame
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        if (mainVideo && mainVideo.readyState >= 2 && mainVideo.videoWidth > 0 && Math.abs(clamped - mainVideo.currentTime) <= 2.5) {
           try {
-            pv.currentTime = clamped;
-          } catch {
-            previewSeekingRef.current = false;
+            ctx.drawImage(mainVideo, 0, 0, canvas.width, canvas.height);
+            setHasPreviewFrame(true);
+          } catch {}
+        } else {
+          for (let offset = 0; offset <= 3; offset++) {
+            const hit =
+              thumbnailCacheRef.current.get(targetBucket + offset) ||
+              (offset > 0 ? thumbnailCacheRef.current.get(targetBucket - offset) : undefined);
+            if (hit) {
+              try {
+                ctx.drawImage(hit, 0, 0, canvas.width, canvas.height);
+                setHasPreviewFrame(true);
+              } catch {}
+              break;
+            }
           }
         }
       }
-    }, 55);
+    }
 
-    return () => window.clearTimeout(timer);
+    // 2. Immediately seek preview player with zero debounce
+    const pv = previewVideoRef.current;
+    if (!pv) return;
+    previewTargetTimeRef.current = clamped;
+
+    if (pv.readyState >= 1) {
+      const phls = previewHlsRef.current;
+      if (phls && Math.abs(clamped - lastPreviewHlsJumpRef.current) > 8) {
+        lastPreviewHlsJumpRef.current = clamped;
+        try {
+          phls.stopLoad();
+          phls.startLoad(clamped);
+        } catch {}
+      }
+      if (Math.abs(pv.currentTime - clamped) > 0.35) {
+        previewSeekingRef.current = true;
+        try {
+          if (typeof (pv as any).fastSeek === 'function') {
+            (pv as any).fastSeek(clamped);
+          } else {
+            pv.currentTime = clamped;
+          }
+        } catch {
+          previewSeekingRef.current = false;
+        }
+      }
+    }
   }, [hoverTime, hoverPosition, duration]);
 
   const progressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
@@ -2448,7 +2559,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           {/* YouTube-style Hover Thumbnail Card */}
           {hoverPosition !== null && duration > 0 && (
             <div
-              className="absolute bottom-6 -translate-x-1/2 pointer-events-none z-50 flex flex-col items-center drop-shadow-2xl transition-all duration-75 select-none"
+              className="absolute bottom-6 -translate-x-1/2 pointer-events-none z-50 flex flex-col items-center drop-shadow-2xl select-none"
               style={{
                 left: `clamp(100px, ${hoverPosition}%, calc(100% - 100px))`,
               }}

@@ -856,12 +856,8 @@ function firstNonEmpty(...fns: ExtractFn[]): ExtractFn {
 
 export const OWN_PROVIDERS: ProviderTask[] = [
   { id: 'vidsrc', name: 'VidSrc', extract: firstNonEmpty(vidsrcExtractRaw, autoembedExtractRaw) },
-  { id: 'vixsrc', name: 'VixSrc', extract: async () => [] }, // replaced by engine wrapper (IMDb-first)
   { id: 'vidrock', name: 'VidRock', extract: vidrockExtractRaw },
   { id: 'vidzee', name: 'VidZee', extract: vidzeeExtractRaw },
-  { id: 'vidprime', name: 'VidPrime', extract: vidprimeExtractRaw },
-  { id: 'vidspark', name: 'VidSpark', extract: vidsparkExtractRaw },
-  { id: 'twoembed', name: '2Embed', extract: async () => [] }, // replaced by engine wrapper (IMDb-first)
 ];
 
-export { vidsrcExtractRaw, autoembedExtractRaw, vidrockExtractRaw, vidzeeExtractRaw, vidprimeExtractRaw, vidsparkExtractRaw, twoembedAttempt };
+export { vidsrcExtractRaw, autoembedExtractRaw, vidrockExtractRaw, vidzeeExtractRaw };
