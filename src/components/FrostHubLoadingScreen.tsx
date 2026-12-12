@@ -71,6 +71,8 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
   }
 
   return (
+    <>
+      <style>{`@keyframes winDotsSpin { to { transform: rotate(360deg); } }`}</style>
     <div
       role="status"
       aria-live="polite"
@@ -80,7 +82,16 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
       {bootState === 'booting' && (
         <div className="flex flex-col items-center justify-center">
           <SnowflakeLogo sizeClass="w-20 h-20" />
-          <div className="mt-10 w-7 h-7 rounded-full border-2 border-white/20 border-t-white animate-spin" />
+          {/* Windows-style spinning dots ring */}
+          <div className="relative mt-12 w-10 h-10" style={{ animation: 'winDotsSpin 2.2s linear infinite' }}>
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+              <span
+                key={i}
+                className="absolute left-1/2 top-1/2 w-1.5 h-1.5 -ml-[3px] -mt-[3px] rounded-full bg-white"
+                style={{ transform: `rotate(${i * 45}deg) translateY(-17px)`, opacity: 0.25 + (i / 8) * 0.75 }}
+              />
+            ))}
+          </div>
         </div>
       )}
 
@@ -92,6 +103,7 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
         </div>
       )}
     </div>
+    </>
   );
 };
 

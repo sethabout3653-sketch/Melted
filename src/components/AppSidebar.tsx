@@ -110,16 +110,16 @@ const AccountSection: React.FC<NavigationProps & { onNavigate?: () => void }> = 
   onFrostedSignOut,
   onNavigate,
 }) => {
+  const [menuOpen, setMenuOpen] = useState(false);
   return (
-    <div className="mb-2.5">
+    <div className="mb-2.5 relative">
       {frostedAccount ? (
         <div className="flex items-center gap-2.5 p-2 rounded-xl bg-slate-100/80 dark:bg-white/[0.05] border border-slate-200/70 dark:border-white/10">
           <button
             type="button"
-            onClick={() => {
-              onOpenAuthModal?.('login');
-              onNavigate?.();
-            }}
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
             className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
           >
             <div
@@ -137,10 +137,38 @@ const AccountSection: React.FC<NavigationProps & { onNavigate?: () => void }> = 
               </div>
             </div>
           </button>
+          {menuOpen && (
+            <div
+              role="menu"
+              className="absolute bottom-full left-0 right-0 mb-2 p-1.5 rounded-xl bg-white dark:bg-[#15151f] border border-slate-200/80 dark:border-white/10 shadow-xl z-20"
+            >
+              <div className="px-2.5 py-1.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                {frostedAccount.username}
+              </div>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => { setMenuOpen(false); onOpenAuthModal?.('login'); onNavigate?.(); }}
+                className="w-full text-left px-2.5 py-2 rounded-lg text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+              >
+                Switch account
+              </button>
+              {onFrostedSignOut && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => { setMenuOpen(false); onFrostedSignOut(); onNavigate?.(); }}
+                  className="w-full text-left px-2.5 py-2 rounded-lg text-sm text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
+                >
+                  Sign out
+                </button>
+              )}
+            </div>
+          )}
           {onFrostedSignOut && (
             <button
               type="button"
-              onClick={() => onFrostedSignOut()}
+              onClick={() => { setMenuOpen(false); onFrostedSignOut(); }}
               title="Log out"
               aria-label="Log out of Frosted account"
               className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer shrink-0"
