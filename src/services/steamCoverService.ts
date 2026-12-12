@@ -64,8 +64,16 @@ async function fetchSteamCover(title: string): Promise<string | null> {
   const items: any[] = Array.isArray(data?.items) ? data.items : [];
   if (!items.length) return null;
   const qn = normalizeForMatch(q);
-  const exact = items.find((i) => normalizeForMatch(String(i.name || '')) === qn);
-  const pick = exact || items[0];
+  const stripEdition = (s: string) =>
+    s
+      .replace(/\b(deluxe|complete|ultimate|definitive|enhanced|remastered|remake|hd|vr|dx|goty|collection|trilogy|anniversary|special|digital|bundle|edition|version)\b/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  // Exact (or edition-stripped exact) match only — never guess with the
+  // top search hit, which is often a different game (DLC/spin-off).
+  const pick =
+    items.find((i) => normalizeForMatch(String(i.name || '')) === qn) ||
+    items.find((i) => stripEdition(normalizeForMatch(String(i.name || ''))) === stripEdition(qn));
   const url = pick?.tiny_image || pick?.capsule_image || null;
   return url ? String(url) : null;
 }
