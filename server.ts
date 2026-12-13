@@ -46,7 +46,6 @@ import {
   startYouTubeTvOAuth,
   type ExtractedYouTubeStreamResponse,
 } from './src/server/youtubeInnertubeEngine';
-import { getDirectEmbedPayloadForProvider } from './src/server/x8rrMoviesEngine';
 import { handleSteamCover } from './functions/api/steam-cover';
 import {
   createYoutubeBotguardChallenge,
@@ -2537,20 +2536,6 @@ app.get('/api/steam-cover', async (req, res) => {
   } catch (err: any) {
     if (!res.headersSent) res.status(502).json({ items: [] });
   }
-});
-
-app.get('/embed/:source/:type/:id/:season?/:episode?', (req, res) => {
-  if (req.params.source !== 'vidsrc') return res.status(404).send('Not found');
-  const type = req.params.type === 'tv' ? 'tv' : 'movie';
-  const payload = getDirectEmbedPayloadForProvider(
-    'vidsrc',
-    type as 'movie' | 'tv',
-    req.params.id,
-    req.params.season ? Number(req.params.season) || 1 : undefined,
-    req.params.episode ? Number(req.params.episode) || 1 : undefined
-  );
-  if (!payload) return res.status(404).send('Not found');
-  res.redirect(302, payload.src);
 });
 
 app.post('/api/yt-innertube/auth/start', async (_req, res) => {

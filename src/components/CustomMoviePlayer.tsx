@@ -888,15 +888,21 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         }
       };
 
-      // Wave 1: launch core fast working servers simultaneously
+      // Wave 1: launch core fast working servers simultaneously.
+      // Per-job timeouts must cover COLD Cloudflare extractions: a
+      // never-tried title has no server cache, and extraction + liveness
+      // routinely takes 10-55s there (slow mirrors, core API stalls).
+      // The old 14s/5.5s aborts killed those jobs mid-flight, so only
+      // previously-cached titles ever connected. Streams are applied as
+      // each job lands, so a slow job doesn't block playback.
       const wave1Jobs = jobs.filter((id) => WAVE1.includes(id));
-      await Promise.all(wave1Jobs.map((pid) => runJob(pid, 'pstream', 14_000)));
+      await Promise.all(wave1Jobs.map((pid) => runJob(pid, 'pstream', 60_000)));
 
       // Wave 2: only probe remaining package servers if Wave 1 didn't already get enough live streams
       const wave2Jobs = jobs.filter((id) => !WAVE1.includes(id));
       for (let i = 0; i < wave2Jobs.length; i += 10) {
         if (cancelled || collected.length >= 6) break;
-        await Promise.all(wave2Jobs.slice(i, i + 10).map((pid) => runJob(pid, 'fallback', 5_500)));
+        await Promise.all(wave2Jobs.slice(i, i + 10).map((pid) => runJob(pid, 'fallback', 25_000)));
       }
 
       if (cancelled) return responded;

@@ -10,7 +10,6 @@ import {
   scrapeMovieCaptions,
   handleMovieStreamProxy,
   handleMovieCaptionProxy,
-  getDirectEmbedPayloadForProvider,
   listMovieProviders,
   listMovieProvidersAsync,
   toClientStreams,
@@ -544,20 +543,6 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
 
     try {
       const { bypassCache, requestedProvider, mode } = parseScrapeParams(req);
-      const isCfHost = /(^|\.)(workers\.dev|pages\.dev)$/.test(req.hostname || '');
-      if (isCfHost && requestedProvider === 'vidsrc' && req.query.force !== 'server') {
-        const payload = getDirectEmbedPayloadForProvider('vidsrc', type, tmdbId, season, episode, {
-          color: typeof req.query.color === 'string' ? req.query.color : undefined,
-          autoplay: typeof req.query.autoplay === 'string' ? req.query.autoplay : undefined,
-          subLang: typeof req.query.sub_lang === 'string' ? req.query.sub_lang : undefined,
-        });
-        if (payload) {
-          sendEvent('direct-embed', payload);
-          sendEvent('done', { streams: [], partialSent: false, providers: toClientProviders(listMovieProviders()) });
-          res.end();
-          return;
-        }
-      }
       let partialSent = false;
 
       const streams = await scrapeMovieStreams(
@@ -613,15 +598,6 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
       res.setTimeout(520_000);
       res.setHeader('Access-Control-Allow-Origin', '*');
       const { bypassCache, requestedProvider, mode } = parseScrapeParams(req);
-      const isCfHost = /(^|\.)(workers\.dev|pages\.dev)$/.test(req.hostname || '');
-      if (isCfHost && requestedProvider === 'vidsrc' && req.query.force !== 'server') {
-        const payload = getDirectEmbedPayloadForProvider('vidsrc', 'movie', req.params.tmdbId, undefined, undefined, {
-          color: typeof req.query.color === 'string' ? req.query.color : undefined,
-          autoplay: typeof req.query.autoplay === 'string' ? req.query.autoplay : undefined,
-          subLang: typeof req.query.sub_lang === 'string' ? req.query.sub_lang : undefined,
-        });
-        if (payload) return res.json({ ...payload, providers: toClientProviders(listMovieProviders()) });
-      }
       const streams = await scrapeMovieStreams('movie', req.params.tmdbId, undefined, undefined, bypassCache, requestedProvider, { mode });
       res.json({ streams: toClientStreams(streams), providers: toClientProviders(listMovieProviders()) });
     } catch (err: any) {
@@ -639,15 +615,6 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
       res.setTimeout(520_000);
       res.setHeader('Access-Control-Allow-Origin', '*');
       const { bypassCache, requestedProvider, mode } = parseScrapeParams(req);
-      const isCfHost = /(^|\.)(workers\.dev|pages\.dev)$/.test(req.hostname || '');
-      if (isCfHost && requestedProvider === 'vidsrc' && req.query.force !== 'server') {
-        const payload = getDirectEmbedPayloadForProvider('vidsrc', 'tv', tmdbId, season, episode, {
-          color: typeof req.query.color === 'string' ? req.query.color : undefined,
-          autoplay: typeof req.query.autoplay === 'string' ? req.query.autoplay : undefined,
-          subLang: typeof req.query.sub_lang === 'string' ? req.query.sub_lang : undefined,
-        });
-        if (payload) return res.json({ ...payload, providers: toClientProviders(listMovieProviders()) });
-      }
       const streams = await scrapeMovieStreams('tv', tmdbId, season, episode, bypassCache, requestedProvider, { mode });
       res.json({ streams: toClientStreams(streams), providers: toClientProviders(listMovieProviders()) });
     } catch (err: any) {

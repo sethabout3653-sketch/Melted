@@ -551,7 +551,9 @@ async function vidzeeExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
     const path = isTV ? `tv/${tmdbId}/${season}/${episode}` : `movie/${tmdbId}`;
     const langs = await fetch(`${CORE}/streams/languages/${path}`, {
       headers: HEADERS,
-      signal: AbortSignal.timeout(70000),
+      // Languages only adds optional v4 servers; never let it stall the
+      // job (core answers in ~1s when healthy).
+      signal: AbortSignal.timeout(6000),
     })
       .then((r) => (r.ok ? r.json() : {}))
       .then((d: any) => (Array.isArray(d?.languages) ? (d.languages as string[]) : []))
@@ -561,7 +563,9 @@ async function vidzeeExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
     const servers = [
       { id: 'v6:English', label: 'English' },
       ...englishLangs.map((l) => ({ id: 'v4:' + l, label: 'Acme ' + l })),
-      ...(isTV ? [] : [{ id: 'peak', label: 'Peak' }]),
+      // Peak carries many TV episodes v6 lacks (e.g. South Park S1/S26)
+      // and works from CF egress — include it for TV as well as movies.
+      { id: 'peak', label: 'Peak' },
       { id: 'dcloud', label: 'Dcloud' },
       { id: 'tik', label: 'TCloud' },
     ];
@@ -571,7 +575,9 @@ async function vidzeeExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
         try {
           const r = await fetch(`${CORE}/streams/${path}?s=${encodeURIComponent(server.id)}`, {
             headers: HEADERS,
-            signal: AbortSignal.timeout(10000),
+            // dcloud/tik often hang or 502 slowly; bound the whole
+            // extractor by this instead of starving the client timeout.
+            signal: AbortSignal.timeout(server.id === 'dcloud' || server.id === 'tik' ? 6000 : 8000),
           });
           if (!r.ok) return null;
           const data: any = await r.json();
@@ -867,7 +873,7 @@ async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | 
 // fu.wasm getAdv token -> vidlink.pro/api/b/...) registers lazily in the
 // engine (see x8rrMoviesEngine) because it needs node:vm + Go-WASM.
 export const OWN_PROVIDERS: ProviderTask[] = [
-  { id: 'vidsrc', name: 'VidSrc', timeout: 100000, cfProtected: true, directEmbedDomains: ['https://vidsrc.to', 'https://vidsrc.xyz', 'https://vidsrc.pro'], extract: vidsrcExtractRaw },
+  { id: 'vidsrc', name: 'VidSrc', timeout: 100000, extract: vidsrcExtractRaw },
   { id: 'autoembed', name: 'AutoEmbed', timeout: 100000, extract: autoembedExtractRaw },
   { id: 'vixsrc', name: 'VixSrc', timeout: 100000, extract: (type, tmdbId, season, episode) => vixsrcAttempt(tmdbId, type !== 'movie', season, episode) },
   { id: 'vidrock', name: 'VidRock', timeout: 100000, extract: vidrockExtractRaw },

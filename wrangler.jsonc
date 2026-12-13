@@ -27,7 +27,6 @@
       "/__scramjet_cookie",
       "/scramjet/*",
       "/scramjet-http/*",
-      "/embed/*",
       "/sw.js",
       "/scramjet.sw.js"
     ]
