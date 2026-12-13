@@ -19,7 +19,7 @@ async function getVidlinkText(url: string): Promise<string> {
   return r.text();
 }
 
-async function buildVidlinkSandbox(): Promise<(id: string) => string> {
+async function buildVidlinkSandboxLive(): Promise<(id: string) => string> {
   const html = await getVidlinkText(`${VIDLINK_BASE}/movie/550`);
   const chunks = [...new Set(html.match(/\/_next\/static\/chunks\/[\w%./-]+?\.js/g) || [])].filter(
     (p) => !/\/(webpack|polyfills|main-app)-/.test(p)
@@ -134,6 +134,112 @@ async function buildVidlinkSandbox(): Promise<(id: string) => string> {
   return adv;
 }
 
+// Primary boot: bundled 4texas4/movie-scraper WASM pair (vendored in
+// ./vidlinkRepo: fu.wasm + script.js Dm runtime) with libsodium global,
+// exactly as that repo's api/index.js does. Version-matched pair, no
+// live-site chunk scraping. Falls back to the live-site boot below.
+async function buildVidlinkSandboxFromRepo(): Promise<(id: string) => string> {
+  const fs = await import('node:fs');
+  const pathMod = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const baseDir = pathMod.dirname(fileURLToPath(import.meta.url));
+  const script = fs.readFileSync(pathMod.join(baseDir, 'vidlinkRepo', 'script.js'), 'utf8');
+  const wasm = fs.readFileSync(pathMod.join(baseDir, 'vidlinkRepo', 'fu.wasm'));
+
+  let sodium: any = null;
+  try {
+    const spec = 'libsodium' + '-wrappers';
+    const s: any = await import(spec);
+    sodium = s?.default || s;
+    if (sodium?.ready) await sodium.ready;
+  } catch {}
+
+  const ctx: any = {
+    console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
+    TextEncoder,
+    TextDecoder,
+    crypto,
+    performance,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    WebAssembly,
+    atob,
+    btoa,
+    Date,
+    Uint8Array,
+    Array,
+    Object,
+    JSON,
+    Math,
+    String,
+    Number,
+    Error,
+    Promise,
+    Reflect,
+  };
+  ctx.self = ctx.window = ctx.globalThis = ctx;
+  ctx.sodium = sodium;
+  ctx.document = { readyState: 'complete', createElement: () => ({ style: {} }), body: { appendChild: () => {} } };
+  ctx.navigator = { userAgent: UA };
+  ctx.location = { href: VIDLINK_BASE + '/movie/550', hostname: 'vidlink.pro' };
+  ctx.process = undefined;
+  ctx.require = undefined;
+  ctx.module = undefined;
+  ctx.Buffer = Buffer;
+  ctx.fs = {
+    constants: { O_WRONLY: 1, O_RDWR: 2, O_CREAT: 64, O_TRUNC: 512, O_APPEND: 1024, O_EXCL: 128 },
+    writeSync(_fd: number, buf: Uint8Array) {
+      return buf?.length || 0;
+    },
+    write(_fd: number, buf: Uint8Array, _off: number, len: number, _pos: unknown, cb?: (err: null, written: number) => void) {
+      const written = len ?? buf?.length ?? 0;
+      if (typeof cb === 'function') cb(null, written);
+      return written;
+    },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(script, ctx);
+  const DmCtor = ctx.Dm || ctx.Go;
+  if (typeof DmCtor !== 'function') throw new Error('repo Dm ctor not found');
+  const go = new DmCtor();
+  const inst = await WebAssembly.instantiate(wasm, go.importObject);
+  go.run(inst.instance);
+  await new Promise((r) => setTimeout(r, 800));
+
+  let adv: ((id: string) => unknown) | null = null;
+  for (let i = 0; i < 40 && !adv; i++) {
+    const k = Object.keys(ctx).find((x) => {
+      try {
+        return typeof ctx[x] === 'function' && /adv/i.test(x);
+      } catch {
+        return false;
+      }
+    });
+    if (k && typeof ctx[k] === 'function') adv = ctx[k];
+    else await new Promise((r) => setTimeout(r, 25));
+  }
+  if (!adv) throw new Error('repo getAdv not found');
+  const advFn = adv;
+  return (id: string) => {
+    try {
+      const t = advFn(String(id));
+      return t == null ? '' : String(t);
+    } catch {
+      return '';
+    }
+  };
+}
+
+async function buildVidlinkSandbox(): Promise<(id: string) => string> {
+  try {
+    return await buildVidlinkSandboxFromRepo();
+  } catch {
+    return buildVidlinkSandboxLive();
+  }
+}
+
 async function getVidlinkEncoder(): Promise<(id: string) => string> {
   if (!vidlinkSandbox || Date.now() >= vidlinkSandboxExpiry) {
     vidlinkSandboxExpiry = Date.now() + VIDLINK_TTL;
@@ -234,6 +340,6 @@ export async function vidlinkExtract(
 export const VIDLINK_PROVIDER: ProviderTask = {
   id: 'vidlink',
   name: 'VidLink',
-  timeout: 15000,
+  timeout: 100000,
   extract: vidlinkExtract,
 };

@@ -10,6 +10,7 @@ import {
   scrapeMovieCaptions,
   handleMovieStreamProxy,
   handleMovieCaptionProxy,
+  registerExtraMovieProviders,
   listMovieProviders,
   listMovieProvidersAsync,
   toClientStreams,
@@ -18,10 +19,11 @@ import {
   type ScrapeProgressEvent,
 } from './x8rrMoviesEngine';
 
+import { VIDLINK_PROVIDER } from './vidlinkExtractor';
 import { initX8rrMusicEngine } from './x8rrMusicEngine';
 
 export function initSethsrcEngine(app: express.Express, baseDir: string) {
-  // Movies: VidSrc only (see OWN_PROVIDERS) - no extra providers registered.
+  registerExtraMovieProviders([VIDLINK_PROVIDER]);
 
 
 

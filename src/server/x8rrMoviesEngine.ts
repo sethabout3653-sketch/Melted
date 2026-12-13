@@ -569,11 +569,22 @@ export function listMovieProviders(): Array<{ id: string; name: string; sourcePr
 // VidLink) on every runtime, including Cloudflare. Dynamic import keeps
 // node:vm/WASM-only pieces from breaking the Worker at load time; any
 // failure just leaves the own extractors active.
-// Movies are VidSrc-only now (see OWN_PROVIDERS): no MovieWeb/VidLink/
-// mwsrc registration on any runtime. Kept as a no-op so existing call
-// sites in the scrape/list paths remain unchanged.
+// VidLink (4texas4/movie-scraper protocol: fu.wasm getAdv token ->
+// vidlink.pro/api/b/...) registers lazily: its extractor needs node:vm +
+// Go-WASM, so it only actually runs on the local Node server; on CF the
+// dynamic import is attempted and failures are caught, leaving the own
+// extractors active. (Historical name kept for existing call sites.)
+let vidlinkRegistration: Promise<void> | null = null;
 function ensureMoviewebRegistered(): Promise<void> {
-  return Promise.resolve();
+  if (!vidlinkRegistration) {
+    vidlinkRegistration = (async () => {
+      try {
+        const v = await import('./vidlinkExtractor');
+        if (v.VIDLINK_PROVIDER) EXTRA_PROVIDERS.set(v.VIDLINK_PROVIDER.id, v.VIDLINK_PROVIDER);
+      } catch {}
+    })();
+  }
+  return vidlinkRegistration;
 }
 
 export async function listMovieProvidersAsync(): Promise<Array<{ id: string; name: string }>> {
@@ -825,7 +836,7 @@ export async function scrapeMovieStreams(
     const wave1 = scoped ? allProviders : allProviders.filter((p) => FAST_WAVE1_IDS.has(p.id));
     const wave2 = scoped ? [] : allProviders.filter((p) => !FAST_WAVE1_IDS.has(p.id));
     if (wave1.length) {
-      await runBatch(wave1, 'pstream', Math.round((scoped ? 180_000 : 14_000) * edgeScale), scoped ? 3_000 : 3_000, scoped ? 1 : 3);
+      await runBatch(wave1, 'pstream', scoped ? (edge ? 100_000 : 120_000) : Math.round(14_000 * edgeScale), scoped ? 3_000 : 3_000, scoped ? 1 : 3);
     }
     if (!scoped && collectLiveOnly().length < 8 && wave2.length && !options?.signal?.aborted) {
       emit({ phase: 'fallback', providerId: firstTask.id, providerName: firstTask.name, state: 'connecting', message: 'Searching deeper servers...' });

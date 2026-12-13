@@ -861,12 +861,20 @@ async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | 
   }
 }
 
-// Movies: VidSrc ONLY. Flow follows isg32/vidsrc (v2.vidsrc.me/embed/
-// {imdbId}, which now lands on the vidsrc.sh player): vs_src.php ->
-// landing CFG -> player CONFIG -> stream API -> WASM decrypt -> source
-// URLs, played through our stream-through proxy (never the embed page).
+// Movies: VidSrc (isg32/vidsrc flow: vs_src.php -> landing CFG -> player
+// CONFIG -> stream API -> WASM decrypt -> source URLs via our proxy) plus
+// the other own extractors. VidLink (4texas4/movie-scraper protocol:
+// fu.wasm getAdv token -> vidlink.pro/api/b/...) registers lazily in the
+// engine (see x8rrMoviesEngine) because it needs node:vm + Go-WASM.
 export const OWN_PROVIDERS: ProviderTask[] = [
-  { id: 'vidsrc', name: 'VidSrc', timeout: 120000, extract: vidsrcExtractRaw },
+  { id: 'vidsrc', name: 'VidSrc', timeout: 100000, extract: vidsrcExtractRaw },
+  { id: 'autoembed', name: 'AutoEmbed', timeout: 100000, extract: autoembedExtractRaw },
+  { id: 'vixsrc', name: 'VixSrc', timeout: 100000, extract: (type, tmdbId, season, episode) => vixsrcAttempt(tmdbId, type !== 'movie', season, episode) },
+  { id: 'vidrock', name: 'VidRock', timeout: 100000, extract: vidrockExtractRaw },
+  { id: 'vidzee', name: 'VidZee', timeout: 100000, extract: vidzeeExtractRaw },
+  { id: 'vidprime', name: 'VidPrime', timeout: 100000, extract: vidprimeExtractRaw },
+  { id: 'vidspark', name: 'VidSpark', timeout: 100000, extract: vidsparkExtractRaw },
+  { id: 'twoembed', name: '2Embed', timeout: 100000, extract: (type, tmdbId, season, episode) => twoembedAttempt(tmdbId, type !== 'movie', season, episode) },
 ];
 
 export { vidsrcExtractRaw, autoembedExtractRaw, vidrockExtractRaw, vidzeeExtractRaw };
