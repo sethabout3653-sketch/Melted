@@ -867,7 +867,7 @@ async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | 
 // fu.wasm getAdv token -> vidlink.pro/api/b/...) registers lazily in the
 // engine (see x8rrMoviesEngine) because it needs node:vm + Go-WASM.
 export const OWN_PROVIDERS: ProviderTask[] = [
-  { id: 'vidsrc', name: 'VidSrc', timeout: 100000, extract: vidsrcExtractRaw },
+  { id: 'vidsrc', name: 'VidSrc', timeout: 100000, cfProtected: true, directEmbedDomains: ['https://vidsrc.to', 'https://vidsrc.xyz', 'https://vidsrc.pro'], extract: vidsrcExtractRaw },
   { id: 'autoembed', name: 'AutoEmbed', timeout: 100000, extract: autoembedExtractRaw },
   { id: 'vixsrc', name: 'VixSrc', timeout: 100000, extract: (type, tmdbId, season, episode) => vixsrcAttempt(tmdbId, type !== 'movie', season, episode) },
   { id: 'vidrock', name: 'VidRock', timeout: 100000, extract: vidrockExtractRaw },

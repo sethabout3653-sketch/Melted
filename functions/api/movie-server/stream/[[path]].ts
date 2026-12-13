@@ -1,4 +1,4 @@
-import { scrapeMovieStreams, listMovieProviders, toClientStreams, toClientProviders } from '../../../../src/server/x8rrMoviesEngine';
+import { scrapeMovieStreams, listMovieProviders, toClientStreams, toClientProviders, getDirectEmbedPayloadForProvider } from '../../../../src/server/x8rrMoviesEngine';
 
 // Fresh x8rr/movies clone is self-contained (upstream providers + pstream
 // included internally); edge full scans are subsetted in the engine for
@@ -36,12 +36,30 @@ export async function onRequest(context: {
   const rawMode = (url.searchParams.get('mode') || 'auto').trim().toLowerCase();
   const mode: 'auto' | 'pstream' | 'fallback' =
     rawMode === 'pstream' || rawMode === 'fallback' ? rawMode : 'auto';
+  const forceServer = url.searchParams.get('force') === 'server';
+  const embedOpts = {
+    color: url.searchParams.get('color') || undefined,
+    autoplay: url.searchParams.get('autoplay') || undefined,
+    subLang: url.searchParams.get('sub_lang') || undefined,
+  };
   try {
     if (parts[0] === 'movie' && parts[1]) {
+      if (!forceServer && requestedProvider === 'vidsrc') {
+        const payload = getDirectEmbedPayloadForProvider('vidsrc', 'movie', decodeURIComponent(parts[1]), undefined, undefined, embedOpts);
+        if (payload) {
+          return new Response(JSON.stringify({ ...payload, providers: toClientProviders(listMovieProviders()) }), { status: 200, headers: CORS_HEADERS });
+        }
+      }
       const streams = await scrapeMovieStreams('movie', decodeURIComponent(parts[1]), undefined, undefined, bypassCache, requestedProvider, { mode });
       return new Response(JSON.stringify({ streams: toClientStreams(streams), providers: toClientProviders(listMovieProviders()) }), { status: 200, headers: CORS_HEADERS });
     }
     if (parts[0] === 'tv' && parts[1] && parts[2] && parts[3]) {
+      if (!forceServer && requestedProvider === 'vidsrc') {
+        const payload = getDirectEmbedPayloadForProvider('vidsrc', 'tv', decodeURIComponent(parts[1]), decodeURIComponent(parts[2]), decodeURIComponent(parts[3]), embedOpts);
+        if (payload) {
+          return new Response(JSON.stringify({ ...payload, providers: toClientProviders(listMovieProviders()) }), { status: 200, headers: CORS_HEADERS });
+        }
+      }
       const streams = await scrapeMovieStreams(
         'tv',
         decodeURIComponent(parts[1]),

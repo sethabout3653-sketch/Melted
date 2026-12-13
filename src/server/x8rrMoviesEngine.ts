@@ -95,6 +95,11 @@ export interface ProviderTask {
   name: string;
   timeout?: number;
   wave?: 1 | 2 | 3;
+  // CF-protected hosts (e.g. VidSrc): server-side extraction from CF
+  // egress is rejected, so the resolver returns a direct-embed payload
+  // and the browser loads the player itself. See getDirectEmbedPayloadForProvider.
+  cfProtected?: boolean;
+  directEmbedDomains?: string[];
   extract: (
     type: 'movie' | 'tv',
     tmdbId: string,
@@ -593,6 +598,57 @@ function ensureMoviewebRegistered(): Promise<void> {
     })();
   }
   return moviewebRegistration;
+}
+
+export interface DirectEmbedPayload {
+  mode: 'direct-embed';
+  source: string;
+  src: string;
+  fallbacks: string[];
+}
+
+export function buildDirectEmbedUrl(
+  base: string,
+  type: 'movie' | 'tv',
+  tmdbId: string | number,
+  season?: number | string,
+  episode?: number | string,
+  opts?: { color?: string; autoplay?: string; subLang?: string }
+): string {
+  const p = new URLSearchParams();
+  if (opts?.color) p.set('color', opts.color);
+  if (opts?.autoplay) p.set('autoplay', '1');
+  if (opts?.subLang) p.set('sub_lang', opts.subLang);
+  const root = base.replace(/\/+$/, '');
+  const path =
+    type === 'tv'
+      ? `/embed/tv/${encodeURIComponent(String(tmdbId))}/${Number(season) || 1}/${Number(episode) || 1}`
+      : `/embed/movie/${encodeURIComponent(String(tmdbId))}`;
+  const qs = p.toString();
+  return `${root}${path}${qs ? `?${qs}` : ''}`;
+}
+
+// Resolver branch for cfProtected sources: returns a direct-embed payload
+// WITHOUT any upstream fetch (the browser renders the embed from the
+// user's own IP). Null for normal server-extracted sources.
+export function getDirectEmbedPayloadForProvider(
+  providerId: string,
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season?: number | string,
+  episode?: number | string,
+  opts?: { color?: string; autoplay?: string; subLang?: string }
+): DirectEmbedPayload | null {
+  const task = getAllTasks(type).find((t) => t.id === providerId);
+  if (!task?.cfProtected) return null;
+  const domains = (task.directEmbedDomains?.length ? task.directEmbedDomains : ['https://vidsrc.to']).filter(Boolean);
+  if (!domains.length) return null;
+  return {
+    mode: 'direct-embed',
+    source: task.id,
+    src: buildDirectEmbedUrl(domains[0], type, tmdbId, season, episode, opts),
+    fallbacks: domains.slice(1).map((d) => buildDirectEmbedUrl(d, type, tmdbId, season, episode, opts)),
+  };
 }
 
 export async function listMovieProvidersAsync(): Promise<Array<{ id: string; name: string }>> {

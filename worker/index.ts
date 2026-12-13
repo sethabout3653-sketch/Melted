@@ -265,6 +265,26 @@ export default {
         return handleScramjetEdgeProxy(request, env, waitUntil);
       }
 
+      // Direct-embed shim for cfProtected sources: same-origin 302 to the
+      // real embed URL (referrer becomes our origin; domain rotation stays
+      // server-side in the registry).
+      const embedMatch = reqPath.match(/^\/embed\/vidsrc\/(movie|tv)\/([^/]+)(?:\/([^/]+)\/([^/]+))?\/?$/);
+      if (embedMatch) {
+        const [, etype, eid, es, ee] = embedMatch;
+        try {
+          const { getDirectEmbedPayloadForProvider } = await import('../src/server/x8rrMoviesEngine');
+          const payload = getDirectEmbedPayloadForProvider(
+            'vidsrc',
+            etype as 'movie' | 'tv',
+            decodeURIComponent(eid),
+            es ? decodeURIComponent(es) : undefined,
+            ee ? decodeURIComponent(ee) : undefined
+          );
+          if (payload) return Response.redirect(payload.src, 302);
+        } catch {}
+        return new Response('Not found', { status: 404 });
+      }
+
       const apiOrigin = (env as any)?.API_ORIGIN as string | undefined;
       if (apiOrigin && reqPath.startsWith('/api/movie-server/')) {
         const target = `${apiOrigin.replace(/\/+$/, '')}${reqPath}${url.search}`;

@@ -1,4 +1,4 @@
-import { scrapeMovieStreams, listMovieProviders, toClientStreams, toClientProviders, type ScrapeProgressEvent } from '../../../../src/server/x8rrMoviesEngine';
+import { scrapeMovieStreams, listMovieProviders, toClientStreams, toClientProviders, getDirectEmbedPayloadForProvider, type ScrapeProgressEvent } from '../../../../src/server/x8rrMoviesEngine';
 
 // Fresh x8rr/movies clone is self-contained (upstream providers + pstream
 // included internally); edge full scans are subsetted in the engine.
@@ -50,6 +50,7 @@ export async function onRequest(context: {
   const rawMode = (url.searchParams.get('mode') || 'auto').trim().toLowerCase();
   const mode: 'auto' | 'pstream' | 'fallback' =
     rawMode === 'pstream' || rawMode === 'fallback' ? rawMode : 'auto';
+  const forceServer = url.searchParams.get('force') === 'server';
 
   const { readable, writable } = new TransformStream();
   const writer = writable.getWriter();
@@ -79,6 +80,26 @@ export async function onRequest(context: {
 
   void (async () => {
     try {
+      // cfProtected source (VidSrc): direct-embed payload, no upstream fetch.
+      if (!forceServer && requestedProvider === 'vidsrc') {
+        const payload = getDirectEmbedPayloadForProvider(
+          'vidsrc',
+          isTv ? 'tv' : 'movie',
+          decodeURIComponent(parts[1]),
+          isTv ? decodeURIComponent(parts[2]) : undefined,
+          isTv ? decodeURIComponent(parts[3]) : undefined,
+          {
+            color: url.searchParams.get('color') || undefined,
+            autoplay: url.searchParams.get('autoplay') || undefined,
+            subLang: url.searchParams.get('sub_lang') || undefined,
+          }
+        );
+        if (payload) {
+          sendEvent('direct-embed', payload);
+          sendEvent('done', { streams: [], partialSent: false, providers: toClientProviders(listMovieProviders()) });
+          return;
+        }
+      }
       let partialSent = false;
       const streams = await scrapeMovieStreams(
         isTv ? 'tv' : 'movie',
