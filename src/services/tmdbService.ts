@@ -437,5 +437,60 @@ export const tmdbService = {
     } catch {
       return [];
     }
+  },
+
+  getMediaImages: async (
+    id: string | number,
+    mediaType: 'movie' | 'tv' = 'movie',
+    season?: number,
+    episode?: number
+  ): Promise<string[]> => {
+    try {
+      const numericId = await resolveTmdbId(id, mediaType);
+      if (!numericId) return [];
+      const urls: string[] = [];
+      const seen = new Set<string>();
+      const pushPath = (filePath?: string | null) => {
+        if (!filePath || seen.has(filePath)) return;
+        seen.add(filePath);
+        urls.push(`${IMAGE_BASE_URL}/w780${filePath}`);
+      };
+
+      if (mediaType === 'tv' && season && episode) {
+        try {
+          const epResp = await fetch(
+            `${TMDB_BASE_URL}/tv/${numericId}/season/${season}/episode/${episode}/images?api_key=${TMDB_DEFAULT_KEY}`
+          );
+          if (epResp.ok) {
+            const epData = await epResp.json();
+            const stills = Array.isArray(epData.stills) ? epData.stills : [];
+            stills
+              .slice()
+              .sort((a: any, b: any) => (b.vote_average || 0) - (a.vote_average || 0))
+              .slice(0, 8)
+              .forEach((s: any) => pushPath(s.file_path));
+          }
+        } catch {}
+      }
+
+      if (urls.length < 8) {
+        const resp = await fetch(
+          `${TMDB_BASE_URL}/${mediaType}/${numericId}/images?api_key=${TMDB_DEFAULT_KEY}&include_image_language=en,null`
+        );
+        if (resp.ok) {
+          const data = await resp.json();
+          const backdrops = Array.isArray(data.backdrops) ? data.backdrops : [];
+          backdrops
+            .slice()
+            .sort((a: any, b: any) => (b.vote_average || 0) - (a.vote_average || 0))
+            .slice(0, 12)
+            .forEach((b: any) => pushPath(b.file_path));
+        }
+      }
+
+      return urls.slice(0, 12);
+    } catch {
+      return [];
+    }
   }
 };

@@ -135,8 +135,12 @@ const cliPort = portEqArg
   : portArgIdx !== -1
     ? process.argv[portArgIdx + 1]
     : undefined;
-const PORT = cliPort || process.env.PORT || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+const envPort = process.env.PORT ? Number(process.env.PORT) : undefined;
+// In development, nginx binds container PORT=8080 and proxies to 3000; never collide on 8080 if --port is omitted.
+const PORT =
+  cliPort ||
+  (!IS_PROD && (!envPort || envPort === 8080) ? 3000 : envPort || 3000);
 
 // Allow Google Sign-In OAuth popups to postMessage cleanly across all origins
 app.use((req, res, next) => {
