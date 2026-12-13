@@ -2,6 +2,7 @@ import { EsrbRatingCode, GameRatingInfo } from '../types/game';
 
 export const ESRB_ORIGIN = 'https://www.esrb.org';
 export const ESRB_SEARCH_ENDPOINT = 'https://www.esrb.org/wp-json/esrb/v1/search';
+export const ESRB_GAMES_ENDPOINT = 'https://www.esrb.org/wp-json/esrb/v1/games';
 
 export const OFFICIAL_ESRB_IMAGE_PATHS: Record<EsrbRatingCode, string> = {
   E: '/wp-content/themes/esrb/assets/images/E.svg',
@@ -309,6 +310,37 @@ export interface EsrbFetchResult {
   rating: GameRatingInfo | null;
 }
 
+function parseEsrbGamesResults(data: any): ParsedEsrbResult[] {
+  const arr: any[] = Array.isArray(data) ? data : data?.results || data?.items || data?.games || [];
+  const codeMap: Record<string, EsrbRatingCode> = {
+    E: 'E',
+    E10PLUS: 'E10+',
+    'E10+': 'E10+',
+    T: 'T',
+    M: 'M',
+    AO: 'AO',
+    RP: 'RP',
+  };
+  const out: ParsedEsrbResult[] = [];
+  for (const it of arr) {
+    const rawCode = String(it?.rating || '').trim().toUpperCase().replace(/\s+/g, '');
+    const code = codeMap[rawCode];
+    if (!code || !it?.title) continue;
+    out.push({
+      title: String(it.title).trim(),
+      esrbUrl: String(it.url || ''),
+      platforms: Array.isArray(it.platforms) ? it.platforms.join(', ') : String(it.platforms || ''),
+      code,
+      label: String(it.ratingName || '') || getEsrbLabelForCode(code),
+      badgePath: OFFICIAL_ESRB_IMAGE_PATHS[code],
+      descriptors: Array.isArray(it.contentDescriptors) ? it.contentDescriptors.join(', ') : String(it.contentDescriptors || ''),
+      interactiveElements: Array.isArray(it.interactiveElements) ? it.interactiveElements.join(', ') : String(it.interactiveElements || ''),
+      synopsis: String(it.ratingSummary || it.synopsis || ''),
+    });
+  }
+  return out;
+}
+
 export async function fetchEsrbRatingDetailed(gameName: string): Promise<EsrbFetchResult> {
   const query = cleanGameTitleForEsrbQuery(gameName);
   if (!query || normalizeEsrbTitle(query).replace(/\s+/g, '').length < 2) {
@@ -328,6 +360,35 @@ export async function fetchEsrbRatingDetailed(gameName: string): Promise<EsrbFet
   const all: ParsedEsrbResult[] = [];
   const seenCand = new Set<string>();
   let sawResponse = false;
+  // Primary: structured games endpoint with limit=25 (exact entries that
+  // the relevance-ranked HTML search buries below spin-offs/DLC).
+  for (const qv of queries) {
+    if (qv.startsWith('"')) continue;
+    try {
+      const gRes = await fetch(`${ESRB_GAMES_ENDPOINT}?q=${encodeURIComponent(qv)}&limit=25`, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!gRes.ok) continue;
+      sawResponse = true;
+      const gData: any = await gRes.json().catch(() => null);
+      for (const cand of parseEsrbGamesResults(gData)) {
+        const key = `${cand.esrbUrl}|${cand.code}|${cand.title}`;
+        if (!seenCand.has(key)) {
+          seenCand.add(key);
+          all.push(cand);
+        }
+      }
+      const gBest = pickBestEsrbMatch(gameName, all);
+      if (gBest) {
+        return { status: 'matched', rating: buildGameRatingInfoFromEsrb(gBest) };
+      }
+    } catch {}
+  }
   for (const qv of queries) {
     try {
       const url = `${ESRB_SEARCH_ENDPOINT}?searchKeyword=${encodeURIComponent(qv)}`;
