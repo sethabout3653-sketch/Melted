@@ -825,7 +825,7 @@ export async function scrapeMovieStreams(
     const wave1 = scoped ? allProviders : allProviders.filter((p) => FAST_WAVE1_IDS.has(p.id));
     const wave2 = scoped ? [] : allProviders.filter((p) => !FAST_WAVE1_IDS.has(p.id));
     if (wave1.length) {
-      await runBatch(wave1, 'pstream', Math.round((scoped ? 75_000 : 14_000) * edgeScale), scoped ? 3_000 : 3_000, scoped ? 1 : 3);
+      await runBatch(wave1, 'pstream', Math.round((scoped ? 120_000 : 14_000) * edgeScale), scoped ? 3_000 : 3_000, scoped ? 1 : 3);
     }
     if (!scoped && collectLiveOnly().length < 8 && wave2.length && !options?.signal?.aborted) {
       emit({ phase: 'fallback', providerId: firstTask.id, providerName: firstTask.name, state: 'connecting', message: 'Searching deeper servers...' });
