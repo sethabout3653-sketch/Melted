@@ -233,6 +233,12 @@ export function pickBestEsrbMatch(
         if (extra.length <= 3 && extra.every((t) => ALLOWED_EXTRA.has(t)) && !extra.some(isNumeralToken)) score = 84;
       }
 
+      // DLC/bundle/pack entries are not the base game: deprioritize them
+      // below the acceptance threshold unless the query itself asks for one.
+      if (score > 80 && !/\b(bundle|pack|dlc)\b/.test(qNorm) && /\b(bundle|pack|dlc)\b/.test(rNorm)) {
+        score = 80;
+      }
+
       if (score > bestScore) {
         bestScore = score;
         best = cand;
