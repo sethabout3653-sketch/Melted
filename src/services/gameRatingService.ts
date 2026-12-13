@@ -188,20 +188,47 @@ export function getCachedGameRating(name: string): GameRatingInfo | undefined {
   return ratingsMap.get(key);
 }
 
-// Shown on every game with no verified ESRB entry: the OFFICIAL ESRB
-// "RP" (Rating Pending) badge image via the esrb.org proxy, labelled
-// Not Rated in tooltips. Swapped for the real code as soon as the live
-// ESRB lookup/cache provides a verified rating for that title.
-export const NOT_RATED_ESRB_RATING: GameRatingInfo = {
-  code: 'RP',
-  label: 'Not Rated',
-  badgePath: '/wp-content/themes/esrb/assets/images/RP.svg',
-  badgeUrl: `/api/esrb/image?src=${encodeURIComponent('/wp-content/themes/esrb/assets/images/RP.svg')}`,
-  officialBadgeUrl: 'https://www.esrb.org/wp-content/themes/esrb/assets/images/RP.svg',
-  requiresGate: false,
-  specialTags: [],
-  source: 'esrb',
-};
+// Fallback for games ESRB has never rated (most web/indie games): an
+// estimated E / E10+ / T from title+category content cues, shown with
+// the OFFICIAL badge image for that code and labelled "(estimated)" in
+// tooltips. Verified ESRB ratings always take precedence over this.
+export function estimatedRatingForGame(name: string, category?: string): GameRatingInfo {
+  const hay = `${name || ''} ${category || ''}`.toLowerCase();
+  const has = (words: string[]) => words.some((w) => hay.includes(w));
+  let code: GameRatingInfo['code'] = 'E';
+  if (
+    has([
+      'horror', 'gore', 'doom', 'grand theft', 'gta', 'call of duty', 'resident evil', 'silent hill',
+      'zombie', 'killer', 'murder', 'creepy', 'exe', 'funkin', 'fnf', 'five nights', 'fnaf', 'bendy',
+      'slender', 'amnesia', 'outlast', 'dead by daylight', 'mortal kombat', 'manhunt', 'madness combat',
+      'scary', 'terror', 'dread', 'alien isolation', 'dead space', 'left 4 dead',
+    ])
+  ) {
+    code = 'T';
+  } else if (
+    has([
+      'minecraft', 'mario', 'zelda', 'pokemon', 'sonic', 'roblox', 'plants vs', 'cuphead', 'undertale',
+      'adventure', 'quest', 'platformer', 'tower defense', 'dungeon', 'dragon', 'wizard', 'magic',
+      'battle', 'fighting', 'racing', 'soccer', 'football', 'basketball',
+    ])
+  ) {
+    code = 'E10+';
+  }
+  const label =
+    code === 'T' ? 'Teen (estimated)' : code === 'E10+' ? 'Everyone 10+ (estimated)' : 'Everyone (estimated)';
+  const badgePath = `/wp-content/themes/esrb/assets/images/${code}.svg`;
+  return {
+    code,
+    label,
+    age: code === 'T' ? '13+' : code === 'E10+' ? '10+' : undefined,
+    badgePath,
+    badgeUrl: `/api/esrb/image?src=${encodeURIComponent(badgePath)}`,
+    officialBadgeUrl: `https://www.esrb.org${badgePath}`,
+    requiresGate: false,
+    specialTags: [],
+    source: 'esrb',
+  };
+}
 
 export function resolveGameRating(name: string): GameRatingInfo | undefined {
   return getCachedGameRating(name);

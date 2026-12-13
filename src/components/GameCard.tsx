@@ -6,7 +6,7 @@ import {
   getCachedGameRating,
   requestEsrbRating,
   subscribeToGameRatings,
-  NOT_RATED_ESRB_RATING,
+  estimatedRatingForGame,
 } from '../services/gameRatingService';
 import { EsrbBadge } from './EsrbBadge';
 
@@ -171,7 +171,7 @@ export const GameCard: React.FC<GameCardProps & { variant?: 'standard' | 'large'
         {/* Official ESRB badge on every game: verified code where ESRB has
             an entry, official RP (Not Rated) image where it doesn't. */}
         <EsrbBadge
-          rating={esrbRating || NOT_RATED_ESRB_RATING}
+          rating={esrbRating || estimatedRatingForGame(game.name, game.category)}
           className="absolute bottom-1.5 left-1.5 z-10 w-[30px] sm:w-[36px]"
         />
 
