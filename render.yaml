@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: free
     buildCommand: npm install --include=dev && npm run build
-    startCommand: NODE_OPTIONS=--max-old-space-size=384 npm start
+    startCommand: NODE_OPTIONS=--max-old-space-size=256 npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
