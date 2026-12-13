@@ -216,25 +216,33 @@ async function vidsrcExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
   try {
     const isTV = type !== 'movie';
     const srcPath = isTV ? `${tmdbId}/${season}/${episode}` : String(tmdbId);
-    // Mirror fallback chain (DivineChile/vidsrc-scraper PROVIDERS): the
-    // same backend player on several domains; first src wins.
-    const MIRRORS = ['https://vidsrc.sh', 'https://vidsrc2.ru', 'https://vidsrc.ir', 'https://vidsrc.me'];
+    // Mirror fallback chain (DivineChile/vidsrc-scraper PROVIDERS) with
+    // retries + backoff: one instant failure pass (rate-limit 403/429,
+    // 5xx, network reset) must NOT end the job in under a second — cycle
+    // every mirror repeatedly with growing waits before giving up.
+    const MIRRORS = ['https://vidsrc.sh', 'https://vidsrc2.ru', 'https://vidsrc.ir', 'https://vidsrc.me', 'https://vidsrc.to'];
+    const ROUND_BACKOFF_MS = [3000, 8000, 15000, 25000];
     let src = '';
-    for (const base of MIRRORS) {
-      try {
-        const apiResp = await fetch(`${base}/vs_src.php?type=${isTV ? 'tv' : 'movie'}&id=${srcPath}`, {
-          headers: apiBrowserHeaders(base + '/', { Accept: 'application/json, text/plain, */*' }),
-          signal: AbortSignal.timeout(70000),
-        });
-        if (!apiResp.ok) continue;
-        const srcText = await apiResp.text();
+    outer: for (let round = 0; round <= ROUND_BACKOFF_MS.length; round++) {
+      for (const base of MIRRORS) {
         try {
-          src = JSON.parse(srcText)?.src || '';
-        } catch {
-          src = '';
-        }
-        if (src) break;
-      } catch {}
+          const apiResp = await fetch(`${base}/vs_src.php?type=${isTV ? 'tv' : 'movie'}&id=${srcPath}`, {
+            headers: apiBrowserHeaders(base + '/', { Accept: 'application/json, text/plain, */*' }),
+            signal: AbortSignal.timeout(70000),
+          });
+          if (!apiResp.ok) continue;
+          const srcText = await apiResp.text();
+          try {
+            src = JSON.parse(srcText)?.src || '';
+          } catch {
+            src = '';
+          }
+          if (src) break outer;
+        } catch {}
+      }
+      if (round < ROUND_BACKOFF_MS.length) {
+        await new Promise((res) => setTimeout(res, ROUND_BACKOFF_MS[round]));
+      }
     }
     if (!src) return [];
 
@@ -858,7 +866,7 @@ async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | 
 // landing CFG -> player CONFIG -> stream API -> WASM decrypt -> source
 // URLs, played through our stream-through proxy (never the embed page).
 export const OWN_PROVIDERS: ProviderTask[] = [
-  { id: 'vidsrc', name: 'VidSrc', timeout: 70000, extract: vidsrcExtractRaw },
+  { id: 'vidsrc', name: 'VidSrc', timeout: 120000, extract: vidsrcExtractRaw },
 ];
 
 export { vidsrcExtractRaw, autoembedExtractRaw, vidrockExtractRaw, vidzeeExtractRaw };
