@@ -585,8 +585,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       }
     }
 
-    // Immediately stop any prior video playback and clear old episode state
-    stopCurrentPlayback();
+    // Stop prior playback only on an actual episode change. Scan retries
+    // (retryCount/scanMode reruns) must not kill a playing stream: the
+    // mount effect reloads via its own deps when needed.
+    if (isEpisodeChanged) stopCurrentPlayback();
     hasStartedPlayingRef.current = false;
     if (isEpisodeChanged) {
       setCurrentTime(0);
@@ -676,11 +678,33 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         }
       };
 
+      // While a stream is actively playing, never switch away from it just
+      // because a later job/scan landed more streams: append-only merge
+      // preserving the playing URL's index. Switching happens only via
+      // failover when the playing stream actually dies.
+      if (hasStartedPlayingRef.current && activePlaybackUrlRef.current) {
+        const curUrl = activePlaybackUrlRef.current;
+        const existingNow = streamsRef.current;
+        if (existingNow.some((s) => s.url === curUrl)) {
+          const seenUrlsNow = new Set(existingNow.map((s) => s.url));
+          const mergedNow = [...existingNow, ...incomingList.filter((s) => s?.url && !seenUrlsNow.has(s.url))];
+          const idxNow = mergedNow.findIndex((s) => s.url === curUrl);
+          streamsRef.current = mergedNow;
+          setStreams(mergedNow);
+          if (idxNow >= 0) setCurrentStreamIndex(idxNow);
+          harvestCaptions(incomingList);
+          return;
+        }
+      }
+
       const existing = streamsRef.current;
       if (scanMode === 'fallback' && existing.length > 0) {
         const seenUrls = new Set(existing.map((s) => s.url));
         const merged = [...existing, ...incomingList.filter((s) => !seenUrls.has(s.url))];
-        const nextIdx = merged.length > existing.length ? existing.length : 0;
+        const activeIdx = activePlaybackUrlRef.current
+          ? merged.findIndex((s) => s.url === activePlaybackUrlRef.current)
+          : -1;
+        const nextIdx = merged.length > existing.length ? existing.length : Math.max(0, activeIdx);
         streamsRef.current = merged;
         setStreams(merged);
         setCurrentStreamIndex(nextIdx);
@@ -826,6 +850,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         'mw-vidlink-hd',
         'mw-vidlink-sd',
         'vidsrc',
+        'twoembed',
       ];
       const ordered = WAVE1.filter((id) => !listedIds.length || listedIds.includes(id));
       const jobs = [...ordered, ...listedIds.filter((id) => !ordered.includes(id))];
@@ -834,6 +859,17 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       const collected: ResolvedMovieStream[] = [];
       const seenCollectedUrls = new Set<string>();
       let responded = false;
+      // Free-plan orchestration: the frontend drives one provider per
+      // Worker invocation (small, stateless, quota-safe) and stops the
+      // moment enough streams are in hand instead of letting every
+      // server job run to completion.
+      const jobCtrls = new Set<AbortController>();
+      let earlyStop = false;
+      const abortScanJobs = () => {
+        jobCtrls.forEach((c) => {
+          try { c.abort(); } catch {}
+        });
+      };
       const pretty = (id: string) => nameById.get(id) || id.replace(/^./, (c) => c.toUpperCase());
 
       const runJob = async (pid: string, phase: 'pstream' | 'fallback', perJobTimeoutMs: number) => {
@@ -853,6 +889,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         if (retryCount > 0) p.set('refresh', '1');
         if (scanMode === 'fallback') p.set('mode', 'fallback');
         const jobCtrl = new AbortController();
+        jobCtrls.add(jobCtrl);
         const onParentAbort = () => jobCtrl.abort();
         abortCtrl.signal.addEventListener('abort', onParentAbort, { once: true });
         const jobTimer = window.setTimeout(() => jobCtrl.abort(), perJobTimeoutMs);
@@ -870,6 +907,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               fresh.forEach((s) => seenCollectedUrls.add(s.url));
               collected.push(...fresh);
               applyResolvedStreams([...collected], false);
+              // Enough in hand: stop paying for the remaining servers.
+              if (collected.length >= 3) {
+                earlyStop = true;
+                abortScanJobs();
+              }
             }
           } else {
             setServerAttempts((prev) => {
@@ -883,6 +925,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           if (abortCtrl.signal.aborted) throw err;
           responded = true;
         } finally {
+          jobCtrls.delete(jobCtrl);
           window.clearTimeout(jobTimer);
           abortCtrl.signal.removeEventListener('abort', onParentAbort);
         }
@@ -896,12 +939,25 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       // previously-cached titles ever connected. Streams are applied as
       // each job lands, so a slow job doesn't block playback.
       const wave1Jobs = jobs.filter((id) => WAVE1.includes(id));
-      await Promise.all(wave1Jobs.map((pid) => runJob(pid, 'pstream', 60_000)));
+      const wave1All = Promise.all(wave1Jobs.map((pid) => runJob(pid, 'pstream', 60_000)));
+      // Proceed after a grace window instead of waiting out the slowest
+      // dead server (VidSrc on CF burns ~55s of retries): abort stragglers
+      // client-side and move to Wave 2.
+      let softTimer: number | undefined;
+      await Promise.race([
+        wave1All,
+        new Promise<void>((resolveSoft) => {
+          softTimer = window.setTimeout(resolveSoft, 20_000);
+        }),
+      ]);
+      if (softTimer) window.clearTimeout(softTimer);
+      if (!earlyStop) abortScanJobs();
+      await wave1All.catch(() => {});
 
-      // Wave 2: only probe remaining package servers if Wave 1 didn't already get enough live streams
+      // Wave 2: only probe remaining servers if Wave 1 didn't already get enough live streams
       const wave2Jobs = jobs.filter((id) => !WAVE1.includes(id));
       for (let i = 0; i < wave2Jobs.length; i += 10) {
-        if (cancelled || collected.length >= 6) break;
+        if (cancelled || earlyStop || collected.length >= 3) break;
         await Promise.all(wave2Jobs.slice(i, i + 10).map((pid) => runJob(pid, 'fallback', 25_000)));
       }
 
@@ -1088,8 +1144,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       }
     }
 
+    let failoverExhausted = false;
     const failoverToNext = () => {
-      if (cancelled) return;
+      if (cancelled || failoverExhausted) return;
+      console.warn('[frost-player] failover from', stream.providerName, 'started=', streamStarted, 'rs=', video.readyState, 't=', Math.round(video.currentTime || 0));
       if (stallTimer) clearTimeout(stallTimer);
       const preserved = getPreservedResumeTime();
       if (preserved && preserved > 5) {
@@ -1124,6 +1182,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         setStatus('loading');
         setConnectionPhase('fallback');
         setStatusMessage('Expanding search across all servers...');
+        failoverExhausted = true;
         setScanMode('fallback');
       } else if (!autoRefreshedRef.current) {
         // Signed URLs expire (esp. on edge): one fresh re-scan before giving up.
@@ -1132,8 +1191,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         setSwitchingServerLabel(null);
         setStatus('loading');
         setStatusMessage('Servers expired — refreshing...');
+        failoverExhausted = true;
         setRetryCount((c) => c + 1);
       } else {
+        failoverExhausted = true;
         setSwitchingServerLabel(null);
         setStatus('error');
         setStatusMessage('All tested servers were unavailable. Click Retry to scan again.');
@@ -1411,6 +1472,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (cancelled) return;
+          if (data.fatal) {
+            console.warn('[frost-player] HLS fatal', stream.providerName, data.type, data.details, (data as any)?.response?.code ?? '', 'started=', streamStarted);
+          }
 
           if (!data.fatal) {
             if (
@@ -1544,7 +1608,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       video.removeEventListener('error', onNativeError);
       stopCurrentPlayback();
     };
-  }, [activeStreamUrl, retryCount, media.id, isTV, season, episode, activeEpisodeKey, stopCurrentPlayback, getPreservedResumeTime]);
+  }, [activeStreamUrl, retryCount, scanMode, media.id, isTV, season, episode, activeEpisodeKey, stopCurrentPlayback, getPreservedResumeTime]);
 
   // ---------- Load Selected Caption File ----------
   useEffect(() => {

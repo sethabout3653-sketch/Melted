@@ -364,9 +364,26 @@ async function looksLikeMedia(r: Response): Promise<boolean> {
   }
   reader.cancel().catch(() => {});
   if (n < MIN_SEGMENT_BYTES) return false;
-  const firstChunk = chunks[0]?.subarray(0, 32) || new Uint8Array(0);
-  const head = new TextDecoder().decode(firstChunk).trimStart();
-  return !head.startsWith('<') && !head.startsWith('{');
+  const merged = new Uint8Array(Math.min(n, 2048));
+  {
+    let off = 0;
+    for (const ch of chunks) {
+      if (off >= merged.length) break;
+      merged.set(ch.subarray(0, merged.length - off), off);
+      off += ch.byteLength;
+    }
+  }
+  const head = new TextDecoder().decode(merged.subarray(0, 32)).trimStart();
+  if (head.startsWith('<') || head.startsWith('{')) return false;
+  // Real HLS segments start with MPEG-TS sync bytes (0x47 every 188 bytes)
+  // or an ISO-BMFF box (ftyp/styp) for fMP4, or EBML magic for WebM.
+  // Decoy CDNs serve PNG/image segments behind valid playlists — binary
+  // garbage that passes naive checks but hangs every demuxer.
+  if (merged[0] === 0x47 && (merged.length < 189 || merged[188] === 0x47)) return true;
+  const box = new TextDecoder().decode(merged.subarray(4, 8));
+  if (box === 'ftyp' || box === 'styp') return true;
+  if (merged[0] === 0x1a && merged[1] === 0x45 && merged[2] === 0xdf && merged[3] === 0xa3) return true;
+  return false;
 }
 
 async function isAlive(
@@ -467,7 +484,18 @@ async function isAlive(
           const vct = (vr.headers.get('content-type') || '').toLowerCase();
           const vtext = await vr.text();
           if (vct.includes('text/html') || vtext.trimStart().startsWith('<') || !vtext.trimStart().startsWith('#EXTM3U')) return 'dead';
-          return 'live';
+          // Probe the first segment too: some CDNs serve valid playlists
+          // over decoy image segments that no demuxer can play.
+          const segRef = vtext.split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
+          if (!segRef) return 'live';
+          const segUrl = childUrl(segRef, vr.url || vUrl, new URL(vUrl).searchParams.get('token'));
+          const sr = await get(segUrl, { Range: 'bytes=0-2047' });
+          if (sr.status === 404 || sr.status === 410 || sr.status === 401 || sr.status === 403) {
+            sr.body?.cancel().catch(() => {});
+            return 'dead';
+          }
+          if (!sr.ok) return 'unverified';
+          return (await looksLikeMedia(sr)) ? 'live' : 'dead';
         } catch (e: any) {
           return e?.name === 'TimeoutError' ? 'unverified' : 'dead';
         }

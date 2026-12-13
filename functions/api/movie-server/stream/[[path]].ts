@@ -36,10 +36,44 @@ export async function onRequest(context: {
   const rawMode = (url.searchParams.get('mode') || 'auto').trim().toLowerCase();
   const mode: 'auto' | 'pstream' | 'fallback' =
     rawMode === 'pstream' || rawMode === 'fallback' ? rawMode : 'auto';
+
+  // Edge Cache API (free, per-PoP): cache successful scoped-job responses
+  // for 5 minutes so repeat plays of the same title/provider cost zero
+  // upstream subrequests. Signed stream URLs expire fast, hence the short
+  // TTL; refresh=1 always bypasses. Guarded — no-op where unavailable.
+  const edgeCache: any = (() => {
+    try {
+      return ((globalThis as any).caches?.default as any) || null;
+    } catch {
+      return null;
+    }
+  })();
+  const cacheKeyUrl = new URL(url.toString());
+  cacheKeyUrl.searchParams.delete('refresh');
+  const cacheReq = new Request(cacheKeyUrl.toString(), { method: 'GET' });
+  if (!bypassCache && edgeCache) {
+    try {
+      const hit = await edgeCache.match(cacheReq);
+      if (hit) return hit;
+    } catch {}
+  }
+  const jsonResponse = async (streams: Awaited<ReturnType<typeof scrapeMovieStreams>>) => {
+    const res = new Response(JSON.stringify({ streams: toClientStreams(streams), providers: toClientProviders(listMovieProviders()) }), {
+      status: 200,
+      headers: { ...CORS_HEADERS, 'Cache-Control': 'public, max-age=300' },
+    });
+    if (!bypassCache && edgeCache && streams.length > 0) {
+      try {
+        await edgeCache.put(cacheReq, res.clone());
+      } catch {}
+    }
+    return res;
+  };
+
   try {
     if (parts[0] === 'movie' && parts[1]) {
       const streams = await scrapeMovieStreams('movie', decodeURIComponent(parts[1]), undefined, undefined, bypassCache, requestedProvider, { mode });
-      return new Response(JSON.stringify({ streams: toClientStreams(streams), providers: toClientProviders(listMovieProviders()) }), { status: 200, headers: CORS_HEADERS });
+      return jsonResponse(streams);
     }
     if (parts[0] === 'tv' && parts[1] && parts[2] && parts[3]) {
       const streams = await scrapeMovieStreams(
@@ -51,7 +85,7 @@ export async function onRequest(context: {
         requestedProvider,
         { mode }
       );
-      return new Response(JSON.stringify({ streams: toClientStreams(streams), providers: toClientProviders(listMovieProviders()) }), { status: 200, headers: CORS_HEADERS });
+      return jsonResponse(streams);
     }
     return new Response(JSON.stringify({ error: 'Invalid movie stream path' }), {
       status: 400,

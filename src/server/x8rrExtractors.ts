@@ -563,9 +563,8 @@ async function vidzeeExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
     const servers = [
       { id: 'v6:English', label: 'English' },
       ...englishLangs.map((l) => ({ id: 'v4:' + l, label: 'Acme ' + l })),
-      // Peak carries many TV episodes v6 lacks (e.g. South Park S1/S26)
-      // and works from CF egress — include it for TV as well as movies.
-      { id: 'peak', label: 'Peak' },
+      // NOTE: no 'peak' server — its CDN serves PNG-image decoy segments
+      // behind valid playlists (verified byte-level); unplayable everywhere.
       { id: 'dcloud', label: 'Dcloud' },
       { id: 'tik', label: 'TCloud' },
     ];
@@ -573,7 +572,9 @@ async function vidzeeExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
     const results = await Promise.all(
       servers.map(async (server): Promise<MovieStream | null> => {
         try {
-          const r = await fetch(`${CORE}/streams/${path}?s=${encodeURIComponent(server.id)}`, {
+          // e=0 selects the plaintext payload (current player protocol);
+          // without it some servers answer cipher blobs we cannot decrypt.
+          const r = await fetch(`${CORE}/streams/${path}?s=${encodeURIComponent(server.id)}&e=0`, {
             headers: HEADERS,
             // dcloud/tik often hang or 502 slowly; bound the whole
             // extractor by this instead of starving the client timeout.
