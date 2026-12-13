@@ -563,10 +563,9 @@ async function vidzeeExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
     const servers = [
       { id: 'v6:English', label: 'English' },
       ...englishLangs.map((l) => ({ id: 'v4:' + l, label: 'Acme ' + l })),
-      // NOTE: no 'peak' server — its CDN serves PNG-image decoy segments
-      // behind valid playlists (verified byte-level); unplayable everywhere.
-      { id: 'dcloud', label: 'Dcloud' },
-      { id: 'tik', label: 'TCloud' },
+      // NOTE: no 'peak'/'tik' (PNG-image decoy segments) and no 'dcloud'
+      // (playlist real but segments hard-429 from CF egress) — all three
+      // verified unplayable; only v6/v4 English servers are real here.
     ];
 
     const results = await Promise.all(
@@ -578,7 +577,7 @@ async function vidzeeExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
             headers: HEADERS,
             // dcloud/tik often hang or 502 slowly; bound the whole
             // extractor by this instead of starving the client timeout.
-            signal: AbortSignal.timeout(server.id === 'dcloud' || server.id === 'tik' ? 6000 : 8000),
+            signal: AbortSignal.timeout(8000),
           });
           if (!r.ok) return null;
           const data: any = await r.json();

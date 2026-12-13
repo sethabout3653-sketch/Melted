@@ -457,6 +457,14 @@ async function isAlive(
         .map((l) => l.trim())
         .find((l) => l && !l.startsWith('#'));
       if (!ref) return 'unverified';
+      // Duration decoy check (complete VOD playlists only): EXTINF totals
+      // far from the TMDB runtime expose trailer/wrong-title clips that
+      // segment probes alone would pass.
+      if (text.includes('#EXT-X-ENDLIST') && expectedSec && expectedSec > 120) {
+        let totalSec = 0;
+        for (const m of text.matchAll(/#EXTINF:(\d+(?:\.\d+)?)/g)) totalSec += parseFloat(m[1]) || 0;
+        if (totalSec > 0 && (totalSec < expectedSec * 0.55 || totalSec > expectedSec * 1.9)) return 'dead';
+      }
       if (edge) {
         // Cheap availability probe: master playlists often pass while every
         // variant/segment is blocked from CF IPs (false-live otherwise).
@@ -468,7 +476,7 @@ async function isAlive(
             // Media playlist: first ref is a segment — probe it with a small
             // Range and require binary media bytes back.
             const vr = await get(vUrl, { Range: 'bytes=0-2047' });
-            if (vr.status === 404 || vr.status === 410 || vr.status === 401 || vr.status === 403) {
+            if (vr.status === 404 || vr.status === 410 || vr.status === 401 || vr.status === 403 || vr.status === 429) {
               vr.body?.cancel().catch(() => {});
               return 'dead';
             }
@@ -476,7 +484,7 @@ async function isAlive(
             return (await looksLikeMedia(vr)) ? 'live' : 'dead';
           }
           const vr = await get(vUrl);
-          if (vr.status === 404 || vr.status === 410 || vr.status === 401 || vr.status === 403) {
+          if (vr.status === 404 || vr.status === 410 || vr.status === 401 || vr.status === 403 || vr.status === 429) {
             vr.body?.cancel().catch(() => {});
             return 'dead';
           }
@@ -484,13 +492,18 @@ async function isAlive(
           const vct = (vr.headers.get('content-type') || '').toLowerCase();
           const vtext = await vr.text();
           if (vct.includes('text/html') || vtext.trimStart().startsWith('<') || !vtext.trimStart().startsWith('#EXTM3U')) return 'dead';
+          if (vtext.includes('#EXT-X-ENDLIST') && expectedSec && expectedSec > 120) {
+            let vTotalSec = 0;
+            for (const m of vtext.matchAll(/#EXTINF:(\d+(?:\.\d+)?)/g)) vTotalSec += parseFloat(m[1]) || 0;
+            if (vTotalSec > 0 && (vTotalSec < expectedSec * 0.55 || vTotalSec > expectedSec * 1.9)) return 'dead';
+          }
           // Probe the first segment too: some CDNs serve valid playlists
           // over decoy image segments that no demuxer can play.
           const segRef = vtext.split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
           if (!segRef) return 'live';
           const segUrl = childUrl(segRef, vr.url || vUrl, new URL(vUrl).searchParams.get('token'));
           const sr = await get(segUrl, { Range: 'bytes=0-2047' });
-          if (sr.status === 404 || sr.status === 410 || sr.status === 401 || sr.status === 403) {
+          if (sr.status === 404 || sr.status === 410 || sr.status === 401 || sr.status === 403 || sr.status === 429) {
             sr.body?.cancel().catch(() => {});
             return 'dead';
           }
@@ -791,9 +804,10 @@ export async function scrapeMovieStreams(
                 fallbackSlots[idx][si] = { ...stream, sourceProvider: stream.provider, sourceProviderName: stream.providerName };
               }
             });
-            // Edge: deep variant probe only for the first 2 streams of each
-            // provider (siblings share the CDN); keeps subrequests in budget.
-            let edgeVariantBudget = 2;
+            // Edge: deep variant+segment probe for the first 6 streams of
+            // each provider; keeps subrequests in budget while ensuring
+            // decoy streams later in the list can't slip through unchecked.
+            let edgeVariantBudget = 6;
             await Promise.all(
               extracted.map(async (stream, si) => {
                 if (!stream || !isValidMediaUrl(stream.url)) return;
