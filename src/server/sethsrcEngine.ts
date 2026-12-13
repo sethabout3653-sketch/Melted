@@ -10,7 +10,6 @@ import {
   scrapeMovieCaptions,
   handleMovieStreamProxy,
   handleMovieCaptionProxy,
-  registerExtraMovieProviders,
   listMovieProviders,
   listMovieProvidersAsync,
   toClientStreams,
@@ -19,12 +18,11 @@ import {
   type ScrapeProgressEvent,
 } from './x8rrMoviesEngine';
 
-import { VIDLINK_PROVIDER } from './vidlinkExtractor';
-import { MOVIEWEB_PROVIDERS } from './moviewebProviders';
 import { initX8rrMusicEngine } from './x8rrMusicEngine';
 
 export function initSethsrcEngine(app: express.Express, baseDir: string) {
-  registerExtraMovieProviders([VIDLINK_PROVIDER, ...MOVIEWEB_PROVIDERS]);
+  // MovieWeb/VidLink providers register lazily via the engine on first
+  // movie scrape/list (keeps their heavy imports out of startup memory).
 
 
 
