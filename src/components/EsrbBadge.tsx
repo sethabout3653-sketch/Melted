@@ -18,7 +18,7 @@ export const EsrbBadge: React.FC<EsrbBadgeProps> = ({ rating, className = '' }) 
   }
 
   const tooltip = [
-    `Rating: ${rating.label} (${rating.code})`,
+    rating.label === 'Not Rated' ? 'ESRB: No rating found for this game' : `Rating: ${rating.label} (${rating.code})`,
     rating.esrbTitle ? `Matched: ${rating.esrbTitle}` : '',
     rating.descriptors ? `Content: ${rating.descriptors}` : '',
   ]

@@ -184,10 +184,24 @@ export function getCachedGameRating(name: string): GameRatingInfo | undefined {
   const key = normalizeRatingLookupKey(name);
   if (!key) return undefined;
   // Real verified ratings only (ESRB snapshot cache / live ESRB lookup).
-  // NEVER invent a rating from the title text: unrated games show no
-  // badge instead of a confident fake E/T/M.
+  // NEVER invent a letter rating from the title text.
   return ratingsMap.get(key);
 }
+
+// Shown on every game with no verified ESRB entry: the OFFICIAL ESRB
+// "RP" (Rating Pending) badge image via the esrb.org proxy, labelled
+// Not Rated in tooltips. Swapped for the real code as soon as the live
+// ESRB lookup/cache provides a verified rating for that title.
+export const NOT_RATED_ESRB_RATING: GameRatingInfo = {
+  code: 'RP',
+  label: 'Not Rated',
+  badgePath: '/wp-content/themes/esrb/assets/images/RP.svg',
+  badgeUrl: `/api/esrb/image?src=${encodeURIComponent('/wp-content/themes/esrb/assets/images/RP.svg')}`,
+  officialBadgeUrl: 'https://www.esrb.org/wp-content/themes/esrb/assets/images/RP.svg',
+  requiresGate: false,
+  specialTags: [],
+  source: 'esrb',
+};
 
 export function resolveGameRating(name: string): GameRatingInfo | undefined {
   return getCachedGameRating(name);

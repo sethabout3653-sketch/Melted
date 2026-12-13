@@ -6,6 +6,7 @@ import {
   getCachedGameRating,
   requestEsrbRating,
   subscribeToGameRatings,
+  NOT_RATED_ESRB_RATING,
 } from '../services/gameRatingService';
 import { EsrbBadge } from './EsrbBadge';
 
@@ -167,13 +168,12 @@ export const GameCard: React.FC<GameCardProps & { variant?: 'standard' | 'large'
           <Heart className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${isFavorite ? 'fill-current' : ''}`} />
         </button>
 
-        {/* Official ESRB Rating Badge (Only shown for games with a verified real ESRB rating) */}
-        {esrbRating && (
-          <EsrbBadge
-            rating={esrbRating}
-            className="absolute bottom-1.5 left-1.5 z-10 w-[30px] sm:w-[36px]"
-          />
-        )}
+        {/* Official ESRB badge on every game: verified code where ESRB has
+            an entry, official RP (Not Rated) image where it doesn't. */}
+        <EsrbBadge
+          rating={esrbRating || NOT_RATED_ESRB_RATING}
+          className="absolute bottom-1.5 left-1.5 z-10 w-[30px] sm:w-[36px]"
+        />
 
         {/* Hover Play Overlay */}
         <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center justify-center pointer-events-none">
