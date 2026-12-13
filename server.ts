@@ -5583,6 +5583,18 @@ async function startServer() {
     console.log(`🔥 Frosted server running on http://0.0.0.0:${PORT} (Mode: ${IS_PROD ? 'Production' : 'Development'})`);
     console.log(`Scramjet runtime mounted at /scram/ with the local Wisp route at ${WISP_PATH}.`);
 
+    // Render free-tier keep-alive: ping our own public health URL every
+    // 14 minutes (Render spins free services down after ~15 min idle).
+    // Going through the public URL counts as incoming traffic.
+    const renderPublicUrl = String(process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, '');
+    if (renderPublicUrl) {
+      const ping = () => {
+        fetch(`${renderPublicUrl}/api/health`, { signal: AbortSignal.timeout(10000) }).catch(() => {});
+      };
+      const keepAliveTimer = setInterval(ping, 14 * 60 * 1000);
+      (keepAliveTimer as any)?.unref?.();
+      console.log(`Render keep-alive: pinging ${renderPublicUrl}/api/health every 14 minutes.`);
+    }
   });
 }
 

@@ -20,10 +20,11 @@ import {
 } from './x8rrMoviesEngine';
 
 import { VIDLINK_PROVIDER } from './vidlinkExtractor';
+import { MOVIEWEB_PROVIDERS } from './moviewebProviders';
 import { initX8rrMusicEngine } from './x8rrMusicEngine';
 
 export function initSethsrcEngine(app: express.Express, baseDir: string) {
-  registerExtraMovieProviders([VIDLINK_PROVIDER]);
+  registerExtraMovieProviders([VIDLINK_PROVIDER, ...MOVIEWEB_PROVIDERS]);
 
 
 

@@ -570,26 +570,34 @@ export function listMovieProviders(): Array<{ id: string; name: string; sourcePr
   return out;
 }
 
-// Register the local server's extra providers (MovieWeb-wrapped tasks +
-// VidLink) on every runtime, including Cloudflare. Dynamic import keeps
-// node:vm/WASM-only pieces from breaking the Worker at load time; any
-// failure just leaves the own extractors active.
-// VidLink (4texas4/movie-scraper protocol: fu.wasm getAdv token ->
-// vidlink.pro/api/b/...) registers lazily: its extractor needs node:vm +
-// Go-WASM, so it only actually runs on the local Node server; on CF the
-// dynamic import is attempted and failures are caught, leaving the own
-// extractors active. (Historical name kept for existing call sites.)
-let vidlinkRegistration: Promise<void> | null = null;
+// Full movie-server registration for NON-edge runtimes (Render / local
+// Node): MovieWeb-wrapped tasks + VidLink + all MovieWeb sources. On
+// Cloudflare Workers this is a no-op (the edge list is VidZee-only and
+// the vm/WASM pieces can't run there anyway). Dynamic imports are lazy
+// and failures are caught. (Historical name kept for existing call sites.)
+let moviewebRegistration: Promise<void> | null = null;
 function ensureMoviewebRegistered(): Promise<void> {
-  if (!vidlinkRegistration) {
-    vidlinkRegistration = (async () => {
+  if (isEdgeWorkerRuntime()) return Promise.resolve();
+  if (!moviewebRegistration) {
+    moviewebRegistration = (async () => {
+      try {
+        const m = await import('./moviewebProviders');
+        for (const t of m.MOVIEWEB_PROVIDERS) EXTRA_PROVIDERS.set(t.id, t);
+      } catch {}
       try {
         const v = await import('./vidlinkExtractor');
         if (v.VIDLINK_PROVIDER) EXTRA_PROVIDERS.set(v.VIDLINK_PROVIDER.id, v.VIDLINK_PROVIDER);
       } catch {}
+      try {
+        const a = await import('./moviewebAllProviders');
+        for (const t of a.MOVIEWEB_ALL_TASKS) EXTRA_PROVIDERS.set(t.id, t);
+      } catch {}
+      // If registration failed (e.g. cold-start limits), allow a retry on
+      // the next invocation instead of caching the miss.
+      if (![...EXTRA_PROVIDERS.keys()].some((id) => id.startsWith('mw-') || id.startsWith('mwsrc-'))) moviewebRegistration = null;
     })();
   }
-  return vidlinkRegistration;
+  return moviewebRegistration;
 }
 
 export async function listMovieProvidersAsync(): Promise<Array<{ id: string; name: string }>> {
