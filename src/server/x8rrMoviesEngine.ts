@@ -559,11 +559,7 @@ export function listMovieProviders(): Array<{ id: string; name: string; sourcePr
   const out: Array<{ id: string; name: string; sourceProvider: string }> = [];
   for (const p of getAllTasks('movie')) {
     if (seen.has(p.id)) continue;
-    // CF edge: only list providers that can actually extract there.
-    // (VidSrc/AutoEmbed/VixSrc: 403 from CF egress; VidRock: dummy CF
-    // sources; VidPrime: 429; VidSpark: dead; 2Embed: IP-bound tokens;
-    // VidLink: node:vm/WASM unavailable.) Local server lists all.
-    if (isEdgeWorkerRuntime() && p.id !== 'vidzee') continue;
+    // All registered providers are listed on every runtime (CF included).
     seen.add(p.id);
     out.push({ id: p.id, name: p.name, sourceProvider: p.id });
   }
@@ -577,7 +573,6 @@ export function listMovieProviders(): Array<{ id: string; name: string; sourcePr
 // and failures are caught. (Historical name kept for existing call sites.)
 let moviewebRegistration: Promise<void> | null = null;
 function ensureMoviewebRegistered(): Promise<void> {
-  if (isEdgeWorkerRuntime()) return Promise.resolve();
   if (!moviewebRegistration) {
     moviewebRegistration = (async () => {
       try {
