@@ -717,9 +717,10 @@ async function vidsparkExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?:
 async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | string, episode?: number | string): Promise<MovieStream[]> {
   const BASE = 'https://vidsrc.buzz';
   const API = BASE + '/pl/api.php';
-  // Edge: race results only — per-candidate mint/check fetches blow the
-  // 50-subrequest invocation budget.
-  const MAX_MINTS = isEdgeRuntime() ? 0 : 4;
+  // Minting costs one fetch per missing candidate; scoped edge jobs have
+  // budget headroom (race+mint ≈ 7 fetches before engine liveness), and
+  // race-only misses playable servers on many titles.
+  const MAX_MINTS = 4;
   const browserHeaders = {
     'User-Agent': UA,
     Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -844,6 +845,7 @@ async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | 
           url,
           type: (c.type === 'mp4' ? 'file' : 'hls') as 'hls' | 'file',
           englishVerified: /\benglish\b/i.test(serverName),
+          serverName,
         };
       })
     );
@@ -857,7 +859,7 @@ async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | 
         url: s.url,
         type: s.type,
         provider: 'twoembed',
-        providerName: s.englishVerified ? '2Embed English' : '2Embed',
+        providerName: s.serverName ? `2Embed ${s.serverName}` : s.englishVerified ? '2Embed English' : '2Embed',
         headers: { Referer: BASE + '/', Origin: BASE },
         englishVerified: s.englishVerified,
       });

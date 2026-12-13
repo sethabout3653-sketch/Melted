@@ -582,14 +582,21 @@ function getActiveProviders(type: 'movie' | 'tv', requestedProvider?: string): P
   return ordered;
 }
 
+// Servers verified to return playable streams from Cloudflare egress
+// (audited across the catalog): everything else is IP-blocked from CF,
+// bound to WASM/node:vm (unavailable in workerd), or serves decoys there.
+const CF_GOOD_PROVIDER_IDS = new Set(['vidzee', 'mw-vidzee-english', 'twoembed']);
+
 export function listMovieProviders(): Array<{ id: string; name: string; sourceProvider?: string }> {
   const seen = new Set<string>();
   const out: Array<{ id: string; name: string; sourceProvider: string }> = [];
+  const edge = isEdgeWorkerRuntime();
   for (const p of getAllTasks('movie')) {
     if (seen.has(p.id)) continue;
-    // All registered providers are listed on every runtime (CF included).
+    if (edge && !CF_GOOD_PROVIDER_IDS.has(p.id)) continue;
     seen.add(p.id);
     out.push({ id: p.id, name: p.name, sourceProvider: p.id });
+    if (out.length >= 50) break;
   }
   return out;
 }
