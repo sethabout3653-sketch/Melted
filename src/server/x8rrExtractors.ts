@@ -216,16 +216,25 @@ async function vidsrcExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
   try {
     const isTV = type !== 'movie';
     const srcPath = isTV ? `${tmdbId}/${season}/${episode}` : String(tmdbId);
-    const apiResp = await fetch(`https://vidsrc.sh/vs_src.php?type=${isTV ? 'tv' : 'movie'}&id=${srcPath}`, {
-      headers: apiBrowserHeaders('https://vidsrc.sh/', { Accept: 'application/json, text/plain, */*' }),
-      signal: AbortSignal.timeout(15000),
-    });
-    const srcText = await apiResp.text();
+    // Mirror fallback chain (DivineChile/vidsrc-scraper PROVIDERS): the
+    // same backend player on several domains; first src wins.
+    const MIRRORS = ['https://vidsrc.sh', 'https://vidsrc2.ru', 'https://vidsrc.ir', 'https://vidsrc.me'];
     let src = '';
-    try {
-      src = JSON.parse(srcText)?.src || '';
-    } catch {
-      return [];
+    for (const base of MIRRORS) {
+      try {
+        const apiResp = await fetch(`${base}/vs_src.php?type=${isTV ? 'tv' : 'movie'}&id=${srcPath}`, {
+          headers: apiBrowserHeaders(base + '/', { Accept: 'application/json, text/plain, */*' }),
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!apiResp.ok) continue;
+        const srcText = await apiResp.text();
+        try {
+          src = JSON.parse(srcText)?.src || '';
+        } catch {
+          src = '';
+        }
+        if (src) break;
+      } catch {}
     }
     if (!src) return [];
 
