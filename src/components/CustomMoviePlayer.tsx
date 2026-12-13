@@ -134,18 +134,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const hlsRef = useRef<Hls | null>(null);
   const activePlaybackUrlRef = useRef<string | null>(null);
   const activeEpisodeKey = `${media.id}:${isTV ? `s${season}e${episode}` : 'movie'}`;
-  // cfProtected VidSrc on Cloudflare hosts: resolver returns a
-  // direct-embed payload and the browser renders it via our same-origin
-  // 302 shim — no server extraction, no CF egress to the provider.
-  // Localhost keeps the server-side extraction/proxy path.
-  const isCloudflareHost =
-    typeof window !== 'undefined' && /(^|\.)(workers\.dev|pages\.dev)$/.test(window.location.hostname);
-  const embedShimUrl = isTV
-    ? `/embed/vidsrc/tv/${media.id}/${season}/${episode}`
-    : `/embed/vidsrc/movie/${media.id}`;
-  const fallbackOpenUrl = isTV
-    ? `https://vidsrc.to/embed/tv/${media.id}/${season}/${episode}`
-    : `https://vidsrc.to/embed/movie/${media.id}`;
   const playingEpisodeKeyRef = useRef<string>('');
 
   const stopCurrentPlayback = useCallback(() => {
@@ -191,9 +179,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   // Stream status & automatic failover
   const [status, setStatus] = useState<'loading' | 'playing' | 'error'>('loading');
   const [statusMessage, setStatusMessage] = useState('Searching servers...');
-  const [directEmbed, setDirectEmbed] = useState<{ src: string; fallbacks: string[] } | null>(null);
-  const [showEscape, setShowEscape] = useState(false);
-  const embedLoadedRef = useRef(false);
   const [connectionPhase, setConnectionPhase] = useState<'pstream' | 'fallback' | 'player'>('pstream');
   const [serverAttempts, setServerAttempts] = useState<
     Array<{
@@ -459,7 +444,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
   // ---------- Load Subtitles from Engine (Per Episode & Synchronized) ----------
   useEffect(() => {
-    if (isCloudflareHost) return;
     let cancelled = false;
     // Reset previous episode subtitle cues and list immediately
     setCaptionCues([]);
@@ -581,42 +565,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     streamsRef.current = streams;
   }, [streams]);
 
-  // CF-protected VidSrc on Cloudflare hosts: ask our resolver for the
-  // direct-embed payload (no upstream fetch server-side), then mount the
-  // iframe via the same-origin shim. Other hosts keep the job pipeline.
-  useEffect(() => {
-    if (!isCloudflareHost) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const qs = isTV ? `tv/${media.id}/${season}/${episode}` : `movie/${media.id}`;
-        const r = await fetch(`/api/movie-server/stream/${qs}?provider=vidsrc`, { signal: AbortSignal.timeout(10000) });
-        if (!r.ok || cancelled) return;
-        const data: any = await r.json().catch(() => null);
-        if (data?.mode === 'direct-embed' && data?.src) {
-          setDirectEmbed({ src: String(data.src), fallbacks: Array.isArray(data.fallbacks) ? data.fallbacks.map(String) : [] });
-        }
-      } catch {}
-    })();
-    return () => { cancelled = true; };
-  }, [isCloudflareHost, media.id, isTV, season, episode]);
-
-  // Escape hatch: if the cross-origin iframe never fires load within 8s,
-  // surface the "Open directly" link (load also fires for error pages,
-  // so this is a hint, not a detector).
-  useEffect(() => {
-    if (!isCloudflareHost) return;
-    embedLoadedRef.current = false;
-    setShowEscape(false);
-    const t = window.setTimeout(() => {
-      if (!embedLoadedRef.current) setShowEscape(true);
-    }, 8000);
-    return () => window.clearTimeout(t);
-  }, [isCloudflareHost, embedShimUrl]);
-
   // ---------- Stream Resolver & Automatic P-Stream First + Fallback Selection ----------
   useEffect(() => {
-    if (isCloudflareHost) return;
     let cancelled = false;
     const isEpisodeChanged = prevEpisodeKeyRef.current !== activeEpisodeKey;
     prevEpisodeKeyRef.current = activeEpisodeKey;
@@ -1059,7 +1009,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   // ---------- Mount and Play Active Stream URL (never tear down when SSE updates list with same URL) ----------
   const activeStreamUrl = streams[currentStreamIndex]?.url || '';
   useEffect(() => {
-    if (isCloudflareHost) return;
     const video = videoRef.current;
     const currentList = streamsRef.current.length ? streamsRef.current : streams;
     const stream = currentList[currentStreamIndex];
@@ -2276,62 +2225,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
   const progressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
   const bufferedPercent = duration > 0 ? (bufferedTime / duration) * 100 : 0;
-
-  // Cloudflare-hosted movies (cfProtected VidSrc): render the direct
-  // embed via our same-origin 302 shim — the browser loads vidsrc.to
-  // from the user's own IP, bypassing CF extraction entirely.
-  if (isCloudflareHost) {
-    return (
-      <div className="relative w-full h-full bg-black flex flex-col overflow-hidden select-none font-sans">
-        <div className="absolute top-0 inset-x-0 z-10 flex items-center gap-3 px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] bg-gradient-to-b from-black/85 to-transparent">
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Back to browse"
-            className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-white flex items-center justify-center transition-all cursor-pointer shrink-0"
-          >
-            <X className="w-5 h-5" />
-          </button>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-sm sm:text-base font-bold text-white truncate drop-shadow">{title}</h1>
-              <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider bg-white/15 border border-white/20 rounded-full px-2 py-0.5 text-white/85">
-                VidSrc (embedded)
-              </span>
-            </div>
-            {isTV && (
-              <p className="text-xs text-[var(--brand-blue)] font-semibold tabular-nums truncate max-w-[200px] sm:max-w-md">
-                Season {season} · Episode {episode}
-              </p>
-            )}
-          </div>
-        </div>
-        <iframe
-          key={embedShimUrl}
-          src={embedShimUrl}
-          title={title}
-          className="flex-1 w-full h-full border-0"
-          allowFullScreen
-          allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-          referrerPolicy="origin"
-          onLoad={() => { embedLoadedRef.current = true; }}
-        />
-        {showEscape && (
-          <div className="absolute bottom-4 right-4 z-10 flex items-center gap-2 bg-black/75 border border-white/15 rounded-full pl-3 pr-1.5 py-1.5 text-xs text-white/85 backdrop-blur">
-            <span>Not playing?</span>
-            <a
-              href={directEmbed?.src || fallbackOpenUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="bg-[var(--brand-blue)] hover:bg-[var(--brand-blue-hover)] text-white font-semibold rounded-full px-2.5 py-1 transition-colors"
-            >
-              Open directly
-            </a>
-          </div>
-        )}
-      </div>
-    );
-  }
 
   return (
     <div
