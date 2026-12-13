@@ -134,6 +134,16 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const hlsRef = useRef<Hls | null>(null);
   const activePlaybackUrlRef = useRef<string | null>(null);
   const activeEpisodeKey = `${media.id}:${isTV ? `s${season}e${episode}` : 'movie'}`;
+  // On Cloudflare-hosted origins, CF egress is blocked by VidSrc (403) and
+  // Workers can't run its WASM decrypt, so movies bypass CF entirely:
+  // the browser loads the vidsrc.to embed directly (residential IP).
+  // Localhost keeps the server-side extraction/proxy path.
+  const isCloudflareHost =
+    typeof window !== 'undefined' && /(^|\.)(workers\.dev|pages\.dev)$/.test(window.location.hostname);
+  const useDirectEmbed = isCloudflareHost;
+  const directEmbedUrl = isTV
+    ? `https://vidsrc.to/embed/tv/${media.id}/${season}/${episode}`
+    : `https://vidsrc.to/embed/movie/${media.id}`;
   const playingEpisodeKeyRef = useRef<string>('');
 
   const stopCurrentPlayback = useCallback(() => {
@@ -444,6 +454,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
   // ---------- Load Subtitles from Engine (Per Episode & Synchronized) ----------
   useEffect(() => {
+    if (useDirectEmbed) return;
     let cancelled = false;
     // Reset previous episode subtitle cues and list immediately
     setCaptionCues([]);
@@ -567,6 +578,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
   // ---------- Stream Resolver & Automatic P-Stream First + Fallback Selection ----------
   useEffect(() => {
+    if (useDirectEmbed) return;
     let cancelled = false;
     const isEpisodeChanged = prevEpisodeKeyRef.current !== activeEpisodeKey;
     prevEpisodeKeyRef.current = activeEpisodeKey;
@@ -1009,6 +1021,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   // ---------- Mount and Play Active Stream URL (never tear down when SSE updates list with same URL) ----------
   const activeStreamUrl = streams[currentStreamIndex]?.url || '';
   useEffect(() => {
+    if (useDirectEmbed) return;
     const video = videoRef.current;
     const currentList = streamsRef.current.length ? streamsRef.current : streams;
     const stream = currentList[currentStreamIndex];
@@ -2225,6 +2238,43 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
   const progressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
   const bufferedPercent = duration > 0 ? (bufferedTime / duration) * 100 : 0;
+
+  // Cloudflare-hosted movies: bypass CF extraction entirely and load the
+  // vidsrc.to embed directly in the browser (residential IP + browser WASM
+  // both work there; CF egress is rejected by VidSrc at every mirror).
+  if (useDirectEmbed) {
+    return (
+      <div className="relative w-full h-full bg-black flex flex-col overflow-hidden select-none font-sans">
+        <div className="absolute top-0 inset-x-0 z-10 flex items-center gap-3 px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] bg-gradient-to-b from-black/85 to-transparent">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Back to browse"
+            className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-white flex items-center justify-center transition-all cursor-pointer shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <div className="min-w-0">
+            <h1 className="text-sm sm:text-base font-bold text-white truncate drop-shadow">{title}</h1>
+            {isTV && (
+              <p className="text-xs text-[var(--brand-blue)] font-semibold tabular-nums truncate max-w-[200px] sm:max-w-md">
+                Season {season} · Episode {episode}
+              </p>
+            )}
+          </div>
+        </div>
+        <iframe
+          key={directEmbedUrl}
+          src={directEmbedUrl}
+          title={title}
+          className="flex-1 w-full h-full border-0"
+          allowFullScreen
+          allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+          referrerPolicy="origin"
+        />
+      </div>
+    );
+  }
 
   return (
     <div
