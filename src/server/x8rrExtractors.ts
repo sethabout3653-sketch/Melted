@@ -844,27 +844,12 @@ async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | 
   }
 }
 
-function firstNonEmpty(...fns: ExtractFn[]): ExtractFn {
-  return async (...args) => {
-    for (const fn of fns) {
-      const streams = await fn(...args);
-      if (streams.length) return streams;
-    }
-    return [];
-  };
-}
-
+// Movies: VidSrc ONLY. Flow follows isg32/vidsrc (v2.vidsrc.me/embed/
+// {imdbId}, which now lands on the vidsrc.sh player): vs_src.php ->
+// landing CFG -> player CONFIG -> stream API -> WASM decrypt -> source
+// URLs, played through our stream-through proxy (never the embed page).
 export const OWN_PROVIDERS: ProviderTask[] = [
-  { id: 'vidsrc', name: 'VidSrc', extract: firstNonEmpty(vidsrcExtractRaw, autoembedExtractRaw) },
-  { id: 'autoembed', name: 'AutoEmbed', extract: autoembedExtractRaw },
-  // VixSrc: TMDB-direct flow as in SimoneFelici/vixsrc-scraper
-  // (/api/movie/{tmdbId} -> embed page -> masterPlaylist?token&expires).
-  { id: 'vixsrc', name: 'VixSrc', extract: (type, tmdbId, season, episode) => vixsrcAttempt(tmdbId, type !== 'movie', season, episode) },
-  { id: 'vidrock', name: 'VidRock', extract: vidrockExtractRaw },
-  { id: 'vidzee', name: 'VidZee', extract: vidzeeExtractRaw },
-  { id: 'vidprime', name: 'VidPrime', extract: vidprimeExtractRaw },
-  { id: 'vidspark', name: 'VidSpark', extract: vidsparkExtractRaw },
-  { id: 'twoembed', name: '2Embed', extract: (type, tmdbId, season, episode) => twoembedAttempt(tmdbId, type !== 'movie', season, episode) },
+  { id: 'vidsrc', name: 'VidSrc', extract: vidsrcExtractRaw },
 ];
 
 export { vidsrcExtractRaw, autoembedExtractRaw, vidrockExtractRaw, vidzeeExtractRaw };

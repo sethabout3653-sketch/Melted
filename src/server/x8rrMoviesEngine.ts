@@ -569,28 +569,11 @@ export function listMovieProviders(): Array<{ id: string; name: string; sourcePr
 // VidLink) on every runtime, including Cloudflare. Dynamic import keeps
 // node:vm/WASM-only pieces from breaking the Worker at load time; any
 // failure just leaves the own extractors active.
-let moviewebRegistration: Promise<void> | null = null;
+// Movies are VidSrc-only now (see OWN_PROVIDERS): no MovieWeb/VidLink/
+// mwsrc registration on any runtime. Kept as a no-op so existing call
+// sites in the scrape/list paths remain unchanged.
 function ensureMoviewebRegistered(): Promise<void> {
-  if (!moviewebRegistration) {
-    moviewebRegistration = (async () => {
-      try {
-        const m = await import('./moviewebProviders');
-        for (const t of m.MOVIEWEB_PROVIDERS) EXTRA_PROVIDERS.set(t.id, t);
-      } catch {}
-      try {
-        const v = await import('./vidlinkExtractor');
-        if (v.VIDLINK_PROVIDER) EXTRA_PROVIDERS.set(v.VIDLINK_PROVIDER.id, v.VIDLINK_PROVIDER);
-      } catch {}
-      try {
-        const a = await import('./moviewebAllProviders');
-        for (const t of a.MOVIEWEB_ALL_TASKS) EXTRA_PROVIDERS.set(t.id, t);
-      } catch {}
-      // If MovieWeb registration failed (e.g. cold-isolate CPU limit),
-      // allow a retry on the next invocation instead of caching the miss.
-      if (![...EXTRA_PROVIDERS.keys()].some((id) => id.startsWith('mw-') || id.startsWith('mwsrc-'))) moviewebRegistration = null;
-    })();
-  }
-  return moviewebRegistration;
+  return Promise.resolve();
 }
 
 export async function listMovieProvidersAsync(): Promise<Array<{ id: string; name: string }>> {
