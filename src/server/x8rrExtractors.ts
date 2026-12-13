@@ -218,7 +218,7 @@ async function vidsrcExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
     const srcPath = isTV ? `${tmdbId}/${season}/${episode}` : String(tmdbId);
     const apiResp = await fetch(`https://vidsrc.sh/vs_src.php?type=${isTV ? 'tv' : 'movie'}&id=${srcPath}`, {
       headers: apiBrowserHeaders('https://vidsrc.sh/', { Accept: 'application/json, text/plain, */*' }),
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(15000),
     });
     const srcText = await apiResp.text();
     let src = '';
@@ -231,7 +231,7 @@ async function vidsrcExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
 
     const landHtml = await fetch(src, {
       headers: apiBrowserHeaders('https://vidsrc.sh/', { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' }),
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(15000),
     }).then((r) => r.text());
 
     const cfgMatch = landHtml.match(/window\.CFG\s*=\s*(\{[^}]+\})/);
@@ -241,7 +241,7 @@ async function vidsrcExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
 
     const playerHtml = await fetch(origin + cfg.playerUrl, {
       headers: apiBrowserHeaders(origin + '/', { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' }),
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(15000),
     }).then((r) => r.text());
 
     const configMatch = playerHtml.match(/window\.CONFIG\s*=\s*(\{.*?\});/s);
@@ -255,7 +255,7 @@ async function vidsrcExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
 
     const json = await fetch(streamApiUrl, {
       headers: apiBrowserHeaders(origin + '/', { Accept: 'application/json' }),
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(15000),
     }).then((r) => r.json());
 
     if (String(json?.status_code) !== '200' || !json.data) return [];
@@ -317,7 +317,7 @@ async function autoembedExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?
     const path = isTV ? `/embed/tv/${tmdbId}/${season}/${episode}` : `/embed/movie/${tmdbId}`;
     const srcResp = await fetch(`${PLAYER}/embed/va_src.php?path=${encodeURIComponent(path)}`, {
       headers: apiBrowserHeaders(PLAYER + path, { Accept: 'application/json, text/plain, */*' }),
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(15000),
     });
     if (!srcResp.ok) return [];
     const { src } = (await srcResp.json()) as { src?: string };
@@ -327,7 +327,7 @@ async function autoembedExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?
     const hostHeaders = apiBrowserHeaders(origin + '/');
     const page = await fetch(src, {
       headers: apiBrowserHeaders(PLAYER + '/', { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' }),
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(15000),
     }).then((r) => r.text());
 
     const cfgJson = page.match(/const CONFIG = (\{.*?\});\s*\n/s)?.[1];
@@ -339,7 +339,7 @@ async function autoembedExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?
     const apiUrl = `${cfg.streamDataApiUrl}?${q}&stream_urls&api_token=${encodeURIComponent(cfg.apiToken)}`;
     const j = await fetch(apiUrl, {
       headers: { ...hostHeaders, Accept: 'application/json' },
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(15000),
     }).then((r) => r.json());
 
     if (String(j?.status_code) !== '200' || !j.data) return [];
@@ -534,7 +534,7 @@ async function vidzeeExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
     const path = isTV ? `tv/${tmdbId}/${season}/${episode}` : `movie/${tmdbId}`;
     const langs = await fetch(`${CORE}/streams/languages/${path}`, {
       headers: HEADERS,
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(15000),
     })
       .then((r) => (r.ok ? r.json() : {}))
       .then((d: any) => (Array.isArray(d?.languages) ? (d.languages as string[]) : []))
