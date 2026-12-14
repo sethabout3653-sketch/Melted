@@ -22,9 +22,15 @@ const NON_ENGLISH_CODES = new Set([
 ]);
 
 const NON_ENGLISH_NAME_REGEX =
-  /\b(hindi|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|urdu|gujarati|bhojpuri|spanish|español|espanol|castellano|latino|french|français|francais|vf|vostfr|german|deutsch|italian|italiano|portuguese|português|portugues|brazilian|russian|arabic|chinese|mandarin|cantonese|japanese|korean|dutch|polish|turkish|vietnamese|ukrainian|indonesian|thai|persian|farsi|tagalog|filipino|romanian|czech|hungarian|greek|swedish|norwegian|danish|finnish|hebrew|dublado|croatian|serbian|bulgarian|zh|zho|chi|cn|pinyin|taiwanese|multi-audio|multi-sub|vost)\b/i;
+  /\b(hindi|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|urdu|gujarati|bhojpuri|spanish|español|espanol|castellano|latino|french|français|francais|france|truefrench|subfrench|vf|vfq|vfi|vostfr|german|deutsch|italian|italiano|portuguese|português|portugues|brazilian|russian|arabic|chinese|mandarin|cantonese|japanese|korean|dutch|polish|turkish|vietnamese|ukrainian|indonesian|thai|persian|farsi|tagalog|filipino|romanian|czech|hungarian|greek|swedish|norwegian|danish|finnish|hebrew|dublado|croatian|serbian|bulgarian|zh|zho|chi|cn|pinyin|taiwanese|multi-audio|multi-sub|multi-lang|vost|hdrezka|tugaflix|frembed|wiflix|coflix|kinokrad|wecima)\b/i;
 
-function isEnglishLanguageTag(lang?: string | null): boolean {
+const ENGLISH_FLAG_CODES = new Set(['', 'us', 'gb', 'uk', 'ca', 'au', 'nz', 'ie', 'en', 'usa']);
+
+export function isSuspectHscowCamUrl(url: string): boolean {
+  return /img\d*\.hscow\.com\/hls_mps\/[^/]+\/(?:360|480)\//i.test(url);
+}
+
+export function isEnglishLanguageTag(lang?: string | null): boolean {
   if (!lang || !lang.trim()) return true;
   const clean = lang.trim().toLowerCase();
   if (NON_ENGLISH_NAME_REGEX.test(clean)) return false;
@@ -34,7 +40,7 @@ function isEnglishLanguageTag(lang?: string | null): boolean {
   return true;
 }
 
-function isValidMediaUrl(raw: unknown): raw is string {
+export function isValidMediaUrl(raw: unknown): raw is string {
   if (typeof raw !== 'string') return false;
   const trimmed = raw.trim();
   if (!/^https?:\/\//i.test(trimmed)) return false;
@@ -48,7 +54,7 @@ function isEdgeRuntime(): boolean {
 
 // Browser-like headers for page/API fetches. Bare UA+Referer fetches from
 // Cloudflare egress IPs get 403'd by bot checks far more often.
-function apiBrowserHeaders(referer: string, extra: Record<string, string> = {}): Record<string, string> {
+export function apiBrowserHeaders(referer: string, extra: Record<string, string> = {}): Record<string, string> {
   let origin = '';
   try {
     origin = new URL(referer).origin;
@@ -89,9 +95,39 @@ function bytesToHex(bytes: Uint8Array): string {
   return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+let sharedImpitPromise: Promise<((input: string, init?: any) => Promise<Response>) | null> | null = null;
+
+export async function getFastFetcher(): Promise<(input: string, init?: any) => Promise<Response>> {
+  if (!isEdgeRuntime()) {
+    if (!sharedImpitPromise) {
+      sharedImpitPromise = import('impit')
+        .then((mod) => {
+          const client = new mod.Impit({ browser: 'chrome', ignoreTlsErrors: true, timeout: 9000 });
+          return (url: string, init?: any) => client.fetch(url, init) as unknown as Promise<Response>;
+        })
+        .catch(() => null);
+    }
+    const impitFetch = await sharedImpitPromise;
+    if (impitFetch) return impitFetch;
+  }
+  return (url: string, init?: any) => fetch(url, init);
+}
+
+export async function fastFetch(url: string, init?: any): Promise<Response> {
+  const fn = await getFastFetcher();
+  try {
+    return await fn(url, init);
+  } catch (err) {
+    if (!isEdgeRuntime()) {
+      return await fetch(url, init);
+    }
+    throw err;
+  }
+}
+
 async function fetchPageScripts(pageUrl: string): Promise<string[]> {
   const get = (u: string) =>
-    fetch(u, { headers: apiBrowserHeaders(u), signal: AbortSignal.timeout(70000) }).then((r) => {
+    fastFetch(u, { headers: apiBrowserHeaders(u), signal: AbortSignal.timeout(12000) }).then((r) => {
       if (!r.ok) throw new Error(`${u} ${r.status}`);
       return r.text();
     });
@@ -156,7 +192,7 @@ class RotatingKey {
 
 // WASM stream-url decryption (VidSrc/AutoEmbed encrypted stream_urls blobs).
 const wasmModuleCache = new Map<string, Promise<WebAssembly.Module>>();
-async function decryptWasmUrls(encB64: string, cfg: { wasm_url?: string; w?: string; wasm?: string }): Promise<string[]> {
+export async function decryptWasmUrls(encB64: string, cfg: { wasm_url?: string; w?: string; wasm?: string }): Promise<string[]> {
   // workerd bans dynamic WASM compilation — fail fast instead of burning
   // fetches + timeouts on VidSrc/AutoEmbed encrypted payloads at the edge.
   if (isEdgeRuntime()) throw new Error('WASM decryption unavailable on edge runtime');
@@ -192,7 +228,7 @@ async function decryptWasmUrls(encB64: string, cfg: { wasm_url?: string; w?: str
     .filter(Boolean);
 }
 
-function parseTokenResponse(text: string): string {
+export function parseTokenResponse(text: string): string {
   const t = String(text || '').trim();
   if (t.startsWith('{') || t.startsWith('[')) {
     try {
@@ -221,34 +257,28 @@ async function vidsrcExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
     // 5xx, network reset) must NOT end the job in under a second — cycle
     // every mirror repeatedly with growing waits before giving up.
     const MIRRORS = ['https://vidsrc.sh', 'https://vidsrc2.ru', 'https://vidsrc.ir', 'https://vidsrc.me', 'https://vidsrc.to'];
-    const ROUND_BACKOFF_MS = [3000, 8000, 15000, 25000];
     let src = '';
-    outer: for (let round = 0; round <= ROUND_BACKOFF_MS.length; round++) {
-      for (const base of MIRRORS) {
+    for (const base of MIRRORS) {
+      try {
+        const apiResp = await fastFetch(`${base}/vs_src.php?type=${isTV ? 'tv' : 'movie'}&id=${srcPath}`, {
+          headers: apiBrowserHeaders(base + '/', { Accept: 'application/json, text/plain, */*' }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!apiResp.ok) continue;
+        const srcText = await apiResp.text();
         try {
-          const apiResp = await fetch(`${base}/vs_src.php?type=${isTV ? 'tv' : 'movie'}&id=${srcPath}`, {
-            headers: apiBrowserHeaders(base + '/', { Accept: 'application/json, text/plain, */*' }),
-            signal: AbortSignal.timeout(70000),
-          });
-          if (!apiResp.ok) continue;
-          const srcText = await apiResp.text();
-          try {
-            src = JSON.parse(srcText)?.src || '';
-          } catch {
-            src = '';
-          }
-          if (src) break outer;
-        } catch {}
-      }
-      if (round < ROUND_BACKOFF_MS.length) {
-        await new Promise((res) => setTimeout(res, ROUND_BACKOFF_MS[round]));
-      }
+          src = JSON.parse(srcText)?.src || '';
+        } catch {
+          src = '';
+        }
+        if (src) break;
+      } catch {}
     }
     if (!src) return [];
 
-    const landHtml = await fetch(src, {
+    const landHtml = await fastFetch(src, {
       headers: apiBrowserHeaders('https://vidsrc.sh/', { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' }),
-      signal: AbortSignal.timeout(70000),
+      signal: AbortSignal.timeout(15000),
     }).then((r) => r.text());
 
     const cfgMatch = landHtml.match(/window\.CFG\s*=\s*(\{[^}]+\})/);
@@ -256,9 +286,9 @@ async function vidsrcExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
     const cfg = JSON.parse(cfgMatch[1]);
     const origin = new URL(src).origin;
 
-    const playerHtml = await fetch(origin + cfg.playerUrl, {
+    const playerHtml = await fastFetch(origin + cfg.playerUrl, {
       headers: apiBrowserHeaders(origin + '/', { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' }),
-      signal: AbortSignal.timeout(70000),
+      signal: AbortSignal.timeout(15000),
     }).then((r) => r.text());
 
     const configMatch = playerHtml.match(/window\.CONFIG\s*=\s*(\{.*?\});/s);
@@ -270,9 +300,9 @@ async function vidsrcExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
       ? `https://data.vidsrc.sh/api.php?type=tv&tmdb=${tmdbId}&season=${season}&episode=${episode}&stream_urls&api_token=${encodeURIComponent(config.apiToken)}`
       : `https://data.vidsrc.sh/api.php?type=movie&tmdb=${tmdbId}&stream_urls&api_token=${encodeURIComponent(config.apiToken)}`;
 
-    const json = await fetch(streamApiUrl, {
+    const json = await fastFetch(streamApiUrl, {
       headers: apiBrowserHeaders(origin + '/', { Accept: 'application/json' }),
-      signal: AbortSignal.timeout(70000),
+      signal: AbortSignal.timeout(15000),
     }).then((r) => r.json());
 
     if (String(json?.status_code) !== '200' || !json.data) return [];
@@ -332,9 +362,9 @@ async function autoembedExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?
     const PLAYER = 'https://player.autoembed.me';
     const isTV = type !== 'movie';
     const path = isTV ? `/embed/tv/${tmdbId}/${season}/${episode}` : `/embed/movie/${tmdbId}`;
-    const srcResp = await fetch(`${PLAYER}/embed/va_src.php?path=${encodeURIComponent(path)}`, {
+    const srcResp = await fastFetch(`${PLAYER}/embed/va_src.php?path=${encodeURIComponent(path)}`, {
       headers: apiBrowserHeaders(PLAYER + path, { Accept: 'application/json, text/plain, */*' }),
-      signal: AbortSignal.timeout(70000),
+      signal: AbortSignal.timeout(15000),
     });
     if (!srcResp.ok) return [];
     const { src } = (await srcResp.json()) as { src?: string };
@@ -342,9 +372,9 @@ async function autoembedExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?
 
     const origin = new URL(src).origin;
     const hostHeaders = apiBrowserHeaders(origin + '/');
-    const page = await fetch(src, {
+    const page = await fastFetch(src, {
       headers: apiBrowserHeaders(PLAYER + '/', { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' }),
-      signal: AbortSignal.timeout(70000),
+      signal: AbortSignal.timeout(15000),
     }).then((r) => r.text());
 
     const cfgJson = page.match(/const CONFIG = (\{.*?\});\s*\n/s)?.[1];
@@ -354,9 +384,9 @@ async function autoembedExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?
 
     const q = `tmdb=${tmdbId}&type=${isTV ? 'tv' : 'movie'}${isTV ? `&season=${season}&episode=${episode}` : ''}`;
     const apiUrl = `${cfg.streamDataApiUrl}?${q}&stream_urls&api_token=${encodeURIComponent(cfg.apiToken)}`;
-    const j = await fetch(apiUrl, {
+    const j = await fastFetch(apiUrl, {
       headers: { ...hostHeaders, Accept: 'application/json' },
-      signal: AbortSignal.timeout(70000),
+      signal: AbortSignal.timeout(15000),
     }).then((r) => r.json());
 
     if (String(j?.status_code) !== '200' || !j.data) return [];
@@ -373,7 +403,7 @@ async function autoembedExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?
       if (!tokens.has(o)) {
         tokens.set(
           o,
-          fetch(`${o}/generate.php?api_token=${encodeURIComponent(cfg.apiToken)}`, {
+          fastFetch(`${o}/generate.php?api_token=${encodeURIComponent(cfg.apiToken)}`, {
             headers: hostHeaders,
             signal: AbortSignal.timeout(5000),
           })
@@ -405,47 +435,125 @@ async function autoembedExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?
   }
 }
 
-// ---------- VixSrc (vixsrc.to; called with an already-resolved path id) ----------
+// ---------- VixSrc (https://github.com/SimoneFelici/vixsrc-scraper protocol) ----------
 
-export async function vixsrcAttempt(pathId: string, isTV: boolean, season?: number | string, episode?: number | string): Promise<MovieStream[]> {
-  const BASE = 'https://vixsrc.to';
+let cachedImpit: { fetch: (input: string, init?: any) => Promise<Response> } | null | undefined;
+async function getVixsrcFetcher(): Promise<(input: string, init?: any) => Promise<Response>> {
+  // Optional explicit HTTP/SOCKS proxy override (matches StreamViX VIXSRC_PROXY_URL support)
   try {
-    const path = isTV ? `/tv/${pathId}/${season}/${episode}` : `/movie/${pathId}`;
-    const api = await fetch(BASE + '/api' + path, {
+    const proxyUrl = typeof process !== 'undefined' ? process.env?.VIXSRC_PROXY_URL || process.env?.PROXY : undefined;
+    if (proxyUrl && !isEdgeRuntime()) {
+      const undici = await import('undici');
+      const dispatcher = new (undici as any).ProxyAgent(proxyUrl);
+      return (url: string, init?: any) => (fetch as any)(url, { ...init, dispatcher });
+    }
+  } catch {}
+
+  // Chrome TLS + HTTP/2 fingerprint impersonation (Node equivalent of scrapling's Fetcher.get)
+  if (cachedImpit === undefined && !isEdgeRuntime()) {
+    try {
+      const mod = await import('impit');
+      cachedImpit = new mod.Impit({ browser: 'chrome' }) as any;
+    } catch {
+      cachedImpit = null;
+    }
+  }
+  if (cachedImpit) {
+    return (url: string, init?: any) => cachedImpit!.fetch(url, init);
+  }
+  return (url: string, init?: any) => fetch(url, init);
+}
+
+export async function vixsrcAttempt(
+  pathId: string,
+  isTV: boolean,
+  season?: number | string,
+  episode?: number | string
+): Promise<MovieStream[]> {
+  const BASE = 'https://vixsrc.to';
+  const path = isTV ? `/tv/${pathId}/${season ?? 1}/${episode ?? 1}` : `/movie/${pathId}`;
+  const htmlHeaders = apiBrowserHeaders(BASE + path, {
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  });
+
+  const parsePlaylistFromHtml = (html: string): MovieStream[] => {
+    try {
+      const token =
+        html.match(/['"]token['"]\s*:\s*['"]([^'"]+)['"]/)?.[1] ||
+        html.match(/token\s*=\s*['"]([^'"]+)['"]/)?.[1];
+      const expires =
+        html.match(/['"]expires['"]\s*:\s*['"]([^'"]+)['"]/)?.[1] ||
+        html.match(/expires\s*=\s*['"]([^'"]+)['"]/)?.[1];
+      const rawUrl =
+        html.match(/masterPlaylist\s*=\s*\{[\s\S]*?url\s*:\s*['"]([^'"]+)['"]/)?.[1] ||
+        html.match(/masterPlaylist[\s\S]*?url\s*:\s*['"]([^'"]+)['"]/)?.[1] ||
+        html.match(/url\s*:\s*['"](https?:\/\/[^'"]+\.m3u8[^'"]*)['"]/)?.[1] ||
+        html.match(/https?:\/\/[^"'\s]+\.m3u8[^"'\s]*/i)?.[0];
+      if (!rawUrl) return [];
+
+      const fhd = /window\.canPlayFHD\s*=\s*true/i.test(html) || /1080p|fhd/i.test(html);
+      const u = new URL(rawUrl.replace(/\\\//g, '/'));
+      if (token) u.searchParams.set('token', token);
+      if (expires) u.searchParams.set('expires', expires);
+      u.searchParams.set('h', '1');
+      if (!u.searchParams.has('lang')) u.searchParams.set('lang', 'en');
+      const finalUrl = u.toString();
+      if (!isValidMediaUrl(finalUrl)) return [];
+
+      return [
+        {
+          url: finalUrl,
+          type: 'hls',
+          quality: fhd ? '1080p' : '720p',
+          provider: 'vixsrc',
+          providerName: 'VixSrc',
+          headers: { Referer: BASE + '/', Origin: BASE },
+        },
+      ];
+    } catch {
+      return [];
+    }
+  };
+
+  try {
+    const vixFetch = await getVixsrcFetcher();
+
+    // 1. Primary API flow: /api/movie/{id} or /api/tv/{id}/{s}/{ep}
+    const apiResp = await vixFetch(`${BASE}/api${path}`, {
       headers: apiBrowserHeaders(BASE + path, { Accept: 'application/json' }),
-      signal: AbortSignal.timeout(7000),
-    });
-    if (!api.ok) return [];
-    const { src } = (await api.json()) as { src?: string };
-    if (!src) return [];
-    const embed = await fetch(src.startsWith('http') ? src : BASE + src, {
-      headers: apiBrowserHeaders(BASE + path, { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' }),
-      signal: AbortSignal.timeout(7000),
-    });
-    if (!embed.ok) return [];
-    const html = await embed.text();
-    const token = html.match(/['"]token['"]\s*:\s*['"]([^'"]+)['"]/)?.[1];
-    const expires = html.match(/['"]expires['"]\s*:\s*['"]([^'"]+)['"]/)?.[1];
-    const url = html.match(/masterPlaylist[\s\S]*?url\s*:\s*['"]([^'"]+)['"]/)?.[1];
-    if (!token || !expires || !url) return [];
-    const fhd = /window\.canPlayFHD\s*=\s*true/.test(html);
-    const u = new URL(url.replace(/\\\//g, '/'));
-    u.searchParams.set('token', token);
-    u.searchParams.set('expires', expires);
-    if (fhd) u.searchParams.set('h', '1');
-    u.searchParams.set('lang', 'en');
-    const finalUrl = u.toString();
-    if (!isValidMediaUrl(finalUrl)) return [];
-    return [
-      {
-        url: finalUrl,
-        type: 'hls',
-        quality: fhd ? '1080p' : undefined,
-        provider: 'vixsrc',
-        providerName: 'VixSrc',
-        headers: { Referer: BASE + '/', Origin: BASE },
-      },
-    ];
+      signal: AbortSignal.timeout(10000),
+    }).catch(() => null);
+
+    if (apiResp?.ok) {
+      const text = await apiResp.text().catch(() => '');
+      try {
+        const data = JSON.parse(text);
+        const srcVal = data?.src || data?.url || data?.playlist;
+        if (srcVal && typeof srcVal === 'string') {
+          const srcUrl = srcVal.startsWith('http') ? srcVal : `${BASE}${srcVal.startsWith('/') ? '' : '/'}${srcVal}`;
+          const embedResp = await vixFetch(srcUrl, {
+            headers: htmlHeaders,
+            signal: AbortSignal.timeout(12000),
+          }).catch(() => null);
+          if (embedResp?.ok) {
+            const parsed = parsePlaylistFromHtml(await embedResp.text().catch(() => ''));
+            if (parsed.length) return parsed;
+          }
+        }
+      } catch {}
+    }
+
+    // 2. Direct page fallback: https://vixsrc.to/movie/{id} or /tv/{id}/{s}/{ep}
+    const directResp = await vixFetch(`${BASE}${path}`, {
+      headers: htmlHeaders,
+      signal: AbortSignal.timeout(12000),
+    }).catch(() => null);
+    if (directResp?.ok) {
+      const parsed = parsePlaylistFromHtml(await directResp.text().catch(() => ''));
+      if (parsed.length) return parsed;
+    }
+
+    return [];
   } catch {
     return [];
   }
@@ -477,7 +585,7 @@ async function vidrockExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: 
     const isTV = type !== 'movie';
     const path = isTV ? `tv/${tmdbId}/${season}/${episode}` : `movie/${tmdbId}`;
     const headers = apiBrowserHeaders(`${BASE}/${path}`, { Accept: 'application/json' });
-    const resp = await fetch(`${BASE}/api/${path}`, { headers, signal: AbortSignal.timeout(10000) });
+    const resp = await fastFetch(`${BASE}/api/${path}`, { headers, signal: AbortSignal.timeout(10000) });
     if (!resp.ok) return [];
     const data = (await resp.json()) as Record<string, any>;
     const slug = (n: string) => String(n).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'main';
@@ -486,9 +594,6 @@ async function vidrockExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: 
         if (!src?.url || !isEnglishLanguageTag(src.language)) return [];
         let url: string;
         if (isValidMediaUrl(src.url)) {
-          // Some egress routes (e.g. Cloudflare IPs) are served plaintext
-          // sources instead of the encrypted list — use them directly
-          // instead of dropping them via a failed decrypt.
           url = src.url;
         } else {
           try {
@@ -497,22 +602,22 @@ async function vidrockExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: 
             return [];
           }
         }
-        if (!isValidMediaUrl(url)) return [];
+        if (!isValidMediaUrl(url) || isSuspectHscowCamUrl(url)) return [];
         const providerId = `vidrock-${slug(name)}`;
         const isExplicitEn = /^(en|eng|english)$/i.test(String(src.language || '').trim());
         if (src.type !== 'hls' && !/\.(mp4|mkv|m3u8)(\?|$)/i.test(url)) {
           try {
-            const r = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
+            const r = await fastFetch(url, { headers, signal: AbortSignal.timeout(8000) });
             if ((r.headers.get('content-type') || '').includes('application/json')) {
               const list = await r.json();
               if (Array.isArray(list) && list[0]?.resolution && list[0]?.url) {
                 return list
-                  .filter((q: any) => isValidMediaUrl(q?.url))
+                  .filter((q: any) => isValidMediaUrl(q?.url) && !isSuspectHscowCamUrl(String(q.url)))
                   .sort((a: any, b: any) => b.resolution - a.resolution)
                   .map((q: any) => ({
                     url: String(q.url).trim(),
                     type: /\.m3u8/i.test(q.url) ? ('hls' as const) : ('file' as const),
-                    quality: q.resolution + 'p',
+                    quality: Number(q.resolution) >= 2160 ? '4K (2160p)' : q.resolution + 'p',
                     provider: providerId,
                     providerName: 'VidRock ' + name,
                     headers: PLAY_HEADERS,
@@ -549,10 +654,8 @@ async function vidzeeExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
   try {
     const isTV = type !== 'movie';
     const path = isTV ? `tv/${tmdbId}/${season}/${episode}` : `movie/${tmdbId}`;
-    const langs = await fetch(`${CORE}/streams/languages/${path}`, {
+    const langs = await fastFetch(`${CORE}/streams/languages/${path}`, {
       headers: HEADERS,
-      // Languages only adds optional v4 servers; never let it stall the
-      // job (core answers in ~1s when healthy).
       signal: AbortSignal.timeout(6000),
     })
       .then((r) => (r.ok ? r.json() : {}))
@@ -563,28 +666,20 @@ async function vidzeeExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: n
     const servers = [
       { id: 'v6:English', label: 'English' },
       ...englishLangs.map((l) => ({ id: 'v4:' + l, label: 'Acme ' + l })),
-      // NOTE: no 'peak'/'tik' (PNG-image decoy segments) and no 'dcloud'
-      // (playlist real but segments hard-429 from CF egress) — all three
-      // verified unplayable; only v6/v4 English servers are real here.
     ];
 
     const results = await Promise.all(
       servers.map(async (server): Promise<MovieStream | null> => {
         try {
-          // e=0 selects the plaintext payload (current player protocol);
-          // without it some servers answer cipher blobs we cannot decrypt.
-          const r = await fetch(`${CORE}/streams/${path}?s=${encodeURIComponent(server.id)}&e=0`, {
+          const r = await fastFetch(`${CORE}/streams/${path}?s=${encodeURIComponent(server.id)}&e=0`, {
             headers: HEADERS,
-            // dcloud/tik often hang or 502 slowly; bound the whole
-            // extractor by this instead of starving the client timeout.
             signal: AbortSignal.timeout(8000),
           });
           if (!r.ok) return null;
           const data: any = await r.json();
-          // Cipher-encrypted payloads (data.c) need the player WASM cipher,
-          // which cannot compile on Cloudflare — skip those servers.
           if (!data?.url || data.c) return null;
           if (!isValidMediaUrl(data.url) || !isEnglishLanguageTag(data.language || data.lang)) return null;
+          if (isSuspectHscowCamUrl(String(data.url))) return null;
           const headers =
             data.headers && Object.keys(data.headers).length ? data.headers : { Referer: PLAYER + '/', Origin: PLAYER };
           return {
@@ -626,7 +721,7 @@ async function vidoraExtract(
   const qs = sourceKey ? `?source=${encodeURIComponent(sourceKey)}` : '';
   try {
     const doFetch = () =>
-      fetch(`${base}/api/vidora${path}${qs}`, {
+      fastFetch(`${base}/api/vidora${path}${qs}`, {
         headers: apiBrowserHeaders(page, { 'x-player-key': keyOverride || VIDORA_PLAYER_KEY, Accept: 'application/json' }),
         signal: AbortSignal.timeout(8000),
       });
@@ -649,7 +744,7 @@ async function vidoraExtract(
     if (data.source?.url) rawList.push(String(data.source.url));
     if (typeof data.url === 'string') rawList.push(data.url);
     return rawList
-      .filter((u) => isValidMediaUrl(u) && !/dash-mpd|\.mpd(\?|$)/i.test(u))
+      .filter((u) => isValidMediaUrl(u) && !/dash-mpd|\.mpd(\?|$)/i.test(u) && !isSuspectHscowCamUrl(u))
       .map((url) => ({
         url: url.trim(),
         type: /\.(mp4|mkv|webm)(\?|$)/i.test(url) ? ('file' as const) : ('hls' as const),
@@ -670,8 +765,13 @@ const VIDSPARK_KEY = new RotatingKey('vidspark', '3a67e8866ae1d2bb9e81fe7f73315a
 
 async function vidprimeExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: number | string, episode?: number | string): Promise<MovieStream[]> {
   const SERVERS: Array<[string, string]> = [
+    ['h5kq', 'Titan'],
     ['x9pv', 'Helix'],
+    ['p9fx', 'Prime'],
     ['w7dn', 'Orion'],
+    ['b4tz', 'Nova'],
+    ['c7hw', 'Atlas'],
+    ['d2lx', 'Lyra'],
     ['vjej', 'Zenith'],
   ];
   const res = await Promise.all(
@@ -688,7 +788,7 @@ async function vidsparkExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?:
   const path = isTV ? `/tv/${tmdbId}/${season}/${episode}` : `/movie/${tmdbId}`;
   try {
     const resp = await VIDSPARK_KEY.use(async (key) => {
-      const r = await fetch(`${BASE}/api/vidora/v1${path}`, {
+      const r = await fastFetch(`${BASE}/api/vidora/v1${path}`, {
         headers: apiBrowserHeaders(BASE + path, { 'x-player-key': key, Accept: 'application/json' }),
         signal: AbortSignal.timeout(8000),
       });
@@ -716,10 +816,8 @@ async function vidsparkExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?:
 async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | string, episode?: number | string): Promise<MovieStream[]> {
   const BASE = 'https://vidsrc.buzz';
   const API = BASE + '/pl/api.php';
-  // Minting costs one fetch per missing candidate; scoped edge jobs have
-  // budget headroom (race+mint ≈ 7 fetches before engine liveness), and
-  // race-only misses playable servers on many titles.
-  const MAX_MINTS = 4;
+  // Minting costs one fetch per missing candidate; mint up to 24 real English servers.
+  const MAX_MINTS = 24;
   const browserHeaders = {
     'User-Agent': UA,
     Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -731,7 +829,7 @@ async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | 
   };
   const getJson = async (url: string) => {
     try {
-      const r = await fetch(url, {
+      const r = await fastFetch(url, {
         headers: apiBrowserHeaders(BASE + '/', { Accept: 'application/json, text/plain, */*' }),
         signal: AbortSignal.timeout(7000),
       });
@@ -744,14 +842,14 @@ async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | 
     const path = isTV ? `/embed/tv/${pathId}/${season}/${episode}` : `/embed/movie/${pathId}`;
     let embedUrl = BASE + path;
     try {
-      const ccHtml = await fetch(`https://www.2embed.cc${path}`, {
+      const ccHtml = await fastFetch(`https://www.2embed.cc${path}`, {
         headers: { ...browserHeaders, Referer: 'https://www.2embed.cc/' },
         signal: AbortSignal.timeout(8000),
       }).then((r) => r.text());
       const buzzUrl = ccHtml.match(/https:\/\/vidsrc\.buzz\/embed\/[^"'\s]+/)?.[0];
       if (buzzUrl) embedUrl = buzzUrl;
     } catch {}
-    const resp = await fetch(embedUrl, {
+    const resp = await fastFetch(embedUrl, {
       headers: { ...browserHeaders, Referer: 'https://www.2embed.cc/' },
       signal: AbortSignal.timeout(8000),
     });
@@ -789,13 +887,20 @@ async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | 
       }
     }
     if (!q) return [];
-    const servers: Array<{ name: string; ref: string }> = q.ssr?.servers || [];
+    const servers: Array<{ name: string; ref: string; lang?: string | null; flag?: string | null }> = q.ssr?.servers || [];
     if (!q.t || !servers.length) return [];
 
-    const englishOnlyServers = servers.filter((s) => !NON_ENGLISH_NAME_REGEX.test(String(s.name || '')));
+    const englishOnlyServers = servers.filter((s) => {
+      const nameStr = String(s.name || '');
+      const langStr = String(s.lang || '');
+      const flagStr = String(s.flag || '').trim().toLowerCase();
+      if (!isEnglishLanguageTag(nameStr) || !isEnglishLanguageTag(langStr)) return false;
+      if (flagStr && !ENGLISH_FLAG_CODES.has(flagStr)) return false;
+      return true;
+    });
     const ordered = [
-      ...englishOnlyServers.filter((s) => /\benglish\b/i.test(s.name) && !/XPM/i.test(s.name)),
-      ...englishOnlyServers.filter((s) => !/\benglish\b/i.test(s.name) && !/XPM/i.test(s.name)),
+      ...englishOnlyServers.filter((s) => /\benglish\b/i.test(`${s.name} ${s.lang || ''}`) && !/XPM/i.test(s.name)),
+      ...englishOnlyServers.filter((s) => !/\benglish\b/i.test(`${s.name} ${s.lang || ''}`) && !/XPM/i.test(s.name)),
       ...englishOnlyServers.filter((s) => /XPM/i.test(s.name)),
     ];
     if (!ordered.length) return [];
@@ -821,30 +926,37 @@ async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | 
       })
     );
 
-    const refToName = new Map(ordered.map((s) => [s.ref, s.name]));
+    const refToServer = new Map(ordered.map((s) => [s.ref, s]));
     const allCands: TwoEmbedCand[] = [
-      ...cands.filter((c) => refToName.has(c.ref)),
+      ...cands.filter((c) => refToServer.has(c.ref)),
       ...minted.filter((x): x is TwoEmbedCand => x !== null),
     ];
 
     const checked = await Promise.all(
       allCands.map(async (c) => {
         const url = new URL(c.url, BASE + '/').href;
-        if (!isValidMediaUrl(url)) return null;
-        if (!isEdgeRuntime() && !url.startsWith(BASE + '/_stream?')) {
+        if (!isValidMediaUrl(url) || isSuspectHscowCamUrl(url)) return null;
+        if (!isEdgeRuntime()) {
           try {
-            const r = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(5000) });
-            if (!r.ok || !(await r.text()).startsWith('#EXTM3U')) return null;
+            const r = await fastFetch(url, {
+              headers: { 'User-Agent': UA, Referer: BASE + '/', Origin: BASE },
+              signal: AbortSignal.timeout(5000),
+            });
+            const body = r.ok ? await r.text() : '';
+            if (!r.ok || !body.trimStart().startsWith('#EXTM3U')) return null;
           } catch {
             return null;
           }
         }
-        const serverName = refToName.get(c.ref) || '';
+        const srv = refToServer.get(c.ref);
+        const serverName = srv?.name || '';
+        const slugName = serverName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'main';
         return {
           url,
           type: (c.type === 'mp4' ? 'file' : 'hls') as 'hls' | 'file',
-          englishVerified: /\benglish\b/i.test(serverName),
+          englishVerified: /\benglish\b/i.test(`${serverName} ${srv?.lang || ''}`),
           serverName,
+          providerId: `twoembed-${slugName}`,
         };
       })
     );
@@ -857,13 +969,49 @@ async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | 
       results.push({
         url: s.url,
         type: s.type,
-        provider: 'twoembed',
+        provider: s.providerId,
         providerName: s.serverName ? `2Embed ${s.serverName}` : s.englishVerified ? '2Embed English' : '2Embed',
         headers: { Referer: BASE + '/', Origin: BASE },
         englishVerified: s.englishVerified,
       });
     }
     return results;
+  } catch {
+    return [];
+  }
+}
+
+// ---------- XPass (English proxy HLS) ----------
+
+async function xpassExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: number | string, episode?: number | string): Promise<MovieStream[]> {
+  const BASE = 'https://play.xpass.top';
+  const epPath = type === 'tv'
+    ? `/tv/${tmdbId}/${Math.max(1, Number(season) || 1)}/${Math.max(1, Number(episode) || 1)}/0/playlist.json`
+    : `/mov/${tmdbId}/0/0/0/playlist.json`;
+  try {
+    const r = await fastFetch(`${BASE}${epPath}`, {
+      headers: apiBrowserHeaders(`${BASE}/`, { Accept: 'application/json' }),
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!r.ok) return [];
+    const j: any = await r.json().catch(() => null);
+    const list = Array.isArray(j?.playlist) ? j.playlist : [];
+    const out: MovieStream[] = [];
+    for (const entry of list) {
+      for (const src of Array.isArray(entry?.sources) ? entry.sources : []) {
+        const u = String(src?.file || '').trim();
+        if (!isValidMediaUrl(u) || isSuspectHscowCamUrl(u)) continue;
+        out.push({
+          url: u,
+          type: /\.mp4(\?|$)/i.test(u) ? 'file' : 'hls',
+          provider: 'xpass',
+          providerName: 'XPass English',
+          englishVerified: true,
+          headers: { Referer: BASE + '/', Origin: BASE },
+        });
+      }
+    }
+    return out;
   } catch {
     return [];
   }
@@ -878,11 +1026,12 @@ export const OWN_PROVIDERS: ProviderTask[] = [
   { id: 'vidsrc', name: 'VidSrc', timeout: 100000, extract: vidsrcExtractRaw },
   { id: 'autoembed', name: 'AutoEmbed', timeout: 100000, extract: autoembedExtractRaw },
   { id: 'vixsrc', name: 'VixSrc', timeout: 100000, extract: (type, tmdbId, season, episode) => vixsrcAttempt(tmdbId, type !== 'movie', season, episode) },
-  { id: 'vidrock', name: 'VidRock', timeout: 100000, extract: vidrockExtractRaw },
-  { id: 'vidzee', name: 'VidZee', timeout: 100000, extract: vidzeeExtractRaw },
+  { id: 'vidrock', name: 'VidRock (4K/HD)', timeout: 100000, extract: vidrockExtractRaw },
+  { id: 'vidzee', name: 'VidZee English', timeout: 100000, extract: vidzeeExtractRaw },
   { id: 'vidprime', name: 'VidPrime', timeout: 100000, extract: vidprimeExtractRaw },
   { id: 'vidspark', name: 'VidSpark', timeout: 100000, extract: vidsparkExtractRaw },
-  { id: 'twoembed', name: '2Embed', timeout: 100000, extract: (type, tmdbId, season, episode) => twoembedAttempt(tmdbId, type !== 'movie', season, episode) },
+  { id: 'twoembed', name: '2Embed English', timeout: 100000, extract: (type, tmdbId, season, episode) => twoembedAttempt(tmdbId, type !== 'movie', season, episode) },
+  { id: 'xpass', name: 'XPass English', timeout: 100000, extract: xpassExtractRaw },
 ];
 
-export { vidsrcExtractRaw, autoembedExtractRaw, vidrockExtractRaw, vidzeeExtractRaw };
+export { vidsrcExtractRaw, autoembedExtractRaw, vidrockExtractRaw, vidzeeExtractRaw, vidprimeExtractRaw, twoembedAttempt, xpassExtractRaw };

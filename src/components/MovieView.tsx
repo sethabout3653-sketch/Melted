@@ -50,27 +50,36 @@ function formatDurationTime(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-// Hero/Banner component for featured content
-function HeroSection({ featuredItem, onSelect }: { featuredItem: TMDBMedia | null; onSelect: (media: TMDBMedia) => void }) {
+const HeroSection = React.memo(function HeroSection({
+  featuredItem,
+  onSelect,
+}: {
+  featuredItem: TMDBMedia | null;
+  onSelect: (media: TMDBMedia) => void;
+}) {
   if (!featuredItem) return null;
 
   const isTV = featuredItem.media_type === 'tv' || !!featuredItem.first_air_date;
   const title = featuredItem.title || featuredItem.name || 'Untitled';
-  const backdropUrl = featuredItem.backdrop_path || featuredItem.poster_path ? getBackdropUrl(featuredItem.backdrop_path || featuredItem.poster_path || '', 'w1280') : null;
+  const backdropUrl =
+    featuredItem.backdrop_path || featuredItem.poster_path
+      ? getBackdropUrl(featuredItem.backdrop_path || featuredItem.poster_path || '', 'w1280')
+      : null;
   const date = isTV ? featuredItem.first_air_date : featuredItem.release_date;
 
   return (
-    <motion.div
+    <div
       className="relative aspect-[16/9] sm:aspect-[21/9] min-h-[240px] sm:min-h-[380px] w-full rounded-2xl overflow-hidden mb-6 sm:mb-8 shadow-xl dark:shadow-gray-900 cursor-pointer group"
-      animate={{ opacity: [0, 1], y: [15, 0] }}
-      transition={{ duration: 0.4 }}
       onClick={() => onSelect(featuredItem)}
+      onMouseEnter={() => tmdbService.prefetchDetails(featuredItem.id)}
     >
       {backdropUrl && (
         <img
           src={backdropUrl}
           alt={title}
-          className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+          decoding="async"
+          fetchPriority="high"
+          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
           onError={(e) => { (e.target as HTMLImageElement).src = '/placeholder-poster.svg'; }}
         />
       )}
@@ -81,7 +90,7 @@ function HeroSection({ featuredItem, onSelect }: { featuredItem: TMDBMedia | nul
           </span>
           <span className="text-xs text-white/80 font-medium">{date ? date.slice(0, 4) : ''}</span>
           {featuredItem.vote_average ? (
-            <span className="flex items-center gap-1 text-xs text-amber-400 font-semibold bg-black/40 px-2 py-0.5 rounded">
+            <span className="flex items-center gap-1 text-xs text-amber-400 font-semibold bg-black/50 px-2 py-0.5 rounded">
               ★ {featuredItem.vote_average.toFixed(1)}
             </span>
           ) : null}
@@ -92,27 +101,34 @@ function HeroSection({ featuredItem, onSelect }: { featuredItem: TMDBMedia | nul
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); onSelect(featuredItem); }}
-            className="flex items-center gap-2 bg-white text-slate-900 hover:bg-slate-100 px-5 py-2.5 rounded-full text-xs sm:text-sm font-bold shadow-lg transition-all cursor-pointer"
+            className="flex items-center gap-2 bg-white text-slate-900 hover:bg-slate-100 px-5 py-2.5 rounded-full text-xs sm:text-sm font-bold shadow-lg transition-colors cursor-pointer"
           >
             <Play className="w-4 h-4 fill-current" /> Watch Now
           </button>
         </div>
       </div>
-    </motion.div>
+    </div>
   );
-}
+});
 
-// Movie card component
-function MovieCard({ item, onSelect }: { item: TMDBMedia; onSelect: (media: TMDBMedia) => void }) {
+// Movie card component (memoized + content-visibility for zero scroll lag)
+const MovieCard = React.memo(function MovieCard({
+  item,
+  onSelect,
+}: {
+  item: TMDBMedia;
+  onSelect: (media: TMDBMedia) => void;
+}) {
   const isTV = item.media_type === 'tv' || (!item.title && !!item.first_air_date);
-  const posterUrl = item.poster_path ? getPosterUrl(item.poster_path, 'w500') : null;
+  const posterUrl = item.poster_path ? getPosterUrl(item.poster_path, 'w342') : null;
   const date = isTV ? item.first_air_date : item.release_date;
   const name = isTV ? (item.name || item.title || 'Untitled') : (item.title || item.name || 'Untitled');
 
   return (
     <div
-      className="group relative rounded-xl overflow-hidden bg-white dark:bg-[#12141a] border border-slate-200 dark:border-white/10 hover:shadow-xl hover:border-slate-300 dark:hover:border-white/25 transition-all duration-200 cursor-pointer flex flex-col"
+      className="group relative rounded-xl overflow-hidden bg-white dark:bg-[#12141a] border border-slate-200 dark:border-white/10 hover:shadow-lg hover:border-slate-300 dark:hover:border-white/25 transition-colors duration-150 cursor-pointer flex flex-col [content-visibility:auto] [contain-intrinsic-size:180px_310px]"
       onClick={() => onSelect(item)}
+      onMouseEnter={() => tmdbService.prefetchDetails(item.id)}
     >
       <div className="relative aspect-[2/3] w-full bg-slate-950 overflow-hidden flex items-center justify-center">
         {posterUrl ? (
@@ -120,7 +136,8 @@ function MovieCard({ item, onSelect }: { item: TMDBMedia; onSelect: (media: TMDB
             src={posterUrl}
             alt={name}
             loading="lazy"
-            className="w-full h-full object-contain transition-transform duration-300 group-hover:scale-[1.03]"
+            decoding="async"
+            className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
             onError={(e) => { (e.target as HTMLImageElement).src = '/placeholder-poster.svg'; }}
           />
         ) : (
@@ -129,7 +146,7 @@ function MovieCard({ item, onSelect }: { item: TMDBMedia; onSelect: (media: TMDB
           </div>
         )}
         {item.vote_average ? (
-          <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded-md bg-black/75 backdrop-blur-sm text-[10px] font-bold text-amber-400">
+          <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded-md bg-black/80 text-[10px] font-bold text-amber-400">
             ★ {item.vote_average.toFixed(1)}
           </span>
         ) : null}
@@ -145,7 +162,7 @@ function MovieCard({ item, onSelect }: { item: TMDBMedia; onSelect: (media: TMDB
       </div>
     </div>
   );
-}
+});
 
 export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searchQuery, onSearchChange }) => {
   const [activeTab, setActiveTab] = useState<CatalogTab>('all');
@@ -154,9 +171,12 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
   const query = searchQuery ?? internalQuery;
   const setQuery = onSearchChange ?? setInternalQuery;
 
-  const [items, setItems] = useState<TMDBMedia[]>([]);
-  const [featuredItem, setFeaturedItem] = useState<TMDBMedia | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const initialSnap = tmdbService.getInstantFeedSnapshot('all', null, '');
+  const pickFeatured = (list: TMDBMedia[] | null | undefined) =>
+    list?.find((x) => x.backdrop_path && x.backdrop_path !== x.poster_path) || list?.[0] || null;
+  const [items, setItems] = useState<TMDBMedia[]>(() => initialSnap || []);
+  const [featuredItem, setFeaturedItem] = useState<TMDBMedia | null>(() => pickFeatured(initialSnap));
+  const [isLoading, setIsLoading] = useState(() => !initialSnap);
   const [isMoreLoading, setIsMoreLoading] = useState(false);
   const [searchLoading, setSearchLoading] = useState(false);
   const [selectedMedia, setSelectedMedia] = useState<TMDBMedia | null>(null);
@@ -202,10 +222,13 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
     });
   }, []);
 
-  const fetchCatalogForPage = async (targetPage: number, reset: boolean) => {
+  const fetchCatalogForPage = async (targetPage: number, reset: boolean, hasInstantSnap = false) => {
     const seq = ++requestSeqRef.current;
-    if (reset) setIsLoading(true);
-    else setIsMoreLoading(true);
+    if (reset) {
+      if (!hasInstantSnap) setIsLoading(true);
+    } else {
+      setIsMoreLoading(true);
+    }
 
     try {
       const trimmedQuery = query.trim();
@@ -239,8 +262,9 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
 
       if (reset) {
         setItems(results);
-        setFeaturedItem(trimmedQuery ? null : results[0] || null);
+        setFeaturedItem(trimmedQuery ? null : pickFeatured(results));
         setCurrentPage(1);
+        tmdbService.warmTabsInBackground();
       } else {
         setItems((previous) => {
           const existingIds = new Set(
@@ -265,7 +289,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
     } catch (error) {
       if (seq !== requestSeqRef.current) return;
       console.error('Failed to load catalog:', error);
-      if (reset) {
+      if (reset && !hasInstantSnap) {
         setItems([]);
         setFeaturedItem(null);
       }
@@ -282,9 +306,16 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
   useEffect(() => {
     setHasMore(true);
     setAiSearchInfo(null);
-    const delay = query.trim() ? 280 : 0;
+    const snap = tmdbService.getInstantFeedSnapshot(activeTab, selectedGenreId, query);
+    if (snap && snap.length > 0) {
+      setItems(snap);
+      setFeaturedItem(query.trim() ? null : pickFeatured(snap));
+      setCurrentPage(1);
+      setIsLoading(false);
+    }
+    const delay = query.trim() ? 180 : 0;
     const timer = window.setTimeout(() => {
-      void fetchCatalogForPage(1, true);
+      void fetchCatalogForPage(1, true, Boolean(snap && snap.length > 0));
     }, delay);
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
@@ -412,18 +443,27 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 sm:gap-4">
               {continueWatchingList.slice(0, 12).map((item) => {
+                const catalogMatch = items.find((m) => String(m.id).toLowerCase() === String(item.tmdbId).toLowerCase());
+                const effectivePoster =
+                  catalogMatch?.poster_path && catalogMatch.poster_path.startsWith('/')
+                    ? catalogMatch.poster_path
+                    : item.posterPath;
+                const effectiveBackdrop =
+                  catalogMatch?.backdrop_path && catalogMatch.backdrop_path.startsWith('/')
+                    ? catalogMatch.backdrop_path
+                    : item.backdropPath;
                 const mediaObj: TMDBMedia = {
                   id: String(item.tmdbId),
                   media_type: item.mediaType,
                   title: item.mediaType === 'movie' ? item.title : undefined,
                   name: item.mediaType === 'tv' ? item.title : undefined,
-                  poster_path: item.posterPath,
-                  backdrop_path: item.backdropPath,
+                  poster_path: effectivePoster,
+                  backdrop_path: effectiveBackdrop,
                   overview: '',
                   vote_average: 0,
                   vote_count: 0,
                 };
-                const posterUrl = item.posterPath ? getPosterUrl(item.posterPath, 'w500') : null;
+                const posterUrl = effectivePoster ? getPosterUrl(effectivePoster, 'w342') : null;
                 const remaining = formatRemainingTime(item.currentTime, item.duration);
                 const pct = Math.min(100, Math.max(2, item.progress || 2));
 
@@ -526,18 +566,35 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
         )}
 
         {/* Catalog Items */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-5">
-          {items.map((item) => {
-            const mType = item.media_type || (item.first_air_date && !item.title ? 'tv' : 'movie');
-            return (
-              <MovieCard
-                key={`${mType}-${item.id}`}
-                item={item}
-                onSelect={(media) => setSelectedMedia(media)}
-              />
-            );
-          })}
-        </div>
+        {isLoading && items.length === 0 ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-5">
+            {Array.from({ length: 15 }).map((_, i) => (
+              <div
+                key={i}
+                className="rounded-xl overflow-hidden bg-slate-200/70 dark:bg-white/5 border border-slate-200 dark:border-white/10 animate-pulse"
+              >
+                <div className="aspect-[2/3] w-full bg-slate-300/60 dark:bg-white/10" />
+                <div className="p-3 space-y-2">
+                  <div className="h-3.5 w-3/4 rounded bg-slate-300/60 dark:bg-white/10" />
+                  <div className="h-2.5 w-1/3 rounded bg-slate-300/50 dark:bg-white/5" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-5">
+            {items.map((item) => {
+              const mType = item.media_type || (item.first_air_date && !item.title ? 'tv' : 'movie');
+              return (
+                <MovieCard
+                  key={`${mType}-${item.id}`}
+                  item={item}
+                  onSelect={(media) => setSelectedMedia(media)}
+                />
+              );
+            })}
+          </div>
+        )}
 
         {/* Load More Button */}
         {hasMore && !isMoreLoading && (

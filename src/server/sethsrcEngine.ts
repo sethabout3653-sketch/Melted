@@ -19,6 +19,22 @@ import {
 } from './x8rrMoviesEngine';
 
 import { initX8rrMusicEngine } from './x8rrMusicEngine';
+import {
+  getImdbChart,
+  getImdbTitleCast,
+  getImdbTitleDetails,
+  getImdbTitleEpisodes,
+  imdbAutocomplete,
+  searchImdbTitles,
+} from './imdbScraperService';
+import { blaxPantherImdb } from './blaxpantherImdbApi';
+import {
+  omdbGetSeasonEpisodes,
+  omdbGetTitleDetails,
+  omdbRawQuery,
+  omdbSearchTitles,
+} from './omdbService';
+import { enrichCardsWithTmdbImages, lookupTmdbImagesForImdbId } from './tmdbImages';
 
 export function initSethsrcEngine(app: express.Express, baseDir: string) {
   // MovieWeb/VidLink providers register lazily via the engine on first
@@ -29,6 +45,16 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
 
   initEpgRoutes(app);
   initX8rrMusicEngine(app);
+
+  // Pre-warm IMDb charts + TMDB images asynchronously on boot & refresh periodically
+  const warmImdbCatalog = () => {
+    void getImdbChart('popular-movies').then((d) => enrichCardsWithTmdbImages(d.results, 8000)).catch(() => {});
+    void getImdbChart('popular-tv').then((d) => enrichCardsWithTmdbImages(d.results, 8000)).catch(() => {});
+    void getImdbChart('top-movies').then((d) => enrichCardsWithTmdbImages(d.results, 8000)).catch(() => {});
+  };
+  warmImdbCatalog();
+  const warmTimer = setInterval(warmImdbCatalog, 8 * 60 * 1000);
+  if (typeof warmTimer.unref === 'function') warmTimer.unref();
   const hlsOutputDir = path.resolve(baseDir, 'hls_output');
   if (!fs.existsSync(hlsOutputDir)) {
     fs.mkdirSync(hlsOutputDir, { recursive: true });
@@ -471,6 +497,234 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
       });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // 3b. IMDb Scraper API (omkarcloud/imdb-scraper port — IMDb IDs tt...)
+  app.get('/api/imdb/charts/:kind', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    try {
+      const kind = String(req.params.kind || 'popular-movies') as
+        | 'popular-movies'
+        | 'popular-tv'
+        | 'top-movies'
+        | 'top-tv';
+      const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
+      const country = typeof req.query.country === 'string' ? req.query.country : 'US';
+      const data = await getImdbChart(kind, cursor, country);
+      const enrichedResults = await enrichCardsWithTmdbImages(data.results, 2800);
+      res.json({ ...data, results: enrichedResults });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'IMDb chart failed' });
+    }
+  });
+
+  app.get('/api/omdb', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const allowed = ['i', 't', 's', 'type', 'y', 'Season', 'Episode', 'page', 'plot'];
+      const params: Record<string, string> = {};
+      for (const k of allowed) {
+        const v = req.query[k];
+        if (typeof v === 'string' && v.trim()) params[k] = v.trim();
+      }
+      if (!Object.keys(params).length) {
+        return res.status(400).json({ error: 'Missing OMDb query parameters' });
+      }
+      const data = await omdbRawQuery(params);
+      res.json(data);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'OMDb request failed' });
+    }
+  });
+
+  app.get('/api/imdb/search', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const query = typeof req.query.query === 'string' ? req.query.query.trim() : '';
+      const typeParam =
+        req.query.type === 'movie' || req.query.type === 'tv'
+          ? (req.query.type as 'movie' | 'tv')
+          : '';
+      const page = Number(req.query.page) || 1;
+      if (query) {
+        const omdbRes = await omdbSearchTitles({ query, type: typeParam, page });
+        if (omdbRes.results.length > 0 || page > 1) {
+          const enrichedResults = await enrichCardsWithTmdbImages(omdbRes.results, 1500);
+          return res.json({
+            source: 'omdb',
+            count: omdbRes.count,
+            pagination: {
+              has_next_page: omdbRes.hasMore,
+              next_cursor: omdbRes.hasMore ? String(omdbRes.page + 1) : null,
+              total: omdbRes.totalResults,
+            },
+            results: enrichedResults,
+          });
+        }
+      }
+      const data = await searchImdbTitles({
+        query: query || undefined,
+        type: typeParam,
+        genre: typeof req.query.genre === 'string' ? req.query.genre : undefined,
+        sort: typeof req.query.sort === 'string' ? req.query.sort : undefined,
+        cursor: typeof req.query.cursor === 'string' ? req.query.cursor : undefined,
+        country: typeof req.query.country === 'string' ? req.query.country : 'US',
+      });
+      const enrichedResults = await enrichCardsWithTmdbImages(data.results, 1800);
+      res.json({ ...data, results: enrichedResults });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'IMDb search failed' });
+    }
+  });
+
+  app.get('/api/imdb/autocomplete', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const query = typeof req.query.query === 'string' ? req.query.query : '';
+      const omdb = await omdbSearchTitles({ query, page: 1 }).catch(() => null);
+      if (omdb && omdb.results.length > 0) {
+        const enriched = await enrichCardsWithTmdbImages(omdb.results, 1200);
+        return res.json({ count: enriched.length, results: enriched });
+      }
+      const results = await imdbAutocomplete(query);
+      const enriched = await enrichCardsWithTmdbImages(results, 1200);
+      res.json({ count: enriched.length, results: enriched });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'IMDb autocomplete failed' });
+    }
+  });
+
+  app.get('/api/imdb/title/details', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    try {
+      const titleId = typeof req.query.title_id === 'string' ? req.query.title_id : '';
+      const country = typeof req.query.country === 'string' ? req.query.country : 'US';
+      const extraPromise = getImdbTitleDetails(titleId, country).catch(() => null);
+      const tmdbImgPromise = lookupTmdbImagesForImdbId(titleId).catch(() => ({ poster: null, backdrop: null }));
+      const omdbDetails = await omdbGetTitleDetails(titleId).catch(() => null);
+      const extraDetails = omdbDetails
+        ? await Promise.race([
+            extraPromise,
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 1400)),
+          ])
+        : await extraPromise;
+      const tmdbImgs = await Promise.race([
+        tmdbImgPromise,
+        new Promise<{ poster: null; backdrop: null }>((resolve) => setTimeout(() => resolve({ poster: null, backdrop: null }), 1500)),
+      ]);
+      if (!omdbDetails && !extraDetails) return res.status(404).json({ error: 'Title not found' });
+      const baseDetails = omdbDetails
+        ? {
+            ...omdbDetails,
+            image: tmdbImgs.poster || omdbDetails.image || extraDetails?.image || null,
+            backdrop: tmdbImgs.backdrop || extraDetails?.backdrop || omdbDetails.backdrop || tmdbImgs.poster || omdbDetails.image,
+            cast: extraDetails?.cast?.length ? extraDetails.cast : omdbDetails.cast,
+            recommendations: extraDetails?.recommendations || [],
+            seasons: omdbDetails.seasons.length ? omdbDetails.seasons : extraDetails?.seasons || [],
+            episode_count: extraDetails?.episode_count || omdbDetails.episode_count,
+          }
+        : {
+            ...extraDetails!,
+            image: tmdbImgs.poster || extraDetails!.image,
+            backdrop: tmdbImgs.backdrop || extraDetails!.backdrop || tmdbImgs.poster || extraDetails!.image,
+          };
+      if (baseDetails.recommendations?.length) {
+        baseDetails.recommendations = await enrichCardsWithTmdbImages(baseDetails.recommendations, 900);
+      }
+      res.json(baseDetails);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'IMDb title details failed' });
+    }
+  });
+
+  app.get('/api/imdb/title/episodes', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const titleId = typeof req.query.title_id === 'string' ? req.query.title_id : '';
+      const season = typeof req.query.season === 'string' ? req.query.season : undefined;
+      const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
+      const country = typeof req.query.country === 'string' ? req.query.country : 'US';
+      const [omdbEps, extraEps] = await Promise.all([
+        season ? omdbGetSeasonEpisodes(titleId, season).catch(() => null) : Promise.resolve(null),
+        getImdbTitleEpisodes(titleId, season, cursor, country).catch(() => null),
+      ]);
+      if (!omdbEps && !extraEps) return res.status(404).json({ error: 'Title not found' });
+      if (omdbEps && omdbEps.results.length > 0) {
+        const extraMap = new Map((extraEps?.results || []).map((e) => [e.episode, e]));
+        return res.json({
+          id: omdbEps.id,
+          title: omdbEps.title || extraEps?.title || '',
+          totalSeasons: omdbEps.totalSeasons,
+          results: omdbEps.results.map((ep) => {
+            const ex = extraMap.get(ep.episode);
+            return {
+              ...ep,
+              plot: ep.plot || ex?.plot || '',
+              image: ep.image || ex?.image || null,
+            };
+          }),
+        });
+      }
+      res.json(extraEps);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'IMDb episodes failed' });
+    }
+  });
+
+  app.get('/api/imdb/title/cast', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const titleId = typeof req.query.title_id === 'string' ? req.query.title_id : '';
+      const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
+      const country = typeof req.query.country === 'string' ? req.query.country : 'US';
+      const cast = await getImdbTitleCast(titleId, cursor, country);
+      if (!cast) return res.status(404).json({ error: 'Title not found' });
+      res.json(cast);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'IMDb cast failed' });
+    }
+  });
+
+  // 3c. BlaxPanther/imdb-api compatible endpoints (getFeatures, getAll, getMedia, getCast, getIdFromSearch)
+  app.get('/api/imdb/features', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const query = String(req.query.title_id || req.query.q || '').trim();
+      if (!query) return res.status(400).json({ error: 'title_id or q is required' });
+      const data = await blaxPantherImdb.getFeatures(query, req.query.seconds === '1', req.query.name_id === '1');
+      if (!data) return res.status(404).json({ error: 'Title not found' });
+      res.json(data);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'IMDb features failed' });
+    }
+  });
+
+  app.get('/api/imdb/all', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const query = String(req.query.title_id || req.query.q || '').trim();
+      if (!query) return res.status(400).json({ error: 'title_id or q is required' });
+      const data = await blaxPantherImdb.getAll(query, req.query.seconds === '1', Number(req.query.limit) || 15, req.query.name_id === '1');
+      if (!data) return res.status(404).json({ error: 'Title not found' });
+      res.json(data);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'IMDb all failed' });
+    }
+  });
+
+  app.get('/api/imdb/media', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const query = String(req.query.title_id || req.query.q || '').trim();
+      if (!query) return res.status(400).json({ error: 'title_id or q is required' });
+      const data = await blaxPantherImdb.getMedia(query);
+      if (!data) return res.status(404).json({ error: 'Title not found' });
+      res.json(data);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'IMDb media failed' });
     }
   });
 

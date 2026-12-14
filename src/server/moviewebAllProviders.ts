@@ -156,15 +156,17 @@ function convertStream(stream: Stream, providerId: string, providerName: string)
 // externalSources:'all' registers the full pool. The fetcher wrapper adds
 // a hard 6s timeout per request so dead/slow upstream sites can't hang a
 // Cloudflare invocation or burn the subrequest budget.
+import { fastFetch } from './x8rrExtractors';
+
 const timeoutFetch = (url: any, init: any = {}) => {
   try {
-    const timeoutSignal = AbortSignal.timeout(6000);
+    const timeoutSignal = AbortSignal.timeout(7000);
     const signal = init.signal && typeof (AbortSignal as any).any === 'function'
       ? (AbortSignal as any).any([init.signal, timeoutSignal])
       : timeoutSignal;
-    return fetch(url, { ...init, signal });
+    return fastFetch(String(url), { ...init, signal });
   } catch {
-    return fetch(url, init);
+    return fastFetch(String(url), init);
   }
 };
 const providers = makeProviders({
@@ -226,6 +228,83 @@ function makeAllSourceTask(spec: { id: string; name: string }): ProviderTask {
   };
 }
 
-export const MOVIEWEB_ALL_TASKS: ProviderTask[] = providers
-  .listSources()
-  .map((s: any) => makeAllSourceTask({ id: String(s.id), name: String(s.name || s.id) }));
+const collectedEmbedsCache = new Map<
+  string,
+  { at: number; promise: Promise<Array<{ embedId: string; url: string; media: ScrapeMedia }>> }
+>();
+
+function collectEmbedsForMedia(
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season?: number | string,
+  episode?: number | string
+): Promise<Array<{ embedId: string; url: string; media: ScrapeMedia }>> {
+  const key = `${type}:${tmdbId}:${season ?? ''}:${episode ?? ''}`;
+  const hit = collectedEmbedsCache.get(key);
+  if (hit && Date.now() - hit.at < 120_000) return hit.promise;
+  const p = (async () => {
+    const media = await resolveScrapeMedia(type, tmdbId, season, episode);
+    if (!media) return [];
+    const topSourceIds = ['nsbx', 'redstar', 'whvx', 'vidsrcto', 'showbox', 'zoechip', 'flixhq', 'vidsrcsu', 'autoembed', 'vidsrc'];
+    const embeds: Array<{ embedId: string; url: string; media: ScrapeMedia }> = [];
+    await Promise.all(
+      topSourceIds.map(async (sid) => {
+        try {
+          const res: any = await providers.runSourceScraper({ id: sid, media } as any);
+          for (const emb of res?.embeds || []) {
+            if (emb?.embedId && emb?.url) embeds.push({ embedId: String(emb.embedId), url: String(emb.url), media });
+          }
+        } catch {}
+      })
+    );
+    return embeds;
+  })();
+  collectedEmbedsCache.set(key, { at: Date.now(), promise: p });
+  if (collectedEmbedsCache.size > 100) {
+    const oldest = collectedEmbedsCache.keys().next().value;
+    if (oldest) collectedEmbedsCache.delete(oldest);
+  }
+  return p;
+}
+
+function makeAllEmbedTask(spec: { id: string; name: string }): ProviderTask {
+  const providerId = `mwemb-${spec.id}`;
+  const displayName = `Server ${spec.name || spec.id}`;
+  return {
+    id: providerId,
+    name: displayName,
+    timeout: 18000,
+    extract: async (type, tmdbId, season, episode) => {
+      try {
+        const embeds = await collectEmbedsForMedia(type, tmdbId, season, episode);
+        const matches = embeds.filter((e) => e.embedId.toLowerCase() === spec.id.toLowerCase()).slice(0, 3);
+        if (!matches.length) return [];
+        const out: MovieStream[] = [];
+        for (const m of matches) {
+          try {
+            const er: any = await providers.runEmbedScraper({ id: m.embedId, url: m.url, media: m.media } as any);
+            const list: any[] = er?.stream || [];
+            out.push(...list.flatMap((s: any) => convertStream(s, providerId, displayName)));
+          } catch {}
+        }
+        return out;
+      } catch {
+        return [];
+      }
+    },
+  };
+}
+
+const EXCLUDED_NON_ENGLISH_MW =
+  /\b(hdrezka|tugaflix|frembed|wiflix|coflix|filmo|french|francais|français|france|vf|vostfr|hindi|spanish|latino|castellano|arabic|german|italian|portuguese|russian|turkish|korean|japanese|chinese|wecima|kinokrad)\b/i;
+
+export const MOVIEWEB_ALL_TASKS: ProviderTask[] = [
+  ...providers
+    .listSources()
+    .filter((s: any) => !EXCLUDED_NON_ENGLISH_MW.test(`${s.id || ''} ${s.name || ''}`))
+    .map((s: any) => makeAllSourceTask({ id: String(s.id), name: String(s.name || s.id) })),
+  ...providers
+    .listEmbeds()
+    .filter((e: any) => !EXCLUDED_NON_ENGLISH_MW.test(`${e.id || ''} ${e.name || ''}`))
+    .map((e: any) => makeAllEmbedTask({ id: String(e.id), name: String(e.name || e.id) })),
+];

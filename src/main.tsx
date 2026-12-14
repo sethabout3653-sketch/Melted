@@ -57,7 +57,7 @@ if (typeof window !== 'undefined') {
   }, true);
 }
 
-const SCRAMJET_SW_VERSION = 'v2.0.3';
+const SCRAMJET_SW_VERSION = 'v3.0.0-alpha.1-r1';
 
 async function autoCleanScramjet(version: string): Promise<boolean> {
   if (typeof window === 'undefined') return false;
@@ -149,10 +149,30 @@ function initBundleAutoUpdate(): void {
       window.location.reload();
     } catch {}
   };
-  void check();
+  window.setTimeout(() => void check(), 15_000);
   window.setInterval(() => void check(), 120_000);
 }
 initBundleAutoUpdate();
+
+// Keep-alive ping every 3 minutes so the hosted server stays warm and responsive.
+function initKeepAlivePing(): void {
+  if (typeof window === 'undefined') return;
+  const INTERVAL_MS = 3 * 60 * 1000;
+  let lastPing = 0;
+  const ping = () => {
+    const now = Date.now();
+    if (now - lastPing < 60_000) return;
+    lastPing = now;
+    fetch('/api/health', { cache: 'no-store', keepalive: true }).catch(() => {});
+  };
+  window.setInterval(ping, INTERVAL_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Date.now() - lastPing >= INTERVAL_MS) {
+      ping();
+    }
+  });
+}
+initKeepAlivePing();
 
 let isNestedFrostHubEmbed = false;
 try {

@@ -10,8 +10,23 @@ const VIDLINK_SODIUM_MODULE = '73551';
 let vidlinkSandbox: Promise<(id: string) => string> | null = null;
 let vidlinkSandboxExpiry = 0;
 
+let vidlinkImpitPromise: Promise<{ fetch: typeof fetch } | null> | null = null;
+async function getVidlinkFetcher(): Promise<typeof fetch> {
+  if (typeof (globalThis as any).WebSocketPair === 'undefined' && typeof process !== 'undefined') {
+    if (!vidlinkImpitPromise) {
+      vidlinkImpitPromise = import('impit')
+        .then(({ Impit }) => new Impit({ browser: 'chrome', timeout: 10000 }) as unknown as { fetch: typeof fetch })
+        .catch(() => null);
+    }
+    const client = await vidlinkImpitPromise;
+    if (client) return client.fetch.bind(client);
+  }
+  return fetch;
+}
+
 async function getVidlinkText(url: string): Promise<string> {
-  const r = await fetch(url, {
+  const f = await getVidlinkFetcher();
+  const r = await f(url, {
     headers: { 'User-Agent': UA, Referer: VIDLINK_BASE + '/' },
     signal: AbortSignal.timeout(8000),
   });
@@ -20,12 +35,13 @@ async function getVidlinkText(url: string): Promise<string> {
 }
 
 async function buildVidlinkSandboxLive(): Promise<(id: string) => string> {
+  const f = await getVidlinkFetcher();
   const html = await getVidlinkText(`${VIDLINK_BASE}/movie/550`);
   const chunks = [...new Set(html.match(/\/_next\/static\/chunks\/[\w%./-]+?\.js/g) || [])].filter(
     (p) => !/\/(webpack|polyfills|main-app)-/.test(p)
   );
   const [wasm, sources] = await Promise.all([
-    fetch(`${VIDLINK_BASE}/fu.wasm`, {
+    f(`${VIDLINK_BASE}/fu.wasm`, {
       headers: { 'User-Agent': UA, Referer: VIDLINK_BASE + '/' },
       signal: AbortSignal.timeout(8000),
     }).then((r) => {
@@ -267,7 +283,8 @@ export async function vidlinkExtract(
         : `${VIDLINK_BASE}/api/b/movie/${enc}?multiLang=0`;
     const page =
       type === 'tv' ? `${VIDLINK_BASE}/tv/${tmdbId}/${season}/${episode}` : `${VIDLINK_BASE}/movie/${tmdbId}`;
-    const r = await fetch(api, {
+    const f = await getVidlinkFetcher();
+    const r = await f(api, {
       headers: { 'User-Agent': UA, Referer: page, 'X-Playback-Environment': 'standard' },
       signal: AbortSignal.timeout(9000),
     });
@@ -321,15 +338,18 @@ export async function vidlinkExtract(
       return Object.entries(stream.qualities)
         .filter(([, q]: [string, any]) => isPlayableDirectUrl(q?.url))
         .sort(([a], [b]) => (parseInt(b, 10) || 0) - (parseInt(a, 10) || 0))
-        .map(([q, v]: [string, any]) => ({
-          provider: 'vidlink',
-          providerName: 'VidLink',
-          url: v.url,
-          type: 'file' as const,
-          quality: /^\d+$/.test(q) ? `${q}p` : q,
-          ...(captions.length ? { captions } : {}),
-          ...withHeaders(v.url, { ...(stream.headers || {}), ...(v.headers || {}) }, v.codecName),
-        }));
+        .map(([q, v]: [string, any]) => {
+          const qNorm = /4k|2160/i.test(q) ? '4K (2160p)' : /^\d+$/.test(q) ? `${q}p` : q;
+          return {
+            provider: 'vidlink',
+            providerName: `VidLink ${qNorm}`,
+            url: v.url,
+            type: 'file' as const,
+            quality: qNorm,
+            ...(captions.length ? { captions } : {}),
+            ...withHeaders(v.url, { ...(stream.headers || {}), ...(v.headers || {}) }, v.codecName),
+          };
+        });
     }
     return [];
   } catch {

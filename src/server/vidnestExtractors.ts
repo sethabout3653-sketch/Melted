@@ -1,0 +1,316 @@
+import type { MovieCaption, MovieStream, ProviderTask } from './x8rrMoviesEngine';
+import { isEnglishLanguageTag, isSuspectHscowCamUrl, isValidMediaUrl } from './x8rrExtractors';
+
+const PROMOX_BASE = 'https://promox.vidnest.fun';
+const PROMOX_SECRET = 'K3p8vQ2mX9rL5wZ0fN7bG1sH4tJ6dC9_y8S3wM1nQ5pL2';
+const VIDNEST_ORIGIN = 'https://vidnest.fun';
+
+let impitClientPromise: Promise<{ fetch: typeof fetch } | null> | null = null;
+async function getPromoxClient(): Promise<{ fetch: typeof fetch } | null> {
+  if (typeof (globalThis as any).WebSocketPair !== 'undefined' || typeof process === 'undefined') {
+    return null;
+  }
+  if (!impitClientPromise) {
+    impitClientPromise = (async () => {
+      try {
+        const { Impit } = await import('impit');
+        return new Impit({ browser: 'chrome', ignoreTlsErrors: true, timeout: 10000 }) as unknown as {
+          fetch: typeof fetch;
+        };
+      } catch {
+        return null;
+      }
+    })();
+  }
+  return impitClientPromise;
+}
+
+function makeNonce(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function decryptPromox(d: string, n: string): Promise<any> {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${n}|${PROMOX_SECRET}`));
+  const key = await crypto.subtle.importKey('raw', hash, 'AES-GCM', false, ['decrypt']);
+  let b64 = d.replace(/-/g, '+').replace(/_/g, '/');
+  while (b64.length % 4) b64 += '=';
+  const bin = atob(b64);
+  const raw = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) raw[i] = bin.charCodeAt(i);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.subarray(0, 12) }, key, raw.subarray(12));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+const promoxResponseCache = new Map<string, { at: number; promise: Promise<any> }>();
+
+async function fetchPromoxEndpoint(pathWithQuery: string): Promise<any> {
+  const hit = promoxResponseCache.get(pathWithQuery);
+  if (hit && Date.now() - hit.at < 45_000) return hit.promise;
+  const p = (async () => {
+    try {
+      const sep = pathWithQuery.includes('?') ? '&' : '?';
+      const url = `${PROMOX_BASE}${pathWithQuery}${sep}_n=${encodeURIComponent(makeNonce())}`;
+      const client = await getPromoxClient();
+      const fn = client ? client.fetch.bind(client) : fetch;
+      const r = await fn(url, {
+        headers: {
+          Referer: `${VIDNEST_ORIGIN}/`,
+          Origin: VIDNEST_ORIGIN,
+          Accept: 'application/json, text/plain, */*',
+        },
+        signal: AbortSignal.timeout(9000),
+      });
+      if (!r.ok) return null;
+      const json: any = await r.json().catch(() => null);
+      if (!json) return null;
+      if (json.d && json.n) return await decryptPromox(String(json.d), String(json.n));
+      return json;
+    } catch {
+      return null;
+    }
+  })();
+  promoxResponseCache.set(pathWithQuery, { at: Date.now(), promise: p });
+  if (promoxResponseCache.size > 300) {
+    const oldest = promoxResponseCache.keys().next().value;
+    if (oldest) promoxResponseCache.delete(oldest);
+  }
+  return p;
+}
+
+function cleanHeaders(raw: Record<string, any> | undefined): Record<string, string | null> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Record<string, string | null> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const key = String(k).trim();
+    if (!key) continue;
+    if (v === null) out[key] = null;
+    else if (v !== undefined) out[key] = String(v).trim();
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+function isPlayableDirectUrl(u: unknown): u is string {
+  if (!isValidMediaUrl(u)) return false;
+  if (isSuspectHscowCamUrl(u)) return false;
+  if (/\.html?(?:$|\?|\/)|\/info\/|fzmovies\.|dash-mpd|\.mpd(\?|$)/i.test(u)) return false;
+  return true;
+}
+
+function normalizeQualityLabel(q?: unknown): string | undefined {
+  const s = String(q || '').trim().toLowerCase();
+  if (!s || s === 'auto' || s === 'unknown') return undefined;
+  if (/4k|2160/.test(s)) return '4K (2160p)';
+  const m = s.match(/(\d{3,4})/);
+  if (m) {
+    const num = Number(m[1]);
+    if (num >= 2160) return '4K (2160p)';
+    return `${num}p`;
+  }
+  return undefined;
+}
+
+function normalizeCaptions(raw: any[] | undefined, sourceId: string): MovieCaption[] {
+  if (!Array.isArray(raw)) return [];
+  const out: MovieCaption[] = [];
+  for (let i = 0; i < raw.length && out.length < 16; i++) {
+    const c = raw[i];
+    if (!c?.url || !/^https?:\/\//i.test(String(c.url))) continue;
+    const label = String(c.language || c.label || c.lang || 'Caption');
+    out.push({
+      id: String(c.id || `${sourceId}-cap-${i}`),
+      url: String(c.url),
+      label,
+      lang: String(c.lang || c.language || 'und').toLowerCase().slice(0, 3),
+      source: sourceId,
+    });
+  }
+  return out;
+}
+
+function expandMultiQualityWorkerUrl(url: string, providerId: string, providerName: string, captions: MovieCaption[], headers?: Record<string, string | null>): MovieStream[] {
+  const out: MovieStream[] = [];
+  try {
+    const m = url.match(/\/hls\/([A-Za-z0-9+/_=-]+)\/master\.m3u8/i);
+    if (m) {
+      let b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4) b64 += '=';
+      const decoded = JSON.parse(atob(b64));
+      if (Array.isArray(decoded?.v)) {
+        for (const item of decoded.v) {
+          const q = normalizeQualityLabel(item?.q);
+          if (item?.u && isPlayableDirectUrl(String(item.u)) && (q === '4K (2160p)' || q === '1080p' || q === '720p')) {
+            out.push({
+              url: String(item.u).trim(),
+              type: 'hls',
+              quality: q,
+              provider: `${providerId}-${q.includes('4K') ? '4k' : q}`,
+              providerName: `${providerName} ${q}`,
+              englishVerified: true,
+              headers: headers || { Referer: `${VIDNEST_ORIGIN}/`, Origin: VIDNEST_ORIGIN },
+              ...(captions.length ? { captions } : {}),
+            });
+          }
+        }
+      }
+    }
+  } catch {}
+  return out;
+}
+
+function parseGenericPayload(
+  payload: any,
+  providerId: string,
+  providerName: string,
+  fallbackHeaders: Record<string, string | null> = { Referer: `${VIDNEST_ORIGIN}/`, Origin: VIDNEST_ORIGIN }
+): MovieStream[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const inner = payload.data?.stream ? payload.data.stream : payload.stream ? payload.stream : payload;
+  const captions = normalizeCaptions(payload.subtitles || inner.captions || payload.captions, providerId);
+  const out: MovieStream[] = [];
+
+  const pushIfValid = (rawUrl: unknown, q?: unknown, lang?: unknown, hdrs?: Record<string, any>, typeHint?: unknown, suffix?: string) => {
+    if (!isPlayableDirectUrl(rawUrl)) return;
+    if (!isEnglishLanguageTag(lang ? String(lang) : undefined)) return;
+    const url = rawUrl.trim();
+    const quality = normalizeQualityLabel(q);
+    const mergedHeaders = cleanHeaders(hdrs) || fallbackHeaders;
+    const isFile = typeHint === 'file' || typeHint === 'mp4' || /\.(mp4|mkv|webm)(\?|$)/i.test(url);
+    out.push({
+      url,
+      type: isFile ? 'file' : 'hls',
+      ...(quality ? { quality } : {}),
+      provider: suffix ? `${providerId}-${suffix}` : providerId,
+      providerName: suffix ? `${providerName} ${suffix}` : providerName,
+      englishVerified: /^(en|eng|english|original)$/i.test(String(lang || '').trim()) || !lang,
+      headers: mergedHeaders,
+      ...(captions.length ? { captions } : {}),
+    });
+    if (!isFile) {
+      out.push(...expandMultiQualityWorkerUrl(url, providerId, providerName, captions, mergedHeaders));
+    }
+  };
+
+  if (typeof inner.url === 'string') {
+    pushIfValid(inner.url, inner.quality, inner.language, inner.headers, inner.type);
+  }
+  if (typeof inner.playlist === 'string') {
+    pushIfValid(inner.playlist, inner.quality, inner.language, inner.headers, inner.type || 'hls');
+  }
+  if (inner.qualities && typeof inner.qualities === 'object') {
+    const entries = Object.entries(inner.qualities).sort(([a], [b]) => (parseInt(b, 10) || 0) - (parseInt(a, 10) || 0));
+    for (const [qKey, qVal] of entries) {
+      const v: any = qVal;
+      if (v?.url && isPlayableDirectUrl(v.url)) {
+        const qNorm = normalizeQualityLabel(qKey === '4k' ? '2160p' : qKey);
+        pushIfValid(v.url, qNorm || qKey, v.language || inner.language, { ...(inner.headers || {}), ...(v.headers || {}) }, 'file', qNorm?.includes('4K') ? '4K' : qNorm);
+      }
+    }
+  }
+  for (const arr of [inner.sources, inner.streams, payload.sources, payload.streams]) {
+    if (!Array.isArray(arr)) continue;
+    for (let i = 0; i < arr.length; i++) {
+      const item = arr[i];
+      if (!item || typeof item !== 'object') continue;
+      pushIfValid(item.url || item.file, item.quality || item.resolution, item.language || item.lang, item.headers || inner.headers, item.type);
+    }
+  }
+  return out;
+}
+
+function mediaPath(basePath: string, type: 'movie' | 'tv', tmdbId: string, season?: number | string, episode?: number | string): string {
+  const s = Math.max(1, Number(season) || 1);
+  const e = Math.max(1, Number(episode) || 1);
+  return type === 'tv' ? `${basePath}/tv/${tmdbId}/${s}/${e}` : `${basePath}/movie/${tmdbId}`;
+}
+
+export const VIDNEST_PROVIDERS: ProviderTask[] = [
+  {
+    id: 'vn-flixhq',
+    name: 'FlixHQ 4K/HD',
+    timeout: 18000,
+    extract: async (type, tmdbId, season, episode) => {
+      const data = await fetchPromoxEndpoint(mediaPath('/flixhq', type, tmdbId, season, episode));
+      return parseGenericPayload(data, 'vn-flixhq', 'FlixHQ');
+    },
+  },
+  {
+    id: 'vn-vidlink',
+    name: 'VidLink Vault (4K/HD)',
+    timeout: 18000,
+    extract: async (type, tmdbId, season, episode) => {
+      const data = await fetchPromoxEndpoint(mediaPath('/vidlink', type, tmdbId, season, episode));
+      return parseGenericPayload(data, 'vn-vidlink', 'VidLink Vault');
+    },
+  },
+  {
+    id: 'vn-primesrc',
+    name: 'PrimeSrc Multi',
+    timeout: 22000,
+    extract: async (type, tmdbId, season, episode) => {
+      const baseEp = mediaPath('/primesrc', type, tmdbId, season, episode);
+      const data = await fetchPromoxEndpoint(baseEp);
+      if (!data) return [];
+      const out = parseGenericPayload(data, 'vn-primesrc', 'PrimeSrc');
+      const embeds = Array.isArray(data.embeds) ? data.embeds : [];
+      const extra = await Promise.all(
+        embeds.slice(0, 12).map(async (emb: any) => {
+          const host = String(emb?.host || '').trim();
+          if (!host) return [];
+          const label = host.charAt(0).toUpperCase() + host.slice(1);
+          const subData = await fetchPromoxEndpoint(`${baseEp}?embed=${encodeURIComponent(host)}`);
+          return parseGenericPayload(subData, `vn-primesrc-${host.toLowerCase()}`, `PrimeSrc ${label}`);
+        })
+      );
+      return [...out, ...extra.flat()];
+    },
+  },
+  {
+    id: 'vn-yflix',
+    name: 'YFlix HD',
+    timeout: 18000,
+    extract: async (type, tmdbId, season, episode) => {
+      const data = await fetchPromoxEndpoint(mediaPath('/yflix', type, tmdbId, season, episode));
+      return parseGenericPayload(data, 'vn-yflix', 'YFlix');
+    },
+  },
+  {
+    id: 'vn-rogflix',
+    name: 'RogFlix HD',
+    timeout: 18000,
+    extract: async (type, tmdbId, season, episode) => {
+      const data = await fetchPromoxEndpoint(mediaPath('/rogflix', type, tmdbId, season, episode));
+      return parseGenericPayload(data, 'vn-rogflix', 'RogFlix');
+    },
+  },
+  {
+    id: 'vn-vidzee',
+    name: 'VidZee Core',
+    timeout: 18000,
+    extract: async (type, tmdbId, season, episode) => {
+      const data = await fetchPromoxEndpoint(mediaPath('/vidzee', type, tmdbId, season, episode));
+      return parseGenericPayload(data, 'vn-vidzee', 'VidZee Core');
+    },
+  },
+  {
+    id: 'vn-ophim',
+    name: 'OPhim HD',
+    timeout: 18000,
+    extract: async (type, tmdbId, season, episode) => {
+      const data = await fetchPromoxEndpoint(mediaPath('/ophim', type, tmdbId, season, episode));
+      return parseGenericPayload(data, 'vn-ophim', 'OPhim HD');
+    },
+  },
+  {
+    id: 'vn-allmovies',
+    name: 'AllMovies English',
+    timeout: 18000,
+    extract: async (type, tmdbId, season, episode) => {
+      const data = await fetchPromoxEndpoint(mediaPath('/allmovies', type, tmdbId, season, episode));
+      return parseGenericPayload(data, 'vn-allmovies', 'AllMovies');
+    },
+  },
+];

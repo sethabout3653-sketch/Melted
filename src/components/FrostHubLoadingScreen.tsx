@@ -43,25 +43,14 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
   onFadeStart,
   onComplete,
 }) => {
-  const [bootState, setBootState] = useState<BootState>('booting');
+  const [bootState, setBootState] = useState<BootState>('done');
   const timersRef = useRef<number[]>([]);
 
   useEffect(() => {
-    const timers = timersRef.current;
-    timers.push(
-      window.setTimeout(() => {
-        setBootState('welcoming');
-        onFadeStart?.();
-      }, 1700)
-    );
-    timers.push(
-      window.setTimeout(() => {
-        setBootState('done');
-        onComplete?.();
-      }, 2400)
-    );
+    onFadeStart?.();
+    onComplete?.();
     return () => {
-      timers.forEach((t) => window.clearTimeout(t));
+      timersRef.current.forEach((t) => window.clearTimeout(t));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

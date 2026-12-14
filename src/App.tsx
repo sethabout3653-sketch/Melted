@@ -35,14 +35,14 @@ import {
 import { GameItem, GameCategory, GameLibrarySelection } from './types/game';
 import { Search, ArrowRight, Gamepad2 } from 'lucide-react';
 
-import { GamePlayer } from './components/GamePlayer';
-import { ChatView } from './components/ChatView';
-import { AIAssistantView } from './components/AIAssistantView';
-import { MovieView } from './components/MovieView';
-import { MusicView } from './components/MusicView';
-import { LiveTVView } from './components/LiveTVView';
-import { ThemeSelectorModal } from './components/ThemeSelectorModal';
-import { PersistentVoiceDock } from './components/PersistentVoiceDock';
+const GamePlayer = lazy(() => import('./components/GamePlayer').then((m) => ({ default: m.GamePlayer })));
+const ChatView = lazy(() => import('./components/ChatView').then((m) => ({ default: m.ChatView })));
+const AIAssistantView = lazy(() => import('./components/AIAssistantView').then((m) => ({ default: m.AIAssistantView })));
+const MovieView = lazy(() => import('./components/MovieView').then((m) => ({ default: m.MovieView })));
+const MusicView = lazy(() => import('./components/MusicView').then((m) => ({ default: m.MusicView })));
+const LiveTVView = lazy(() => import('./components/LiveTVView').then((m) => ({ default: m.LiveTVView })));
+const ThemeSelectorModal = lazy(() => import('./components/ThemeSelectorModal').then((m) => ({ default: m.ThemeSelectorModal })));
+const PersistentVoiceDock = lazy(() => import('./components/PersistentVoiceDock').then((m) => ({ default: m.PersistentVoiceDock })));
 
 const TabLoadingFallback: React.FC = () => (
   <div className="flex-1 flex items-center justify-center min-h-[240px]">
@@ -61,7 +61,7 @@ export default function App() {
 
   const [selectedLibrary, setSelectedLibrary] = useState<GameLibrarySelection>('all');
   const [selectedCategory, setSelectedCategory] = useState<GameCategory>('All');
-  const [sortBy, setSortBy] = useState<'popular' | 'alpha-asc' | 'alpha-desc' | 'random'>('popular');
+  const [sortBy, setSortBy] = useState<'popular' | 'alpha-asc' | 'alpha-desc' | 'random'>('random');
   const [shuffleSeed, setShuffleSeed] = useState<number>(() => Math.floor(Math.random() * 1_000_000_000));
   const [favorites, setFavorites] = useState<number[]>(() => getStoredGameFavorites());
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);

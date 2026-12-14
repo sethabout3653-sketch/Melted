@@ -22,14 +22,10 @@ interface ScramjetController {
 
 const SCRAMJET_CONFIG = {
   prefix: '/scramjet/',
-  files: {
-    wasm: '/scram/scramjet.wasm.wasm',
-    all: '/scram/scramjet.all.js',
-    sync: '/scram/scramjet.sync.js',
-  },
   scramjetPath: '/scram/scramjet.js',
-  wasmPath: '/scram/scramjet.wasm',
   injectPath: '/controller/controller.inject.js',
+  wasmPath: '/scram/scramjet.wasm',
+  virtualWasmPath: 'scramjet.wasm.js',
 };
 
 const SCRAMJET_RUNTIME_FLAGS = {
@@ -37,14 +33,18 @@ const SCRAMJET_RUNTIME_FLAGS = {
     sourcemaps: false,
     allowInvalidJs: true,
     rewriterLogs: false,
-    allowFailedIntercepts: true,
+    cleanErrors: false,
+    debugTrampolines: false,
+    captureErrors: false,
   },
   siteFlags: {
     '^https?://([^/]+\\.)?(youtube\\.com|youtu\\.be|youtube-nocookie\\.com|googlevideo\\.com|ytimg\\.com)/.*': {
       sourcemaps: false,
       allowInvalidJs: true,
       rewriterLogs: false,
-      allowFailedIntercepts: true,
+      cleanErrors: false,
+      debugTrampolines: false,
+      captureErrors: false,
     },
   },
 };
@@ -673,6 +673,45 @@ class ResilientScramjetTransport {
     }
   }
 
+  private normalizeTransportResponse(raw: any): { body: any; headers: Array<[string, string]>; status: number; statusText: string } | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const rawStatus = Number(raw.status);
+    if (!Number.isFinite(rawStatus) || rawStatus < 200 || rawStatus > 599) return null;
+    const headerEntries: Array<[string, string]> = [];
+    const srcHeaders = raw.headers;
+    const pushPair = (rawKey: unknown, rawVal: unknown) => {
+      const k = String(rawKey ?? '').trim();
+      if (!k || k.startsWith(':') || !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(k)) return;
+      if (rawVal == null) return;
+      const v = String(rawVal).replace(/[\r\n\0]+/g, ' ');
+      headerEntries.push([k, v]);
+    };
+    if (Array.isArray(srcHeaders)) {
+      for (const pair of srcHeaders) {
+        if (Array.isArray(pair) && pair.length >= 2) pushPair(pair[0], pair[1]);
+      }
+    } else if (srcHeaders && typeof srcHeaders[Symbol.iterator] === 'function') {
+      for (const pair of srcHeaders as Iterable<[string, string]>) {
+        if (Array.isArray(pair) && pair.length >= 2) pushPair(pair[0], pair[1]);
+      }
+    } else if (srcHeaders && typeof srcHeaders === 'object') {
+      for (const [k, v] of Object.entries(srcHeaders)) {
+        if (Array.isArray(v)) {
+          for (const item of v) pushPair(k, item);
+        } else {
+          pushPair(k, v);
+        }
+      }
+    }
+    const isNullBody = NULL_BODY_STATUSES.has(rawStatus);
+    return {
+      body: isNullBody ? null : (raw.body ?? null),
+      headers: headerEntries,
+      status: rawStatus,
+      statusText: typeof raw.statusText === 'string' ? raw.statusText : '',
+    };
+  }
+
   async request(remote: URL, method: string, body: any, headers: any, signal?: AbortSignal): Promise<any> {
     if (signal?.aborted) {
       throw new DOMException('Aborted', 'AbortError');
@@ -691,7 +730,7 @@ class ResilientScramjetTransport {
 
     // Try our own /wisp/ + Libcurl multiplexed transport first so full pages load concurrently
     // without browser HTTP connection caps. Fall back cleanly to /api/scramjet-http-fallback if
-    // Wisp is cooling down, fails TLS/H2, or targets a Cloudflare-blocked socket.
+    // Wisp is cooling down, fails TLS/H2, returns 5xx/corrupt metadata, or targets a blocked socket.
     const shouldBypassWisp =
       this.transportPoisoned ||
       Date.now() < this.wispCooldownUntil ||
@@ -704,14 +743,12 @@ class ResilientScramjetTransport {
           // Never pass live AbortSignal directly into WASM LibcurlClient to prevent abort-callback races
           const response = await waitWithTimeout<any>(
             this.inner.request(remote, method, body, cleanHeaders, undefined),
-            22000,
+            10000,
             'Wisp request timed out'
           );
-          if (response && typeof response.status === 'number') {
-            if (NULL_BODY_STATUSES.has(response.status)) {
-              return { ...response, body: null };
-            }
-            return response;
+          const normalized = this.normalizeTransportResponse(response);
+          if (normalized && normalized.status < 500) {
+            return normalized;
           }
         } catch (err: any) {
           if (signal?.aborted || err?.name === 'AbortError') {
@@ -766,7 +803,9 @@ class ResilientScramjetTransport {
 
     if (this.httpFallbackEndpointAvailable) {
       try {
-        return await fetchViaServerHttpFallback(remote, method, body, cleanHeaders, signal);
+        const fbRes = await fetchViaServerHttpFallback(remote, method, body, cleanHeaders, signal);
+        const normalizedFb = this.normalizeTransportResponse(fbRes);
+        if (normalizedFb) return normalizedFb;
       } catch (fbErr: any) {
         if (signal?.aborted || fbErr?.name === 'AbortError') {
           throw fbErr;
@@ -1368,14 +1407,32 @@ export async function launchInScramjetFrame(
     }
 
     let title: string | undefined;
+    let currentUrl = normalizedUrl;
     try {
       const rawTitle = iframe.contentDocument?.title?.trim();
       if (rawTitle && rawTitle !== lastReportedTitle) {
         lastReportedTitle = rawTitle;
         title = rawTitle;
       }
+      const rawHref = iframe.contentWindow?.location?.href;
+      if (rawHref && rawHref !== 'about:blank') {
+        const sjGlobal = (iframe.contentWindow as any)?.$scramjet;
+        let decoded = sjGlobal?.unrewriteUrl?.(rawHref);
+        if (!decoded) {
+          const ctrlAny = controller as any;
+          const prefixUrl = location.origin + SCRAMJET_CONFIG.prefix;
+          if (rawHref.startsWith(prefixUrl) && typeof ctrlAny?.scramjetConfig?.codec?.decode === 'function') {
+            const rest = rawHref.slice(prefixUrl.length);
+            const slash = rest.indexOf('/');
+            if (slash > 0) decoded = ctrlAny.scramjetConfig.codec.decode(rest.slice(slash + 1));
+          }
+        }
+        if (decoded && /^https?:\/\//i.test(decoded)) {
+          currentUrl = decoded;
+        }
+      }
     } catch {}
-    callbacks?.onNavigate?.(normalizedUrl, title);
+    callbacks?.onNavigate?.(currentUrl, title);
   };
 
   const onMessage = (event: MessageEvent) => {

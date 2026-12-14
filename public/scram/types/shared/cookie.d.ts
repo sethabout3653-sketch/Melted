@@ -9,6 +9,7 @@ export type Cookie = {
     secure?: boolean;
     httpOnly?: boolean;
     sameSite?: string;
+    partitioned?: boolean;
 };
 export declare class CookieJar {
     private cookies;
@@ -19,6 +20,7 @@ export declare class CookieJar {
     private unindexCookie;
     private removeById;
     setCookies(cookieString: string, url: URL): void;
+    getCookieList(url: URL, fromJs: boolean, sameSiteContext?: "strict" | "lax" | "cross-site"): Cookie[];
     getCookies(url: URL, fromJs: boolean, sameSiteContext?: "strict" | "lax" | "cross-site"): string;
     load(cookies: string | Record<string, Cookie>): void;
     clear(): void;

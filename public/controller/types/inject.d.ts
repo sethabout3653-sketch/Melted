@@ -1,6 +1,6 @@
 import type { RawHeaders } from "@mercuryworkshop/proxy-transports";
 import type { Config } from ".";
-import { CookieJar, type ScramjetConfig, type TrackedHistoryState } from "@mercuryworkshop/scramjet";
+import { CookieJar, type ScramjetConfig } from "@mercuryworkshop/scramjet";
 type Init = {
     config: Config;
     sjconfig: ScramjetConfig;
@@ -10,7 +10,8 @@ type Init = {
     codecEncode: (input: string) => string;
     codecDecode: (input: string) => string;
     initHeaders: RawHeaders;
-    history: TrackedHistoryState[];
+    /** document.referrer, for a document the proxy served. */
+    referrer?: string;
 };
 export declare function load(init: Init): void;
 export {};

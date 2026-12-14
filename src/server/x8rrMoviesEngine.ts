@@ -4,7 +4,9 @@
 // subsetting, scan retry, and the stateless stream-through proxy
 // (media stays on provider CDNs; nothing is hosted or stored here).
 
-import { OWN_PROVIDERS } from './x8rrExtractors';
+import { OWN_PROVIDERS, isSuspectHscowCamUrl } from './x8rrExtractors';
+import { getImdbTitleDetails, isImdbId } from './imdbScraperService';
+import { omdbGetTitleDetails } from './omdbService';
 
 // Playlist URL resolution (token carry-over, as upstream childUrl) and
 // upstream request headers (stream's own headers win, null drops a header).
@@ -123,7 +125,7 @@ const NON_ENGLISH_CODES = new Set([
 ]);
 
 export const NON_ENGLISH_NAME_REGEX =
-  /\b(hindi|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|urdu|gujarati|bhojpuri|spanish|español|espanol|castellano|latino|french|français|francais|vf|vostfr|german|deutsch|italian|italiano|portuguese|português|portugues|brazilian|russian|arabic|chinese|mandarin|cantonese|japanese|korean|dutch|polish|turkish|vietnamese|ukrainian|indonesian|thai|persian|farsi|tagalog|filipino|romanian|czech|hungarian|greek|swedish|norwegian|danish|finnish|hebrew|dublado|croatian|serbian|bulgarian|zh|zho|chi|cn|pinyin|taiwanese|multi-audio|multi-sub|vost)\b/i;
+  /\b(hindi|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|urdu|gujarati|bhojpuri|spanish|español|espanol|castellano|latino|french|français|francais|france|truefrench|subfrench|vf|vfq|vfi|vostfr|german|deutsch|italian|italiano|portuguese|português|portugues|brazilian|russian|arabic|chinese|mandarin|cantonese|japanese|korean|dutch|polish|turkish|vietnamese|ukrainian|indonesian|thai|persian|farsi|tagalog|filipino|romanian|czech|hungarian|greek|swedish|norwegian|danish|finnish|hebrew|dublado|croatian|serbian|bulgarian|zh|zho|chi|cn|pinyin|taiwanese|multi-audio|multi-sub|multi-lang|vost|hdrezka|tugaflix|frembed|wiflix|coflix|kinokrad|wecima)\b/i;
 
 export function isEnglishLanguageTag(lang?: string | null): boolean {
   if (!lang || !lang.trim()) return true;
@@ -227,18 +229,20 @@ export async function resolveNumericTmdbId(type: 'movie' | 'tv', rawId: string):
 // would otherwise each spend a subrequest on the same TMDB lookup.
 const imdbInflight = new Map<string, Promise<string | null>>();
 async function resolveImdbIdFromTmdb(type: 'movie' | 'tv', tmdbId: string): Promise<string | null> {
-  const key = `${type}:${tmdbId}`;
+  const clean = String(tmdbId || '').trim();
+  if (/^tt\d+$/i.test(clean)) return clean.toLowerCase();
+  const key = `${type}:${clean}`;
   const hit = imdbIdCache.get(key);
   if (hit && Date.now() - hit.at < 3600_000) return hit.imdbId;
   const existing = imdbInflight.get(key);
   if (existing) return existing;
-  const p = resolveImdbIdFromTmdbUncached(type, tmdbId).finally(() => imdbInflight.delete(key));
+  const p = resolveImdbIdFromTmdbUncached(type, clean).finally(() => imdbInflight.delete(key));
   imdbInflight.set(key, p);
   return p;
 }
 
 async function resolveImdbIdFromTmdbUncached(type: 'movie' | 'tv', tmdbId: string): Promise<string | null> {
-  if (/^tt\d+$/.test(tmdbId)) return tmdbId;
+  if (/^tt\d+$/i.test(tmdbId)) return tmdbId.toLowerCase();
   const key = `${type}:${tmdbId}`;
   const hit = imdbIdCache.get(key);
   if (hit && Date.now() - hit.at < 3600_000) return hit.imdbId;
@@ -285,25 +289,37 @@ async function getExpectedRuntimeSecUncached(
   if (hit && Date.now() - hit.at < 3600_000) return hit.sec;
   let sec: number | null = null;
   try {
-    const apiKey = tmdbKey();
-    const url =
-      type === 'movie'
-        ? `https://api.themoviedb.org/3/movie/${tmdbId}?api_key=${encodeURIComponent(apiKey)}`
-        : `https://api.themoviedb.org/3/tv/${tmdbId}/season/${Number(season) || 1}/episode/${Number(episode) || 1}?api_key=${encodeURIComponent(apiKey)}`;
-    const resp = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(5000) });
-    if (resp.ok) {
-      const data = (await resp.json()) as any;
-      const mins = Number(data?.runtime) || 0;
-      if (mins > 0) sec = mins * 60;
-      else if (type === 'tv') {
-        const showResp = await fetch(`https://api.themoviedb.org/3/tv/${tmdbId}?api_key=${encodeURIComponent(apiKey)}`, {
-          headers: { 'User-Agent': UA },
-          signal: AbortSignal.timeout(5000),
-        });
-        if (showResp.ok) {
-          const show = (await showResp.json()) as any;
-          const avg = Array.isArray(show?.episode_runtime) ? Number(show.episode_runtime[0]) || 0 : 0;
-          if (avg > 0) sec = avg * 60;
+    if (isImdbId(tmdbId)) {
+      const omdb = await omdbGetTitleDetails(tmdbId).catch(() => null);
+      if (omdb?.runtime_seconds && omdb.runtime_seconds > 0) {
+        sec = omdb.runtime_seconds;
+      } else {
+        const imdb = await getImdbTitleDetails(tmdbId).catch(() => null);
+        if (imdb?.runtime_seconds && imdb.runtime_seconds > 0) {
+          sec = imdb.runtime_seconds;
+        }
+      }
+    } else {
+      const apiKey = tmdbKey();
+      const url =
+        type === 'movie'
+          ? `https://api.themoviedb.org/3/movie/${tmdbId}?api_key=${encodeURIComponent(apiKey)}`
+          : `https://api.themoviedb.org/3/tv/${tmdbId}/season/${Number(season) || 1}/episode/${Number(episode) || 1}?api_key=${encodeURIComponent(apiKey)}`;
+      const resp = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(5000) });
+      if (resp.ok) {
+        const data = (await resp.json()) as any;
+        const mins = Number(data?.runtime) || 0;
+        if (mins > 0) sec = mins * 60;
+        else if (type === 'tv') {
+          const showResp = await fetch(`https://api.themoviedb.org/3/tv/${tmdbId}?api_key=${encodeURIComponent(apiKey)}`, {
+            headers: { 'User-Agent': UA },
+            signal: AbortSignal.timeout(5000),
+          });
+          if (showResp.ok) {
+            const show = (await showResp.json()) as any;
+            const avg = Array.isArray(show?.episode_runtime) ? Number(show.episode_runtime[0]) || 0 : 0;
+            if (avg > 0) sec = avg * 60;
+          }
         }
       }
     }
@@ -328,6 +344,18 @@ async function getTitleLanguage(type: 'movie' | 'tv', tmdbId: string): Promise<s
   if (existing) return existing;
   const p = (async () => {
     try {
+      if (isImdbId(tmdbId)) {
+        const omdb = await omdbGetTitleDetails(tmdbId).catch(() => null);
+        const omdbLang = omdb?.spoken_languages?.[0]?.id ? String(omdb.spoken_languages[0].id).toLowerCase() : null;
+        if (omdbLang) {
+          titleLangCache.set(key, { at: Date.now(), lang: omdbLang });
+          return omdbLang;
+        }
+        const imdb = await getImdbTitleDetails(tmdbId).catch(() => null);
+        const firstLang = imdb?.spoken_languages?.[0]?.id ? String(imdb.spoken_languages[0].id).toLowerCase() : null;
+        titleLangCache.set(key, { at: Date.now(), lang: firstLang });
+        return firstLang;
+      }
       const resp = await fetch(
         `https://api.themoviedb.org/3/${type}/${encodeURIComponent(tmdbId)}?api_key=${encodeURIComponent(tmdbKey())}`,
         { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(5000) }
@@ -349,12 +377,26 @@ async function getTitleLanguage(type: 'movie' | 'tv', tmdbId: string): Promise<s
 
 // ---------- Liveness + duration verification (adapted from upstream isAlive) ----------
 
+function findMaskedTsOffset(buf: Uint8Array): number {
+  const limit = Math.min(buf.length - 189, 1024);
+  for (let i = 0; i <= limit; i++) {
+    if (
+      buf[i] === 0x47 &&
+      buf[i + 188] === 0x47 &&
+      (i + 376 >= buf.length || buf[i + 376] === 0x47)
+    ) {
+      return i;
+    }
+  }
+  return -1;
+}
+
 async function looksLikeMedia(r: Response): Promise<boolean> {
   if (!r.ok || !r.body) return false;
   const reader = r.body.getReader();
   const chunks: Uint8Array[] = [];
   let n = 0;
-  while (n < MIN_SEGMENT_BYTES) {
+  while (n < 2048) {
     const c = await reader.read();
     if (c.done) break;
     if (c.value) {
@@ -376,29 +418,99 @@ async function looksLikeMedia(r: Response): Promise<boolean> {
   const head = new TextDecoder().decode(merged.subarray(0, 32)).trimStart();
   if (head.startsWith('<') || head.startsWith('{')) return false;
   // Real HLS segments start with MPEG-TS sync bytes (0x47 every 188 bytes)
+  // or a fake image prefix followed by MPEG-TS sync bytes (used by 4K CDNs),
   // or an ISO-BMFF box (ftyp/styp) for fMP4, or EBML magic for WebM.
-  // Decoy CDNs serve PNG/image segments behind valid playlists — binary
-  // garbage that passes naive checks but hangs every demuxer.
-  if (merged[0] === 0x47 && (merged.length < 189 || merged[188] === 0x47)) return true;
+  if (findMaskedTsOffset(merged) >= 0) return true;
   const box = new TextDecoder().decode(merged.subarray(4, 8));
   if (box === 'ftyp' || box === 'styp') return true;
   if (merged[0] === 0x1a && merged[1] === 0x45 && merged[2] === 0xdf && merged[3] === 0xa3) return true;
   return false;
 }
 
+let engineImpitPromise: Promise<{ fetch: typeof fetch } | null> | null = null;
+async function getEngineImpitClient(): Promise<{ fetch: typeof fetch } | null> {
+  if (isEdgeWorkerRuntime() || typeof process === 'undefined') return null;
+  if (!engineImpitPromise) {
+    engineImpitPromise = import('impit')
+      .then(({ Impit }) => new Impit({ browser: 'chrome', ignoreTlsErrors: true, timeout: 7000 }) as unknown as { fetch: typeof fetch })
+      .catch(() => null);
+  }
+  return engineImpitPromise;
+}
+
+function extractMasterVariants(text: string, masterUrl: string): Array<{ url: string; quality: string }> {
+  if (!text.includes('#EXT-X-STREAM-INF')) return [];
+  const token = (() => {
+    try {
+      return new URL(masterUrl).searchParams.get('token');
+    } catch {
+      return null;
+    }
+  })();
+  const lines = text.split(/\r?\n/);
+  const found: Array<{ url: string; quality: string; score: number }> = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line.startsWith('#EXT-X-STREAM-INF')) continue;
+    const rm = line.match(/RESOLUTION=(\d+)x(\d+)/i);
+    const w = Number(rm?.[1] || 0);
+    const h = Number(rm?.[2] || 0);
+    // Support cinemascope/widescreen aspect ratios (e.g. 3840x1600 = 4K, 1920x800 = 1080p).
+    if (w < 1900 && h < 1080) continue;
+    const is4k = w >= 3800 || h >= 2160;
+    const quality = is4k ? '4K (2160p)' : '1080p';
+    const score = Math.max(w, h);
+    for (let j = i + 1; j < lines.length; j++) {
+      const nextLine = lines[j].trim();
+      if (!nextLine || nextLine.startsWith('#')) continue;
+      try {
+        const vUrl = childUrl(nextLine, masterUrl, token);
+        if (vUrl !== masterUrl && !seen.has(vUrl) && isValidMediaUrl(vUrl)) {
+          seen.add(vUrl);
+          found.push({ url: vUrl, quality, score });
+        }
+      } catch {}
+      break;
+    }
+  }
+  return found.sort((a, b) => b.score - a.score).map(({ url, quality }) => ({ url, quality }));
+}
+
 async function isAlive(
   stream: MovieStream,
   expectedSec?: number | null,
-  opts?: { edgeVariantCheck?: boolean; allowNonEnglishAudio?: boolean }
+  opts?: { edgeVariantCheck?: boolean; allowNonEnglishAudio?: boolean; outVariants?: Array<{ url: string; quality: string }> }
 ): Promise<'live' | 'unverified' | 'dead'> {
   if (!isValidMediaUrl(stream.url)) return 'dead';
   if (NON_ENGLISH_NAME_REGEX.test(`${stream.providerName} ${stream.url}`)) return 'dead';
+  if (!opts?.allowNonEnglishAudio && isSuspectHscowCamUrl(stream.url)) return 'dead';
   const edge = isEdgeWorkerRuntime();
-  const get = (url: string, extra: Record<string, string> = {}) =>
-    fetch(url, {
-      headers: { ...upstreamHeaders(url, stream.headers), ...extra },
-      signal: AbortSignal.timeout(edge ? 8000 : CHECK_TIMEOUT),
-    });
+  const get = async (url: string, extra: Record<string, string> = {}) => {
+    const reqHeaders = { ...upstreamHeaders(url, stream.headers), ...extra };
+    try {
+      const res = await fetch(url, {
+        headers: reqHeaders,
+        signal: AbortSignal.timeout(edge ? 8000 : CHECK_TIMEOUT),
+      });
+      if ((res.status === 403 || res.status === 401) && !edge) {
+        const impit = await getEngineImpitClient();
+        if (impit) {
+          res.body?.cancel().catch(() => {});
+          return await impit.fetch(url, { headers: reqHeaders, signal: AbortSignal.timeout(CHECK_TIMEOUT) });
+        }
+      }
+      return res;
+    } catch (err) {
+      if (!edge) {
+        const impit = await getEngineImpitClient();
+        if (impit) {
+          return await impit.fetch(url, { headers: reqHeaders, signal: AbortSignal.timeout(CHECK_TIMEOUT) });
+        }
+      }
+      throw err;
+    }
+  };
 
   try {
     if (stream.type !== 'hls') {
@@ -435,6 +547,23 @@ async function isAlive(
       if (!text) return 'dead';
       if (ct.includes('text/html') || text.trimStart().startsWith('<')) return 'dead';
       if (!text.trimStart().startsWith('#EXTM3U')) return 'dead';
+
+      if (text.includes('#EXT-X-STREAM-INF')) {
+        let maxW = 0;
+        let maxH = 0;
+        for (const m of text.matchAll(/RESOLUTION=(\d+)x(\d+)/gi)) {
+          const w = Number(m[1]) || 0;
+          const h = Number(m[2]) || 0;
+          if (w > maxW) maxW = w;
+          if (h > maxH) maxH = h;
+        }
+        if (maxW >= 3800 || maxH >= 2160) stream.quality = '4K (2160p)';
+        else if ((maxW >= 1900 || maxH >= 1080) && !/4k|2160/i.test(stream.quality || '')) stream.quality = '1080p';
+        else if ((maxW >= 1200 || maxH >= 720) && !stream.quality) stream.quality = '720p';
+        if (opts?.outVariants && opts.outVariants.length === 0) {
+          opts.outVariants.push(...extractMasterVariants(text, r.url || url));
+        }
+      }
 
       const audioLines = text
         .split(/\r?\n/)
@@ -529,7 +658,11 @@ async function isAlive(
             return 'dead';
           }
         }
-        const segRes = await get(next, { Range: 'bytes=0-2047' }).catch(() => null);
+        let segRes = await get(next, { Range: 'bytes=0-2047' }).catch(() => null);
+        if (!segRes || segRes.status === 400 || segRes.status === 403 || segRes.status === 405 || segRes.status === 416) {
+          segRes?.body?.cancel().catch(() => {});
+          segRes = await get(next).catch(() => null);
+        }
         if (!segRes || segRes.status >= 400) {
           segRes?.body?.cancel().catch(() => {});
           return 'dead';
@@ -598,7 +731,25 @@ function getActiveProviders(type: 'movie' | 'tv', requestedProvider?: string): P
 // Servers verified to return playable streams from Cloudflare egress
 // (audited across the catalog): everything else is IP-blocked from CF,
 // bound to WASM/node:vm (unavailable in workerd), or serves decoys there.
-const CF_GOOD_PROVIDER_IDS = new Set(['vidzee', 'mw-vidzee-english', 'twoembed']);
+const CF_GOOD_PROVIDER_IDS = new Set([
+  'vidzee',
+  'mw-vidzee-english',
+  'twoembed',
+  'vixsrc',
+  'mw-vixsrc',
+  'vidsrc-scraper',
+  'vidsrc',
+  'autoembed',
+  'vidrock',
+  'vn-flixhq',
+  'vn-vidlink',
+  'vn-primesrc',
+  'vn-yflix',
+  'vn-rogflix',
+  'vn-vidzee',
+  'vn-ophim',
+  'vn-allmovies',
+]);
 
 export function listMovieProviders(): Array<{ id: string; name: string; sourceProvider?: string }> {
   const seen = new Set<string>();
@@ -606,23 +757,29 @@ export function listMovieProviders(): Array<{ id: string; name: string; sourcePr
   const edge = isEdgeWorkerRuntime();
   for (const p of getAllTasks('movie')) {
     if (seen.has(p.id)) continue;
+    if (NON_ENGLISH_NAME_REGEX.test(`${p.id} ${p.name}`)) continue;
     if (edge && !CF_GOOD_PROVIDER_IDS.has(p.id)) continue;
     seen.add(p.id);
     out.push({ id: p.id, name: p.name, sourceProvider: p.id });
-    if (out.length >= 50) break;
+    if (out.length >= 300) break;
   }
   return out;
 }
 
 // Full movie-server registration for NON-edge runtimes (Render / local
-// Node): MovieWeb-wrapped tasks + VidLink + all MovieWeb sources. On
-// Cloudflare Workers this is a no-op (the edge list is VidZee-only and
-// the vm/WASM pieces can't run there anyway). Dynamic imports are lazy
-// and failures are caught. (Historical name kept for existing call sites.)
+// Node): MovieWeb-wrapped tasks + VidLink + Promox/VidNest + all MovieWeb sources + MZ providers.
 let moviewebRegistration: Promise<void> | null = null;
 function ensureMoviewebRegistered(): Promise<void> {
   if (!moviewebRegistration) {
     moviewebRegistration = (async () => {
+      try {
+        const vn = await import('./vidnestExtractors');
+        for (const t of vn.VIDNEST_PROVIDERS) EXTRA_PROVIDERS.set(t.id, t);
+      } catch {}
+      try {
+        const vs = await import('./vidsrcScraper');
+        if (vs.VIDSRC_SCRAPER_PROVIDER) EXTRA_PROVIDERS.set(vs.VIDSRC_SCRAPER_PROVIDER.id, vs.VIDSRC_SCRAPER_PROVIDER);
+      } catch {}
       try {
         const m = await import('./moviewebProviders');
         for (const t of m.MOVIEWEB_PROVIDERS) EXTRA_PROVIDERS.set(t.id, t);
@@ -635,9 +792,13 @@ function ensureMoviewebRegistered(): Promise<void> {
         const a = await import('./moviewebAllProviders');
         for (const t of a.MOVIEWEB_ALL_TASKS) EXTRA_PROVIDERS.set(t.id, t);
       } catch {}
+      try {
+        const mz = await import('./mzProviders');
+        for (const t of mz.MZ_ALL_TASKS) EXTRA_PROVIDERS.set(t.id, t);
+      } catch {}
       // If registration failed (e.g. cold-start limits), allow a retry on
       // the next invocation instead of caching the miss.
-      if (![...EXTRA_PROVIDERS.keys()].some((id) => id.startsWith('mw-') || id.startsWith('mwsrc-'))) moviewebRegistration = null;
+      if (![...EXTRA_PROVIDERS.keys()].some((id) => id.startsWith('mw-') || id.startsWith('vn-'))) moviewebRegistration = null;
     })();
   }
   return moviewebRegistration;
@@ -663,20 +824,64 @@ function storeCache(key: string, streams: MovieStream[]) {
 }
 
 const FAST_WAVE1_IDS = new Set([
+  'vn-flixhq',
+  'vn-vidlink',
+  'vn-primesrc',
+  'vn-yflix',
+  'vn-rogflix',
+  'vn-vidzee',
+  'vn-ophim',
+  'vn-allmovies',
+  'vixsrc',
+  'mw-vixsrc',
+  'vidsrc-scraper',
   'vidrock',
   'vidzee',
+  'vidprime',
+  'twoembed',
+  'xpass',
   'vidlink',
+  'vidsrc',
+  'autoembed',
   'mw-vidrock-nova',
+  'mw-vidrock-atlas',
+  'mw-vidrock-astra',
+  'mw-vidrock-orion',
+  'mw-vidrock-luna',
   'mw-vidrock-lyra',
   'mw-vidrock-elara',
   'mw-vidrock-vega',
   'mw-vidrock-aether',
+  'mw-vidrock-solara',
+  'mw-vidrock-altair',
+  'mw-vidrock-cyra',
+  'mw-vidrock-seren',
+  'mw-vidrock-aeris',
+  'mw-vidrock-vela',
+  'mw-vidprime-titan',
+  'mw-vidprime-helix',
+  'mw-vidprime-prime',
+  'mw-vidprime-orion',
+  'mw-vidprime-nova',
+  'mw-vidprime-atlas',
+  'mw-vidprime-lyra',
+  'mw-vidprime-zenith',
   'mw-vidzee-english',
-  'mw-vidzee-peak',
   'mw-vidlink',
-  'vidsrc',
+  'mw-vidlink-hevc',
+  'mw-vidlink-hd',
+  'mwsrc-lookmovie',
+  'mzsrc-lookmovie',
+  'mwsrc-showbox',
+  'mwemb-febbox-mp4',
+  'mwemb-febbox-hls',
+  'mwsrc-flixhq',
+  'mwsrc-zoechip',
+  'mwsrc-vidsrcsu',
+  'mwsrc-autoembed',
+  'mzsrc-rgshows',
 ]);
-const EDGE_LIGHT_PROVIDER_IDS = new Set(['vidrock', 'vidzee', 'vidsrc']);
+const EDGE_LIGHT_PROVIDER_IDS = new Set(['vidrock', 'vidzee', 'vidsrc-scraper', 'vidsrc', 'vixsrc', 'twoembed', 'xpass', 'vn-flixhq', 'vn-primesrc', 'vn-yflix', 'vn-rogflix']);
 
 function sortAndDedupeStreams(list: MovieStream[]): MovieStream[] {
   const seenUrls = new Set<string>();
@@ -689,9 +894,11 @@ function sortAndDedupeStreams(list: MovieStream[]): MovieStream[] {
   }
   const rank = (s: MovieStream): number => {
     const label = `${s.quality || ''} ${s.providerName || ''}`.toLowerCase();
-    let r = 1;
-    if (/\b1080p?\b/.test(label) || /\b(4k|2160p?)\b/.test(label)) r = 0;
-    else if (/\b(hd|720p?)\b/.test(label)) r = 1;
+    let r = 3;
+    if (/\b(4k|2160p?)\b/.test(label)) r = 0;
+    else if (/\b1080p?\b/.test(label)) r = 1;
+    else if (/\b(hd|720p?)\b/.test(label)) r = 2;
+    if (s.englishVerified) r -= 0.25;
     if (s.provider === 'cinesrc') r += 2;
     return r;
   };
@@ -710,20 +917,23 @@ export async function scrapeMovieStreams(
   requestedProvider?: string,
   options?: ScrapeMovieOptions
 ): Promise<MovieStream[]> {
-  const cleanId = await resolveNumericTmdbId(type, tmdbId);
-  if (!cleanId) return [];
+  const rawId = String(tmdbId || '').trim();
+  const rawIsImdb = isImdbId(rawId);
+  const cleanId = await resolveNumericTmdbId(type, rawId);
+  if (!cleanId && !rawIsImdb) return [];
 
+  const metaId = rawIsImdb ? rawId.toLowerCase() : cleanId;
   const cleanSeason = type === 'tv' ? Math.max(1, Number(season) || 1) : undefined;
   const cleanEpisode = type === 'tv' ? Math.max(1, Number(episode) || 1) : undefined;
   const cleanProvider = (requestedProvider || '').trim().toLowerCase();
   const providerScope = cleanProvider && cleanProvider !== 'all' && cleanProvider !== 'auto' ? cleanProvider : 'all';
   const mode = options?.mode || 'auto';
-  const key = ['en', type, cleanId, cleanSeason ?? '', cleanEpisode ?? '', providerScope, mode].join(':');
-  const fullAutoKey = ['en', type, cleanId, cleanSeason ?? '', cleanEpisode ?? '', 'all', 'auto'].join(':');
+  const key = ['en', type, metaId, cleanSeason ?? '', cleanEpisode ?? '', providerScope, mode].join(':');
+  const fullAutoKey = ['en', type, metaId, cleanSeason ?? '', cleanEpisode ?? '', 'all', 'auto'].join(':');
   const edge = isEdgeWorkerRuntime();
   const edgeScale = edge ? 0.6 : 1;
-  const expectedRuntimePromise = getExpectedRuntimeSecDeduped(type, cleanId, cleanSeason, cleanEpisode).catch(() => null);
-  const titleLangPromise = getTitleLanguage(type, cleanId).catch(() => null);
+  const expectedRuntimePromise = getExpectedRuntimeSecDeduped(type, metaId, cleanSeason, cleanEpisode).catch(() => null);
+  const titleLangPromise = getTitleLanguage(type, metaId).catch(() => null);
 
   const emit = (event: ScrapeProgressEvent) => {
     try {
@@ -760,17 +970,20 @@ export async function scrapeMovieStreams(
 
   const liveSlots: Array<Array<MovieStream | undefined>> = allProviders.map(() => []);
   const fallbackSlots: Array<Array<MovieStream | undefined>> = allProviders.map(() => []);
-  const aliveCheckCache = new Map<string, Promise<'live' | 'unverified' | 'dead'>>();
+  const aliveCheckCache = new Map<string, Promise<{ verdict: 'live' | 'unverified' | 'dead'; variants: Array<{ url: string; quality: string }> }>>();
   const checkStreamAlive = (stream: MovieStream, edgeVariantCheck = false) => {
     const cacheKey = edgeVariantCheck ? `${stream.url}#deep` : stream.url;
     const existing = aliveCheckCache.get(cacheKey);
     if (existing) return existing;
     const p = (async () => {
       const lang = await titleLangPromise;
-      return isAlive(stream, await expectedRuntimePromise, {
+      const variants: Array<{ url: string; quality: string }> = [];
+      const verdict = await isAlive(stream, await expectedRuntimePromise, {
         edgeVariantCheck,
         allowNonEnglishAudio: !!lang && lang !== 'en',
+        outVariants: variants,
       });
+      return { verdict, variants };
     })();
     aliveCheckCache.set(cacheKey, p);
     return p;
@@ -795,7 +1008,11 @@ export async function scrapeMovieStreams(
           .then(async () => {
             if (options?.signal?.aborted) return;
             emit({ phase, providerId: provider.id, providerName: provider.name, state: 'connecting', message: `Connecting to ${provider.name}...` });
-            const extracted = await provider.extract(type, cleanId, cleanSeason, cleanEpisode);
+            const providerTargetId =
+              rawIsImdb && (provider.id === 'vidsrc-scraper' || provider.id === 'twoembed')
+                ? rawId.toLowerCase()
+                : cleanId;
+            const extracted = await provider.extract(type, providerTargetId, cleanSeason, cleanEpisode);
             if (options?.signal?.aborted || !Array.isArray(extracted) || !extracted.length) return;
             emit({ phase, providerId: provider.id, providerName: provider.name, state: 'checking', message: `Verifying ${provider.name} stream...` });
             let hadLive = false;
@@ -812,11 +1029,21 @@ export async function scrapeMovieStreams(
               extracted.map(async (stream, si) => {
                 if (!stream || !isValidMediaUrl(stream.url)) return;
                 const deepCheck = !edge || edgeVariantBudget-- > 0;
-                const verdict = await checkStreamAlive(stream, deepCheck);
+                const { verdict, variants } = await checkStreamAlive(stream, deepCheck);
                 if (verdict === 'live') {
                   const stamped: MovieStream = { ...stream, sourceProvider: stream.provider, sourceProviderName: stream.providerName };
-                  liveSlots[idx][si] = stamped;
+                  liveSlots[idx].push(stamped);
                   fallbackSlots[idx][si] = stamped;
+                  for (const v of variants) {
+                    if (isSuspectHscowCamUrl(v.url)) continue;
+                    liveSlots[idx].push({
+                      ...stamped,
+                      url: v.url,
+                      quality: v.quality,
+                      provider: `${stream.provider}-${v.quality.includes('4K') ? '4k' : '1080p'}`,
+                      providerName: `${stream.providerName} ${v.quality.includes('4K') ? '4K' : '1080p'}`,
+                    });
+                  }
                   if (!hadLive) {
                     hadLive = true;
                     emit({ phase, providerId: stream.provider, providerName: stream.providerName, state: 'connected', message: `Connected to ${stream.providerName}` });
@@ -889,15 +1116,22 @@ export async function scrapeMovieStreams(
     message: `Connecting to ${firstTask.name}...`,
   });
 
+  const isFastWave1 = (id: string) =>
+    FAST_WAVE1_IDS.has(id) ||
+    id.startsWith('mw-2embed-') ||
+    id.startsWith('mw-vn-') ||
+    id.startsWith('mw-vidsrc-node-') ||
+    id.startsWith('mw-autoembed-node-');
+
   const runWaves = async () => {
-    const wave1 = scoped ? allProviders : allProviders.filter((p) => FAST_WAVE1_IDS.has(p.id));
-    const wave2 = scoped ? [] : allProviders.filter((p) => !FAST_WAVE1_IDS.has(p.id));
+    const wave1 = scoped ? allProviders : allProviders.filter((p) => isFastWave1(p.id));
+    const wave2 = scoped ? [] : allProviders.filter((p) => !isFastWave1(p.id));
     if (wave1.length) {
-      await runBatch(wave1, 'pstream', scoped ? (edge ? 100_000 : 120_000) : Math.round(14_000 * edgeScale), scoped ? 3_000 : 3_000, scoped ? 1 : 3);
+      await runBatch(wave1, 'pstream', scoped ? (edge ? 100_000 : 120_000) : Math.round(24_000 * edgeScale), scoped ? 3_000 : 14_000, scoped ? 1 : 90);
     }
-    if (!scoped && collectLiveOnly().length < 8 && wave2.length && !options?.signal?.aborted) {
+    if (!scoped && collectLiveOnly().length < 90 && wave2.length && !options?.signal?.aborted) {
       emit({ phase: 'fallback', providerId: firstTask.id, providerName: firstTask.name, state: 'connecting', message: 'Searching deeper servers...' });
-      await runBatch(wave2, 'fallback', Math.round(20_000 * edgeScale), 1_500, 6);
+      await runBatch(wave2, 'fallback', Math.round(20_000 * edgeScale), 6_000, 90);
     }
     const livePrimary = collectLiveOnly();
     if (livePrimary.length) {
@@ -1086,10 +1320,27 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
       }
       try {
         r = await fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
+        if ((r.status === 401 || r.status === 403) && !isEdgeWorkerRuntime()) {
+          const impit = await getEngineImpitClient();
+          if (impit) {
+            r.body?.cancel().catch(() => {});
+            r = await impit.fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
+          }
+        }
       } catch (fetchErr) {
-        if (attempt === 2 || controller.signal.aborted) throw fetchErr;
-        await new Promise((resolve) => setTimeout(resolve, 250));
-        continue;
+        if (!isEdgeWorkerRuntime()) {
+          const impit = await getEngineImpitClient();
+          if (impit) {
+            try {
+              r = await impit.fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
+            } catch {}
+          }
+        }
+        if (!r) {
+          if (attempt === 2 || controller.signal.aborted) throw fetchErr;
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          continue;
+        }
       }
       if (r.ok) break;
       const status = r.status;
@@ -1209,9 +1460,21 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
     if (!ct) outHeaders.set('Content-Type', 'application/octet-stream');
     if (first.done && !first.value) return new Response(null, { status: r.status, headers: outHeaders });
 
+    let firstChunk = first.value;
+    if (firstChunk && firstChunk.length > 256) {
+      const tsOffset = findMaskedTsOffset(firstChunk);
+      if (tsOffset > 0) {
+        // Strip fake PNG/JPEG/GIF disguise headers prepended by 4K HLS CDNs so HLS.js demuxes cleanly.
+        firstChunk = firstChunk.subarray(tsOffset);
+        outHeaders.set('Content-Type', 'video/mp2t');
+        outHeaders.delete('content-length');
+        outHeaders.delete('content-range');
+      }
+    }
+
     const bodyStream = new ReadableStream<Uint8Array>({
       start(ctrl) {
-        if (first.value) ctrl.enqueue(first.value);
+        if (firstChunk) ctrl.enqueue(firstChunk);
         if (first.done) ctrl.close();
       },
       async pull(ctrl) {

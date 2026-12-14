@@ -14,6 +14,7 @@ type Rewrite = {
     str: string;
 });
 export type SourceMaps = Record<string, Rewrite[]>;
+export declare function registerRewrites(client: ScramjetClient, buf: string | Uint8Array, tag: string): void;
 export declare const enabled: (client: ScramjetClient) => boolean;
 export default function (client: ScramjetClient, self: Self): void;
 export {};

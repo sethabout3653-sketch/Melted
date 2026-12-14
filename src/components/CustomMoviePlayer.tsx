@@ -60,6 +60,109 @@ interface CustomMoviePlayerProps {
   onSelectSeasonEpisode?: (season: number, episode: number) => void;
 }
 
+const FRIENDLY_SERVER_NAMES: Record<string, string> = {
+  vixsrc: 'Maya',
+  'mw-vixsrc': 'Celia',
+  vidrock: 'Vala',
+  twoembed: 'Echo',
+  vidprime: 'Nova',
+  vidlink: 'Atlas',
+  vidzee: 'Aura',
+  'vn-flixhq': 'Lyra',
+  'vn-primesrc': 'Orion',
+  'vn-vidlink': 'Solara',
+  'vn-yflix': 'Zenith',
+  'vn-rogflix': 'Vega',
+  'vidsrc-scraper': 'Seren',
+  xpass: 'Aeris',
+  vidsrc: 'Cora',
+  autoembed: 'Iris',
+  'mw-vidrock-nova': 'Kaya',
+  'mw-vidrock-atlas': 'Mira',
+  'mw-vidrock-astra': 'Rhea',
+  'mw-vidprime-titan': 'Sena',
+  'mw-vidprime-helix': 'Talia',
+  'mwsrc-lookmovie': 'Vesper',
+  'mwsrc-showbox': 'Zara',
+  'mwemb-febbox-mp4': 'Astrid',
+  'mwemb-febbox-hls': 'Calypso',
+  'mwsrc-flixhq': 'Dione',
+  'mwsrc-vidsrcsu': 'Electra',
+  'mwsrc-autoembed': 'Freya',
+};
+
+const BEAUTIFUL_SERVER_NAMES = [
+  'Maya', 'Celia', 'Vala', 'Echo', 'Nova', 'Atlas', 'Aura', 'Lyra',
+  'Orion', 'Solara', 'Zenith', 'Vega', 'Seren', 'Aeris', 'Cora', 'Iris',
+  'Kaya', 'Mira', 'Rhea', 'Sena', 'Talia', 'Vesper', 'Zara', 'Astrid',
+  'Calypso', 'Dione', 'Electra', 'Freya', 'Helia', 'Juno', 'Kallisto', 'Leda',
+  'Nysa', 'Ophelia', 'Pandora', 'Selene', 'Thalassa', 'Theia', 'Titania', 'Zaria',
+  'Elora', 'Nerina', 'Astra', 'Luna', 'Elara', 'Altair', 'Cyra', 'Titan',
+  'Helix', 'Prime', 'Stella', 'Cosmo', 'Sol', 'Phoenix', 'Zephyr', 'Aether',
+  'Breeze', 'Dawn', 'Ember', 'Frost', 'Glimmer', 'Halo', 'Haven', 'Horizon',
+  'Jasper', 'Lumina', 'Mist', 'Nadir', 'Oasis', 'Pulse', 'Radiance', 'Siren',
+  'Twilight', 'Vivid', 'Wisp', 'Xylo', 'Yonder', 'Zen', 'Zeus', 'Zion'
+];
+
+const assignedNamesMap = new Map<string, string>();
+const usedNamesSet = new Set<string>();
+
+for (const [id, name] of Object.entries(FRIENDLY_SERVER_NAMES)) {
+  assignedNamesMap.set(id, name);
+  usedNamesSet.add(name);
+}
+
+function getPrettyServerName(id: string): string {
+  if (assignedNamesMap.has(id)) return assignedNamesMap.get(id)!;
+  if (FRIENDLY_SERVER_NAMES[id] && !usedNamesSet.has(FRIENDLY_SERVER_NAMES[id])) {
+    const name = FRIENDLY_SERVER_NAMES[id];
+    assignedNamesMap.set(id, name);
+    usedNamesSet.add(name);
+    return name;
+  }
+  for (const candidate of BEAUTIFUL_SERVER_NAMES) {
+    if (!usedNamesSet.has(candidate)) {
+      usedNamesSet.add(candidate);
+      assignedNamesMap.set(id, candidate);
+      return candidate;
+    }
+  }
+  const fallback = `Server ${assignedNamesMap.size + 1}`;
+  assignedNamesMap.set(id, fallback);
+  return fallback;
+}
+
+const DEFAULT_PRESET_SERVERS: Array<{ id: string; name: string }> = [
+  { id: 'vixsrc', name: 'Maya' },
+  { id: 'mw-vixsrc', name: 'Celia' },
+  { id: 'vidrock', name: 'Vala' },
+  { id: 'twoembed', name: 'Echo' },
+  { id: 'vidprime', name: 'Nova' },
+  { id: 'vidlink', name: 'Atlas' },
+  { id: 'vidzee', name: 'Aura' },
+  { id: 'vn-flixhq', name: 'Lyra' },
+  { id: 'vn-primesrc', name: 'Orion' },
+  { id: 'vn-vidlink', name: 'Solara' },
+  { id: 'vn-yflix', name: 'Zenith' },
+  { id: 'vn-rogflix', name: 'Vega' },
+  { id: 'vidsrc-scraper', name: 'Seren' },
+  { id: 'xpass', name: 'Aeris' },
+  { id: 'vidsrc', name: 'Cora' },
+  { id: 'autoembed', name: 'Iris' },
+  { id: 'mw-vidrock-nova', name: 'Kaya' },
+  { id: 'mw-vidrock-atlas', name: 'Mira' },
+  { id: 'mw-vidrock-astra', name: 'Rhea' },
+  { id: 'mw-vidprime-titan', name: 'Sena' },
+  { id: 'mw-vidprime-helix', name: 'Talia' },
+  { id: 'mwsrc-lookmovie', name: 'Vesper' },
+  { id: 'mwsrc-showbox', name: 'Zara' },
+  { id: 'mwemb-febbox-mp4', name: 'Astrid' },
+  { id: 'mwemb-febbox-hls', name: 'Calypso' },
+  { id: 'mwsrc-flixhq', name: 'Dione' },
+  { id: 'mwsrc-vidsrcsu', name: 'Electra' },
+  { id: 'mwsrc-autoembed', name: 'Freya' },
+];
+
 interface ParsedCue {
   start: number;
   end: number;
@@ -185,9 +288,30 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       id: string;
       name: string;
       phase: 'pstream' | 'fallback';
-      state: 'connecting' | 'checking' | 'connected' | 'unavailable';
+      state: 'idle' | 'connecting' | 'checking' | 'connected' | 'unavailable';
     }>
-  >([]);
+  >(() =>
+    DEFAULT_PRESET_SERVERS.map((s, idx) => ({
+      id: s.id,
+      name: s.name,
+      phase: 'pstream',
+      state: idx === 0 ? 'connecting' : 'idle',
+    }))
+  );
+  const serverListContainerRef = useRef<HTMLDivElement | null>(null);
+  const activeServerItemRef = useRef<HTMLDivElement | null>(null);
+  const skipActiveJobRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (status !== 'loading') return;
+    const activeEl = activeServerItemRef.current;
+    const container = serverListContainerRef.current;
+    if (activeEl && container) {
+      const topOffset = activeEl.offsetTop - container.offsetTop;
+      container.scrollTo({ top: Math.max(0, topOffset - 24), behavior: 'smooth' });
+    }
+  }, [serverAttempts, status]);
+
   const [switchingServerLabel, setSwitchingServerLabel] = useState<string | null>(null);
   const currentMediaKey = `${media.id}:${isTV ? `${season}:${episode}` : 'movie'}`;
   const [scanState, setScanState] = useState<{ key: string; mode: 'auto' | 'fallback' }>({
@@ -239,6 +363,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const previewTargetTimeRef = useRef<number | null>(null);
   const previewSeekingRef = useRef(false);
   const thumbnailCacheRef = useRef<Map<number, HTMLCanvasElement>>(new Map());
+  const prevThumbnailEpisodeKeyRef = useRef<string>('');
+  const lastDrawnThumbRef = useRef<HTMLCanvasElement | null>(null);
+  const hoverPositionRef = useRef<number | null>(null);
   const lastPreviewHlsJumpRef = useRef<number>(-999);
 
   // Continue Watching & playback resilience
@@ -639,7 +766,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     setSelectedQuality('auto');
     setStatus('loading');
     setConnectionPhase(scanMode === 'fallback' ? 'fallback' : 'pstream');
-    setServerAttempts([]);
+    setServerAttempts(
+      DEFAULT_PRESET_SERVERS.map((s, idx) => ({
+        id: s.id,
+        name: s.name,
+        phase: 'pstream',
+        state: idx === 0 ? 'connecting' : 'idle',
+      }))
+    );
     setSwitchingServerLabel(null);
     setStatusMessage('Searching servers...');
 
@@ -797,13 +931,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         (st === 'connecting' || st === 'checking' || st === 'connected' || st === 'unavailable')
       ) {
         setServerAttempts((prev) => {
-          const filtered = prev.filter((item) => item.id !== pId);
           const attemptPhase: 'pstream' | 'fallback' = evt.phase === 'fallback' ? 'fallback' : 'pstream';
-          const next = [
-            ...filtered,
-            { id: pId, name: pName, phase: attemptPhase, state: st },
-          ];
-          return next.slice(-8);
+          const exists = prev.some((item) => item.id === pId);
+          if (exists) {
+            return prev.map((item) =>
+              item.id === pId ? { ...item, name: pName, phase: attemptPhase, state: st } : item
+            );
+          }
+          return [...prev, { id: pId, name: pName, phase: attemptPhase, state: st }];
         });
       }
     };
@@ -835,34 +970,104 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         }
       } catch {}
       const WAVE1 = [
+        'vn-flixhq',
+        'vn-vidlink',
+        'vn-primesrc',
+        'vn-yflix',
+        'vn-rogflix',
+        'vn-vidzee',
+        'vn-ophim',
+        'vn-allmovies',
         'vidrock',
-        'vidzee',
-        'vidlink',
         'mw-vidrock-nova',
+        'mw-vidrock-atlas',
+        'mw-vidrock-astra',
+        'mw-vidrock-orion',
+        'mw-vidrock-luna',
         'mw-vidrock-lyra',
         'mw-vidrock-elara',
         'mw-vidrock-vega',
         'mw-vidrock-aether',
+        'mw-vidrock-solara',
+        'mw-vidrock-altair',
+        'mw-vidrock-cyra',
+        'mw-vidrock-seren',
+        'mw-vidrock-aeris',
+        'mw-vidrock-vela',
+        'twoembed',
+        'vidprime',
+        'mw-vidprime-titan',
+        'mw-vidprime-helix',
+        'mw-vidprime-prime',
+        'mw-vidprime-orion',
+        'mw-vidprime-nova',
+        'mw-vidprime-atlas',
+        'mw-vidprime-lyra',
+        'mw-vidprime-zenith',
+        'vidzee',
         'mw-vidzee-english',
-        'mw-vidzee-peak',
+        'xpass',
+        'vixsrc',
+        'mw-vixsrc',
+        'vidsrc-scraper',
+        'vidlink',
         'mw-vidlink',
         'mw-vidlink-hevc',
         'mw-vidlink-hd',
-        'mw-vidlink-sd',
+        'mwsrc-lookmovie',
+        'mzsrc-lookmovie',
+        'mwsrc-showbox',
+        'mwemb-febbox-mp4',
+        'mwemb-febbox-hls',
+        'mwsrc-flixhq',
+        'mwsrc-zoechip',
+        'mwsrc-vidsrcsu',
+        'mwsrc-autoembed',
+        'mzsrc-rgshows',
         'vidsrc',
-        'twoembed',
+        'autoembed',
       ];
-      const ordered = WAVE1.filter((id) => !listedIds.length || listedIds.includes(id));
+      const isWave1Id = (id: string) =>
+        WAVE1.includes(id) ||
+        id.startsWith('mw-2embed-') ||
+        id.startsWith('mw-vn-') ||
+        id.startsWith('mw-vidsrc-node-') ||
+        id.startsWith('mw-autoembed-node-');
+      const ordered = [
+        ...WAVE1.filter((id) => !listedIds.length || listedIds.includes(id)),
+        ...listedIds.filter((id) => !WAVE1.includes(id) && isWave1Id(id)),
+      ];
       const jobs = [...ordered, ...listedIds.filter((id) => !ordered.includes(id))];
       if (!jobs.length) return false;
+
+      // Seed all servers immediately into serverAttempts so the user sees the full roster without delay
+      setServerAttempts((prev) => {
+        const existingMap = new Map(prev.map((item) => [item.id, item]));
+        const seenNames = new Set<string>();
+        const list: typeof prev = [];
+        for (let idx = 0; idx < jobs.length; idx++) {
+          const pid = jobs[idx];
+          const prevItem = existingMap.get(pid);
+          const name = prevItem?.name || pretty(pid);
+          if (seenNames.has(name)) continue;
+          seenNames.add(name);
+          if (prevItem) {
+            list.push(prevItem);
+          } else {
+            list.push({
+              id: pid,
+              name,
+              phase: isWave1Id(pid) ? ('pstream' as const) : ('fallback' as const),
+              state: idx === 0 ? ('connecting' as const) : ('idle' as const),
+            });
+          }
+        }
+        return list;
+      });
 
       const collected: ResolvedMovieStream[] = [];
       const seenCollectedUrls = new Set<string>();
       let responded = false;
-      // Free-plan orchestration: the frontend drives one provider per
-      // Worker invocation (small, stateless, quota-safe) and stops the
-      // moment enough streams are in hand instead of letting every
-      // server job run to completion.
       const jobCtrls = new Set<AbortController>();
       let earlyStop = false;
       const abortScanJobs = () => {
@@ -870,17 +1075,21 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           try { c.abort(); } catch {}
         });
       };
-      const pretty = (id: string) => nameById.get(id) || id.replace(/^./, (c) => c.toUpperCase());
+      const pretty = (id: string) => getPrettyServerName(id);
 
       const runJob = async (pid: string, phase: 'pstream' | 'fallback', perJobTimeoutMs: number) => {
         if (cancelled) return;
         setConnectionPhase(phase);
         if (!activePlaybackUrlRef.current && collected.length === 0) {
           setStatusMessage(`Connecting to ${pretty(pid)}...`);
-          setServerAttempts((prev) =>
-            [...prev.filter((item) => item.id !== pid), { id: pid, name: pretty(pid), phase, state: 'connecting' as const }].slice(-8)
-          );
         }
+        setServerAttempts((prev) =>
+          prev.map((item) =>
+            item.id === pid
+              ? { ...item, phase, state: 'connecting' as const }
+              : item
+          )
+        );
         const base = isTV
           ? `/api/movie-server/stream/tv/${media.id}/${season}/${episode}`
           : `/api/movie-server/stream/movie/${media.id}`;
@@ -890,75 +1099,79 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         if (scanMode === 'fallback') p.set('mode', 'fallback');
         const jobCtrl = new AbortController();
         jobCtrls.add(jobCtrl);
+        let skipped = false;
+        skipActiveJobRef.current = () => {
+          skipped = true;
+          try { jobCtrl.abort(); } catch {}
+        };
         const onParentAbort = () => jobCtrl.abort();
         abortCtrl.signal.addEventListener('abort', onParentAbort, { once: true });
         const jobTimer = window.setTimeout(() => jobCtrl.abort(), perJobTimeoutMs);
+        const startTime = Date.now();
         try {
           const r = await fetch(`${base}?${p.toString()}`, { signal: jobCtrl.signal, cache: 'no-store' });
           responded = true;
-          if (!r.ok) return;
-          const list = ((await r.json()) as { streams?: ResolvedMovieStream[] }).streams || [];
-          if (list.length > 0) {
+          if (!r.ok) {
             setServerAttempts((prev) =>
-              prev.map((item) => (item.id === pid ? { ...item, state: 'connected' as const } : item))
+              prev.map((item) => (item.id === pid ? { ...item, state: 'unavailable' as const } : item))
             );
-            const fresh = list.filter((s) => s?.url && !seenCollectedUrls.has(s.url));
-            if (fresh.length) {
-              fresh.forEach((s) => seenCollectedUrls.add(s.url));
-              collected.push(...fresh);
-              applyResolvedStreams([...collected], false);
-              // Enough in hand: stop paying for the remaining servers.
-              if (collected.length >= 3) {
-                earlyStop = true;
-                abortScanJobs();
-              }
-            }
           } else {
-            setServerAttempts((prev) => {
-              if (collected.length > 0 || streamsRef.current.length > 0) {
-                return prev.filter((item) => item.id !== pid);
+            const list = ((await r.json()) as { streams?: ResolvedMovieStream[] }).streams || [];
+            if (list.length > 0) {
+              setServerAttempts((prev) =>
+                prev.map((item) => (item.id === pid ? { ...item, state: 'connected' as const } : item))
+              );
+              const fresh = list.filter((s) => s?.url && !seenCollectedUrls.has(s.url));
+              if (fresh.length) {
+                fresh.forEach((s) => seenCollectedUrls.add(s.url));
+                collected.push(...fresh);
+                applyResolvedStreams([...collected], false);
+                if (collected.length >= 90) {
+                  earlyStop = true;
+                  abortScanJobs();
+                }
               }
-              return prev.map((item) => (item.id === pid ? { ...item, state: 'unavailable' as const } : item));
-            });
+            } else {
+              setServerAttempts((prev) =>
+                prev.map((item) => (item.id === pid ? { ...item, state: 'unavailable' as const } : item))
+              );
+            }
           }
         } catch (err: any) {
           if (abortCtrl.signal.aborted) throw err;
           responded = true;
+          setServerAttempts((prev) =>
+            prev.map((item) => (item.id === pid ? { ...item, state: 'unavailable' as const } : item))
+          );
         } finally {
           jobCtrls.delete(jobCtrl);
           window.clearTimeout(jobTimer);
           abortCtrl.signal.removeEventListener('abort', onParentAbort);
         }
+
+        // Smooth visual pacing: hold each checking state for ~1.1s so it's not rapid/blur
+        const elapsed = Date.now() - startTime;
+        const minCadenceMs = 1100;
+        if (!skipped && elapsed < minCadenceMs && !cancelled && !earlyStop && collected.length === 0) {
+          await new Promise((r) => setTimeout(r, minCadenceMs - elapsed));
+        }
       };
 
-      // Wave 1: launch core fast working servers simultaneously.
-      // Per-job timeouts must cover COLD Cloudflare extractions: a
-      // never-tried title has no server cache, and extraction + liveness
-      // routinely takes 10-55s there (slow mirrors, core API stalls).
-      // The old 14s/5.5s aborts killed those jobs mid-flight, so only
-      // previously-cached titles ever connected. Streams are applied as
-      // each job lands, so a slow job doesn't block playback.
-      const wave1Jobs = jobs.filter((id) => WAVE1.includes(id));
-      const wave1All = Promise.all(wave1Jobs.map((pid) => runJob(pid, 'pstream', 60_000)));
-      // Proceed after a grace window instead of waiting out the slowest
-      // dead server (VidSrc on CF burns ~55s of retries): abort stragglers
-      // client-side and move to Wave 2.
-      let softTimer: number | undefined;
-      await Promise.race([
-        wave1All,
-        new Promise<void>((resolveSoft) => {
-          softTimer = window.setTimeout(resolveSoft, 20_000);
-        }),
-      ]);
-      if (softTimer) window.clearTimeout(softTimer);
-      if (!earlyStop) abortScanJobs();
-      await wave1All.catch(() => {});
+      // Wave 1: iterate fast working servers smoothly one-by-one with calm cadence
+      const wave1Jobs = jobs.filter((id) => isWave1Id(id));
+      for (const pid of wave1Jobs) {
+        if (cancelled || earlyStop) break;
+        await runJob(pid, 'pstream', 15_000);
+        if (collected.length > 0 && hasStartedPlayingRef.current) {
+          break;
+        }
+      }
 
-      // Wave 2: only probe remaining servers if Wave 1 didn't already get enough live streams
-      const wave2Jobs = jobs.filter((id) => !WAVE1.includes(id));
-      for (let i = 0; i < wave2Jobs.length; i += 10) {
-        if (cancelled || earlyStop || collected.length >= 3) break;
-        await Promise.all(wave2Jobs.slice(i, i + 10).map((pid) => runJob(pid, 'fallback', 25_000)));
+      // Wave 2: probe remaining fallback servers
+      const wave2Jobs = jobs.filter((id) => !isWave1Id(id));
+      for (const pid of wave2Jobs) {
+        if (cancelled || earlyStop || (collected.length >= 20 && hasStartedPlayingRef.current)) break;
+        await runJob(pid, 'fallback', 12_000);
       }
 
       if (cancelled) return responded;
@@ -2053,15 +2266,17 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     ? activeSeasonEpisodes.find((ep) => ep.episode_number === episode)
     : null;
   const currentEpisodeStill = currentEpMeta?.still_path || null;
-  const previewBackdropUrl = currentEpisodeStill
-    ? `${IMAGE_BASE_URL}/w300${currentEpisodeStill}`
-    : media.backdrop_path
-      ? `${IMAGE_BASE_URL}/w300${media.backdrop_path}`
-      : media.poster_path
-        ? `${IMAGE_BASE_URL}/w300${media.poster_path}`
-        : null;
+  const toImgUrl = (p: string | null | undefined) =>
+    !p ? null : p.startsWith('http') ? p : `${IMAGE_BASE_URL}/w300${p}`;
+  const previewBackdropUrl =
+    toImgUrl(currentEpisodeStill) || toImgUrl(media.backdrop_path) || toImgUrl(media.poster_path);
 
-  // Bind a lightweight low-res preview video instance for instant timestamp frame thumbnails
+  // Keep hoverPositionRef synced so background thumbnail pre-warmer yields immediately on hover
+  useEffect(() => {
+    hoverPositionRef.current = hoverPosition;
+  }, [hoverPosition]);
+
+  // Bind a lightweight low-res preview video instance for instant, persistent timestamp frame thumbnails
   useEffect(() => {
     const pv = previewVideoRef.current;
     if (previewHlsRef.current) {
@@ -2070,9 +2285,15 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       } catch {}
       previewHlsRef.current = null;
     }
-    thumbnailCacheRef.current.clear();
+
+    // Only clear thumbnail cache when switching to a different movie/episode — never delete cached frames mid-watch
+    if (prevThumbnailEpisodeKeyRef.current !== activeEpisodeKey) {
+      prevThumbnailEpisodeKeyRef.current = activeEpisodeKey;
+      thumbnailCacheRef.current.clear();
+      lastDrawnThumbRef.current = null;
+      setHasPreviewFrame(false);
+    }
     lastPreviewHlsJumpRef.current = -999;
-    setHasPreviewFrame(false);
     previewSeekingRef.current = false;
     previewTargetTimeRef.current = null;
 
@@ -2093,12 +2314,25 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     }
 
     let cancelled = false;
-    const getBucket = (sec: number) => Math.round(sec / Math.max(2, Math.round((duration || 3600) / 120)));
+    let warmTimer: number | null = null;
+    const getBucketUnit = () => Math.max(2, Math.round((duration || 3600) / 240));
+    const getBucket = (sec: number) => Math.round(sec / getBucketUnit());
 
-    const storeFrame = (sourceVideo: HTMLVideoElement, atTime: number) => {
-      if (sourceVideo.readyState < 2 || sourceVideo.videoWidth === 0) return;
+    const isTimeBuffered = (vid: HTMLVideoElement, t: number): boolean => {
+      try {
+        for (let i = 0; i < vid.buffered.length; i++) {
+          if (t >= vid.buffered.start(i) - 0.5 && t <= vid.buffered.end(i) + 0.5) {
+            return true;
+          }
+        }
+      } catch {}
+      return false;
+    };
+
+    const storeFrame = (sourceVideo: HTMLVideoElement, atTime: number): HTMLCanvasElement | null => {
+      if (sourceVideo.readyState < 2 || sourceVideo.videoWidth === 0) return null;
       const bucket = getBucket(atTime);
-      if (thumbnailCacheRef.current.size > 160 && !thumbnailCacheRef.current.has(bucket)) {
+      if (thumbnailCacheRef.current.size >= 600 && !thumbnailCacheRef.current.has(bucket)) {
         const oldest = thumbnailCacheRef.current.keys().next().value;
         if (oldest !== undefined) thumbnailCacheRef.current.delete(oldest);
       }
@@ -2110,33 +2344,77 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         if (octx) {
           octx.drawImage(sourceVideo, 0, 0, 256, 144);
           thumbnailCacheRef.current.set(bucket, off);
+          return off;
         }
       } catch {}
+      return null;
     };
 
     const drawPreviewFrame = () => {
+      if (pv.readyState < 2 || pv.videoWidth === 0) return;
+      const saved = storeFrame(pv, pv.currentTime);
+      if (saved) lastDrawnThumbRef.current = saved;
       const canvas = previewCanvasRef.current;
-      if (!canvas || pv.readyState < 2 || pv.videoWidth === 0) return;
+      if (!canvas) return;
       try {
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.drawImage(pv, 0, 0, canvas.width, canvas.height);
           setHasPreviewFrame(true);
         }
-        storeFrame(pv, pv.currentTime);
       } catch {}
     };
 
     const mainVideo = videoRef.current;
-    const onMainTimeUpdate = () => {
+    const onMainFrame = () => {
       if (mainVideo && mainVideo.readyState >= 2 && mainVideo.videoWidth > 0) {
         const b = getBucket(mainVideo.currentTime);
         if (!thumbnailCacheRef.current.has(b)) {
-          storeFrame(mainVideo, mainVideo.currentTime);
+          const saved = storeFrame(mainVideo, mainVideo.currentTime);
+          if (saved && !lastDrawnThumbRef.current) lastDrawnThumbRef.current = saved;
         }
       }
     };
-    mainVideo?.addEventListener('timeupdate', onMainTimeUpdate);
+    mainVideo?.addEventListener('timeupdate', onMainFrame);
+    mainVideo?.addEventListener('seeked', onMainFrame);
+
+    // Lightweight background keyframe warm-up across 9 evenly spaced timeline checkpoints
+    const warmQueue: number[] = [];
+    let warmStarted = false;
+    const scheduleNextWarm = (delayMs = 350) => {
+      if (cancelled || !warmQueue.length) return;
+      if (warmTimer) window.clearTimeout(warmTimer);
+      warmTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        if (hoverPositionRef.current !== null || previewSeekingRef.current) {
+          scheduleNextWarm(600);
+          return;
+        }
+        const nextTime = warmQueue.shift();
+        if (nextTime === undefined) return;
+        const b = getBucket(nextTime);
+        if (thumbnailCacheRef.current.has(b)) {
+          scheduleNextWarm(50);
+          return;
+        }
+        try {
+          const phls = previewHlsRef.current;
+          if (phls && !isTimeBuffered(pv, nextTime)) {
+            lastPreviewHlsJumpRef.current = nextTime;
+            phls.startLoad(nextTime);
+          }
+          previewSeekingRef.current = true;
+          if (typeof (pv as any).fastSeek === 'function') {
+            (pv as any).fastSeek(nextTime);
+          } else {
+            pv.currentTime = nextTime;
+          }
+        } catch {
+          previewSeekingRef.current = false;
+          scheduleNextWarm(500);
+        }
+      }, delayMs);
+    };
 
     const onSeeked = () => {
       previewSeekingRef.current = false;
@@ -2156,10 +2434,24 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         }
       } else {
         previewTargetTimeRef.current = null;
+        if (warmQueue.length > 0 && hoverPositionRef.current === null) {
+          scheduleNextWarm(250);
+        }
       }
     };
 
     const onLoadedData = () => {
+      if (pv.readyState >= 2 && pv.videoWidth > 0) {
+        const saved = storeFrame(pv, pv.currentTime);
+        if (saved && !lastDrawnThumbRef.current) lastDrawnThumbRef.current = saved;
+      }
+      if (!warmStarted && pv.duration && isFinite(pv.duration) && pv.duration > 30) {
+        warmStarted = true;
+        for (const frac of [0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 0.18, 0.33, 0.63, 0.78, 0.92]) {
+          warmQueue.push(Math.max(1, Math.min(pv.duration - 1, pv.duration * frac)));
+        }
+        scheduleNextWarm(900);
+      }
       if (previewTargetTimeRef.current !== null) {
         const target = previewTargetTimeRef.current;
         previewTargetTimeRef.current = null;
@@ -2182,12 +2474,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     if (currentStream.type === 'hls' && Hls.isSupported()) {
       const phls = new Hls({
         enableWorker: true,
-        maxBufferLength: 1,
-        maxMaxBufferLength: 2,
-        backBufferLength: 0,
+        maxBufferLength: 4,
+        maxMaxBufferLength: 12,
+        backBufferLength: 180,
         startLevel: 0,
         autoStartLoad: true,
-        fragLoadingTimeOut: 5000,
+        startFragPrefetch: true,
+        fragLoadingTimeOut: 6000,
         manifestLoadingTimeOut: 6000,
         fragLoadingMaxRetry: 2,
       });
@@ -2217,7 +2510,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     return () => {
       cancelled = true;
-      mainVideo?.removeEventListener('timeupdate', onMainTimeUpdate);
+      if (warmTimer) window.clearTimeout(warmTimer);
+      mainVideo?.removeEventListener('timeupdate', onMainFrame);
+      mainVideo?.removeEventListener('seeked', onMainFrame);
       pv.removeEventListener('seeked', onSeeked);
       pv.removeEventListener('loadeddata', onLoadedData);
       if (previewHlsRef.current) {
@@ -2227,39 +2522,50 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         previewHlsRef.current = null;
       }
     };
-  }, [currentStream, status]);
+  }, [currentStream, status, activeEpisodeKey]);
 
   // Seek preview video immediately whenever hoverTime changes (0ms cache draw + instant seek)
   useEffect(() => {
     if (hoverPosition === null || duration <= 0) return;
     const clamped = Math.max(0.5, Math.min(duration - 0.5, hoverTime));
-    const bucketUnit = Math.max(2, Math.round(duration / 120));
+    const bucketUnit = Math.max(2, Math.round(duration / 240));
     const targetBucket = Math.round(clamped / bucketUnit);
     const canvas = previewCanvasRef.current;
     const mainVideo = videoRef.current;
 
-    // 1. Instant 0ms frame draw from live playing video or cached nearby frame
+    // 1. Instant 0ms frame draw from live playing video, cached bucket, nearby bucket, or last drawn frame
     if (canvas) {
       const ctx = canvas.getContext('2d');
       if (ctx) {
-        if (mainVideo && mainVideo.readyState >= 2 && mainVideo.videoWidth > 0 && Math.abs(clamped - mainVideo.currentTime) <= 2.5) {
+        let drew = false;
+        if (mainVideo && mainVideo.readyState >= 2 && mainVideo.videoWidth > 0 && Math.abs(clamped - mainVideo.currentTime) <= 3.0) {
           try {
             ctx.drawImage(mainVideo, 0, 0, canvas.width, canvas.height);
             setHasPreviewFrame(true);
+            drew = true;
           } catch {}
-        } else {
-          for (let offset = 0; offset <= 3; offset++) {
+        }
+        if (!drew) {
+          for (let offset = 0; offset <= 24; offset++) {
             const hit =
               thumbnailCacheRef.current.get(targetBucket + offset) ||
               (offset > 0 ? thumbnailCacheRef.current.get(targetBucket - offset) : undefined);
             if (hit) {
               try {
                 ctx.drawImage(hit, 0, 0, canvas.width, canvas.height);
+                lastDrawnThumbRef.current = hit;
                 setHasPreviewFrame(true);
+                drew = true;
               } catch {}
               break;
             }
           }
+        }
+        if (!drew && lastDrawnThumbRef.current) {
+          try {
+            ctx.drawImage(lastDrawnThumbRef.current, 0, 0, canvas.width, canvas.height);
+            setHasPreviewFrame(true);
+          } catch {}
         }
       }
     }
@@ -2271,10 +2577,18 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     if (pv.readyState >= 1) {
       const phls = previewHlsRef.current;
-      if (phls && Math.abs(clamped - lastPreviewHlsJumpRef.current) > 8) {
+      let alreadyBuffered = false;
+      try {
+        for (let i = 0; i < pv.buffered.length; i++) {
+          if (clamped >= pv.buffered.start(i) - 0.5 && clamped <= pv.buffered.end(i) + 0.5) {
+            alreadyBuffered = true;
+            break;
+          }
+        }
+      } catch {}
+      if (phls && !alreadyBuffered && Math.abs(clamped - lastPreviewHlsJumpRef.current) > 4) {
         lastPreviewHlsJumpRef.current = clamped;
         try {
-          phls.stopLoad();
           phls.startLoad(clamped);
         } catch {}
       }
@@ -2463,14 +2777,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         />
 
 
-        {/* Hidden low-res preview video element for timeline frame thumbnails */}
+        {/* Off-screen low-res preview video element (not display:none so browser decodes frames instantly) */}
         <video
           ref={previewVideoRef}
           muted
           playsInline
-          preload="metadata"
+          preload="auto"
           crossOrigin="anonymous"
-          className="hidden"
+          className="absolute w-px h-px opacity-0 pointer-events-none -z-50"
         />
 
         {/* Center Playback Indicator (when clicked) */}
@@ -2484,48 +2798,122 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
         {/* Loading Spinner & Live Server Connection Status */}
         {status === 'loading' && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/85 gap-4 pointer-events-none px-4 text-center z-20">
-            <Loader2 className="w-10 h-10 text-[var(--brand-blue)] animate-spin" />
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/95 backdrop-blur-2xl gap-5 pointer-events-none px-4 text-center z-20">
             <div className="space-y-1.5 max-w-md">
-              <p className="text-xs font-semibold text-[var(--brand-blue)] tracking-wide">
-                {connectionPhase === 'player' ? 'Opening Stream' : 'Searching Servers'}
+              <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-white/5 border border-white/10 mb-2">
+                <Loader2 className="w-6 h-6 text-[var(--brand-blue)] animate-spin" />
+              </div>
+              <p className="text-sm font-semibold text-[var(--brand-blue)] tracking-wider uppercase">
+                {connectionPhase === 'player' ? 'Opening Stream' : 'Finding Server'}
               </p>
-              <p className="text-sm sm:text-base font-semibold text-white/95 drop-shadow">{statusMessage}</p>
-              <p className="text-xs font-mono text-white/55 tabular-nums">
+              <p className="text-base sm:text-lg font-bold text-white tracking-wide">{statusMessage}</p>
+              <p className="text-xs font-mono text-white/50 tabular-nums">
                 Connecting · {searchElapsedSec}s
               </p>
             </div>
 
             {serverAttempts.length > 0 && (
-              <div className="w-full max-w-sm mt-1 border-t border-white/10 pt-3 space-y-1.5 text-left">
-                {serverAttempts.slice(-5).map((attempt) => (
-                  <div
-                    key={attempt.id}
-                    className="flex items-center justify-between gap-3 text-xs px-1"
-                  >
-                    <span className="truncate text-white/80 font-medium">{attempt.name}</span>
-                    <span className="flex items-center gap-1.5 shrink-0 font-mono text-[11px] tabular-nums">
-                      {attempt.state === 'connected' ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                          <span className="text-emerald-400">Connected</span>
-                        </>
-                      ) : attempt.state === 'unavailable' ? (
-                        <>
-                          <X className="w-3.5 h-3.5 text-white/40" />
-                          <span className="text-white/40">Unavailable</span>
-                        </>
-                      ) : (
-                        <>
-                          <Loader2 className="w-3 h-3 text-[var(--brand-blue)] animate-spin" />
-                          <span className="text-[var(--brand-blue)]">
-                            {attempt.state === 'checking' ? 'Verifying' : 'Trying'}
+              <div
+                ref={serverListContainerRef}
+                onWheel={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onTouchMove={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                className="w-full max-w-xs sm:max-w-sm mt-4 space-y-3.5 text-left max-h-60 overflow-hidden select-none"
+                style={{ touchAction: 'none' }}
+              >
+                {/* 1. Show every server that has successfully connected */}
+                {serverAttempts
+                  .filter((a) => a.state === 'connected')
+                  .map((attempt) => (
+                    <div
+                      key={`conn-${attempt.id}`}
+                      className="flex items-start gap-3.5 select-none bg-emerald-500/10 border border-emerald-500/25 rounded-2xl p-2.5 transition-all duration-300"
+                    >
+                      <div className="w-5 h-5 rounded-full bg-emerald-500/20 flex items-center justify-center shrink-0 mt-0.5">
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      </div>
+                      <div className="flex flex-col flex-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[15px] font-bold tracking-wide text-emerald-300">
+                            {attempt.name}
                           </span>
-                        </>
-                      )}
-                    </span>
-                  </div>
-                ))}
+                          <span className="bg-emerald-400/20 text-emerald-300 text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
+                            Connected
+                          </span>
+                        </div>
+                        <span className="text-[12px] text-emerald-400/80 font-normal mt-0.5">
+                          Stream connected & ready
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+
+                {/* 2. Show active resolving server and standby servers */}
+                {serverAttempts
+                  .filter((a) => a.state !== 'connected')
+                  .map((attempt) => {
+                    const isActive = attempt.state === 'connecting' || attempt.state === 'checking';
+                    const isUnavailable = attempt.state === 'unavailable';
+
+                    return (
+                      <div
+                        key={attempt.id}
+                        ref={isActive ? activeServerItemRef : undefined}
+                        className="flex items-start gap-3.5 select-none transition-all duration-300 px-1"
+                      >
+                        {/* Left Icon matching reference screenshot */}
+                        {isActive ? (
+                          <div className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-0.5">
+                            <svg className="w-5 h-5 text-[#6384ff] animate-spin shrink-0" viewBox="0 0 24 24" fill="none">
+                              <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2.5" strokeOpacity="0.25" />
+                              <path d="M12 3a9 9 0 0 1 9 9h-9V3z" fill="currentColor" />
+                            </svg>
+                          </div>
+                        ) : (
+                          <div className="w-5 h-5 rounded-full border-2 border-white/20 shrink-0 mt-0.5" />
+                        )}
+
+                        <div className="flex flex-col flex-1 min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`text-[15px] font-bold tracking-wide ${
+                                isActive
+                                  ? 'text-white'
+                                  : isUnavailable
+                                  ? 'text-white/20 line-through'
+                                  : 'text-white/40'
+                              }`}
+                            >
+                              {attempt.name}
+                            </span>
+                            {isActive && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  skipActiveJobRef.current?.();
+                                }}
+                                className="pointer-events-auto bg-white/15 hover:bg-white/25 active:scale-95 text-white/90 text-[11px] font-medium px-2.5 py-0.5 rounded-full transition-all cursor-pointer shadow-sm"
+                              >
+                                Skip
+                              </button>
+                            )}
+                          </div>
+
+                          {isActive && (
+                            <span className="text-[13px] text-white/40 font-normal mt-0.5">
+                              Resolving...
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
               </div>
             )}
           </div>
@@ -2847,7 +3235,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   className="px-2.5 h-9 rounded-lg hover:bg-white/10 text-white/85 hover:text-white flex items-center gap-1.5 transition-all cursor-pointer text-xs font-semibold whitespace-nowrap shrink-0"
                 >
                   <Server className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
-                  <span className="hidden md:inline max-w-[180px] truncate">{currentStream?.providerName || 'Server'}</span>
+                  <span className="hidden md:inline max-w-[180px] truncate">{currentStream ? getPrettyServerName(currentStream.provider) : 'Server'}</span>
                   <span className="text-[10px] font-mono text-white/50 tabular-nums">({streams.length})</span>
                 </button>
 
@@ -2901,15 +3289,36 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                                 idx === currentStreamIndex ? 'bg-white/15 text-[var(--brand-blue)] font-bold' : 'text-white/80'
                               }`}
                             >
-                              <span className="truncate pr-2">
-                                {s.providerName}
+                              <span className="truncate pr-2 font-medium">
+                                {getPrettyServerName(s.provider)}
                                 {labelQuality}
                               </span>
-                              {idx === currentStreamIndex && <Check className="w-3.5 h-3.5 shrink-0" />}
+                              {idx === currentStreamIndex && <Check className="w-3.5 h-3.5 shrink-0 text-emerald-400" />}
                             </button>
                           </React.Fragment>
                         );
                       })}
+
+                      {serverAttempts.some((a) => a.state !== 'connected') && (
+                        <div className="pt-2 mt-2 border-t border-white/10 space-y-1">
+                          <div className="px-2 pb-0.5 text-[11px] font-semibold text-white/50">
+                            Other Checked Servers
+                          </div>
+                          {serverAttempts
+                            .filter((a) => a.state !== 'connected')
+                            .map((a) => (
+                              <div
+                                key={a.id}
+                                className="w-full px-3 py-1.5 rounded-lg flex items-center justify-between text-white/45"
+                              >
+                                <span className="truncate pr-2">{a.name}</span>
+                                <span className="text-[10px] font-mono shrink-0">
+                                  {a.state === 'unavailable' ? 'Unavailable' : 'Checking'}
+                                </span>
+                              </div>
+                            ))}
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -3173,7 +3582,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                     <div className="relative w-full sm:w-40 aspect-video rounded-lg bg-slate-800 overflow-hidden shrink-0">
                       {ep.still_path ? (
                         <img
-                          src={`${IMAGE_BASE_URL}/w300${ep.still_path}`}
+                          src={ep.still_path.startsWith('http') ? ep.still_path : `${IMAGE_BASE_URL}/w300${ep.still_path}`}
                           alt={ep.name}
                           className="w-full h-full object-cover"
                           loading="lazy"

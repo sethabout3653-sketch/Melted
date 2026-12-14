@@ -15,7 +15,17 @@ import {
   type MovieStream,
   type ProviderTask,
 } from './x8rrMoviesEngine';
-import { vidrockExtractRaw, vidzeeExtractRaw } from './x8rrExtractors';
+import {
+  autoembedExtractRaw,
+  fastFetch,
+  twoembedAttempt,
+  vidprimeExtractRaw,
+  vidrockExtractRaw,
+  vidsrcExtractRaw,
+  vidzeeExtractRaw,
+  vixsrcAttempt,
+} from './x8rrExtractors';
+import { VIDNEST_PROVIDERS } from './vidnestExtractors';
 // NOTE: vidlinkExtractor (node:vm + Go-WASM) is imported lazily below so
 // this module stays loadable on Cloudflare Workers, where node:vm and
 // dynamic WASM compilation are unavailable.
@@ -56,10 +66,32 @@ function cachedExtract(keyPrefix: string, fn: RawExtractFn): RawExtractFn {
 
 const getVidrockCached = cachedExtract('vidrock', vidrockExtractRaw);
 const getVidzeeCached = cachedExtract('vidzee', vidzeeExtractRaw);
+const getVidprimeCached = cachedExtract('vidprime', vidprimeExtractRaw);
+const getTwoembedCached = cachedExtract('twoembed', (type, tmdbId, season, episode) =>
+  twoembedAttempt(tmdbId, type !== 'movie', season, episode)
+);
+const getVidsrcCached = cachedExtract('vidsrc', vidsrcExtractRaw);
+const getAutoembedCached = cachedExtract('autoembed', autoembedExtractRaw);
+const getVixsrcCached = cachedExtract('vixsrc', (type, tmdbId, season, episode) =>
+  vixsrcAttempt(tmdbId, type !== 'movie', season, episode)
+);
 const getVidlinkCached = cachedExtract('vidlink', async (type, tmdbId, season, episode) => {
   const m = await import('./vidlinkExtractor');
   return m.vidlinkExtract(type, tmdbId, season, episode);
 });
+const getVidnestTaskCached = (id: string) =>
+  cachedExtract(`vn-${id}`, (type, tmdbId, season, episode) => {
+    const t = VIDNEST_PROVIDERS.find((p) => p.id === id);
+    return t ? t.extract(type, tmdbId, season, episode) : Promise.resolve([]);
+  });
+const getVnFlixhqCached = getVidnestTaskCached('vn-flixhq');
+const getVnPrimesrcCached = getVidnestTaskCached('vn-primesrc');
+const getVnYflixCached = getVidnestTaskCached('vn-yflix');
+const getVnRogflixCached = getVidnestTaskCached('vn-rogflix');
+const getVnOphimCached = getVidnestTaskCached('vn-ophim');
+const getVnVidzeeCached = getVidnestTaskCached('vn-vidzee');
+const getVnVidlinkCached = getVidnestTaskCached('vn-vidlink');
+const getVnAllmoviesCached = getVidnestTaskCached('vn-allmovies');
 
 const rawHeadersByUrl = new Map<string, Record<string, string | null>>();
 
@@ -124,53 +156,58 @@ interface IndividualSourceSpec {
 
 const INDIVIDUAL_SOURCES: IndividualSourceSpec[] = [
   {
-    id: 'mw-vidrock-nova',
-    name: 'VidRock Nova (MovieWeb)',
-    rank: 350,
-    fetchAll: getVidrockCached,
-    match: (s) => s.provider === 'vidrock-nova' || /\bnova\b/i.test(s.providerName),
+    id: 'mw-vixsrc',
+    name: 'VixSrc (MovieWeb)',
+    rank: 360,
+    fetchAll: getVixsrcCached,
   },
-  {
-    id: 'mw-vidrock-lyra',
-    name: 'VidRock Lyra (MovieWeb)',
-    rank: 345,
+  ...[
+    ['nova', 'Nova', 350],
+    ['atlas', 'Atlas', 348],
+    ['astra', 'Astra', 346],
+    ['orion', 'Orion', 344],
+    ['luna', 'Luna', 342],
+    ['lyra', 'Lyra', 340],
+    ['elara', 'Elara', 338],
+    ['vega', 'Vega', 336],
+    ['aether', 'Aether', 334],
+    ['solara', 'Solara', 332],
+    ['altair', 'Altair', 330],
+    ['cyra', 'Cyra', 328],
+    ['seren', 'Seren', 326],
+    ['aeris', 'Aeris', 324],
+    ['vela', 'Vela', 322],
+  ].map(([slug, label, rank]) => ({
+    id: `mw-vidrock-${slug}`,
+    name: `VidRock ${label} (MovieWeb)`,
+    rank: Number(rank),
     fetchAll: getVidrockCached,
-    match: (s) => s.provider === 'vidrock-lyra' || /\blyra\b/i.test(s.providerName),
-  },
-  {
-    id: 'mw-vidrock-elara',
-    name: 'VidRock Elara (MovieWeb)',
-    rank: 340,
-    fetchAll: getVidrockCached,
-    match: (s) => s.provider === 'vidrock-elara' || /\belara\b/i.test(s.providerName),
-  },
-  {
-    id: 'mw-vidrock-vega',
-    name: 'VidRock Vega (MovieWeb)',
-    rank: 335,
-    fetchAll: getVidrockCached,
-    match: (s) => s.provider === 'vidrock-vega' || /\bvega\b/i.test(s.providerName),
-  },
-  {
-    id: 'mw-vidrock-aether',
-    name: 'VidRock Aether (MovieWeb)',
-    rank: 330,
-    fetchAll: getVidrockCached,
-    match: (s) => s.provider === 'vidrock-aether' || /\baether\b/i.test(s.providerName),
-  },
+    match: (s: MovieStream) =>
+      s.provider === `vidrock-${slug}` || new RegExp(`\\b${slug}\\b`, 'i').test(s.providerName),
+  })),
+  ...[
+    ['h5kq', 'Titan', 321],
+    ['x9pv', 'Helix', 320],
+    ['p9fx', 'Prime', 319],
+    ['w7dn', 'Orion', 318],
+    ['b4tz', 'Nova', 317],
+    ['c7hw', 'Atlas', 316],
+    ['d2lx', 'Lyra', 315],
+    ['vjej', 'Zenith', 314],
+  ].map(([key, label, rank]) => ({
+    id: `mw-vidprime-${String(label).toLowerCase()}`,
+    name: `VidPrime ${label} (MovieWeb)`,
+    rank: Number(rank),
+    fetchAll: getVidprimeCached,
+    match: (s: MovieStream) =>
+      s.provider === `vidprime-${key}` || new RegExp(`\\b${label}\\b`, 'i').test(s.providerName),
+  })),
   {
     id: 'mw-vidzee-english',
     name: 'VidZee English (MovieWeb)',
-    rank: 320,
+    rank: 314,
     fetchAll: getVidzeeCached,
     match: (s) => s.provider === 'vidzee-v6english' || /vidzee english/i.test(s.providerName),
-  },
-  {
-    id: 'mw-vidzee-peak',
-    name: 'VidZee Peak (MovieWeb)',
-    rank: 315,
-    fetchAll: getVidzeeCached,
-    match: (s) => s.provider === 'vidzee-peak' || /\bpeak\b/i.test(s.providerName),
   },
   {
     id: 'mw-vidlink',
@@ -199,9 +236,114 @@ const INDIVIDUAL_SOURCES: IndividualSourceSpec[] = [
     fetchAll: getVidlinkCached,
     match: (s) => s.quality === '480p',
   },
+  ...[
+    ['server-vrs2-english', 'VRS2 English', 284],
+    ['server-vrh1-english', 'VRH1 English', 283],
+    ['server-xpt1', 'XPT1', 282],
+    ['server-xpt2', 'XPT2', 281],
+    ['server-xpk', 'XPK', 280],
+    ['vrs2', 'VRS2', 279],
+    ['vrh1', 'VRH1', 278],
+    ['vip', 'VIP 1080p', 277],
+    ['filemoon', 'FileMoon 1080p', 276],
+    ['streamwish', 'StreamWish 1080p', 275],
+    ['voe', 'Voe 1080p', 274],
+    ['vidhide', 'VidHide 1080p', 273],
+    ['mixdrop', 'MixDrop', 272],
+    ['dood', 'DoodStream', 271],
+    ['streamtape', 'StreamTape', 270],
+    ['vidmoly', 'VidMoly', 269],
+  ].map(([slug, label, rank]) => ({
+    id: `mw-2embed-${slug}`,
+    name: `2Embed ${label}`,
+    rank: Number(rank),
+    fetchAll: getTwoembedCached,
+    match: (s: MovieStream) =>
+      s.provider === `twoembed-${slug}` || s.providerName.toLowerCase().includes(String(slug).replace('server-', '').replace(/-/g, ' ')),
+  })),
+  ...[0, 1, 2, 3].map((idx) => ({
+    id: `mw-vidsrc-node-${idx + 1}`,
+    name: `VidSrc 1080p #${idx + 1}`,
+    rank: 265 - idx,
+    fetchAll: getVidsrcCached,
+    match: (_s: MovieStream) => true,
+  })),
+  ...[0, 1, 2, 3].map((idx) => ({
+    id: `mw-autoembed-node-${idx + 1}`,
+    name: `AutoEmbed 1080p #${idx + 1}`,
+    rank: 260 - idx,
+    fetchAll: getAutoembedCached,
+    match: (_s: MovieStream) => true,
+  })),
+  ...[
+    ['server-vip', 'VIP 1080p', 255],
+    ['upcloud', 'UpCloud 1080p', 254],
+    ['vidcloud', 'VidCloud 1080p', 253],
+    ['vidplay', 'VidPlay 1080p', 252],
+    ['turbovid', 'TurboVid 1080p', 251],
+    ['dropload', 'DropLoad 1080p', 250],
+    ['filelions', 'FileLions 1080p', 249],
+    ['mp4upload', 'Mp4Upload 1080p', 248],
+    ['lulustream', 'LuluStream 1080p', 247],
+    ['hydrax', 'HydraX 1080p', 246],
+    ['streamwish-2', 'StreamWish #2', 245],
+    ['filemoon-2', 'FileMoon #2', 244],
+  ].map(([slug, label, rank]) => ({
+    id: `mw-2embed-${slug}`,
+    name: `2Embed ${label}`,
+    rank: Number(rank),
+    fetchAll: getTwoembedCached,
+    match: (s: MovieStream) =>
+      s.provider === `twoembed-${slug}` ||
+      s.providerName.toLowerCase().includes(String(slug).replace('server-', '').replace('-2', '').replace(/-/g, ' ')),
+  })),
+  {
+    id: 'mw-vn-flixhq-4k',
+    name: 'FlixHQ 4K (2160p)',
+    rank: 243,
+    fetchAll: getVnFlixhqCached,
+    match: (s) => /4k|2160/i.test(`${s.quality || ''} ${s.providerName}`),
+  },
+  {
+    id: 'mw-vn-flixhq-1080p',
+    name: 'FlixHQ 1080p',
+    rank: 242,
+    fetchAll: getVnFlixhqCached,
+    match: (s) => /1080/i.test(`${s.quality || ''} ${s.providerName}`),
+  },
+  {
+    id: 'mw-vn-flixhq-master',
+    name: 'FlixHQ Multi-Quality',
+    rank: 241,
+    fetchAll: getVnFlixhqCached,
+  },
+  ...[
+    ['filemoon', 'FileMoon 1080p', 240],
+    ['voe', 'Voe 1080p', 239],
+    ['luluvdoo', 'Luluvdoo 1080p', 238],
+    ['vidara', 'Vidara 1080p', 237],
+    ['streamwish', 'StreamWish 1080p', 236],
+    ['mixdrop', 'MixDrop 720p', 235],
+    ['streamtape', 'StreamTape 1080p', 234],
+    ['dood', 'DoodStream 720p', 233],
+    ['vidmoly', 'VidMoly 1080p', 232],
+    ['vinovo', 'Vinovo 1080p', 231],
+  ].map(([host, label, rank]) => ({
+    id: `mw-vn-primesrc-${host}`,
+    name: `PrimeSrc ${label}`,
+    rank: Number(rank),
+    fetchAll: getVnPrimesrcCached,
+    match: (s: MovieStream) => s.provider === `vn-primesrc-${host}` || s.providerName.toLowerCase().includes(String(host)),
+  })),
+  { id: 'mw-vn-yflix', name: 'YFlix 1080p', rank: 230, fetchAll: getVnYflixCached },
+  { id: 'mw-vn-rogflix', name: 'RogFlix 1080p', rank: 229, fetchAll: getVnRogflixCached },
+  { id: 'mw-vn-ophim', name: 'OPhim 1080p', rank: 228, fetchAll: getVnOphimCached },
+  { id: 'mw-vn-vidzee', name: 'VidZee MKV Direct', rank: 227, fetchAll: getVnVidzeeCached },
+  { id: 'mw-vn-vidlink', name: 'VidLink Vault 4K', rank: 226, fetchAll: getVnVidlinkCached },
+  { id: 'mw-vn-allmovies', name: 'AllMovies 1080p', rank: 225, fetchAll: getVnAllmoviesCached },
 ];
 
-function makeIndividualSourcer(spec: IndividualSourceSpec) {
+function makeIndividualSourcer(spec: IndividualSourceSpec, uniqueRank: number) {
   const scrape = async (ctx: any): Promise<SourcererOutput> => {
     const media = ctx?.media as ScrapeMedia | undefined;
     if (!media?.tmdbId) throw new Error('Missing TMDB ID');
@@ -223,7 +365,7 @@ function makeIndividualSourcer(spec: IndividualSourceSpec) {
   return {
     id: spec.id,
     name: spec.name,
-    rank: spec.rank,
+    rank: uniqueRank,
     flags: [flags.CORS_ALLOWED],
     scrapeMovie: scrape,
     scrapeShow: scrape,
@@ -232,15 +374,15 @@ function makeIndividualSourcer(spec: IndividualSourceSpec) {
 
 const builder = buildProviders()
   .setTarget(targets.NATIVE)
-  .setFetcher(makeStandardFetcher(fetch))
+  .setFetcher(makeStandardFetcher((url: any, init: any) => fastFetch(String(url), init) as any))
   // Must enable consistent IP here too: otherwise builder.build() pushes
   // IP_LOCKED into the library's shared target-features table, which then
   // filters IP-locked sources out of every later makeProviders() call.
   .enableConsistentIpForRequests();
 
-for (const spec of INDIVIDUAL_SOURCES) {
-  builder.addSource(makeIndividualSourcer(spec) as any);
-}
+INDIVIDUAL_SOURCES.forEach((spec, idx) => {
+  builder.addSource(makeIndividualSourcer(spec, 950 - idx) as any);
+});
 
 // NOTE: builtin embeds are intentionally not registered — the individual
 // sourcers above return direct streams (embeds: []), and registering 33

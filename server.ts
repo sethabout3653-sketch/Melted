@@ -142,9 +142,17 @@ const PORT =
   cliPort ||
   (!IS_PROD && (!envPort || envPort === 8080) ? 3000 : envPort || 3000);
 
+let detectedPublicOrigin = '';
+
 // Allow Google Sign-In OAuth popups to postMessage cleanly across all origins
 app.use((req, res, next) => {
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  const host = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
+  if (host && !/^(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?$/i.test(host)) {
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+    const candidate = `${proto === 'http' ? 'http' : 'https'}://${host}`;
+    if (candidate !== detectedPublicOrigin) detectedPublicOrigin = candidate;
+  }
   next();
 });
 
@@ -3428,6 +3436,7 @@ app.post('/api/esrb/ratings', async (req, res) => {
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.json({
     status: 'ok',
     uptime: process.uptime(),
@@ -3437,6 +3446,7 @@ app.get('/api/health', (req, res) => {
 });
 
 app.get('/ping', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.status(200).send('pong');
 });
 
@@ -4920,28 +4930,55 @@ app.post('/api/scramjet-http-fallback', async (req, res) => {
         if (contentTypeHeader.includes('text/html')) {
           let html = rawBody.toString('utf8');
           const vid = extractYoutubeVideoIdFromTarget(parsedTarget);
-          if (vid) {
-            const needsPatch =
-              html.includes('ytInitialPlayerResponse') &&
-              (html.includes('"LOGIN_REQUIRED"') ||
-                html.includes('"UNPLAYABLE"') ||
-                html.includes('"ERROR"') ||
-                html.includes('not a bot') ||
-                html.includes('Sign in to confirm') ||
-                html.includes('confirm you') ||
-                html.includes('serverAbrStreamingUrl') ||
-                !html.includes('"formats":'));
-            if (needsPatch) {
-              const vrData = await fetchYoutubeVrPlayer(vid, reqPoContext, streamHost).catch(() => null);
-              if (vrData) {
-                const patchedHtml = patchYtInitialPlayerResponseHtml(html, vrData);
-                if (patchedHtml) {
-                  html = patchedHtml;
-                }
+          const isBotWall =
+            html.includes('not a bot') ||
+            html.includes('Sign in to confirm') ||
+            html.includes('confirm you') ||
+            html.includes('enforcement') ||
+            html.includes('LOGIN_REQUIRED') ||
+            html.includes('UNPLAYABLE') ||
+            !html.includes('ytInitialPlayerResponse');
+
+          if (vid && (isBotWall || !html.includes('"formats":'))) {
+            const vrData = await fetchYoutubeVrPlayer(vid, reqPoContext, streamHost).catch(() => null);
+            if (vrData) {
+              const bypassHtml = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YouTube - Bypassed</title>
+  <style>
+    body, html { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; color: #fff; font-family: Roboto, Arial, sans-serif; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+    video { width: 100%; height: 100%; background: #000; object-fit: contain; }
+  </style>
+</head>
+<body>
+  <video id="player" controls autoplay playsinline src="/__frost_yt_stream__?v=${encodeURIComponent(vid)}"></video>
+  <script>
+    var v = document.getElementById('player');
+    v.play().catch(function() {});
+  </script>
+</body>
+</html>`;
+              rawBody = Buffer.from(bypassHtml, 'utf8');
+            } else {
+              const patchedHtml = patchYtInitialPlayerResponseHtml(html, vrData!);
+              if (patchedHtml) {
+                html = patchedHtml;
+              }
+              rawBody = Buffer.from(html, 'utf8');
+            }
+          } else if (vid) {
+            const vrData = await fetchYoutubeVrPlayer(vid, reqPoContext, streamHost).catch(() => null);
+            if (vrData) {
+              const patchedHtml = patchYtInitialPlayerResponseHtml(html, vrData);
+              if (patchedHtml) {
+                html = patchedHtml;
               }
             }
+            rawBody = Buffer.from(html, 'utf8');
           }
-          rawBody = Buffer.from(html, 'utf8');
         } else if (
           contentTypeHeader.includes('application/json') &&
           (parsedTarget.pathname.includes('/youtubei/v1/player') ||
@@ -5452,6 +5489,29 @@ async function startServer() {
     // Proxy-route escapes must NEVER fall through to the SPA shell below
     // (that renders Frosted inside the proxy frame). Resolve them via the
     // referer redirect when possible, otherwise a plain 404.
+    const extractProxyRefererParts = (rawRef: string) => {
+      const matched = ['/scramjet-http/', '/scramjet/', '/sethjet-http/', '/sethjet/'].find((p) => rawRef.includes(p));
+      if (!matched) return null;
+      try {
+        const refUrl = new URL(rawRef);
+        const afterPrefix = refUrl.pathname.slice(refUrl.pathname.indexOf(matched) + matched.length);
+        let subPrefix = matched;
+        let encodedTarget = afterPrefix;
+        if (matched === '/scramjet/') {
+          const urlIdx = afterPrefix.search(/https?(?:%3A|:)/i);
+          if (urlIdx > 0) {
+            subPrefix = `${matched}${afterPrefix.slice(0, urlIdx)}`;
+            encodedTarget = afterPrefix.slice(urlIdx);
+          }
+        }
+        const decodedUpstream = decodeURIComponent(encodedTarget);
+        if (!/^https?:\/\//i.test(decodedUpstream)) return null;
+        return { matched, subPrefix, base: new URL(decodedUpstream) };
+      } catch {
+        return null;
+      }
+    };
+
     const isProxyEscapePath =
       reqPath.startsWith('/scramjet/') ||
       reqPath.startsWith('/scramjet-http/') ||
@@ -5463,19 +5523,28 @@ async function startServer() {
       reqPath.startsWith(WISP_BASE + '/') ||
       /^\/[a-f0-9]{32}(?:\/|$)/i.test(reqPath);
     if (isProxyEscapePath) {
-      const ref = String(req.headers.referer || '');
-      const matched = ['/scramjet-http/', '/scramjet/', '/sethjet-http/', '/sethjet/'].find((p) => ref.includes(p));
-      if (matched) {
+      const refParts = extractProxyRefererParts(String(req.headers.referer || ''));
+      if (refParts) {
         try {
-          const refUrl = new URL(ref);
-          const encoded = refUrl.pathname.slice(refUrl.pathname.indexOf(matched) + matched.length);
-          const decodedUpstream = decodeURIComponent(encoded);
-          if (/^https?:\/\//i.test(decodedUpstream)) {
-            const base = new URL(decodedUpstream);
-            const resolved = new URL(req.originalUrl || reqPath, base.origin);
-            return res.redirect(307, `${matched}${encodeURIComponent(resolved.href)}`);
-          }
+          const resolved = new URL(req.originalUrl || reqPath, refParts.base.origin);
+          return res.redirect(307, `${refParts.subPrefix}${encodeURIComponent(resolved.href)}`);
         } catch {}
+      }
+      // If a full-page/iframe navigation to /scramjet/<ctrl>/<frame>/<encoded> hit Express before SW claimed it,
+      // serve a tiny SW-claim bootstrapper instead of a dead 404.
+      if (
+        req.method === 'GET' &&
+        reqPath.startsWith('/scramjet/') &&
+        (String(req.headers.accept || '').includes('text/html') ||
+          req.headers['sec-fetch-dest'] === 'iframe' ||
+          req.headers['sec-fetch-dest'] === 'document')
+      ) {
+        const afterPrefix = reqPath.slice('/scramjet/'.length);
+        const urlIdx = afterPrefix.search(/https?(?:%3A|:)/i);
+        const encoded = urlIdx >= 0 ? afterPrefix.slice(urlIdx) : '';
+        const httpFallbackUrl = encoded ? `/scramjet-http/${encoded}` : '';
+        res.status(200).setHeader('Cache-Control', 'no-store').type('text/html').send(`<!doctype html><html><head><meta charset="utf-8"></head><body><script>(async()=>{try{if('serviceWorker'in navigator){await navigator.serviceWorker.register('/sw.js',{scope:'/',updateViaCache:'none'});await navigator.serviceWorker.ready;if(navigator.serviceWorker.controller){location.replace(location.href);return;}}}catch(e){}var fb=${JSON.stringify(httpFallbackUrl)};if(fb)location.replace(fb);else location.reload();})();</script></body></html>`);
+        return;
       }
       return res.status(404).type('text/plain').send('Not Found');
     }
@@ -5487,6 +5556,8 @@ async function startServer() {
       reqPath.startsWith('/api/yt-') ||
       reqPath.startsWith('/api/music/') ||
       reqPath.startsWith('/api/movie-server/') ||
+      reqPath.startsWith('/api/imdb') ||
+      reqPath.startsWith('/api/omdb') ||
       reqPath.startsWith('/api/ws-db') ||
       reqPath.startsWith('/api/health') ||
       reqPath.startsWith('/api/ugs') ||
@@ -5521,26 +5592,11 @@ async function startServer() {
       return next();
     }
 
-    const referer = String(req.headers.referer || '');
-    const matchedPrefix = referer.includes('/scramjet-http/')
-      ? '/scramjet-http/'
-      : referer.includes('/scramjet/')
-        ? '/scramjet/'
-        : referer.includes('/sethjet-http/')
-          ? '/sethjet-http/'
-          : referer.includes('/sethjet/')
-            ? '/sethjet/'
-            : '';
-    if (matchedPrefix) {
+    const refParts = extractProxyRefererParts(String(req.headers.referer || ''));
+    if (refParts) {
       try {
-        const refUrl = new URL(referer);
-        const encoded = refUrl.pathname.slice(refUrl.pathname.indexOf(matchedPrefix) + matchedPrefix.length);
-        const decodedUpstream = decodeURIComponent(encoded);
-        if (/^https?:\/\//i.test(decodedUpstream)) {
-          const base = new URL(decodedUpstream);
-          const resolved = new URL(req.originalUrl || reqPath, base.origin);
-          return res.redirect(307, `${matchedPrefix}${encodeURIComponent(resolved.href)}`);
-        }
+        const resolved = new URL(req.originalUrl || reqPath, refParts.base.origin);
+        return res.redirect(307, `${refParts.subPrefix}${encodeURIComponent(resolved.href)}`);
       } catch {}
     }
 
@@ -5573,9 +5629,75 @@ async function startServer() {
     });
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    const MIME_TYPES: Record<string, string> = {
+      '.html': 'text/html; charset=utf-8',
+      '.js': 'application/javascript; charset=utf-8',
+      '.mjs': 'application/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.json': 'application/json; charset=utf-8',
+      '.svg': 'image/svg+xml',
+      '.txt': 'text/plain; charset=utf-8',
+    };
+    const compressedAssetCache = new Map<string, { raw: Buffer; br: Buffer; gz: Buffer; ct: string }>();
+    const sendDistFile = (req: express.Request, res: express.Response, filePath: string, isHtmlFallback = false): boolean => {
+      const ext = path.extname(filePath).toLowerCase();
+      const ct = MIME_TYPES[ext];
+      if (!ct || !fs.existsSync(filePath)) return false;
+      let entry = compressedAssetCache.get(filePath);
+      if (!entry) {
+        try {
+          const raw = fs.readFileSync(filePath);
+          entry = {
+            raw,
+            br: zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } }),
+            gz: zlib.gzipSync(raw, { level: 6 }),
+            ct,
+          };
+          if (compressedAssetCache.size < 250) compressedAssetCache.set(filePath, entry);
+        } catch {
+          return false;
+        }
+      }
+      const isHashedAsset = !isHtmlFallback && filePath.includes(`${path.sep}assets${path.sep}`);
+      res.setHeader(
+        'Cache-Control',
+        isHtmlFallback || ext === '.html' ? 'no-cache, must-revalidate' : isHashedAsset ? 'public, max-age=31536000, immutable' : 'public, max-age=3600'
+      );
+      res.setHeader('Content-Type', entry.ct);
+      res.setHeader('Vary', 'Accept-Encoding');
+      const ae = String(req.headers['accept-encoding'] || '');
+      if (ae.includes('br')) {
+        res.setHeader('Content-Encoding', 'br');
+        res.send(entry.br);
+      } else if (ae.includes('gzip')) {
+        res.setHeader('Content-Encoding', 'gzip');
+        res.send(entry.gz);
+      } else {
+        res.send(entry.raw);
+      }
+      return true;
+    };
+
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+      const cleanPath = (req.path || '/').replace(/^\/+/, '');
+      const candidate = path.resolve(distPath, cleanPath || 'index.html');
+      if (!candidate.startsWith(distPath)) return next();
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        if (sendDistFile(req, res, candidate, candidate.endsWith(`${path.sep}index.html`))) return;
+      }
+      next();
+    });
+
+    app.use(express.static(distPath, { maxAge: '7d', setHeaders: (res, p) => {
+      if (p.endsWith('index.html')) res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+      else if (p.includes(`${path.sep}assets${path.sep}`)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    } }));
+
+    const indexHtmlPath = path.resolve(distPath, 'index.html');
     app.get('*', (req, res) => {
-      res.sendFile(path.resolve(distPath, 'index.html'));
+      if (sendDistFile(req, res, indexHtmlPath, true)) return;
+      res.sendFile(indexHtmlPath);
     });
   }
 
@@ -5587,18 +5709,22 @@ async function startServer() {
     console.log(`🔥 Frosted server running on http://0.0.0.0:${PORT} (Mode: ${IS_PROD ? 'Production' : 'Development'})`);
     console.log(`Scramjet runtime mounted at /scram/ with the local Wisp route at ${WISP_PATH}.`);
 
-    // Render free-tier keep-alive: ping our own public health URL every
-    // 14 minutes (Render spins free services down after ~15 min idle).
-    // Going through the public URL counts as incoming traffic.
-    const renderPublicUrl = String(process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, '');
-    if (renderPublicUrl) {
-      const ping = () => {
-        fetch(`${renderPublicUrl}/api/health`, { signal: AbortSignal.timeout(10000) }).catch(() => {});
-      };
-      const keepAliveTimer = setInterval(ping, 14 * 60 * 1000);
-      (keepAliveTimer as any)?.unref?.();
-      console.log(`Render keep-alive: pinging ${renderPublicUrl}/api/health every 14 minutes.`);
-    }
+    // Keep-alive ping every 3 minutes so the server and hosted platform stay warm.
+    const KEEP_ALIVE_MS = 3 * 60 * 1000;
+    const envOrigin = String(
+      process.env.RENDER_EXTERNAL_URL || process.env.APP_URL || process.env.SHARED_APP_URL || ''
+    ).trim().replace(/\/+$/, '');
+    const pingKeepAlive = () => {
+      const origin = detectedPublicOrigin || envOrigin || `http://127.0.0.1:${PORT}`;
+      fetch(`${origin}/api/health`, {
+        headers: { 'User-Agent': 'Frosted-KeepAlive/1.0', 'Cache-Control': 'no-cache' },
+        signal: AbortSignal.timeout(10_000),
+      }).catch(() => {});
+    };
+    const initialPingTimer = setTimeout(pingKeepAlive, 30_000);
+    (initialPingTimer as any)?.unref?.();
+    const keepAliveTimer = setInterval(pingKeepAlive, KEEP_ALIVE_MS);
+    (keepAliveTimer as any)?.unref?.();
   });
 }
 
