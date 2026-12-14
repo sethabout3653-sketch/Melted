@@ -1031,7 +1031,6 @@ export const OWN_PROVIDERS: ProviderTask[] = [
   { id: 'vidprime', name: 'VidPrime', timeout: 100000, extract: vidprimeExtractRaw },
   { id: 'vidspark', name: 'VidSpark', timeout: 100000, extract: vidsparkExtractRaw },
   { id: 'twoembed', name: '2Embed English', timeout: 100000, extract: (type, tmdbId, season, episode) => twoembedAttempt(tmdbId, type !== 'movie', season, episode) },
-  { id: 'xpass', name: 'XPass English', timeout: 100000, extract: xpassExtractRaw },
 ];
 
 export { vidsrcExtractRaw, autoembedExtractRaw, vidrockExtractRaw, vidzeeExtractRaw, vidprimeExtractRaw, twoembedAttempt, xpassExtractRaw };

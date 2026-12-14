@@ -177,7 +177,12 @@ function parseGenericPayload(
     if (!isEnglishLanguageTag(lang ? String(lang) : undefined)) return;
     const url = rawUrl.trim();
     const quality = normalizeQualityLabel(q);
-    const mergedHeaders = cleanHeaders(hdrs) || fallbackHeaders;
+    let mergedHeaders = cleanHeaders(hdrs) || fallbackHeaders;
+    try {
+      // Promox (VidNest) segment CDN 403s any request carrying Referer/
+      // Origin; playlists and fMP4 segments both serve fine UA-only.
+      if (new URL(url).host.endsWith('vidnest.fun')) mergedHeaders = { Referer: null, Origin: null };
+    } catch {}
     const isFile = typeHint === 'file' || typeHint === 'mp4' || /\.(mp4|mkv|webm)(\?|$)/i.test(url);
     out.push({
       url,

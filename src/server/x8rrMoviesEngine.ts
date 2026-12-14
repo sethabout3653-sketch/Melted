@@ -422,7 +422,7 @@ async function looksLikeMedia(r: Response): Promise<boolean> {
   // or an ISO-BMFF box (ftyp/styp) for fMP4, or EBML magic for WebM.
   if (findMaskedTsOffset(merged) >= 0) return true;
   const box = new TextDecoder().decode(merged.subarray(4, 8));
-  if (box === 'ftyp' || box === 'styp') return true;
+  if (box === 'ftyp' || box === 'styp' || box === 'moof' || box === 'mdat') return true;
   if (merged[0] === 0x1a && merged[1] === 0x45 && merged[2] === 0xdf && merged[3] === 0xa3) return true;
   return false;
 }
