@@ -734,18 +734,14 @@ export function getPlayableGameUrl(game: GameItem): string {
 
 /**
  * GN-Math native games run directly by default.
- * Featured apps (Soundboard, DuckDuckGo, Gemini) and proxy apps run via Scramjet by default.
- * Undertale runs directly via the official webport without Scramjet.
+ * Proxy apps run via Scramjet by default. Undertale and Deltarune run directly.
  */
 export function shouldUseScramjetByDefault(game: GameItem): boolean {
   if (!game) return false;
   const name = (game.name || '').toLowerCase().trim();
-  if (name === 'undertale') return false;
+  if (name === 'undertale' || name === 'deltarune') return false;
   if (game.source === 'scramjet') return true;
-  return (
-    name === 'soundboard' ||
-    name === 'duckduckgo'
-  );
+  return name === 'soundboard';
 }
 
 /**
@@ -825,11 +821,6 @@ export const FEATURED_APP_CONFIG = {
     url: 'https://www.myinstants.com/en/index/us/',
     coverUrl: 'https://cdn.aptoide.com/imgs/d/e/c/dec9bc1d63944581077bfa41b5188aa3_icon.png',
   },
-  duckduckgo: {
-    name: 'DuckDuckGo',
-    url: 'https://duckduckgo.com',
-    coverUrl: '/assets/duckduckgo.png',
-  },
   google: {
     name: 'Gemini',
     url: 'https://gemini.google.com',
@@ -865,22 +856,6 @@ const BUILTIN_SCRAMJET_GAMES: GameItem[] = [
     fallbackCover: generateSoundboardSvgCover(),
     localCover: FEATURED_APP_CONFIG.soundboard.coverUrl,
     resolvedUrl: FEATURED_APP_CONFIG.soundboard.url,
-  },
-  {
-    id: 900007,
-    name: FEATURED_APP_CONFIG.duckduckgo.name,
-    cover: FEATURED_APP_CONFIG.duckduckgo.coverUrl,
-    url: FEATURED_APP_CONFIG.duckduckgo.url,
-    author: 'DuckDuckGo, Inc.',
-    special: ['duckduckgo', 'search', 'privacy', 'browser', 'scramjet'],
-    featured: true,
-    source: 'scramjet',
-    library: 'gn-math',
-    category: 'Featured',
-    resolvedCover: '/assets/duckduckgo.png',
-    fallbackCover: '/assets/duckduckgo.svg',
-    localCover: '/assets/duckduckgo.png',
-    resolvedUrl: FEATURED_APP_CONFIG.duckduckgo.url,
   },
   {
     id: 900004,

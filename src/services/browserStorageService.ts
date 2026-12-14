@@ -1,6 +1,6 @@
 import { enforceSafeSearchOffUrl } from '../utils/safeSearchOff';
 
-export type SearchEngineId = 'google' | 'duckduckgo' | 'bing' | 'brave' | 'startpage' | 'wikipedia';
+export type SearchEngineId = 'bing' | 'brave' | 'startpage' | 'wikipedia';
 
 export interface SearchEngineConfig {
   id: SearchEngineId;
@@ -11,20 +11,6 @@ export interface SearchEngineConfig {
 }
 
 export const SEARCH_ENGINES: SearchEngineConfig[] = [
-  {
-    id: 'google',
-    name: 'Google',
-    shortName: 'G',
-    searchUrl: (q) => `https://www.google.com/search?q=${encodeURIComponent(q)}&safe=off&hl=en&gl=us`,
-    homeUrl: 'https://www.google.com/?safe=off&hl=en&gl=us',
-  },
-  {
-    id: 'duckduckgo',
-    name: 'DuckDuckGo',
-    shortName: 'D',
-    searchUrl: (q) => `https://duckduckgo.com/?q=${encodeURIComponent(q)}&kp=-2&kl=us-en`,
-    homeUrl: 'https://duckduckgo.com/?kp=-2&kl=us-en',
-  },
   {
     id: 'bing',
     name: 'Bing',
@@ -78,7 +64,6 @@ const BOOKMARKS_BAR_KEY = 'frosthub_browser_bar_v1';
 const USER_ID_KEY = 'frosthub_chat_user_id';
 
 export const DEFAULT_BOOKMARKS: BrowserBookmark[] = [
-  { id: 'bm_google', title: 'Google', url: 'https://www.google.com', folder: 'Bookmarks Bar', createdAt: 1 },
   { id: 'bm_twitch', title: 'Twitch', url: 'https://www.twitch.tv', folder: 'Bookmarks Bar', createdAt: 4 },
   { id: 'bm_wiki', title: 'Wikipedia', url: 'https://en.wikipedia.org', folder: 'Bookmarks Bar', createdAt: 6 },
   { id: 'bm_discord', title: 'Discord', url: 'https://discord.com/app', folder: 'Bookmarks Bar', createdAt: 7 },
@@ -100,7 +85,7 @@ export function getSavedSearchEngine(): SearchEngineId {
       return raw;
     }
   } catch {}
-  return 'duckduckgo';
+  return 'bing';
 }
 
 export function saveSearchEngine(engine: SearchEngineId): void {

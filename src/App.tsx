@@ -774,52 +774,6 @@ export default function App() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
-                    onClick={() => {
-                      const targetUrl = `https://duckduckgo.com/?q=${encodeURIComponent(searchQuery.trim())}&kp=-2`;
-                      handlePlayGame({
-                        id: 990001,
-                        name: `DuckDuckGo: ${searchQuery.trim()}`,
-                        cover: '/assets/duckduckgo.svg',
-                        url: targetUrl,
-                        author: 'DuckDuckGo',
-                        special: ['search'],
-                        source: 'scramjet',
-                        library: 'gn-math',
-                        category: 'Featured',
-                        resolvedCover: '/assets/duckduckgo.svg',
-                        fallbackCover: '/assets/duckduckgo.png',
-                        localCover: '/assets/duckduckgo.svg',
-                        resolvedUrl: targetUrl,
-                      });
-                    }}
-                    className="text-xs font-semibold px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-white/10 dark:hover:bg-white/15 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
-                  >
-                    Search DuckDuckGo
-                  </button>
-                  <button
-                    onClick={() => {
-                      const targetUrl = `https://www.google.com/search?q=${encodeURIComponent(searchQuery.trim())}&safe=off`;
-                      handlePlayGame({
-                        id: 990002,
-                        name: `Google: ${searchQuery.trim()}`,
-                        cover: '/assets/google-logo.svg',
-                        url: targetUrl,
-                        author: 'Google',
-                        special: ['search'],
-                        source: 'scramjet',
-                        library: 'gn-math',
-                        category: 'Featured',
-                        resolvedCover: '/assets/google-logo.svg',
-                        fallbackCover: '/assets/google-logo.svg',
-                        localCover: '/assets/google-logo.svg',
-                        resolvedUrl: targetUrl,
-                      });
-                    }}
-                    className="text-xs font-semibold px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-white/10 dark:hover:bg-white/15 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
-                  >
-                    Search Google
-                  </button>
-                  <button
                     onClick={() => setSearchQuery('')}
                     className="text-sm text-[var(--brand-blue)] dark:text-[var(--brand-accent-tint)] hover:opacity-80 font-semibold cursor-pointer px-3 py-1 rounded-full hover:bg-[var(--brand-blue)]/10 transition-colors shrink-0"
                   >
@@ -841,59 +795,9 @@ export default function App() {
                 <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
                   {showFavoritesOnly
                     ? 'Tap the heart on any game in this library to keep it here for quick access.'
-                    : searchQuery ? `Nothing turned up for "${searchQuery}" in Frosted games. You can search the live web via Scramjet below or browse all games.` : 'Try another category or switch libraries.'}
+                    : searchQuery ? `Nothing turned up for "${searchQuery}" in Frosted games. Try another search or browse all games.` : 'Try another category or switch libraries.'}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-3">
-                  {searchQuery && (
-                    <>
-                      <button
-                        onClick={() => {
-                          const targetUrl = `https://duckduckgo.com/?q=${encodeURIComponent(searchQuery.trim())}&kp=-2`;
-                          handlePlayGame({
-                            id: 990001,
-                            name: `DuckDuckGo: ${searchQuery.trim()}`,
-                            cover: '/assets/duckduckgo.svg',
-                            url: targetUrl,
-                            author: 'DuckDuckGo',
-                            special: ['search'],
-                            source: 'scramjet',
-                            library: 'gn-math',
-                            category: 'Featured',
-                            resolvedCover: '/assets/duckduckgo.svg',
-                            fallbackCover: '/assets/duckduckgo.png',
-                            localCover: '/assets/duckduckgo.svg',
-                            resolvedUrl: targetUrl,
-                          });
-                        }}
-                        className="px-5 py-3 bg-[var(--brand-blue)] hover:opacity-90 active:scale-95 text-white text-sm font-semibold rounded-full shadow-md shadow-[var(--brand-blue-glow)] transition duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
-                      >
-                        Search DuckDuckGo
-                      </button>
-                      <button
-                        onClick={() => {
-                          const targetUrl = `https://www.google.com/search?q=${encodeURIComponent(searchQuery.trim())}&safe=off`;
-                          handlePlayGame({
-                            id: 990002,
-                            name: `Google: ${searchQuery.trim()}`,
-                            cover: '/assets/google-logo.svg',
-                            url: targetUrl,
-                            author: 'Google',
-                            special: ['search'],
-                            source: 'scramjet',
-                            library: 'gn-math',
-                            category: 'Featured',
-                            resolvedCover: '/assets/google-logo.svg',
-                            fallbackCover: '/assets/google-logo.svg',
-                            localCover: '/assets/google-logo.svg',
-                            resolvedUrl: targetUrl,
-                          });
-                        }}
-                        className="px-5 py-3 bg-slate-100 hover:bg-slate-200 text-slate-800 dark:bg-white/10 dark:hover:bg-white/15 dark:text-white text-sm font-semibold rounded-full transition duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
-                      >
-                        Search Google
-                      </button>
-                    </>
-                  )}
                   <button
                     onClick={() => {
                       setSearchQuery('');
