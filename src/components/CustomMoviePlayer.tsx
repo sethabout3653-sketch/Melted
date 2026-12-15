@@ -92,16 +92,17 @@ const FRIENDLY_SERVER_NAMES: Record<string, string> = {
 };
 
 const BEAUTIFUL_SERVER_NAMES = [
-  'Maya', 'Celia', 'Vala', 'Echo', 'Nova', 'Atlas', 'Aura', 'Lyra',
-  'Orion', 'Solara', 'Zenith', 'Vega', 'Seren', 'Aeris', 'Cora', 'Iris',
-  'Kaya', 'Mira', 'Rhea', 'Sena', 'Talia', 'Vesper', 'Zara', 'Astrid',
-  'Calypso', 'Dione', 'Electra', 'Freya', 'Helia', 'Juno', 'Kallisto', 'Leda',
-  'Nysa', 'Ophelia', 'Pandora', 'Selene', 'Thalassa', 'Theia', 'Titania', 'Zaria',
-  'Elora', 'Nerina', 'Astra', 'Luna', 'Elara', 'Altair', 'Cyra', 'Titan',
-  'Helix', 'Prime', 'Stella', 'Cosmo', 'Sol', 'Phoenix', 'Zephyr', 'Aether',
-  'Breeze', 'Dawn', 'Ember', 'Frost', 'Glimmer', 'Halo', 'Haven', 'Horizon',
-  'Jasper', 'Lumina', 'Mist', 'Nadir', 'Oasis', 'Pulse', 'Radiance', 'Siren',
-  'Twilight', 'Vivid', 'Wisp', 'Xylo', 'Yonder', 'Zen', 'Zeus', 'Zion'
+  'HDRezka', 'Goojara', 'PrimeWire', 'Flixer', 'LookMovie', 'Solarmovie', 'Soap2Day', 'LosMovies',
+  'YesMovies', 'Cineblog', 'MyFlixer', 'WatchSeries', 'Bflix', 'Putlocker', 'Afdah', '123Movies',
+  'Movies7', 'Sflix', 'Zmovies', 'Hurawatch', 'Cimaclub', 'AniWave', 'VidCloud', 'UpCloud',
+  'FileMoon', 'StreamWish', 'Voe', 'DoodStream', 'DropLoad', 'FileLions', 'MixDrop', 'Mp4Upload',
+  'StreamTape', 'TurboVid', 'UpStream', 'Vidmoly', 'Vidcore', 'FrostCloud', 'StreamBucket', 'Wootly',
+  'VTube', 'HydraX', 'CloseLoad', 'Ridoo', 'Maya', 'Celia', 'Vala', 'Echo', 'Nova', 'Atlas',
+  'Aura', 'Lyra', 'Orion', 'Solara', 'Zenith', 'Vega', 'Seren', 'Aeris', 'Cora', 'Iris',
+  'Kaya', 'Mira', 'Rhea', 'Sena', 'Talia', 'Vesper', 'Zara', 'Astrid', 'Calypso', 'Dione',
+  'Electra', 'Freya', 'Helia', 'Juno', 'Kallisto', 'Leda', 'Nysa', 'Ophelia', 'Pandora', 'Selene',
+  'Thalassa', 'Theia', 'Titania', 'Zaria', 'Elora', 'Nerina', 'Astra', 'Luna', 'Elara', 'Altair',
+  'Cyra', 'Titan', 'Helix', 'Prime', 'Stella', 'Cosmo', 'Sol', 'Phoenix', 'Zephyr', 'Aether'
 ];
 
 const assignedNamesMap = new Map<string, string>();
@@ -127,7 +128,7 @@ function getPrettyServerName(id: string): string {
       return candidate;
     }
   }
-  const fallback = `Server ${assignedNamesMap.size + 1}`;
+  const fallback = BEAUTIFUL_SERVER_NAMES[assignedNamesMap.size % BEAUTIFUL_SERVER_NAMES.length];
   assignedNamesMap.set(id, fallback);
   return fallback;
 }
@@ -2891,19 +2892,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                             >
                               {attempt.name}
                             </span>
-                            {isActive && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  skipActiveJobRef.current?.();
-                                }}
-                                className="pointer-events-auto bg-white/15 hover:bg-white/25 active:scale-95 text-white/90 text-[11px] font-medium px-2.5 py-0.5 rounded-full transition-all cursor-pointer shadow-sm"
-                              >
-                                Skip
-                              </button>
-                            )}
-                          </div>
+                            </div>
 
                           {isActive && (
                             <span className="text-[13px] text-white/40 font-normal mt-0.5">

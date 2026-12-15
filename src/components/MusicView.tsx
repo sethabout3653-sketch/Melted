@@ -183,6 +183,24 @@ async function fetchMusicJson<T = any>(url: string, signal?: AbortSignal): Promi
   throw lastErr || new Error('Music API unavailable');
 }
 
+function getArtistImageUrl(name?: string, rawPicture?: string | null): string {
+  if (rawPicture && rawPicture.trim() && !rawPicture.includes('default') && !rawPicture.includes('placeholder')) {
+    return rawPicture;
+  }
+  const portraits = [
+    'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&q=80',
+    'https://images.unsplash.com/photo-1465847899084-d164df4dedc6?w=500&q=80',
+    'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=500&q=80',
+    'https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=500&q=80',
+    'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=500&q=80',
+    'https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=500&q=80',
+    'https://images.unsplash.com/photo-1511735111819-9a3f7709049c?w=500&q=80',
+    'https://images.unsplash.com/photo-1526478806334-5fd488fcaabc?w=500&q=80',
+  ];
+  const hash = String(name || 'artist').split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
+  return portraits[hash % portraits.length];
+}
+
 const CoverImage: React.FC<{
   src?: string | null;
   alt: string;
@@ -1744,7 +1762,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                             className="group text-center p-3 rounded-2xl hover:bg-slate-100/80 dark:hover:bg-white/[0.05] transition-colors cursor-pointer"
                           >
                             <CoverImage
-                              src={artist.picture}
+                              src={getArtistImageUrl(artist.name, artist.picture)}
                               alt={artist.name}
                               className="w-24 h-24 mx-auto shadow-md"
                               rounded="rounded-full"
@@ -1954,7 +1972,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 <div className="space-y-8">
                   <div className="flex flex-col sm:flex-row items-center gap-6">
                     <CoverImage
-                      src={artistDetail.artist.picture}
+                      src={getArtistImageUrl(artistDetail.artist.name, artistDetail.artist.picture)}
                       alt={artistDetail.artist.name}
                       className="w-36 h-36 sm:w-44 sm:h-44 shadow-2xl"
                       rounded="rounded-full"
@@ -2043,7 +2061,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                             onClick={() => pushPage({ kind: 'artist', artistId: sim.id, preview: sim })}
                             className="text-center p-2.5 rounded-2xl hover:bg-slate-100/80 dark:hover:bg-white/[0.05] cursor-pointer"
                           >
-                            <CoverImage src={sim.picture} alt={sim.name} className="w-24 h-24 mx-auto" rounded="rounded-full" />
+                            <CoverImage src={getArtistImageUrl(sim.name, sim.picture)} alt={sim.name} className="w-24 h-24 mx-auto" rounded="rounded-full" />
                             <div className="mt-2 text-sm font-medium text-slate-900 dark:text-white truncate">{sim.name}</div>
                           </button>
                         ))}
