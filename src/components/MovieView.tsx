@@ -162,7 +162,7 @@ const HeroSection = React.memo(function HeroSection({
 
   return (
     <section
-      className="relative w-full min-h-[300px] sm:min-h-[420px] lg:min-h-[460px] rounded-2xl overflow-hidden bg-slate-950 shadow-2xl cursor-pointer group"
+      className="relative w-full min-h-[300px] sm:min-h-[420px] lg:min-h-[460px] rounded-3xl overflow-hidden bg-slate-950 shadow-[0_24px_70px_-30px_rgba(0,0,0,0.65)] cursor-pointer group ring-1 ring-black/5 dark:ring-white/10"
       onClick={() => onOpenDetails(featuredItem)}
       onMouseEnter={() => tmdbService.prefetchDetails(featuredItem.id, isTV ? 'tv' : 'movie')}
     >
@@ -173,35 +173,35 @@ const HeroSection = React.memo(function HeroSection({
           loading="eager"
           decoding="async"
           fetchPriority="high"
-          className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-700 group-hover:scale-[1.02]"
+          className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-1000 ease-out group-hover:scale-[1.035]"
           onError={(e) => { (e.target as HTMLImageElement).src = '/placeholder-poster.svg'; }}
         />
       )}
 
-      {/* Directional Cinema Scrims */}
-      <div className="absolute inset-0 bg-gradient-to-t from-[#07080c] via-[#07080c]/45 to-black/20" />
-      <div className="absolute inset-0 bg-gradient-to-r from-[#07080c]/95 via-[#07080c]/55 to-transparent" />
+      {/* Soft cinema lighting keeps the artwork readable without feeling boxed in. */}
+      <div className="absolute inset-0 bg-gradient-to-t from-[#07080c] via-[#07080c]/45 to-black/10" />
+      <div className="absolute inset-0 bg-gradient-to-r from-[#07080c]/90 via-[#07080c]/45 to-transparent" />
+      <div className="absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-black/35 to-transparent" />
 
       <div className="relative z-10 h-full min-h-[300px] sm:min-h-[420px] lg:min-h-[460px] flex flex-col justify-end p-5 sm:p-8 lg:p-10">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-          {/* Left Typographic Showcase */}
           <div className="max-w-2xl space-y-3">
             <div className="flex flex-wrap items-center gap-2 text-xs sm:text-[13px] font-medium text-white/80 tabular-nums">
-              <span className="font-semibold text-[var(--brand-blue)]">
-                Featured {isTV ? 'Series' : 'Film'}
-              </span>
+              <span className="font-semibold text-[var(--brand-blue)]">Picked for you</span>
               {date ? (
                 <>
-                  <span aria-hidden="true" className="text-white/40">/</span>
+                  <span aria-hidden="true" className="text-white/40">·</span>
                   <span>{date.slice(0, 4)}</span>
                 </>
               ) : null}
               {featuredItem.vote_average ? (
                 <>
-                  <span aria-hidden="true" className="text-white/40">/</span>
+                  <span aria-hidden="true" className="text-white/40">·</span>
                   <span className="text-amber-400 font-semibold">★ {featuredItem.vote_average.toFixed(1)}</span>
                 </>
               ) : null}
+              <span aria-hidden="true" className="text-white/40">·</span>
+              <span>{isTV ? 'Series' : 'Movie'}</span>
             </div>
 
             <h2 className="text-2xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-white leading-[1.08] text-balance">
@@ -221,9 +221,9 @@ const HeroSection = React.memo(function HeroSection({
                   e.stopPropagation();
                   onWatchNow(featuredItem);
                 }}
-                className="inline-flex items-center gap-2 bg-white text-slate-950 hover:bg-slate-200 px-6 py-2.5 rounded-lg text-xs sm:text-sm font-bold shadow-lg transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-2.5 bg-white text-slate-950 hover:bg-slate-200 px-6 py-3 rounded-xl text-xs sm:text-sm font-bold shadow-lg shadow-black/20 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer whitespace-nowrap"
               >
-                <Play className="w-4 h-4 fill-current" /> Watch Now
+                <Play className="w-4 h-4 fill-current" /> Watch now
               </button>
               <button
                 type="button"
@@ -231,14 +231,13 @@ const HeroSection = React.memo(function HeroSection({
                   e.stopPropagation();
                   onOpenDetails(featuredItem);
                 }}
-                className="inline-flex items-center gap-2 bg-white/12 hover:bg-white/20 text-white backdrop-blur-md border border-white/20 px-5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-2 bg-white/10 hover:bg-white/20 text-white backdrop-blur-md border border-white/20 px-5 py-3 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap"
               >
-                <Info className="w-4 h-4" /> More Info
+                <Info className="w-4 h-4" /> Take a look
               </button>
             </div>
           </div>
 
-          {/* Right Quick Spotlight Switcher */}
           {spotlightCandidates.length > 1 && (
             <div
               className="hidden lg:flex items-center gap-2.5 shrink-0"
@@ -255,21 +254,16 @@ const HeroSection = React.memo(function HeroSection({
                     key={`spot-${candidate.id}`}
                     type="button"
                     title={cTitle}
-                    aria-label={`Spotlight ${cTitle}`}
+                    aria-label={`Show ${cTitle}`}
                     onClick={() => onSelectSpotlight(candidate)}
-                    className={`relative w-24 h-14 rounded-lg overflow-hidden transition-all duration-200 cursor-pointer border ${
+                    className={`relative w-24 h-14 rounded-xl overflow-hidden transition-all duration-200 cursor-pointer border ${
                       isActive
                         ? 'border-white scale-105 shadow-xl ring-2 ring-white/30'
                         : 'border-white/20 opacity-65 hover:opacity-100 hover:scale-[1.03]'
                     }`}
                   >
                     {thumb ? (
-                      <img
-                        src={thumb}
-                        alt={cTitle}
-                        loading="eager"
-                        className="w-full h-full object-cover"
-                      />
+                      <img src={thumb} alt={cTitle} loading="eager" className="w-full h-full object-cover" />
                     ) : (
                       <div className="w-full h-full bg-slate-800" />
                     )}
@@ -307,7 +301,7 @@ const MovieCard = React.memo(function MovieCard({
       onClick={() => onSelect(item)}
       onMouseEnter={() => tmdbService.prefetchDetails(item.id, isTV ? 'tv' : 'movie')}
     >
-      <div className="relative aspect-[2/3] w-full rounded-xl overflow-hidden bg-slate-200 dark:bg-slate-900 shadow-sm group-hover:shadow-2xl transition-all duration-300 group-hover:-translate-y-1">
+      <div className="relative aspect-[2/3] w-full rounded-2xl overflow-hidden bg-slate-200 dark:bg-slate-900 shadow-sm ring-1 ring-black/5 dark:ring-white/[0.06] group-hover:shadow-2xl group-hover:shadow-black/20 transition-all duration-300 group-hover:-translate-y-1">
         {posterUrl ? (
           <img
             src={posterUrl}
@@ -315,7 +309,7 @@ const MovieCard = React.memo(function MovieCard({
             loading="eager"
             decoding={index < 15 ? 'sync' : 'async'}
             fetchPriority={index < 15 ? 'high' : 'auto'}
-            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+            className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
             onError={(e) => { (e.target as HTMLImageElement).src = '/placeholder-poster.svg'; }}
           />
         ) : (
@@ -324,9 +318,8 @@ const MovieCard = React.memo(function MovieCard({
           </div>
         )}
 
-        {/* Quiet Hover Vignette + Play Circle */}
         <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center justify-center">
-          <div className="w-11 h-11 rounded-full bg-white/95 text-slate-950 flex items-center justify-center shadow-xl transition-transform duration-200 scale-90 group-hover:scale-100">
+          <div className="w-12 h-12 rounded-full bg-white/95 text-slate-950 flex items-center justify-center shadow-xl transition-transform duration-200 scale-90 group-hover:scale-100">
             <Play className="w-5 h-5 fill-current translate-x-0.5" />
           </div>
         </div>
@@ -338,13 +331,12 @@ const MovieCard = React.memo(function MovieCard({
         )}
 
         {item.vote_average ? (
-          <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-black/75 backdrop-blur-sm text-[11px] font-semibold text-amber-400 tabular-nums">
+          <span className="absolute top-2 right-2 px-2 py-1 rounded-lg bg-black/70 backdrop-blur-sm text-[11px] font-semibold text-amber-400 tabular-nums">
             ★ {item.vote_average.toFixed(1)}
           </span>
         ) : null}
       </div>
 
-      {/* Unboxed Clean Editorial Metadata */}
       <div className="pt-2.5 px-0.5 space-y-0.5">
         <h4 className="text-xs sm:text-[13px] font-semibold text-slate-900 dark:text-white/95 line-clamp-1 group-hover:text-[var(--brand-blue)] transition-colors">
           {name}
@@ -352,7 +344,7 @@ const MovieCard = React.memo(function MovieCard({
         <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-white/55 tabular-nums">
           {date ? <span>{date.slice(0, 4)}</span> : null}
           {date ? <span aria-hidden="true">·</span> : null}
-          <span>{isTV ? 'Series' : 'Film'}</span>
+          <span>{isTV ? 'Series' : 'Movie'}</span>
         </div>
       </div>
     </div>
@@ -590,11 +582,11 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
         activeTab === 'movies'
           ? 'Movies'
           : activeTab === 'tv'
-            ? 'TV Shows'
+            ? 'TV shows'
             : activeTab === 'top_rated'
-              ? 'Top Rated'
+              ? 'Top rated'
               : !activeProvider && !activeGenre
-                ? 'Explore Catalog'
+                ? 'Find something to watch'
                 : null,
       ]
         .filter(Boolean)
@@ -608,17 +600,17 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
           setShowScrollTop(scrollContainerRef.current.scrollTop > 400);
         }
       }}
-      className="flex-1 min-h-0 w-full overflow-y-auto [overflow-anchor:none] bg-slate-50 dark:bg-[#08090b] text-slate-900 dark:text-white font-sans pb-20 relative"
+      className="flex-1 min-h-0 w-full overflow-y-auto [overflow-anchor:none] bg-[#f7f8fc] dark:bg-[#08090d] text-slate-900 dark:text-white font-sans pb-20 relative selection:bg-[var(--brand-blue)]/20"
     >
-      {/* Clean Single-Row Top Bar */}
-      <header className="sticky top-0 z-30 bg-slate-50/90 dark:bg-[#08090b]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-white/10 px-4 sm:px-8">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-2.5 sm:py-0 sm:h-14">
+      {/* Calm, familiar navigation */}
+      <header className="sticky top-0 z-30 bg-[#f7f8fc]/90 dark:bg-[#08090d]/90 backdrop-blur-xl border-b border-slate-200/70 dark:border-white/[0.07] px-4 sm:px-8">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-2.5 sm:py-0 sm:h-16">
           <nav aria-label="Movie categories" className="flex items-center gap-6 overflow-x-auto scrollbar-none h-full">
             {[
-              { id: 'all', label: 'All' },
+              { id: 'all', label: 'For you' },
               { id: 'movies', label: 'Movies' },
-              { id: 'tv', label: 'TV Shows' },
-              { id: 'top_rated', label: 'Top Rated' },
+              { id: 'tv', label: 'TV shows' },
+              { id: 'top_rated', label: 'Top rated' },
             ].map(({ id, label }) => {
               const active = activeTab === (id as CatalogTab);
               return (
@@ -651,8 +643,9 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search titles, series, actors..."
-              className="w-full bg-white dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 rounded-lg pl-10 pr-9 py-1.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-white/45 focus:outline-none focus:border-[var(--brand-blue)] dark:focus:border-white/35 transition-colors"
+              placeholder="Search movies and shows..."
+              aria-label="Search movies and shows"
+              className="w-full bg-white dark:bg-white/[0.055] border border-slate-200/90 dark:border-white/10 rounded-xl pl-10 pr-9 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-white/40 focus:outline-none focus:border-[var(--brand-blue)] focus:ring-2 focus:ring-[var(--brand-blue)]/10 transition-all shadow-sm"
             />
             {query && (
               <button
@@ -668,9 +661,8 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
         </div>
       </header>
 
-      {/* Main Content Stage */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-8 pt-5 space-y-8">
-        {/* Hero Stage */}
+      {/* Main Content */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-8 pt-6 space-y-9">
         {featuredItem && !query && (
           <HeroSection
             featuredItem={featuredItem}
@@ -688,17 +680,30 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
           />
         )}
 
-        {/* Streaming Provider Rail */}
+        {/* Streaming providers */}
         {!query && (
           <section aria-label="Streaming providers" className="relative">
+            <div className="flex items-center justify-between mb-3">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white">Your streaming services</h2>
+                <p className="text-[11px] text-slate-500 dark:text-white/45 mt-0.5">Browse what's available on each one</p>
+              </div>
+              {selectedProviderId && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedProviderId(null)}
+                  className="text-[11px] font-semibold text-[var(--brand-blue)] hover:underline cursor-pointer"
+                >
+                  Clear service
+                </button>
+              )}
+            </div>
             {providerScrollBounds.left && (
               <button
                 type="button"
                 aria-label="Scroll providers left"
-                onClick={() => {
-                  providerScrollRef.current?.scrollBy({ left: -340, behavior: 'smooth' });
-                }}
-                className="hidden sm:flex items-center justify-center absolute left-2 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-white/95 dark:bg-[#11141c]/95 text-slate-900 dark:text-white border border-slate-200 dark:border-white/20 shadow-lg hover:scale-105 transition-transform cursor-pointer"
+                onClick={() => providerScrollRef.current?.scrollBy({ left: -340, behavior: 'smooth' })}
+                className="hidden sm:flex items-center justify-center absolute left-2 top-[62%] -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-white/95 dark:bg-[#11141c]/95 text-slate-900 dark:text-white border border-slate-200 dark:border-white/20 shadow-lg hover:scale-105 transition-transform cursor-pointer"
               >
                 <ChevronLeft className="w-5 h-5" />
               </button>
@@ -751,22 +756,15 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
                       }
                       setSelectedProviderId((prev) => (prev === prov.id ? null : prov.id));
                     }}
-                    style={
-                      isSelected
-                        ? {
-                            borderColor: prov.accentColor,
-                            boxShadow: `0 10px 26px -6px ${prov.accentColor}55`,
-                          }
-                        : undefined
-                    }
-                    className={`group relative flex-1 min-w-[160px] sm:min-w-[190px] xl:min-w-0 flex items-center justify-center h-24 sm:h-28 px-4 xl:px-3 rounded-xl overflow-hidden transition-all duration-200 cursor-pointer border ${
+                    style={isSelected ? { borderColor: prov.accentColor, boxShadow: `0 10px 26px -6px ${prov.accentColor}55` } : undefined}
+                    className={`group relative flex-1 min-w-[160px] sm:min-w-[190px] xl:min-w-0 flex items-center justify-center h-24 sm:h-28 px-4 xl:px-3 rounded-2xl overflow-hidden transition-all duration-200 cursor-pointer border hover:-translate-y-0.5 ${
                       isSelected
                         ? prov.darkSurfaceOnly
                           ? 'bg-[#1a1f2c] text-white'
                           : 'bg-slate-100 dark:bg-[#1a1f2c]'
                         : prov.darkSurfaceOnly
-                          ? 'bg-[#11141c] text-white border-slate-800 dark:border-white/10 hover:border-slate-600 dark:hover:border-white/25 hover:-translate-y-0.5'
-                          : 'bg-white dark:bg-[#11141c] text-slate-700 dark:text-white/80 border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/25 hover:-translate-y-0.5'
+                          ? 'bg-[#11141c] text-white border-slate-800 dark:border-white/10 hover:border-slate-600 dark:hover:border-white/25'
+                          : 'bg-white dark:bg-[#11141c] text-slate-700 dark:text-white/80 border-slate-200/90 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/25'
                     }`}
                   >
                     <img
@@ -783,10 +781,9 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
                       draggable={false}
                       loading="eager"
                       decoding="sync"
-                      className={`${prov.logoClass} object-contain select-none pointer-events-none hidden dark:block ${
-                        prov.invertOnDark ? 'invert' : ''
-                      }`}
+                      className={`${prov.logoClass} object-contain select-none pointer-events-none hidden dark:block ${prov.invertOnDark ? 'invert' : ''}`}
                     />
+                    {isSelected && <span className="absolute inset-x-5 bottom-0 h-0.5 rounded-full" style={{ backgroundColor: prov.accentColor }} />}
                   </button>
                 );
               })}
@@ -795,10 +792,8 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
               <button
                 type="button"
                 aria-label="Scroll providers right"
-                onClick={() => {
-                  providerScrollRef.current?.scrollBy({ left: 340, behavior: 'smooth' });
-                }}
-                className="hidden sm:flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-white/95 dark:bg-[#11141c]/95 text-slate-900 dark:text-white border border-slate-200 dark:border-white/20 shadow-lg hover:scale-105 transition-transform cursor-pointer"
+                onClick={() => providerScrollRef.current?.scrollBy({ left: 340, behavior: 'smooth' })}
+                className="hidden sm:flex items-center justify-center absolute right-2 top-[62%] -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-white/95 dark:bg-[#11141c]/95 text-slate-900 dark:text-white border border-slate-200 dark:border-white/20 shadow-lg hover:scale-105 transition-transform cursor-pointer"
               >
                 <ChevronRight className="w-5 h-5" />
               </button>
@@ -806,22 +801,19 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
           </section>
         )}
 
-        {/* Genre Typographic Navigation Strip */}
+        {/* Genre filters */}
         {!query && (
-          <div className="flex items-center gap-6 border-b border-slate-200/80 dark:border-white/10 overflow-x-auto scrollbar-none">
+          <div className="flex items-center gap-2 overflow-x-auto scrollbar-none pb-1">
             <button
               type="button"
               onClick={() => setSelectedGenreId(null)}
-              className={`relative pb-2.5 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              className={`px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
                 selectedGenreId === null
-                  ? 'text-slate-950 dark:text-white font-semibold'
-                  : 'text-slate-500 hover:text-slate-900 dark:text-white/55 dark:hover:text-white'
+                  ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-950 dark:border-white'
+                  : 'bg-white dark:bg-white/[0.04] text-slate-600 dark:text-white/65 border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/25'
               }`}
             >
-              All Genres
-              {selectedGenreId === null && (
-                <span className="absolute bottom-0 inset-x-0 h-0.5 bg-slate-950 dark:bg-white rounded-full" />
-              )}
+              All genres
             </button>
             {GENRES.map((g) => {
               const active = selectedGenreId === g.id;
@@ -830,36 +822,34 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
                   key={g.id}
                   type="button"
                   onClick={() => setSelectedGenreId((prev) => (prev === g.id ? null : g.id))}
-                  className={`relative pb-2.5 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  className={`px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
                     active
-                      ? 'text-[var(--brand-blue)] font-semibold'
-                      : 'text-slate-500 hover:text-slate-900 dark:text-white/55 dark:hover:text-white'
+                      ? 'bg-[var(--brand-blue)] text-white border-[var(--brand-blue)]'
+                      : 'bg-white dark:bg-white/[0.04] text-slate-600 dark:text-white/65 border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/25'
                   }`}
                 >
                   {g.name}
-                  {active && (
-                    <span className="absolute bottom-0 inset-x-0 h-0.5 bg-[var(--brand-blue)] rounded-full" />
-                  )}
                 </button>
               );
             })}
           </div>
         )}
 
-        {/* Continue Watching Widescreen Shelf */}
+        {/* Continue watching */}
         {continueWatchingList.length > 0 && !query && (
-          <section aria-label="Continue Watching" className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-                Continue Watching
-              </h2>
+          <section aria-label="Continue watching" className="space-y-3">
+            <div className="flex items-end justify-between gap-4">
+              <div>
+                <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white">Pick up where you left off</h2>
+                <p className="text-[11px] text-slate-500 dark:text-white/45 mt-0.5">Your recent watches are right here</p>
+              </div>
               {continueWatchingList.length > 1 && (
                 <button
                   type="button"
                   onClick={() => watchHistoryService.clear()}
                   className="text-xs font-medium text-slate-500 hover:text-rose-500 dark:text-white/55 dark:hover:text-rose-400 transition-colors cursor-pointer"
                 >
-                  Clear All
+                  Clear history
                 </button>
               )}
             </div>
@@ -906,26 +896,23 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
                     }
                     className="group shrink-0 w-[235px] sm:w-[275px] cursor-pointer"
                   >
-                    <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-slate-900 shadow-sm group-hover:shadow-xl transition-all duration-300">
+                    <div className="relative aspect-video w-full rounded-2xl overflow-hidden bg-slate-900 shadow-sm ring-1 ring-black/5 dark:ring-white/[0.06] group-hover:shadow-xl transition-all duration-300">
                       {landscapeUrl ? (
                         <img
                           src={landscapeUrl}
                           alt={item.title}
                           loading="eager"
                           decoding="async"
-                          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                          className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
                           onError={(e) => { (e.target as HTMLImageElement).src = '/placeholder-poster.svg'; }}
                         />
                       ) : (
-                        <div className="w-full h-full bg-slate-800 flex items-center justify-center text-slate-400 text-xs">
-                          {item.title}
-                        </div>
+                        <div className="w-full h-full bg-slate-800 flex items-center justify-center text-slate-400 text-xs">{item.title}</div>
                       )}
 
                       <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/25 opacity-80 group-hover:opacity-100 transition-opacity" />
 
-                      {/* Top Action Controls */}
-                      <div className="absolute top-2 right-2 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity z-10">
+                      <div className="absolute top-2 right-2 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity z-10">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -933,8 +920,8 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
                             setSelectedMedia(mediaObj);
                           }}
                           aria-label={`Details for ${item.title}`}
-                          title="Details & Episodes"
-                          className="w-7 h-7 rounded-full bg-black/75 hover:bg-black text-white flex items-center justify-center backdrop-blur-sm cursor-pointer"
+                          title="Details and episodes"
+                          className="w-8 h-8 rounded-full bg-black/75 hover:bg-black text-white flex items-center justify-center backdrop-blur-sm cursor-pointer"
                         >
                           <Info className="w-3.5 h-3.5" />
                         </button>
@@ -945,26 +932,21 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
                             watchHistoryService.remove(item.id);
                           }}
                           aria-label={`Remove ${item.title} from Continue Watching`}
-                          title="Remove"
-                          className="w-7 h-7 rounded-full bg-black/75 hover:bg-rose-600 text-white flex items-center justify-center backdrop-blur-sm cursor-pointer"
+                          title="Remove from this list"
+                          className="w-8 h-8 rounded-full bg-black/75 hover:bg-rose-600 text-white flex items-center justify-center backdrop-blur-sm cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
 
-                      {/* Center Play Indicator */}
                       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                        <div className="w-10 h-10 rounded-full bg-white/90 text-slate-950 flex items-center justify-center shadow-lg opacity-0 group-hover:opacity-100 transition-all scale-90 group-hover:scale-100">
+                        <div className="w-11 h-11 rounded-full bg-white/90 text-slate-950 flex items-center justify-center shadow-lg opacity-0 group-hover:opacity-100 transition-all scale-90 group-hover:scale-100">
                           <Play className="w-4 h-4 fill-current translate-x-0.5" />
                         </div>
                       </div>
 
-                      {/* Bottom Progress Bar */}
                       <div className="absolute inset-x-0 bottom-0 h-1 bg-white/25">
-                        <div
-                          className="h-full bg-[var(--brand-blue)] transition-all"
-                          style={{ width: `${pct}%` }}
-                        />
+                        <div className="h-full bg-[var(--brand-blue)] transition-all" style={{ width: `${pct}%` }} />
                       </div>
                     </div>
 
@@ -975,7 +957,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
                       <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-white/55 tabular-nums">
                         {item.mediaType === 'tv' && (
                           <>
-                            <span>S{item.season || 1} E{item.episode || 1}</span>
+                            <span>Season {item.season || 1}, episode {item.episode || 1}</span>
                             <span aria-hidden="true">·</span>
                           </>
                         )}
@@ -989,19 +971,20 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
           </section>
         )}
 
-        {/* Spotlight Top-10 Horizontal Rail (Default Unfiltered View) */}
+        {/* Trending */}
         {isDefaultUnfilteredView && spotlightShelfItems.length > 0 && (
-          <section aria-label="Trending Now" className="space-y-3">
+          <section aria-label="Trending now" className="space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-                Trending Now
-              </h2>
+              <div>
+                <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white">Popular right now</h2>
+                <p className="text-[11px] text-slate-500 dark:text-white/45 mt-0.5">A few things everyone's watching</p>
+              </div>
               <div className="hidden sm:flex items-center gap-1.5">
                 <button
                   type="button"
                   aria-label="Scroll trending left"
                   onClick={() => spotlightScrollRef.current?.scrollBy({ left: -520, behavior: 'smooth' })}
-                  className="p-1.5 rounded-full text-slate-500 hover:text-slate-900 dark:text-white/55 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                  className="p-2 rounded-full text-slate-500 hover:text-slate-900 dark:text-white/55 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-white/10 transition-colors cursor-pointer"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -1009,7 +992,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
                   type="button"
                   aria-label="Scroll trending right"
                   onClick={() => spotlightScrollRef.current?.scrollBy({ left: 520, behavior: 'smooth' })}
-                  className="p-1.5 rounded-full text-slate-500 hover:text-slate-900 dark:text-white/55 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                  className="p-2 rounded-full text-slate-500 hover:text-slate-900 dark:text-white/55 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-white/10 transition-colors cursor-pointer"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -1024,12 +1007,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
                 const mType = item.media_type || (item.first_air_date && !item.title ? 'tv' : 'movie');
                 return (
                   <div key={`trend-${mType}-${item.id}`} className="shrink-0 w-[148px] sm:w-[172px]">
-                    <MovieCard
-                      item={item}
-                      index={idx}
-                      rank={idx + 1}
-                      onSelect={(media) => setSelectedMedia(media)}
-                    />
+                    <MovieCard item={item} index={idx} rank={idx + 1} onSelect={(media) => setSelectedMedia(media)} />
                   </div>
                 );
               })}
@@ -1037,12 +1015,15 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
           </section>
         )}
 
-        {/* Main Poster Wall Section */}
+        {/* Main catalog */}
         <section aria-label={sectionHeading} className="space-y-4">
           <div className="flex items-center justify-between gap-4">
-            <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-              {sectionHeading}
-            </h2>
+            <div>
+              <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white">{sectionHeading}</h2>
+              {activeProvider && !query && (
+                <p className="text-[11px] text-slate-500 dark:text-white/45 mt-0.5">Showing titles available through {activeProvider.name}</p>
+              )}
+            </div>
             {(selectedProviderId !== null || selectedGenreId !== null) && !query.trim() && (
               <button
                 type="button"
@@ -1052,7 +1033,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
                 }}
                 className="text-xs font-semibold text-[var(--brand-blue)] hover:underline cursor-pointer whitespace-nowrap"
               >
-                Reset filters
+                Clear filters
               </button>
             )}
           </div>
@@ -1061,15 +1042,32 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 sm:gap-5">
               {Array.from({ length: 12 }).map((_, i) => (
                 <div key={i} className="space-y-2.5 animate-pulse">
-                  <div className="aspect-[2/3] w-full rounded-xl bg-slate-200 dark:bg-white/10" />
-                  <div className="h-3.5 w-3/4 rounded bg-slate-200 dark:bg-white/10" />
-                  <div className="h-2.5 w-1/3 rounded bg-slate-200/70 dark:bg-white/5" />
+                  <div className="aspect-[2/3] w-full rounded-2xl bg-slate-200 dark:bg-white/10" />
+                  <div className="h-3.5 w-3/4 rounded-full bg-slate-200 dark:bg-white/10" />
+                  <div className="h-2.5 w-1/3 rounded-full bg-slate-200/70 dark:bg-white/5" />
                 </div>
               ))}
             </div>
           ) : gridItems.length === 0 ? (
-            <div className="py-16 text-center text-sm text-slate-500 dark:text-white/55">
-              No titles found for this filter. Try another category or network.
+            <div className="py-16 px-6 text-center rounded-3xl border border-dashed border-slate-300 dark:border-white/10 bg-white/50 dark:bg-white/[0.02]">
+              <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-slate-100 dark:bg-white/[0.06] flex items-center justify-center">
+                <Search className="w-5 h-5 text-slate-400 dark:text-white/40" />
+              </div>
+              <p className="text-sm font-semibold text-slate-800 dark:text-white/85">Nothing came up</p>
+              <p className="text-xs text-slate-500 dark:text-white/50 mt-1">Try a different title, genre or streaming service.</p>
+              {(selectedProviderId !== null || selectedGenreId !== null || query) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    setSelectedProviderId(null);
+                    setSelectedGenreId(null);
+                  }}
+                  className="mt-4 px-4 py-2 rounded-full bg-slate-900 text-white dark:bg-white dark:text-slate-950 text-xs font-semibold hover:opacity-85 transition-opacity cursor-pointer"
+                >
+                  Start fresh
+                </button>
+              )}
             </div>
           ) : (
             <div className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 sm:gap-5 transition-opacity duration-150 ${isLoading ? 'opacity-65' : 'opacity-100'}`}>
@@ -1092,15 +1090,16 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
               <button
                 type="button"
                 onClick={handleLoadMore}
-                className="px-8 py-3 rounded-lg text-sm font-semibold bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-slate-950 dark:hover:bg-slate-200 shadow-sm transition-colors cursor-pointer"
+                className="px-8 py-3 rounded-xl text-sm font-semibold bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-slate-950 dark:hover:bg-slate-200 shadow-sm hover:shadow-md transition-all hover:-translate-y-0.5 cursor-pointer"
               >
-                Load More Titles
+                Show me more
               </button>
             </div>
           )}
           {isMoreLoading && (
-            <div className="pt-4 text-center text-sm text-slate-500 dark:text-white/55 font-medium animate-pulse">
-              Loading more titles...
+            <div className="pt-4 flex items-center justify-center gap-2 text-sm text-slate-500 dark:text-white/55 font-medium">
+              <span className="w-4 h-4 rounded-full border-2 border-current border-t-transparent animate-spin" />
+              <span>Finding a few more...</span>
             </div>
           )}
         </section>
@@ -1155,14 +1154,12 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
       {showScrollTop && (
         <button
           type="button"
-          onClick={() => {
-            scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          className="fixed bottom-6 right-6 z-40 bg-slate-900 dark:bg-white text-white dark:text-slate-950 px-3.5 py-2.5 rounded-full shadow-xl hover:scale-105 transition-transform flex items-center gap-1.5 cursor-pointer text-xs font-semibold"
-          aria-label="Scroll to top"
+          onClick={() => scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+          className="fixed bottom-6 right-6 z-40 bg-slate-900/95 dark:bg-white text-white dark:text-slate-950 px-4 py-3 rounded-full shadow-xl hover:scale-105 transition-transform flex items-center gap-2 cursor-pointer text-xs font-semibold backdrop-blur-sm"
+          aria-label="Back to top"
         >
           <ArrowUp className="w-3.5 h-3.5" />
-          Top
+          Back to top
         </button>
       )}
     </div>
