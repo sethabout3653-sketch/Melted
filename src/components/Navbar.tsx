@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Film, Gamepad2, Menu, MessageSquare, Music, Search, Sparkles, Tv, X } from 'lucide-react';
+import { Film, Gamepad2, Menu, MessageSquare, Music, Search, Tv, X } from 'lucide-react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { FrostHubLogo } from './FrostHubLogo';
 import { AppTab } from './AppSidebar';
@@ -22,7 +22,6 @@ const MOBILE_QUICK_TABS: { id: AppTab; label: string; icon: React.ComponentType<
   { id: 'movies', label: 'Movies', icon: Film },
   { id: 'music', label: 'Music', icon: Music },
   { id: 'tv', label: 'TV', icon: Tv },
-  { id: 'ai', label: 'AI', icon: Sparkles },
   { id: 'chat', label: 'Chat', icon: MessageSquare },
 ];
 

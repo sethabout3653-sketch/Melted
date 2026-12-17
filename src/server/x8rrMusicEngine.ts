@@ -1277,6 +1277,36 @@ export function initX8rrMusicEngine(app: express.Express): void {
     return res.json({ id: encodeURIComponent(name) });
   });
 
+async function getTidalArtistPicture(artistName: string): Promise<string | null> {
+  try {
+    const r = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(artistName)}&media=music&entity=musicArtist&limit=1`, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (r.ok) {
+      const data = await r.json() as any;
+      const result = data?.results?.[0];
+      if (result?.artworkUrl100) {
+        return result.artworkUrl100.replace('100x100bb.jpg', '600x600bb.jpg');
+      }
+    }
+  } catch {}
+  try {
+    const r2 = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(artistName)}&media=music&entity=song&limit=1`, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (r2.ok) {
+      const data2 = await r2.json() as any;
+      const result2 = data2?.results?.[0];
+      if (result2?.artworkUrl100) {
+        return result2.artworkUrl100.replace('100x100bb.jpg', '600x600bb.jpg');
+      }
+    }
+  } catch {}
+  return null;
+}
+
   app.get('/api/music/artist/:id', async (req, res) => {
     const artistName = decodeURIComponent(String(req.params.id || '')).trim();
     if (!artistName) return res.status(400).json({ error: 'Invalid artist id' });
@@ -1285,9 +1315,10 @@ export function initX8rrMusicEngine(app: express.Express): void {
     if (cached) return res.json(cached);
 
     try {
-      const [ytmTracks, scTracks] = await Promise.all([
+      const [ytmTracks, scTracks, artistPic] = await Promise.all([
         ytmSearchTracks(artistName, 20, true),
         soundCloudSearchTracks(artistName, 12),
+        getTidalArtistPicture(artistName),
       ]);
       const aNorm = normalizeMatchText(artistName);
       const combined = [...ytmTracks, ...scTracks].filter((t) => {
@@ -1299,7 +1330,7 @@ export function initX8rrMusicEngine(app: express.Express): void {
         artist: {
           id: encodeURIComponent(artistName),
           name: artistName,
-          picture: topTracks[0]?.cover || null,
+          picture: artistPic || topTracks[0]?.cover || null,
         },
         topTracks,
         albums: [],

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Hls from 'hls.js';
 import {
@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { TMDBMedia, TMDBEpisode, tmdbService, IMAGE_BASE_URL } from '../services/tmdbService';
 import { watchHistoryService } from '../services/watchHistoryService';
+import { detectPreroll, PrerollConfig } from '../services/prerollService';
 
 export interface MovieCaption {
   id: string;
@@ -49,6 +50,7 @@ export interface ResolvedMovieStream {
 interface CustomMoviePlayerProps {
   media: TMDBMedia;
   isTV: boolean;
+  providerHint?: string;
   season?: number;
   episode?: number;
   totalSeasons?: number;
@@ -223,6 +225,7 @@ function parseVttCues(vttText: string): ParsedCue[] {
 export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   media,
   isTV,
+  providerHint,
   season = 1,
   episode = 1,
   totalSeasons = 1,
@@ -239,6 +242,51 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const activePlaybackUrlRef = useRef<string | null>(null);
   const activeEpisodeKey = `${media.id}:${isTV ? `s${season}e${episode}` : 'movie'}`;
   const playingEpisodeKeyRef = useRef<string>('');
+
+  // ---------- Preroll State & Engine ----------
+  const [enrichedMedia, setEnrichedMedia] = useState<TMDBMedia>(media);
+  useEffect(() => {
+    setEnrichedMedia(media);
+    let cancelled = false;
+    const fetcher = isTV ? tmdbService.getTVDetails(media.id) : tmdbService.getMovieDetails(media.id);
+    fetcher.then((details) => {
+      if (!cancelled && details) {
+        setEnrichedMedia((prev) => ({ ...prev, ...details }));
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [media.id, isTV]);
+
+  const activePreroll = useMemo(() => {
+    return detectPreroll(enrichedMedia, providerHint);
+  }, [enrichedMedia, providerHint]);
+  const activePrerollRef = useRef<PrerollConfig | null>(activePreroll);
+  activePrerollRef.current = activePreroll;
+
+  const prerollVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [isPrerollActive, setIsPrerollActive] = useState(false);
+  const isPrerollActiveRef = useRef(false);
+  const hasPlayedPrerollRef = useRef<Record<string, boolean>>({});
+  const streamsEpisodeKeyRef = useRef<string>('');
+  const [isPrerollPlaying, setIsPrerollPlaying] = useState(true);
+
+  const stopPrerollPlayback = useCallback(() => {
+    isPrerollActiveRef.current = false;
+    setIsPrerollActive(false);
+    const pv = prerollVideoRef.current;
+    if (pv) {
+      try {
+        pv.pause();
+        pv.removeAttribute('src');
+        pv.load();
+      } catch {}
+    }
+  }, []);
+
+  // Reset preroll overlay cleanly when switching episodes/media
+  useEffect(() => {
+    stopPrerollPlayback();
+  }, [activeEpisodeKey, stopPrerollPlayback]);
 
   const stopCurrentPlayback = useCallback(() => {
     if (hlsRef.current) {
@@ -264,9 +312,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   // Guarantee that when player unmounts, all video/audio playback stops immediately
   useEffect(() => {
     return () => {
+      stopPrerollPlayback();
       stopCurrentPlayback();
     };
-  }, [stopCurrentPlayback]);
+  }, [stopCurrentPlayback, stopPrerollPlayback]);
 
   // Playback state
   const [isPlaying, setIsPlaying] = useState(false);
@@ -275,6 +324,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const [bufferedTime, setBufferedTime] = useState(0);
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
+
+  useEffect(() => {
+    if (prerollVideoRef.current) {
+      prerollVideoRef.current.volume = volume;
+      prerollVideoRef.current.muted = isMuted;
+    }
+  }, [volume, isMuted, isPrerollActive]);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [showControls, setShowControls] = useState(true);
@@ -282,6 +338,43 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
   // Stream status & automatic failover
   const [status, setStatus] = useState<'loading' | 'playing' | 'error'>('loading');
+
+  const finishPreroll = useCallback(() => {
+    const wasActive = isPrerollActiveRef.current;
+    isPrerollActiveRef.current = false;
+    setIsPrerollActive(false);
+    hasPlayedPrerollRef.current[activeEpisodeKey] = true;
+    if (prerollVideoRef.current) {
+      try {
+        prerollVideoRef.current.pause();
+      } catch {}
+    }
+    if (!wasActive) return;
+    const v = videoRef.current;
+    if (v) {
+      v.muted = isMuted;
+      v.volume = volume;
+      if (v.readyState >= 2) {
+        setStatus('playing');
+      }
+      void v.play().then(() => {
+        setIsPlaying(true);
+        setStatus('playing');
+      }).catch(() => {});
+    }
+  }, [activeEpisodeKey, isMuted, volume]);
+
+  const togglePrerollPlay = useCallback(() => {
+    const pv = prerollVideoRef.current;
+    if (!pv) return;
+    if (pv.paused) {
+      pv.play().catch(() => {});
+      setIsPrerollPlaying(true);
+    } else {
+      pv.pause();
+      setIsPrerollPlaying(false);
+    }
+  }, []);
   const [statusMessage, setStatusMessage] = useState('Searching servers...');
   const [connectionPhase, setConnectionPhase] = useState<'pstream' | 'fallback' | 'player'>('pstream');
   const [serverAttempts, setServerAttempts] = useState<
@@ -520,7 +613,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         case ' ':
         case 'k':
           e.preventDefault();
-          togglePlay();
+          if (isPrerollActiveRef.current) {
+            togglePrerollPlay();
+          } else {
+            togglePlay();
+          }
           break;
         case 'arrowleft':
         case 'j':
@@ -716,7 +813,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     // Stop prior playback only on an actual episode change. Scan retries
     // (retryCount/scanMode reruns) must not kill a playing stream: the
     // mount effect reloads via its own deps when needed.
-    if (isEpisodeChanged) stopCurrentPlayback();
+    if (isEpisodeChanged) {
+      stopPrerollPlayback();
+      stopCurrentPlayback();
+      streamsEpisodeKeyRef.current = '';
+    }
     hasStartedPlayingRef.current = false;
     if (isEpisodeChanged) {
       setCurrentTime(0);
@@ -889,10 +990,21 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         }
       }
 
+      streamsEpisodeKeyRef.current = activeEpisodeKey;
       streamsRef.current = incomingList;
       setStreams(incomingList);
       setCurrentStreamIndex(targetIndex);
       harvestCaptions(incomingList);
+      if (incomingList.length > 0 && activePrerollRef.current && !hasPlayedPrerollRef.current[activeEpisodeKey]) {
+        if (!isPrerollActiveRef.current) {
+          isPrerollActiveRef.current = true;
+          setIsPrerollActive(true);
+          setIsPrerollPlaying(true);
+          if (videoRef.current) {
+            try { videoRef.current.pause(); } catch {}
+          }
+        }
+      }
       if (isFinal) {
         setConnectionPhase('player');
       }
@@ -1348,6 +1460,18 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       ].slice(-8);
     });
 
+    if (
+      streamsEpisodeKeyRef.current === activeEpisodeKey &&
+      activePrerollRef.current &&
+      !hasPlayedPrerollRef.current[activeEpisodeKey]
+    ) {
+      if (!isPrerollActiveRef.current) {
+        isPrerollActiveRef.current = true;
+        setIsPrerollActive(true);
+        setIsPrerollPlaying(true);
+      }
+    }
+
     if (!hasStartedPlayingRef.current) {
       setStatus('loading');
     } else {
@@ -1357,6 +1481,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         window.setTimeout(() => setResumeToast(null), 3000);
       }
     }
+
+    const safelyPlayVideo = () => {
+      if (isPrerollActiveRef.current) {
+        try { video.pause(); } catch {}
+        return;
+      }
+      void video.play().catch(() => {});
+    };
 
     let failoverExhausted = false;
     const failoverToNext = () => {
@@ -1416,11 +1548,20 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     };
 
-    stallTimer = window.setTimeout(() => {
-      if (!streamStarted) {
-        failoverToNext();
-      }
-    }, 9000);
+    const armStallTimer = () => {
+      if (stallTimer) clearTimeout(stallTimer);
+      stallTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        if (isPrerollActiveRef.current) {
+          armStallTimer();
+          return;
+        }
+        if (!streamStarted) {
+          failoverToNext();
+        }
+      }, 9000);
+    };
+    armStallTimer();
 
     // Mid-playback stall watchdog: playback started but the CDN stopped
     // feeding the decoder (currentTime frozen + readyState low) — fail
@@ -1509,6 +1650,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     const onPlaying = () => {
       if (cancelled) return;
+      if (isPrerollActiveRef.current) {
+        try { video.pause(); } catch {}
+        return;
+      }
       streamStarted = true;
       hasStartedPlayingRef.current = true;
       mediaRecoveries = 0;
@@ -1533,6 +1678,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     const onCanPlay = () => {
       if (cancelled) return;
+      if (isPrerollActiveRef.current) {
+        try { video.pause(); } catch {}
+        return;
+      }
       setSwitchingServerLabel(null);
       setStatus('playing');
       tryApplyDesiredSeek();
@@ -1650,7 +1799,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             })
             .sort((a, b) => b.height - a.height);
           setHlsLevels(levels);
-          void video.play().catch(() => {});
+          safelyPlayVideo();
         });
 
         hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_ev, data) => {
@@ -1704,13 +1853,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   if (start > cur && start - cur <= 0.6) {
                     try {
                       video.currentTime = start + 0.05;
-                      void video.play().catch(() => {});
+                      safelyPlayVideo();
                     } catch {}
                     foundGap = true;
                     break;
                   }
                   if (cur >= start && cur < end - 0.5) {
-                    void video.play().catch(() => {});
+                    safelyPlayVideo();
                     foundGap = true;
                     break;
                   }
@@ -1723,7 +1872,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               } else if (hlsRef.current) {
                 try {
                   hlsRef.current.startLoad();
-                  void video.play().catch(() => {});
+                  safelyPlayVideo();
                 } catch {}
               }
             }
@@ -1783,13 +1932,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         });
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
         video.src = proxied;
-        void video.play().catch(() => {});
+        safelyPlayVideo();
       } else {
         failoverToNext();
       }
     } else {
       video.src = proxied;
-      void video.play().catch(() => {});
+      safelyPlayVideo();
     }
 
     return () => {
@@ -1986,6 +2135,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
   // ---------- Player Controls Handlers ----------
   const togglePlay = () => {
+    if (isPrerollActiveRef.current) {
+      togglePrerollPlay();
+      return;
+    }
     if (status === 'loading') return;
     const video = videoRef.current;
     if (!video) return;
@@ -1997,6 +2150,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   };
 
   const skip = (delta: number) => {
+    if (isPrerollActiveRef.current) return;
     const video = videoRef.current;
     if (!video) return;
 
@@ -2059,6 +2213,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       video.muted = next === 0;
       video.volume = next;
     }
+    const pv = prerollVideoRef.current;
+    if (pv) {
+      pv.muted = next === 0;
+      pv.volume = next;
+    }
     if (next > 0) {
       prevVolumeRef.current = next;
     }
@@ -2074,16 +2233,24 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
   const toggleMute = () => {
     const video = videoRef.current;
-    if (!video) return;
-    if (video.muted || video.volume === 0) {
+    const pv = prerollVideoRef.current;
+    const currentlyMuted = isPrerollActiveRef.current && pv ? pv.muted || pv.volume === 0 : Boolean(video && (video.muted || video.volume === 0));
+    if (currentlyMuted) {
       const restored = prevVolumeRef.current > 0.02 ? prevVolumeRef.current : 0.75;
-      video.muted = false;
-      video.volume = restored;
+      if (video) {
+        video.muted = false;
+        video.volume = restored;
+      }
+      if (pv) {
+        pv.muted = false;
+        pv.volume = restored;
+      }
       setVolume(restored);
       setIsMuted(false);
     } else {
-      prevVolumeRef.current = video.volume || volume || 1;
-      video.muted = true;
+      prevVolumeRef.current = (isPrerollActiveRef.current && pv ? pv.volume : video?.volume) || volume || 1;
+      if (video) video.muted = true;
+      if (pv) pv.muted = true;
       setIsMuted(true);
     }
   };
@@ -2196,6 +2363,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
   // ---------- Timeline Scrubbing (Commit seek cleanly on release to prevent HLS seek disconnects) ----------
   const handleTimelineMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isPrerollActiveRef.current) return;
     if (!duration || !isFinite(duration)) return;
     const rect = e.currentTarget.getBoundingClientRect();
     let latestTarget = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * duration;
@@ -2266,11 +2434,37 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const currentEpMeta = isTV
     ? activeSeasonEpisodes.find((ep) => ep.episode_number === episode)
     : null;
-  const currentEpisodeStill = currentEpMeta?.still_path || null;
+
   const toImgUrl = (p: string | null | undefined) =>
     !p ? null : p.startsWith('http') ? p : `${IMAGE_BASE_URL}/w300${p}`;
-  const previewBackdropUrl =
-    toImgUrl(currentEpisodeStill) || toImgUrl(media.backdrop_path) || toImgUrl(media.poster_path);
+
+  const availablePreviewImages = useMemo(() => {
+    const list: string[] = [];
+    if (isTV && activeSeasonEpisodes.length > 0) {
+      for (const ep of activeSeasonEpisodes) {
+        const u = toImgUrl(ep.still_path);
+        if (u && !list.includes(u)) list.push(u);
+      }
+    }
+    const b1 = toImgUrl(enrichedMedia.backdrop_path);
+    if (b1 && !list.includes(b1)) list.push(b1);
+    const p1 = toImgUrl(enrichedMedia.poster_path);
+    if (p1 && !list.includes(p1)) list.push(p1);
+    const b2 = toImgUrl(media.backdrop_path);
+    if (b2 && !list.includes(b2)) list.push(b2);
+    const p2 = toImgUrl(media.poster_path);
+    if (p2 && !list.includes(p2)) list.push(p2);
+    return list.length > 0 ? list : [''];
+  }, [isTV, activeSeasonEpisodes, enrichedMedia, media]);
+
+  const previewImageIndex = duration > 0 && hoverTime >= 0
+    ? Math.min(
+        availablePreviewImages.length - 1,
+        Math.floor((hoverTime / duration) * availablePreviewImages.length)
+      )
+    : 0;
+  const previewBackdropUrl = availablePreviewImages[previewImageIndex] || availablePreviewImages[0] || '';
+  const panProgress = duration > 0 ? (hoverTime / duration) * 100 : 0;
 
   // Keep hoverPositionRef synced so background thumbnail pre-warmer yields immediately on hover
   useEffect(() => {
@@ -2623,7 +2817,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       {/* 1. Top Header Bar */}
       <div
         className={`absolute top-0 inset-x-0 z-40 bg-gradient-to-b from-black/95 via-black/60 to-transparent px-4 sm:px-6 py-3.5 pt-[max(0.75rem,env(safe-area-inset-top))] flex items-center justify-between gap-4 shadow-xl transition-all duration-300 ${
-          status !== 'playing' || showControls || !isPlaying
+          (status !== 'playing' && !isPrerollActive) || showControls || (isPrerollActive ? !isPrerollPlaying : !isPlaying)
             ? 'opacity-100 translate-y-0 pointer-events-auto'
             : 'opacity-0 -translate-y-2 pointer-events-none'
         }`}
@@ -2750,7 +2944,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         <video
           ref={videoRef}
           playsInline
-          autoPlay
           onTimeUpdate={handleTimeUpdate}
           onProgress={handleProgress}
           onLoadedMetadata={handleLoadedMetadata}
@@ -2759,7 +2952,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               setDetectedHeight(videoRef.current.videoHeight);
             }
           }}
-          onPlay={() => setIsPlaying(true)}
+          onPlay={() => {
+            if (isPrerollActiveRef.current) {
+              try { videoRef.current?.pause(); } catch {}
+              return;
+            }
+            setIsPlaying(true);
+          }}
           onPause={handlePause}
           onEnded={() => {
             setIsPlaying(false);
@@ -2778,6 +2977,50 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         />
 
 
+        {/* Preroll Video Player Overlay */}
+        {isPrerollActive && activePreroll && (
+          <div
+            className="absolute inset-0 z-30 bg-black flex items-center justify-center cursor-pointer select-none"
+            onClick={(e) => {
+              e.stopPropagation();
+              togglePrerollPlay();
+            }}
+          >
+            <video
+              key={`${activeEpisodeKey}:${activePreroll.id}`}
+              ref={prerollVideoRef}
+              src={activePreroll.videoSrc}
+              autoPlay
+              playsInline
+              onLoadedMetadata={() => {
+                const pv = prerollVideoRef.current;
+                if (!pv) return;
+                pv.volume = volume;
+                pv.muted = isMuted;
+                pv.play().catch(() => {
+                  // Browser autoplay fallback if unmuted blocked
+                  pv.muted = true;
+                  pv.play().catch(() => finishPreroll());
+                });
+              }}
+              onPlay={() => setIsPrerollPlaying(true)}
+              onPause={() => setIsPrerollPlaying(false)}
+              onEnded={finishPreroll}
+              onError={finishPreroll}
+              className="w-full h-full object-contain"
+            />
+
+            {/* Pause indicator if paused */}
+            {!isPrerollPlaying && (
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                <div className="w-16 h-16 rounded-full bg-black/60 border border-white/20 backdrop-blur-md flex items-center justify-center text-white shadow-2xl">
+                  <Play className="w-8 h-8 fill-current translate-x-0.5" />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Off-screen low-res preview video element (not display:none so browser decodes frames instantly) */}
         <video
           ref={previewVideoRef}
@@ -2789,7 +3032,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         />
 
         {/* Center Playback Indicator (when clicked) */}
-        {!isPlaying && status === 'playing' && (
+        {!isPlaying && status === 'playing' && !isPrerollActive && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
             <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-black/60 border border-white/20 backdrop-blur-md flex items-center justify-center text-white shadow-2xl transition-transform transform scale-100">
               <Play className="w-8 h-8 sm:w-10 sm:h-10 fill-current translate-x-1" />
@@ -2798,7 +3041,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         )}
 
         {/* Loading Spinner & Live Server Connection Status */}
-        {status === 'loading' && (
+        {status === 'loading' && !isPrerollActive && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/95 backdrop-blur-2xl gap-5 pointer-events-none px-4 text-center z-20">
             <div className="space-y-1.5 max-w-md">
               <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-white/5 border border-white/10 mb-2">
@@ -2985,7 +3228,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       {/* 3. Bottom Cinema Control Bar */}
       <div
         className={`absolute bottom-0 inset-x-0 z-40 transition-opacity duration-300 bg-gradient-to-t from-black/95 via-black/60 to-transparent px-4 sm:px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col gap-2.5 ${
-          status === 'loading' ? 'opacity-0 pointer-events-none' : showControls || !isPlaying ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+          status === 'loading' && !isPrerollActive
+            ? 'opacity-0 pointer-events-none'
+            : showControls || (isPrerollActive ? !isPrerollPlaying : !isPlaying)
+            ? 'opacity-100 pointer-events-auto'
+            : 'opacity-0 pointer-events-none'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
@@ -3023,7 +3270,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                     <img
                       src={previewBackdropUrl}
                       alt="Timeline Preview"
-                      className="absolute inset-0 w-full h-full object-cover opacity-75"
+                      className="absolute inset-0 w-full h-full object-cover opacity-85 transition-transform duration-150"
+                      style={{
+                        objectPosition: `${panProgress}% center`,
+                        transform: `scale(${1 + (panProgress % 20) * 0.002})`,
+                      }}
                     />
                   ) : (
                     <div className="absolute inset-0 bg-gradient-to-br from-slate-900 to-black" />
@@ -3091,10 +3342,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             <button
               type="button"
               onClick={togglePlay}
-              aria-label={isPlaying ? 'Pause' : 'Play'}
+              aria-label={(isPrerollActive ? isPrerollPlaying : isPlaying) ? 'Pause' : 'Play'}
               className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-white flex items-center justify-center transition-all cursor-pointer"
             >
-              {isPlaying ? <Pause className="w-5 h-5 fill-current" /> : <Play className="w-5 h-5 fill-current translate-x-0.5" />}
+              {(isPrerollActive ? isPrerollPlaying : isPlaying) ? (
+                <Pause className="w-5 h-5 fill-current" />
+              ) : (
+                <Play className="w-5 h-5 fill-current translate-x-0.5" />
+              )}
             </button>
 
             <button

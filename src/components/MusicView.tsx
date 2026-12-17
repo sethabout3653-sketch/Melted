@@ -183,22 +183,11 @@ async function fetchMusicJson<T = any>(url: string, signal?: AbortSignal): Promi
   throw lastErr || new Error('Music API unavailable');
 }
 
-function getArtistImageUrl(name?: string, rawPicture?: string | null): string {
+function getArtistImageUrl(name?: string, rawPicture?: string | null): string | null {
   if (rawPicture && rawPicture.trim() && !rawPicture.includes('default') && !rawPicture.includes('placeholder')) {
     return rawPicture;
   }
-  const portraits = [
-    'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&q=80',
-    'https://images.unsplash.com/photo-1465847899084-d164df4dedc6?w=500&q=80',
-    'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=500&q=80',
-    'https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=500&q=80',
-    'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=500&q=80',
-    'https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=500&q=80',
-    'https://images.unsplash.com/photo-1511735111819-9a3f7709049c?w=500&q=80',
-    'https://images.unsplash.com/photo-1526478806334-5fd488fcaabc?w=500&q=80',
-  ];
-  const hash = String(name || 'artist').split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
-  return portraits[hash % portraits.length];
+  return null;
 }
 
 const CoverImage: React.FC<{

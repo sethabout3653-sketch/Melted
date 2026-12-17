@@ -73,10 +73,11 @@ const DEFAULT_XMLTV_FEEDS: FeedSource[] = [
   { tag: 'distrotv', url: 'https://epgshare01.online/epgshare01/epg_ripper_DISTROTV1.xml.gz' },
 ];
 
-const SELECTIVE_STREAM_FEEDS: { tag: FeedTag; url: string; targetIds: string[] }[] = [
+const SELECTIVE_STREAM_FEEDS: { tag: FeedTag; url: string; targetIds: string[]; fallbacks?: string[] }[] = [
   {
     tag: 'us',
     url: 'https://epgshare01.online/epgshare01/epg_ripper_US_LOCALS1.xml.gz',
+    fallbacks: ['https://i.mjh.nz/us/epg.xml.gz'],
     targetIds: ['WMPB-DT.us_locals1', 'WMPT-DT.us_locals1', 'WBFF-DT.us_locals1', 'WMAR-DT.us_locals1', 'WBAL-DT.us_locals1', 'WJZ-DT.us_locals1'],
   },
   {
@@ -92,6 +93,7 @@ const SELECTIVE_STREAM_FEEDS: { tag: FeedTag; url: string; targetIds: string[] }
   {
     tag: 'custom',
     url: 'https://epgshare01.online/epgshare01/epg_ripper_NG1.xml.gz',
+    fallbacks: ['https://i.mjh.nz/all.xml.gz'],
     targetIds: ['Africanews.ng'],
   },
 ];
@@ -740,7 +742,7 @@ async function fetchAndParseXmltvFeed(source: FeedSource, windowStart: number, w
 }
 
 async function fetchSelectiveXmltvStream(
-  spec: { tag: FeedTag; url: string; targetIds: string[] },
+  spec: { tag: FeedTag; url: string; targetIds: string[]; fallbacks?: string[] },
   windowStart: number,
   windowEnd: number
 ): Promise<ParsedFeed> {
@@ -748,104 +750,111 @@ async function fetchSelectiveXmltvStream(
   const channels = new Map<string, string[]>();
   const programmes = new Map<string, EpgProgramme[]>();
   const targetSet = new Set(spec.targetIds);
+  const urlsToTry = [spec.url, ...(spec.fallbacks || [])];
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => {
-    controller.abort(new Error(`Selective XMLTV timeout (${spec.url})`));
-  }, 45000);
-  timeoutId.unref?.();
+  for (const targetUrl of urlsToTry) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => {
+      controller.abort(new Error(`Selective XMLTV timeout (${targetUrl})`));
+    }, 45000);
+    timeoutId.unref?.();
 
-  let sourceStream: import('stream').Readable | null = null;
-  let gunzip: zlib.Gunzip | null = null;
+    let sourceStream: import('stream').Readable | null = null;
+    let gunzip: zlib.Gunzip | null = null;
 
-  try {
-    const res = await fetch(spec.url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-        'Accept': 'application/xml,text/xml,application/gzip,application/octet-stream,*/*;q=0.8',
-      },
-      signal: controller.signal,
-    });
-    if (!res.ok || !res.body) return { tag: spec.tag, channels, programmes };
-
-    for (const id of spec.targetIds) channels.set(id, [id]);
-
-    sourceStream = Readable.fromWeb(res.body as any);
-    let stream: AsyncIterable<Buffer>;
-    if (spec.url.endsWith('.gz')) {
-      gunzip = zlib.createGunzip();
-      const gz = gunzip;
-      sourceStream.on('error', (err) => {
-        gz.destroy(err);
+    try {
+      const res = await fetch(targetUrl, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          'Accept': 'application/xml,text/xml,application/gzip,application/octet-stream,*/*;q=0.8',
+        },
+        signal: controller.signal,
       });
-      gz.on('error', () => {
-        sourceStream?.destroy();
-      });
-      stream = sourceStream.pipe(gz);
-    } else {
-      sourceStream.on('error', () => {});
-      stream = sourceStream;
-    }
+      if (!res.ok || !res.body) continue;
 
-    let buffer = '';
-    for await (const chunk of stream) {
-      buffer += chunk.toString('utf8');
-      let closeIdx: number;
-      let processedUpTo = 0;
-      while ((closeIdx = buffer.indexOf('</programme>', processedUpTo)) !== -1) {
-        const end = closeIdx + '</programme>'.length;
-        const start = buffer.lastIndexOf('<programme ', closeIdx);
-        processedUpTo = end;
-        if (start === -1) continue;
-        const block = buffer.slice(start, end);
-        const rawChannel = block.match(/\bchannel="([^"]+)"/i)?.[1]?.trim();
-        if (!rawChannel) continue;
-        const channelId = decodeXmlEntities(rawChannel);
-        if (!targetSet.has(channelId)) continue;
+      for (const id of spec.targetIds) channels.set(id, [id]);
 
-        const startRaw = block.match(/\bstart="([^"]+)"/i)?.[1];
-        const stopRaw = block.match(/\bstop="([^"]+)"/i)?.[1];
-        if (!startRaw || !stopRaw) continue;
-        const pStart = parseXmltvTime(startRaw);
-        const pStop = parseXmltvTime(stopRaw);
-        if (!pStart || !pStop || pStop <= pStart || pStop <= windowStart || pStart >= windowEnd) continue;
-
-        const titleRaw = block.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1];
-        const title = titleRaw ? decodeXmlEntities(titleRaw.replace(/<[^>]+>/g, '')) : '';
-        if (!title) continue;
-        const descRaw = block.match(/<desc\b[^>]*>([\s\S]*?)<\/desc>/i)?.[1];
-        const desc = descRaw ? decodeXmlEntities(descRaw.replace(/<[^>]+>/g, '')).slice(0, 180) : undefined;
-        const rating = parseTvRating(block);
-        const category = parseProgrammeCategory(block);
-
-        const list = programmes.get(channelId) || [];
-        list.push({
-          title,
-          start: pStart,
-          stop: pStop,
-          ...(desc ? { desc } : {}),
-          ...(rating ? { rating } : {}),
-          ...(category ? { category } : {}),
+      sourceStream = Readable.fromWeb(res.body as any);
+      let stream: AsyncIterable<Buffer>;
+      if (targetUrl.endsWith('.gz')) {
+        gunzip = zlib.createGunzip();
+        const gz = gunzip;
+        sourceStream.on('error', (err) => {
+          gz.destroy(err);
         });
-        programmes.set(channelId, list);
+        gz.on('error', () => {
+          sourceStream?.destroy();
+        });
+        stream = sourceStream.pipe(gz);
+      } else {
+        sourceStream.on('error', () => {});
+        stream = sourceStream;
       }
-      if (processedUpTo > 0) {
-        buffer = buffer.slice(processedUpTo);
-      } else if (buffer.length > 1024 * 1024) {
-        const lastProg = buffer.lastIndexOf('<programme ');
-        buffer = lastProg > 0 ? buffer.slice(lastProg) : buffer.slice(-65536);
+
+      let buffer = '';
+      for await (const chunk of stream) {
+        buffer += chunk.toString('utf8');
+        let closeIdx: number;
+        let processedUpTo = 0;
+        while ((closeIdx = buffer.indexOf('</programme>', processedUpTo)) !== -1) {
+          const end = closeIdx + '</programme>'.length;
+          const start = buffer.lastIndexOf('<programme ', closeIdx);
+          processedUpTo = end;
+          if (start === -1) continue;
+          const block = buffer.slice(start, end);
+          const rawChannel = block.match(/\bchannel="([^"]+)"/i)?.[1]?.trim();
+          if (!rawChannel) continue;
+          const channelId = decodeXmlEntities(rawChannel);
+          if (!targetSet.has(channelId)) continue;
+
+          const startRaw = block.match(/\bstart="([^"]+)"/i)?.[1];
+          const stopRaw = block.match(/\bstop="([^"]+)"/i)?.[1];
+          if (!startRaw || !stopRaw) continue;
+          const pStart = parseXmltvTime(startRaw);
+          const pStop = parseXmltvTime(stopRaw);
+          if (!pStart || !pStop || pStop <= pStart || pStop <= windowStart || pStart >= windowEnd) continue;
+
+          const titleRaw = block.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1];
+          const title = titleRaw ? decodeXmlEntities(titleRaw.replace(/<[^>]+>/g, '')) : '';
+          if (!title) continue;
+          const descRaw = block.match(/<desc\b[^>]*>([\s\S]*?)<\/desc>/i)?.[1];
+          const desc = descRaw ? decodeXmlEntities(descRaw.replace(/<[^>]+>/g, '')).slice(0, 180) : undefined;
+          const rating = parseTvRating(block);
+          const category = parseProgrammeCategory(block);
+
+          const list = programmes.get(channelId) || [];
+          list.push({
+            title,
+            start: pStart,
+            stop: pStop,
+            ...(desc ? { desc } : {}),
+            ...(rating ? { rating } : {}),
+            ...(category ? { category } : {}),
+          });
+          programmes.set(channelId, list);
+        }
+        if (processedUpTo > 0) {
+          buffer = buffer.slice(processedUpTo);
+        } else if (buffer.length > 1024 * 1024) {
+          const lastProg = buffer.lastIndexOf('<programme ');
+          buffer = lastProg > 0 ? buffer.slice(lastProg) : buffer.slice(-65536);
+        }
       }
+      if (programmes.size > 0) {
+        clearTimeout(timeoutId);
+        return { tag: spec.tag, channels, programmes };
+      }
+    } catch {
+      // Silently try next fallback without noisy logs
+    } finally {
+      clearTimeout(timeoutId);
+      try {
+        gunzip?.destroy();
+      } catch {}
+      try {
+        sourceStream?.destroy();
+      } catch {}
     }
-  } catch (err: any) {
-    console.debug(`[EPG] Selective feed ${spec.url} unavailable or skipped: ${err?.message || err}`);
-  } finally {
-    clearTimeout(timeoutId);
-    try {
-      gunzip?.destroy();
-    } catch {}
-    try {
-      sourceStream?.destroy();
-    } catch {}
   }
   return { tag: spec.tag, channels, programmes };
 }

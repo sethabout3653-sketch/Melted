@@ -108,21 +108,59 @@ function writeCatalogCache(key: string, items: TMDBMedia[]): void {
   }
 }
 
+const preloadedImageUrls = new Set<string>();
+
+export function preloadImages(items: TMDBMedia[], limit = 20): void {
+  if (typeof window === 'undefined' || !Array.isArray(items) || items.length === 0) return;
+  const slice = items.slice(0, limit);
+  for (let i = 0; i < slice.length; i++) {
+    const item = slice[i];
+    if (item.poster_path) {
+      const url = getPosterUrl(item.poster_path, 'w342');
+      if (!preloadedImageUrls.has(url)) {
+        preloadedImageUrls.add(url);
+        const img = new Image();
+        img.decoding = 'async';
+        img.src = url;
+      }
+    }
+    if (i < 2 && item.backdrop_path && item.backdrop_path !== item.poster_path) {
+      const bUrl = getBackdropUrl(item.backdrop_path, 'w1280');
+      if (!preloadedImageUrls.has(bUrl)) {
+        preloadedImageUrls.add(bUrl);
+        const bImg = new Image();
+        bImg.decoding = 'async';
+        bImg.src = bUrl;
+      }
+    }
+  }
+  if (preloadedImageUrls.size > 400) {
+    preloadedImageUrls.clear();
+  }
+}
+
 async function cachedPage1Feed(key: string, fetcher: () => Promise<TMDBMedia[]>): Promise<TMDBMedia[]> {
   const hit = readCatalogCache(key);
-  if (hit?.fresh) return hit.items;
+  if (hit?.fresh) {
+    preloadImages(hit.items, 15);
+    return hit.items;
+  }
   const existing = feedInflight.get(key);
   if (existing) return existing;
 
   const promise = fetcher()
     .then((items) => {
-      if (items.length > 0) writeCatalogCache(key, items);
+      if (items.length > 0) {
+        writeCatalogCache(key, items);
+        preloadImages(items, 15);
+      }
       return items;
     })
     .finally(() => feedInflight.delete(key));
   feedInflight.set(key, promise);
 
   if (hit && hit.items.length > 0) {
+    preloadImages(hit.items, 15);
     return hit.items;
   }
   return promise;
@@ -141,7 +179,7 @@ async function fetchTmdbDetailsRaw(mediaType: 'movie' | 'tv', id: string | numbe
   const inflight = detailsInflight.get(key);
   if (inflight) return inflight;
 
-  const p = fetch(`https://api.themoviedb.org/3/${mediaType}/${encodeURIComponent(clean)}?api_key=${encodeURIComponent(TMDB_API_KEY)}&append_to_response=external_ids`)
+  const p = fetch(`https://api.themoviedb.org/3/${mediaType}/${encodeURIComponent(clean)}?api_key=${encodeURIComponent(TMDB_API_KEY)}&append_to_response=external_ids,watch/providers`)
     .then(async (resp) => {
       if (!resp.ok) return null;
       const data = await resp.json();
@@ -191,24 +229,41 @@ export const tmdbService = {
   getInstantFeedSnapshot: (
     tab: 'all' | 'movies' | 'tv' | 'top_rated',
     genreId: number | null,
-    query: string
+    query: string,
+    providerId: string | null = null
   ): TMDBMedia[] | null => {
     if (query.trim()) return null;
     const key =
-      genreId !== null
-        ? `genre:${tab === 'tv' ? 'tv' : 'movie'}:${genreId}`
-        : tab === 'all'
-          ? 'trending:all'
-          : tab === 'movies'
-            ? 'popular:movies'
-            : tab === 'tv'
-              ? 'popular:tv'
-              : 'top:movies';
+      providerId !== null
+        ? `provider:${tab === 'tv' ? 'tv' : tab === 'movies' || tab === 'top_rated' ? 'movie' : 'all'}:${providerId}:${genreId ?? 'all'}`
+        : genreId !== null
+          ? `genre:${tab === 'tv' ? 'tv' : 'movie'}:${genreId}`
+          : tab === 'all'
+            ? 'trending:all'
+            : tab === 'movies'
+              ? 'popular:movies'
+              : tab === 'tv'
+                ? 'popular:tv'
+                : 'top:movies';
     return readCatalogCache(key)?.items || null;
   },
 
   prefetchDetails: (id: string | number, mediaType: 'movie' | 'tv' = 'movie') => {
     void fetchTmdbDetailsRaw(mediaType, id);
+  },
+
+  prefetchProvider: (
+    providerId: string,
+    tab: 'all' | 'movies' | 'tv' | 'top_rated' = 'all',
+    genreId: number | null = null
+  ) => {
+    if (tab === 'tv') {
+      void tmdbService.discoverByProvider(providerId, 'tv', 1, genreId);
+    } else if (tab === 'movies' || tab === 'top_rated') {
+      void tmdbService.discoverByProvider(providerId, 'movie', 1, genreId);
+    } else {
+      void tmdbService.discoverByProviderAll(providerId, 1, genreId);
+    }
   },
 
   warmTabsInBackground: () => {
@@ -218,11 +273,17 @@ export const tmdbService = {
       void tmdbService.getPopularMovies(1);
       void tmdbService.getPopularTV(1);
       void tmdbService.getTopRatedMovies(1);
+      const topProviders = ['337', '15', '386|387', '283', '8', '9', '1899', '350', '2303|2616|582'];
+      topProviders.forEach((pid, idx) => {
+        setTimeout(() => {
+          void tmdbService.discoverByProviderAll(pid, 1, null);
+        }, idx * 120);
+      });
     };
     if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-      (window as any).requestIdleCallback(kick, { timeout: 1500 });
+      (window as any).requestIdleCallback(kick, { timeout: 1200 });
     } else if (typeof window !== 'undefined') {
-      setTimeout(kick, 400);
+      setTimeout(kick, 300);
     }
   },
 
@@ -298,6 +359,47 @@ export const tmdbService = {
     };
     try {
       return page === 1 ? await cachedPage1Feed(`genre:${mediaType}:${genreId}`, load) : await load();
+    } catch {
+      return [];
+    }
+  },
+
+  discoverByProvider: async (
+    providerId: number | string,
+    mediaType: 'movie' | 'tv' = 'movie',
+    page = 1,
+    genreId: number | null = null
+  ): Promise<TMDBMedia[]> => {
+    const genreParam = genreId !== null ? `&with_genres=${encodeURIComponent(String(genreId))}` : '';
+    const load = async () => {
+      const resp = await fetch(
+        `https://api.themoviedb.org/3/discover/${mediaType}?api_key=${encodeURIComponent(TMDB_API_KEY)}&with_watch_providers=${encodeURIComponent(String(providerId))}&watch_region=US${genreParam}&page=${page}&sort_by=popularity.desc`
+      );
+      if (!resp.ok) return [];
+      const data = await resp.json();
+      return (data.results || []).map((item: any) => ({ ...item, media_type: mediaType }));
+    };
+    try {
+      return page === 1 ? await cachedPage1Feed(`provider:${mediaType}:${providerId}:${genreId ?? 'all'}`, load) : await load();
+    } catch {
+      return [];
+    }
+  },
+
+  discoverByProviderAll: async (
+    providerId: number | string,
+    page = 1,
+    genreId: number | null = null
+  ): Promise<TMDBMedia[]> => {
+    const load = async () => {
+      const [m, t] = await Promise.all([
+        tmdbService.discoverByProvider(providerId, 'movie', page, genreId),
+        tmdbService.discoverByProvider(providerId, 'tv', page, genreId),
+      ]);
+      return [...m, ...t].sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
+    };
+    try {
+      return page === 1 ? await cachedPage1Feed(`provider:all:${providerId}:${genreId ?? 'all'}`, load) : await load();
     } catch {
       return [];
     }

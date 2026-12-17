@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
-import { Film, Gamepad2, Heart, LogOut, LucideIcon, MessageSquare, Moon, Music, Palette, Shuffle, Sparkles, Sun, Tv, X } from 'lucide-react';
+import { Film, Gamepad2, Heart, LogOut, LucideIcon, MessageSquare, Moon, Music, Palette, Shuffle, Sliders, Sun, Tv, X } from 'lucide-react';
 import { FrostHubLogo } from './FrostHubLogo';
 import type { FrostedAccountSession } from '../services/frostedAuthService';
 
-export type AppTab = 'games' | 'chat' | 'ai' | 'movies' | 'tv' | 'music';
+export type AppTab = 'games' | 'chat' | 'movies' | 'tv' | 'music';
 
 export interface NavigationProps {
   currentTab: AppTab;
@@ -17,17 +17,18 @@ export interface NavigationProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onOpenThemeSelector: () => void;
+  onOpenStartupConfig: () => void;
+  disabledTabs?: AppTab[];
   frostedAccount?: FrostedAccountSession | null;
   onOpenAuthModal?: (mode?: 'login' | 'signup') => void;
   onFrostedSignOut?: () => void;
 }
 
-const NAV_ITEMS: { id: AppTab; label: string; icon: LucideIcon }[] = [
+const ALL_NAV_ITEMS: { id: AppTab; label: string; icon: LucideIcon }[] = [
   { id: 'games', label: 'Games', icon: Gamepad2 },
   { id: 'movies', label: 'Movies', icon: Film },
   { id: 'music', label: 'Music', icon: Music },
   { id: 'tv', label: 'Live TV', icon: Tv },
-  { id: 'ai', label: 'AI Assistant', icon: Sparkles },
   { id: 'chat', label: 'Community', icon: MessageSquare },
 ];
 
@@ -36,8 +37,9 @@ interface NavLinksProps extends NavigationProps {
   layoutGroupId: string;
 }
 
-const NavLinks: React.FC<NavLinksProps> = ({ currentTab, onTabChange, onlineCount, onNavigate, layoutGroupId }) => {
+const NavLinks: React.FC<NavLinksProps> = ({ currentTab, onTabChange, onlineCount, onNavigate, layoutGroupId, disabledTabs = [] }) => {
   const [hoveredId, setHoveredId] = useState<AppTab | null>(null);
+  const activeNavItems = ALL_NAV_ITEMS.filter((item) => !disabledTabs.includes(item.id));
 
   return (
     <LayoutGroup id={layoutGroupId}>
@@ -46,7 +48,7 @@ const NavLinks: React.FC<NavLinksProps> = ({ currentTab, onTabChange, onlineCoun
         onMouseLeave={() => setHoveredId(null)}
         className="flex flex-col gap-1"
       >
-        {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+        {activeNavItems.map(({ id, label, icon: Icon }) => {
           const isActive = currentTab === id;
           const isHovered = hoveredId === id && !isActive;
 
@@ -223,6 +225,7 @@ const UtilityActions: React.FC<NavigationProps & { onNavigate?: () => void }> = 
   theme,
   onToggleTheme,
   onOpenThemeSelector,
+  onOpenStartupConfig,
   onNavigate,
 }) => (
   <div className="flex flex-col gap-1">
@@ -245,6 +248,14 @@ const UtilityActions: React.FC<NavigationProps & { onNavigate?: () => void }> = 
       label="Customize theme"
       onClick={() => {
         onOpenThemeSelector();
+        onNavigate?.();
+      }}
+    />
+    <UtilityButton
+      icon={Sliders}
+      label="Startup & tabs"
+      onClick={() => {
+        onOpenStartupConfig();
         onNavigate?.();
       }}
     />

@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useState, useEffect, useMemo, useDeferredValue, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useDeferredValue, useCallback, useRef } from 'react';
 import { Navbar } from './components/Navbar';
 import { AppSidebar, MobileMenu, type AppTab } from './components/AppSidebar';
 import { motion, AnimatePresence } from 'motion/react';
@@ -35,25 +35,46 @@ import {
 import { GameItem, GameCategory, GameLibrarySelection } from './types/game';
 import { Search, ArrowRight, Gamepad2 } from 'lucide-react';
 
-const GamePlayer = lazy(() => import('./components/GamePlayer').then((m) => ({ default: m.GamePlayer })));
-const ChatView = lazy(() => import('./components/ChatView').then((m) => ({ default: m.ChatView })));
-const AIAssistantView = lazy(() => import('./components/AIAssistantView').then((m) => ({ default: m.AIAssistantView })));
-const MovieView = lazy(() => import('./components/MovieView').then((m) => ({ default: m.MovieView })));
-const MusicView = lazy(() => import('./components/MusicView').then((m) => ({ default: m.MusicView })));
-const LiveTVView = lazy(() => import('./components/LiveTVView').then((m) => ({ default: m.LiveTVView })));
-const ThemeSelectorModal = lazy(() => import('./components/ThemeSelectorModal').then((m) => ({ default: m.ThemeSelectorModal })));
-const PersistentVoiceDock = lazy(() => import('./components/PersistentVoiceDock').then((m) => ({ default: m.PersistentVoiceDock })));
-
-const TabLoadingFallback: React.FC = () => (
-  <div className="flex-1 flex items-center justify-center min-h-[240px]">
-    <div className="w-7 h-7 rounded-full border-2 border-slate-300 dark:border-slate-700 border-t-[var(--brand-blue)] animate-spin" />
-  </div>
-);
+import { GamePlayer } from './components/GamePlayer';
+import { ChatView } from './components/ChatView';
+import { MovieView } from './components/MovieView';
+import { MusicView } from './components/MusicView';
+import { LiveTVView } from './components/LiveTVView';
+import { ThemeSelectorModal } from './components/ThemeSelectorModal';
+import { PersistentVoiceDock } from './components/PersistentVoiceDock';
+import { StartupTabConfigModal } from './components/StartupTabConfigModal';
 
 const PAGE_SIZE = 72;
 
 export default function App() {
-  const [currentTab, setCurrentTab] = useState<AppTab>('games');
+  const [disabledTabs, setDisabledTabs] = useState<AppTab[]>(() => {
+    try {
+      const saved = localStorage.getItem('frosthub_disabled_tabs');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [currentTab, setCurrentTab] = useState<AppTab>(() => {
+    try {
+      const savedDefault = localStorage.getItem('frosthub_default_startup_tab') as AppTab;
+      const savedDisabled = localStorage.getItem('frosthub_disabled_tabs');
+      const disabled = savedDisabled ? JSON.parse(savedDisabled) : [];
+      if (savedDefault && !disabled.includes(savedDefault)) {
+        return savedDefault;
+      }
+    } catch {}
+    return 'games';
+  });
+
+  const [isStartupConfigOpen, setIsStartupConfigOpen] = useState(() => {
+    try {
+      return !localStorage.getItem('frosthub_startup_configured');
+    } catch {
+      return true;
+    }
+  });
   const [hasOpenedMusic, setHasOpenedMusic] = useState(false);
   const [activeMusicTrack, setActiveMusicTrack] = useState<{ title: string; artist: string } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -313,8 +334,6 @@ export default function App() {
             : `Watching Movie: ${activeMedia.title}`;
         } else if (currentTab === 'chat') {
           activityLabel = inVoice ? 'In General Voice Channel' : `Chatting in #${activeChName}`;
-        } else if (currentTab === 'ai') {
-          activityLabel = 'Chatting with Frosted AI Assistant';
         } else if (currentTab === 'movies') {
           activityLabel = 'Browsing Movies & Shows Library';
         } else if (currentTab === 'music') {
@@ -611,7 +630,11 @@ export default function App() {
 
   const navProps = {
     currentTab,
-    onTabChange: setCurrentTab,
+    onTabChange: (tab: AppTab) => {
+      if (!disabledTabs.includes(tab)) {
+        setCurrentTab(tab);
+      }
+    },
     onGoHome: handleGoHome,
     onlineCount: globalChat.users.length,
     showFavoritesOnly,
@@ -620,6 +643,8 @@ export default function App() {
     theme,
     onToggleTheme: toggleTheme,
     onOpenThemeSelector: handleOpenThemeSelector,
+    onOpenStartupConfig: () => setIsStartupConfigOpen(true),
+    disabledTabs,
     frostedAccount,
     onOpenAuthModal: handleOpenAuthModal,
     onFrostedSignOut: handleFrostedSignOut,
@@ -627,6 +652,24 @@ export default function App() {
 
   return (
     <>
+      <StartupTabConfigModal
+        isOpen={isStartupConfigOpen}
+        initialDefaultTab={currentTab}
+        initialDisabledTabs={disabledTabs}
+        onComplete={(newDefault, newDisabled) => {
+          setDisabledTabs(newDisabled);
+          try {
+            localStorage.setItem('frosthub_startup_configured', 'true');
+            localStorage.setItem('frosthub_default_startup_tab', newDefault);
+            localStorage.setItem('frosthub_disabled_tabs', JSON.stringify(newDisabled));
+          } catch {}
+          if (newDisabled.includes(newDefault)) {
+            newDefault = 'games';
+          }
+          setCurrentTab(newDefault);
+          setIsStartupConfigOpen(false);
+        }}
+      />
       <FrostHubLoadingScreen />
       <FrostedWelcomeOverlay
         visible={showWelcomeOnboarding}
@@ -679,22 +722,7 @@ export default function App() {
             exit="exit"
             className="flex-1 flex flex-col min-h-0 h-full w-full"
           >
-            <Suspense fallback={<TabLoadingFallback />}>
-              <ChatView globalChat={globalChat} initialChannel={targetChatChannel} />
-            </Suspense>
-          </motion.div>
-        ) : currentTab === 'ai' ? (
-          <motion.div
-            key="ai-tab-view"
-            variants={tabTransition}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-            className="flex-1 flex flex-col min-h-0 h-full w-full overflow-hidden"
-          >
-            <Suspense fallback={<TabLoadingFallback />}>
-              <AIAssistantView />
-            </Suspense>
+            <ChatView globalChat={globalChat} initialChannel={targetChatChannel} />
           </motion.div>
         ) : currentTab === 'movies' ? (
           <motion.div
@@ -705,9 +733,7 @@ export default function App() {
             exit="exit"
             className="flex-1 flex flex-col min-h-0 w-full overflow-hidden"
           >
-            <Suspense fallback={<TabLoadingFallback />}>
-              <MovieView onActiveMediaChange={setActiveMedia} />
-            </Suspense>
+            <MovieView onActiveMediaChange={setActiveMedia} />
           </motion.div>
         ) : currentTab === 'tv' ? (
           <motion.div
@@ -718,9 +744,7 @@ export default function App() {
             exit="exit"
             className="flex-1 flex flex-col min-h-0 h-full w-full"
           >
-            <Suspense fallback={<TabLoadingFallback />}>
-              <LiveTVView />
-            </Suspense>
+            <LiveTVView />
           </motion.div>
 
         ) : currentTab === 'music' ? (
@@ -732,13 +756,11 @@ export default function App() {
             exit="exit"
             className="flex-1 flex flex-col min-h-0 h-full w-full overflow-hidden"
           >
-            <Suspense fallback={<TabLoadingFallback />}>
-              <MusicView
-                isActive={currentTab === 'music'}
-                onReturnToMusic={() => setCurrentTab('music')}
-                onActiveTrackChange={setActiveMusicTrack}
-              />
-            </Suspense>
+            <MusicView
+              isActive={currentTab === 'music'}
+              onReturnToMusic={() => setCurrentTab('music')}
+              onActiveTrackChange={setActiveMusicTrack}
+            />
           </motion.div>
         ) : currentTab === 'games' ? (
           <motion.main
@@ -884,14 +906,12 @@ export default function App() {
       {/* Game Player Modal */}
       {activeGame && (
         <ErrorBoundary key={activeGame.id} fallback={() => null} onError={handleCloseGame}>
-          <Suspense fallback={<div className="fixed inset-0 z-[100] bg-[#05070c] flex items-center justify-center"><div className="w-8 h-8 rounded-full border-2 border-slate-700 border-t-[var(--brand-blue)] animate-spin" /></div>}>
-            <GamePlayer
-              game={activeGame}
-              onClose={handleCloseGame}
-              isFavorite={favorites.includes(activeGame.id)}
-              onToggleFavorite={handleToggleFavorite}
-            />
-          </Suspense>
+          <GamePlayer
+            game={activeGame}
+            onClose={handleCloseGame}
+            isFavorite={favorites.includes(activeGame.id)}
+            onToggleFavorite={handleToggleFavorite}
+          />
         </ErrorBoundary>
       )}
 
@@ -918,31 +938,27 @@ export default function App() {
 
       {/* Persistent Voice Session Overlay - visible if in voice but NOT on chat tab */}
       {globalChat.isInVideo && currentTab !== 'chat' && (
-        <Suspense fallback={null}>
-          <PersistentVoiceDock
-            globalChat={globalChat}
-            onMaximizeToVoice={() => {
-              setTargetChatChannel('video-general');
-              setCurrentTab('chat');
-            }}
-          />
-        </Suspense>
+        <PersistentVoiceDock
+          globalChat={globalChat}
+          onMaximizeToVoice={() => {
+            setTargetChatChannel('video-general');
+            setCurrentTab('chat');
+          }}
+        />
       )}
 
       {/* Theme & Style Selector Modal */}
       {(hasOpenedThemeModal || isThemeModalOpen) && (
-        <Suspense fallback={null}>
-          <ThemeSelectorModal
-            isOpen={isThemeModalOpen}
-            onClose={handleCloseThemeModal}
-            config={themeConfig}
-            onUpdateConfig={updateThemeConfig}
-            onResetTheme={resetTheme}
-            theme={theme}
-            onToggleTheme={toggleTheme}
-            cloak={cloak}
-          />
-        </Suspense>
+        <ThemeSelectorModal
+          isOpen={isThemeModalOpen}
+          onClose={handleCloseThemeModal}
+          config={themeConfig}
+          onUpdateConfig={updateThemeConfig}
+          onResetTheme={resetTheme}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          cloak={cloak}
+        />
       )}
 
       </div>

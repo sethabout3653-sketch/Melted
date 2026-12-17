@@ -290,6 +290,117 @@ h6,
   font-weight: var(--app-font-heading-weight) !important;
 }
 
+/* Authentic Undertale AI Workspace & Dialog Box styling */
+.undertale-shell,
+.undertale-ai-shell {
+  background-color: #000000 !important;
+  color: #ffffff !important;
+}
+
+.undertale-font,
+.undertale-shell button,
+.undertale-shell input,
+.undertale-shell textarea,
+.undertale-shell select,
+.undertale-ai-shell button,
+.undertale-ai-shell input,
+.undertale-ai-shell textarea,
+.undertale-ai-shell select,
+.undertale-ai-shell p,
+.undertale-ai-shell a,
+.undertale-ai-shell label,
+.undertale-ai-shell span:not(.katex *):not(.katex),
+.undertale-ai-shell h1,
+.undertale-ai-shell h2,
+.undertale-ai-shell h3,
+.undertale-ai-shell h4 {
+  font-family: 'Pixelify Sans', 'VT323', 'Courier New', monospace !important;
+}
+
+.undertale-ai-shell select option {
+  background-color: #000000;
+  color: #ffffff;
+}
+
+.undertale-dialog-box {
+  background-color: #000000 !important;
+  border: 4px solid #ffffff !important;
+  border-radius: 0 !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 0 2px #000000;
+}
+
+.undertale-dialog-text,
+.undertale-dialog-text p,
+.undertale-dialog-text li,
+.undertale-dialog-text strong,
+.undertale-dialog-text em,
+.undertale-dialog-text a,
+.undertale-dialog-text h1,
+.undertale-dialog-text h2,
+.undertale-dialog-text h3,
+.undertale-dialog-text h4,
+.undertale-dialog-text blockquote,
+.undertale-dialog-text td,
+.undertale-dialog-text th {
+  font-family: 'Pixelify Sans', 'VT323', 'Courier New', monospace !important;
+  color: #ffffff !important;
+  letter-spacing: 0.02em;
+}
+
+.undertale-dialog-box code,
+.undertale-dialog-box pre {
+  font-family: 'JetBrains Mono', 'Courier New', monospace !important;
+  background-color: #0d0d0d !important;
+  border: 2px solid #ffffff !important;
+  border-radius: 0 !important;
+  color: #ffffff !important;
+}
+
+.undertale-dialog-box a {
+  text-decoration: underline;
+  color: #ffff00 !important;
+}
+
+/* Classic Undertale orange/yellow battle action buttons */
+.undertale-action-btn {
+  background-color: #000000 !important;
+  border: 3px solid #ff9900 !important;
+  border-radius: 0 !important;
+  color: #ff9900 !important;
+  font-family: 'Pixelify Sans', 'VT323', 'Courier New', monospace !important;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.undertale-action-btn:hover:not(:disabled) {
+  border-color: #ffff00 !important;
+  color: #ffff00 !important;
+  background-color: #0d0d00 !important;
+}
+
+/* Crisp Undertale white-bordered RPG HUD controls */
+.undertale-box-btn {
+  background-color: #000000 !important;
+  border: 2px solid #ffffff !important;
+  border-radius: 0 !important;
+  color: #ffffff !important;
+  font-family: 'Pixelify Sans', 'VT323', 'Courier New', monospace !important;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.undertale-box-btn:hover:not(:disabled) {
+  border-color: #ffff00 !important;
+  color: #ffff00 !important;
+}
+
+.undertale-box-btn-active {
+  background-color: #ffffff !important;
+  border: 2px solid #ffffff !important;
+  border-radius: 0 !important;
+  color: #000000 !important;
+  font-family: 'Pixelify Sans', 'VT323', 'Courier New', monospace !important;
+}
+
 /* Global utility class overrides to transform ALL blue, cyan, sky, indigo, and navy UI elements into the user's custom accent color */
 .bg-blue-600,
 .bg-blue-500,
@@ -538,3 +649,30 @@ html.monochrome {
   height: 100%;
   border: none;
 }
+
+/* Protect KaTeX math spacing & visibility inside Undertale boxes without overriding KaTeX's own font families */
+.undertale-shell .katex,
+.undertale-shell .katex *,
+.undertale-dialog-box .katex,
+.undertale-dialog-box .katex * {
+  letter-spacing: normal !important;
+  color: #ffffff;
+}
+
+.undertale-dialog-box .katex {
+  font-family: KaTeX_Main, 'Times New Roman', serif !important;
+  font-size: 0.92em;
+  line-height: 1.3;
+}
+
+.undertale-dialog-box .katex .mathnormal {
+  font-family: KaTeX_Math !important;
+}
+
+.undertale-dialog-box .katex-display {
+  margin: 0.65rem 0;
+  padding: 0.5rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+

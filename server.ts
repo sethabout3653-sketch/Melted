@@ -65,16 +65,19 @@ import {
 import { processGameHtml, getScaffoldingBuffer } from './src/server/scaffoldingLoader';
 import {
   extractHuggingFaceKey,
-  FALLBACK_HUGGINGFACE_MODELS,
-  getAllFreeModels,
-  runHuggingFaceAssistantEdge,
-  runHuggingFaceFileAnalysis,
   type OpenRouterFilePayload,
 } from './src/utils/openRouterEdgeHelper';
 import {
+  GROQ_CURATED_MODELS,
+  GROQ_VISION_MODELS,
+  getGroqModels,
+  runGroqAssistant,
+  runGroqFileAnalysis,
+  runGroqImageDescribe,
+} from './src/utils/groqAssistant';
+import {
   IMAGE_GEN_MODELS,
   IMAGE_TO_IMAGE_MODELS,
-  IMAGE_TO_TEXT_MODELS,
 } from './src/data/freeModelsCatalog';
 import {
   clampDimension,
@@ -3767,20 +3770,36 @@ function readHuggingFaceApiKey(requestKey?: string): string {
   return extractHuggingFaceKey(undefined, requestKey);
 }
 
+function readGroqApiKey(requestKey?: string): string {
+  const groqKeys = ['GROQ_API_KEY', 'GROQ_KEY', 'VITE_GROQ_API_KEY'];
+  for (const k of groqKeys) {
+    const val = (process.env[k] || '').trim();
+    if (val && !val.includes('your_')) return val;
+  }
+  for (const envFile of ['.env.local', '.env']) {
+    const val = readEnvFileValue(path.resolve(__dirname, envFile), groqKeys);
+    if (val) return val;
+  }
+  if (typeof requestKey === 'string' && requestKey.trim()) {
+    return requestKey.trim();
+  }
+  return '';
+}
+
 app.get('/api/ai/models', async (req, res) => {
-  const hasKey = Boolean(readHuggingFaceApiKey(req.query.apiKey as string));
-  const models = await getAllFreeModels().catch(() => FALLBACK_HUGGINGFACE_MODELS);
+  const groqKey = readGroqApiKey(req.query.apiKey as string);
+  const models = await getGroqModels(groqKey).catch(() => GROQ_CURATED_MODELS);
   res.json({
     success: true,
-    hasKey: true,
-    hasToken: hasKey,
+    hasKey: Boolean(groqKey),
+    hasToken: Boolean(groqKey),
     freeForever: true,
     count: models.length,
     models,
     imageGenModels: IMAGE_GEN_MODELS,
     imageToImageModels: IMAGE_TO_IMAGE_MODELS,
-    imageToTextModels: IMAGE_TO_TEXT_MODELS,
-    source: 'free-forever-huggingface',
+    imageToTextModels: GROQ_VISION_MODELS,
+    source: 'groq',
   });
 });
 
@@ -3859,7 +3878,7 @@ app.post('/api/ai/image/generate', async (req, res) => {
   }
 });
 
-// Hugging Face Image-to-Text: Vision Q&A, OCR, Detailed Captioning & Prompt Reverse-Engineering
+// Groq Vision Image-to-Text: Vision Q&A, OCR, Detailed Captioning & Prompt Reverse-Engineering
 app.post('/api/ai/image/describe', async (req, res) => {
   try {
     const body = req.body || {};
@@ -3874,21 +3893,20 @@ app.post('/api/ai/image/describe', async (req, res) => {
     const model = typeof body.model === 'string' ? body.model.trim().slice(0, 140) : 'auto';
     const allowedHints = ['detailed', 'caption', 'ocr', 'prompt_reverse', 'qa'] as const;
     const taskHint = allowedHints.includes(body.taskHint) ? body.taskHint : 'detailed';
-    const hfKey = readHuggingFaceApiKey(body.huggingFaceApiKey || body.openRouterApiKey);
+    const groqKey = readGroqApiKey(body.groqApiKey);
 
-    const result = await runHuggingFaceImageToText({
+    const result = await runGroqImageDescribe({
       imageDataUrl: body.imageDataUrl,
       prompt,
       taskHint,
       model,
-      huggingFaceKey: hfKey,
+      groqKey,
     });
 
     if (!result.success || !result.text) {
-      return res.status(result.quotaExhausted ? 429 : 502).json({
+      return res.status(502).json({
         success: false,
-        quotaExhaustedOnServer: Boolean(result.quotaExhausted),
-        error: result.error || 'Could not describe image on server.',
+        error: result.error || 'Could not describe image with Groq.',
       });
     }
 
@@ -3897,7 +3915,6 @@ app.post('/api/ai/image/describe', async (req, res) => {
       text: result.text,
       caption: result.caption,
       modelUsed: result.modelUsed,
-      quotaExhaustedOnServer: Boolean(result.quotaExhausted),
     });
   } catch (err: any) {
     console.error('AI Image Describe Error:', err);
@@ -3905,7 +3922,7 @@ app.post('/api/ai/image/describe', async (req, res) => {
   }
 });
 
-// AI Assistant SSE Streaming Endpoint - Live step-by-step thinking, real reasoning trace & web search
+// AI Assistant SSE Streaming Endpoint - Powered by Groq
 app.post('/api/ai/assistant/stream', async (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
@@ -3928,16 +3945,16 @@ app.post('/api/ai/assistant/stream', async (req, res) => {
   };
 
   try {
-    const { prompt, history, huggingFaceApiKey, openRouterApiKey, model: customModel, searchMode, reasoning } = req.body || {};
+    const { prompt, history, groqApiKey, model: customModel, searchMode, reasoning } = req.body || {};
     if (!prompt) {
       sendEvent({ type: 'error', error: 'Missing prompt' });
       return res.end();
     }
 
-    const hfKey = readHuggingFaceApiKey((huggingFaceApiKey || openRouterApiKey) as string);
+    const groqKey = readGroqApiKey(groqApiKey as string);
 
-    const result = await runHuggingFaceAssistantEdge({
-      huggingFaceKey: hfKey,
+    const result = await runGroqAssistant({
+      groqKey,
       prompt,
       history,
       model: customModel,
@@ -3953,7 +3970,7 @@ app.post('/api/ai/assistant/stream', async (req, res) => {
     if (!result.reply) {
       sendEvent({
         type: 'error',
-        error: result.errorDetail || 'Free AI models are temporarily busy. Please try again.',
+        error: result.errorDetail || 'Groq AI could not generate a response. Please try again.',
       });
       return res.end();
     }
@@ -3974,12 +3991,11 @@ app.post('/api/ai/assistant/stream', async (req, res) => {
   }
 });
 
-// Analyze any attached image or file via free Hugging Face models.
-const handleHuggingFaceFileAnalysisRoute = async (req: express.Request, res: express.Response) => {
+// Analyze any attached image or file via Groq
+const handleGroqFileAnalysisRoute = async (req: express.Request, res: express.Response) => {
   try {
     const body = (req.body || {}) as OpenRouterFilePayload & {
-      huggingFaceApiKey?: string;
-      openRouterApiKey?: string;
+      groqApiKey?: string;
     };
     const hasFileContent = Boolean(
       body.imageDataUrl ||
@@ -3994,16 +4010,16 @@ const handleHuggingFaceFileAnalysisRoute = async (req: express.Request, res: exp
       return res.status(400).json({ error: 'Attach a file or provide a prompt to analyze.' });
     }
 
-    const hfKey = readHuggingFaceApiKey(body.huggingFaceApiKey || body.openRouterApiKey);
+    const groqKey = readGroqApiKey(body.groqApiKey);
 
-    const result = await runHuggingFaceFileAnalysis({
-      huggingFaceKey: hfKey,
+    const result = await runGroqFileAnalysis({
+      groqKey,
       payload: body,
     });
 
     if (!result.reply) {
       return res.status(502).json({
-        error: result.errorDetail || 'Free AI could not analyze this file. Please try again.',
+        error: result.errorDetail || 'Groq AI could not analyze this file. Please try again.',
       });
     }
 
@@ -4014,21 +4030,21 @@ const handleHuggingFaceFileAnalysisRoute = async (req: express.Request, res: exp
   }
 };
 
-app.post('/api/ai/assistant/vision', handleHuggingFaceFileAnalysisRoute);
-app.post('/api/ai/assistant/file', handleHuggingFaceFileAnalysisRoute);
+app.post('/api/ai/assistant/vision', handleGroqFileAnalysisRoute);
+app.post('/api/ai/assistant/file', handleGroqFileAnalysisRoute);
 
-// AI Study Assistant Endpoint (Standard JSON) - Powered by Free-Forever Hugging Face Models with Web Search
+// AI Study Assistant Endpoint (Standard JSON) - Powered by Groq
 app.post('/api/ai/assistant', async (req, res) => {
   try {
-    const { prompt, history, huggingFaceApiKey, openRouterApiKey, model: customModel, searchMode, reasoning } = req.body || {};
+    const { prompt, history, groqApiKey, model: customModel, searchMode, reasoning } = req.body || {};
     if (!prompt) {
       return res.status(400).json({ error: 'Missing prompt' });
     }
 
-    const hfKey = readHuggingFaceApiKey((huggingFaceApiKey || openRouterApiKey) as string);
+    const groqKey = readGroqApiKey(groqApiKey as string);
 
-    const result = await runHuggingFaceAssistantEdge({
-      huggingFaceKey: hfKey,
+    const result = await runGroqAssistant({
+      groqKey,
       prompt,
       history,
       model: customModel,
@@ -4038,7 +4054,7 @@ app.post('/api/ai/assistant', async (req, res) => {
 
     if (!result.reply) {
       return res.status(502).json({
-        error: result.errorDetail || 'Free AI models are temporarily busy. Please try again.',
+        error: result.errorDetail || 'Groq AI could not generate a response. Please try again.',
       });
     }
 

@@ -31,7 +31,7 @@ const STORAGE_KEY = 'frosthub_continue_watching_v4';
 const LEGACY_STORAGE_KEY = 'frosted_continue_watching_v3';
 const REMOVED_KEY = 'frosthub_continue_watching_removed_v1';
 const UPDATED_AT_KEY = 'frosthub_continue_watching_updated_v1';
-const MAX_ITEMS = 40;
+const MAX_ITEMS = 500;
 
 let remoteSyncTimer: number | null = null;
 let cachedItems: WatchProgressItem[] | null = null;
