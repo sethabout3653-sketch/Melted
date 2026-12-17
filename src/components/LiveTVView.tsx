@@ -200,48 +200,52 @@ const ChannelListItem: React.FC<{
 
   return (
     <div
-      className={`group flex items-stretch h-16 border-b border-slate-200 dark:border-[#1a2232] transition-colors ${
-        isSelected ? 'bg-[var(--brand-blue)]/25' : 'hover:bg-slate-100 dark:hover:bg-[#161c2b]'
+      className={`group mx-2 mt-1.5 flex items-stretch min-h-[68px] rounded-2xl border transition-all duration-200 ${
+        isSelected
+          ? 'border-[var(--brand-blue)]/45 bg-[var(--brand-blue)]/10 shadow-[0_8px_24px_rgba(37,99,235,0.08)]'
+          : 'border-transparent hover:border-slate-200 hover:bg-white dark:hover:border-white/10 dark:hover:bg-white/[0.035]'
       }`}
     >
       <button
         type="button"
         onClick={() => onSelect(channel)}
-        className="flex-1 min-w-0 flex items-center text-left cursor-pointer focus:outline-none"
+        className="flex-1 min-w-0 flex items-center text-left rounded-l-2xl cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-blue)]"
       >
         <div
-          className={`w-14 shrink-0 text-center text-sm font-extrabold tabular-nums ${
-            isSelected ? 'text-amber-600 dark:text-amber-300' : 'text-slate-600 dark:text-slate-300'
+          className={`w-10 sm:w-11 shrink-0 text-center text-xs font-bold tabular-nums ${
+            isSelected ? 'text-[var(--brand-blue)]' : 'text-slate-400 dark:text-slate-500'
           }`}
         >
           {number}
         </div>
-        <div className="w-14 h-10 shrink-0 rounded bg-slate-100 dark:bg-black/70 border border-slate-200 dark:border-slate-800 flex items-center justify-center overflow-hidden p-1">
+        <div className="w-12 h-11 shrink-0 rounded-xl bg-slate-100 dark:bg-[#070c15] border border-slate-200/80 dark:border-white/[0.07] flex items-center justify-center overflow-hidden p-1.5 shadow-sm">
           <ChannelLogo logo={channel.logo} name={channel.name} />
         </div>
-        <div className="min-w-0 flex-1 pl-3 pr-2">
-          <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{channel.name}</div>
+        <div className="min-w-0 flex-1 pl-3 pr-2 py-2">
+          <div className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 truncate">{channel.name}</div>
           {nowProgramme ? (
             <>
-              <div className="flex items-center gap-1.5 min-w-0">
-                <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate">{nowProgramme.title}</div>
+              <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
+                <span className="inline-flex items-center gap-1 shrink-0 text-[9px] font-bold tracking-wide text-emerald-600 dark:text-emerald-400">
+                  <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                  ON NOW
+                </span>
+                <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate">{nowProgramme.title}</div>
                 {nowProgramme.rating && nowProgramme.rating.toLowerCase() !== 'none' && nowProgramme.rating.toLowerCase() !== 'n/a' && (
-                  <span className="shrink-0 px-1 rounded border border-slate-400 dark:border-slate-500 text-slate-600 dark:text-slate-200 text-[9px] font-extrabold leading-4">
+                  <span className="shrink-0 px-1.5 rounded-md bg-slate-100 dark:bg-white/[0.07] text-slate-500 dark:text-slate-400 text-[9px] font-semibold leading-4">
                     {nowProgramme.rating}
                   </span>
                 )}
               </div>
-              <div className="mt-1 h-1 w-full rounded-full bg-slate-200 dark:bg-slate-700/80 overflow-hidden">
+              <div className="mt-1.5 h-1 w-full rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
                 <div
-                  className="h-full bg-[var(--brand-blue)]"
+                  className="h-full rounded-full bg-[var(--brand-blue)] transition-[width] duration-500"
                   style={{ width: `${programmeProgress(nowProgramme) * 100}%` }}
                 />
               </div>
             </>
           ) : (
-            <div className="flex items-center gap-1.5 min-w-0">
-              <div className="text-[11px] text-slate-500 truncate">{classifyChannel(channel).category}</div>
-            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-500 truncate mt-0.5">{classifyChannel(channel).category}</div>
           )}
         </div>
       </button>
@@ -253,14 +257,14 @@ const ChannelListItem: React.FC<{
           onToggleFavorite(channel.id);
         }}
         aria-label={isFavorite ? `Remove ${channel.name} from favorites` : `Save ${channel.name} to favorites`}
-        className={`w-11 sm:w-10 shrink-0 flex items-center justify-center transition-colors cursor-pointer ${
+        className={`w-10 sm:w-11 shrink-0 rounded-r-2xl flex items-center justify-center transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-400 ${
           isFavorite
-            ? 'text-amber-500 dark:text-amber-400 hover:text-amber-600 dark:hover:text-amber-300'
-            : 'text-slate-500 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 hover:text-amber-500 dark:hover:text-amber-400'
+            ? 'text-amber-500 dark:text-amber-400'
+            : 'text-slate-400 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-amber-500 dark:text-slate-500 dark:hover:text-amber-400'
         }`}
-        title={isFavorite ? 'Remove favorite' : 'Favorite channel'}
+        title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
       >
-        <Star className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${isFavorite ? 'fill-current' : ''}`} />
+        <Star className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
       </button>
     </div>
   );
@@ -724,7 +728,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
         if (isCancelled || hasStartedPlaying) return;
         setIsLoading(false);
         setIsPlaying(false);
-        setPlaybackError('This stream took too long to initialize. Try Reload or Next Channel.');
+        setPlaybackError('This channel is taking a little longer than usual. Try again or switch to another one.');
       }, 16000);
 
       const tryPlayVideo = () => {
@@ -919,7 +923,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                   clearInitTimer();
                   setIsLoading(false);
                   setIsPlaying(false);
-                  setPlaybackError('This stream is temporarily unreachable or offline.');
+                  setPlaybackError("This channel isn't available right now. It may be taking a break.");
                 }
                 break;
               case Hls.ErrorTypes.MEDIA_ERROR:
@@ -934,7 +938,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                   hls.destroy();
                   setIsLoading(false);
                   setIsPlaying(false);
-                  setPlaybackError('Stream decoder encountered an error.');
+                  setPlaybackError('Something went wrong while opening this channel. Try again in a moment.');
                 }
                 break;
               default:
@@ -942,7 +946,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                 hls.destroy();
                 setIsLoading(false);
                 setIsPlaying(false);
-                setPlaybackError('Unable to play this channel right now.');
+                setPlaybackError("We couldn't get this channel to play. Try again in a moment.");
                 break;
             }
           }
@@ -960,7 +964,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
               clearInitTimer();
               setIsLoading(false);
               setIsPlaying(false);
-              setPlaybackError('Stream timed out while buffering.');
+              setPlaybackError('This channel stopped responding while it was loading.');
               if (stallTimer) clearInterval(stallTimer);
             }
           } else {
@@ -1023,7 +1027,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
           } else {
             clearInitTimer();
             setIsLoading(false);
-            setPlaybackError('This stream is temporarily unavailable.');
+            setPlaybackError('This channel is unavailable at the moment.');
           }
         };
         video.addEventListener('loadedmetadata', onLoaded);
@@ -1177,28 +1181,31 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
   const clockLabel = formatEpgTime(clockNow.getTime());
 
   return (
-    <div className="flex flex-col h-full min-h-0 flex-1 bg-slate-50 dark:bg-[#0b0e14] text-slate-900 dark:text-white overflow-hidden transition-colors">
+    <div className="flex flex-col h-full min-h-0 flex-1 bg-[#f5f7fb] dark:bg-[#080d17] text-slate-900 dark:text-white overflow-hidden transition-colors">
       {/* Guide Header */}
-      <div className="flex items-stretch bg-white dark:bg-[#070b14] border-b border-slate-200 dark:border-[#1c2a48] shrink-0 transition-colors">
+      <div className="flex items-stretch bg-white/90 dark:bg-[#0b1220]/95 backdrop-blur-xl border-b border-slate-200/80 dark:border-white/[0.07] shrink-0 transition-colors">
         <div className="hidden sm:flex items-center gap-2 px-4 border-r border-slate-200 dark:border-[#1c2a48] shrink-0">
-          <Tv className="w-4 h-4 text-[var(--brand-blue)]" />
-          <span className="text-xs font-extrabold uppercase tracking-widest text-slate-900 dark:text-white">Live TV</span>
+          <span className="relative flex h-2.5 w-2.5">
+            <span className="absolute inline-flex h-full w-full rounded-full bg-rose-400/60 animate-ping" />
+            <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-rose-500" />
+          </span>
+          <span className="text-[11px] font-bold tracking-[0.16em] text-slate-800 dark:text-slate-100">LIVE TV</span>
         </div>
 
         {isGuideVisible ? (
           <div
             onWheel={handleCategoryWheel}
-            className="flex items-stretch gap-1 overflow-x-auto no-scrollbar flex-1 min-w-0 px-2"
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-1 min-w-0 px-3 py-2"
           >
             {categories.map((cat) => (
               <button
                 key={cat}
                 type="button"
                 onClick={() => setSelectedCategory(cat)}
-                className={`px-3 py-3 text-xs font-bold whitespace-nowrap border-b-2 transition-colors cursor-pointer shrink-0 ${
+                className={`px-3.5 py-2 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-all duration-200 cursor-pointer shrink-0 ${
                   selectedCategory === cat
-                    ? 'border-[var(--brand-blue)] text-slate-900 dark:text-white'
-                    : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                    ? 'border-[var(--brand-blue)]/20 bg-[var(--brand-blue)]/10 text-[var(--brand-blue)] dark:text-blue-300'
+                    : 'border-transparent bg-transparent text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-white'
                 }`}
               >
                 {cat}
@@ -1211,7 +1218,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
         ) : (
           <div className="flex items-center gap-5 flex-1 min-w-0 px-4 overflow-hidden">
             {!selectedChannel ? (
-              <span className="text-xs text-slate-500 truncate">Select a channel to see what's on</span>
+              <span className="text-xs text-slate-500 truncate">Pick a channel to see what's playing</span>
             ) : selectedEpg?.now ? (
               <>
                 <div className="min-w-0 flex-1">
@@ -1232,7 +1239,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                 )}
               </>
             ) : (
-              <span className="text-xs text-slate-500 truncate">No schedule info for {selectedChannel.name}</span>
+              <span className="text-xs text-slate-500 truncate">Schedule details aren't available for {selectedChannel.name}</span>
             )}
           </div>
         )}
@@ -1244,18 +1251,18 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
         <button
           type="button"
           onClick={() => setIsGuideVisible((prev) => !prev)}
-          className="flex items-center gap-1.5 px-4 border-l border-slate-200 dark:border-[#1c2a48] text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#101726] transition-colors cursor-pointer shrink-0"
+          className="flex items-center gap-1.5 px-4 border-l border-slate-200/80 dark:border-white/[0.07] text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-white/[0.05] transition-colors cursor-pointer shrink-0"
           title={isGuideVisible ? 'Hide channel guide' : 'Show channel guide'}
         >
           {isGuideVisible ? (
             <>
               <PanelRightClose className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
-              <span>Hide Guide</span>
+              <span>Hide guide</span>
             </>
           ) : (
             <>
               <PanelRightOpen className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
-              <span>Show Guide</span>
+              <span>Show guide</span>
             </>
           )}
         </button>
@@ -1267,7 +1274,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
         <div
           ref={containerRef}
           onPointerMove={handlePlayerPointerMove}
-          className={`relative w-full lg:aspect-auto lg:flex-1 bg-white dark:bg-black flex flex-col justify-between overflow-hidden select-none group/player transition-all duration-150 ${
+          className={`relative w-full lg:aspect-auto lg:flex-1 bg-[#05070c] flex flex-col justify-between overflow-hidden select-none group/player transition-all duration-200 ${
             isSearchFocused && !isFullscreen
               ? 'h-0 min-h-0 opacity-0 pointer-events-none lg:h-auto lg:opacity-100 lg:pointer-events-auto lg:shrink'
               : 'aspect-video shrink-0 lg:shrink opacity-100'
@@ -1308,7 +1315,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-white/60 dark:bg-black/50 backdrop-blur-[2px] z-10 pointer-events-none">
                   <div className="w-10 h-10 border-2 border-[var(--brand-blue)] border-t-transparent rounded-full animate-spin mb-3" />
                   <p className="text-xs font-semibold text-slate-700 dark:text-slate-200 tracking-wide">
-                    Tuning into {selectedChannel.name}...
+                    Getting {selectedChannel.name} ready...
                   </p>
                 </div>
               )}
@@ -1326,14 +1333,14 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                       className="px-4 py-2 rounded-lg bg-[var(--brand-blue)] hover:bg-blue-600 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <RotateCw className="w-3.5 h-3.5" />
-                      <span>Reload Stream</span>
+                      <span>Try again</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => stepChannel(1)}
                       className="px-4 py-2 rounded-lg bg-[#1a1e2b] hover:bg-[#252b3b] border border-slate-700 text-slate-200 text-xs font-bold transition-colors cursor-pointer"
                     >
-                      Next Channel
+                      Next channel
                     </button>
                   </div>
                 </div>
@@ -1407,7 +1414,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
               )}
 
               {/* Bottom Controls Overlay */}
-              <div className={`absolute bottom-0 inset-x-0 p-2.5 sm:p-4 bg-gradient-to-t from-white/90 via-white/50 dark:from-black/90 dark:via-black/50 to-transparent flex items-center justify-between gap-2 sm:gap-3 z-20 transition-opacity duration-200 ${
+              <div className={`absolute bottom-0 inset-x-0 p-3 sm:p-5 bg-gradient-to-t from-black/80 via-black/35 to-transparent flex items-center justify-between gap-2 sm:gap-3 z-20 transition-opacity duration-200 ${
                 cursorHidden ? 'opacity-0 pointer-events-none' : 'opacity-100 lg:opacity-0 lg:group-hover/player:opacity-100'
               }`}>
                 <div className="flex items-center gap-1.5 sm:gap-2">
@@ -1415,7 +1422,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                   <button
                     type="button"
                     onClick={toggleMute}
-                    className="min-w-[36px] min-h-[36px] flex items-center justify-center p-2 rounded-lg bg-black/5 hover:bg-black/10 text-slate-800 dark:bg-white/10 dark:hover:bg-white/20 dark:text-white transition-colors cursor-pointer"
+                    className="min-w-[38px] min-h-[38px] flex items-center justify-center p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white backdrop-blur-md border border-white/10 transition-colors cursor-pointer"
                     title={isMuted ? 'Unmute (M)' : 'Mute (M)'}
                   >
                     {isMuted || volume === 0 ? (
@@ -1444,8 +1451,8 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                   <button
                     type="button"
                     onClick={handleRetryStream}
-                    className="min-w-[36px] min-h-[36px] flex items-center justify-center p-2 rounded-lg bg-black/5 hover:bg-black/10 text-slate-800 dark:bg-white/10 dark:hover:bg-white/20 dark:text-white transition-colors cursor-pointer"
-                    title="Reload stream"
+                    className="min-w-[38px] min-h-[38px] flex items-center justify-center p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white backdrop-blur-md border border-white/10 transition-colors cursor-pointer"
+                    title="Try this channel again"
                   >
                     <RotateCw className="w-4 h-4" />
                   </button>
@@ -1459,9 +1466,9 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                     className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold transition-colors cursor-pointer border ${
                       captionsEnabled
                         ? 'bg-[var(--brand-blue)] border-[var(--brand-blue)] text-white'
-                        : 'bg-black/5 hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/20 border-transparent text-slate-700 dark:text-slate-200'
+                        : 'bg-white/10 hover:bg-white/20 border-white/10 text-white backdrop-blur-md'
                     }`}
-                    title="Closed Captions (C)"
+                    title="Captions (C)"
                   >
                     CC
                   </button>
@@ -1472,15 +1479,15 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                       <button
                         type="button"
                         onClick={() => setShowQualityMenu((prev) => !prev)}
-                        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-black/5 hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/20 text-xs font-bold text-slate-800 dark:text-white transition-colors cursor-pointer"
-                        title="Video Quality"
+                        className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 backdrop-blur-md text-[11px] font-semibold text-white transition-colors cursor-pointer"
+                        title="Video quality"
                       >
                         <SlidersHorizontal className="w-3.5 h-3.5" />
                         <span>{currentQualityLabel}</span>
                       </button>
 
                       {showQualityMenu && (
-                        <div className="absolute bottom-full right-0 mb-2 w-36 rounded-xl bg-white dark:bg-[#12151e] border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-30">
+                        <div className="absolute bottom-full right-0 mb-2 w-40 rounded-2xl bg-white dark:bg-[#111a2a] border border-slate-200 dark:border-white/10 shadow-2xl py-1.5 z-30 overflow-hidden">
                           <button
                             type="button"
                             onClick={() => handleSelectQuality(-1)}
@@ -1511,8 +1518,8 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                   <button
                     type="button"
                     onClick={toggleFullscreen}
-                    className="p-2 rounded-lg bg-black/5 hover:bg-black/10 text-slate-800 dark:bg-white/10 dark:hover:bg-white/20 dark:text-white transition-colors cursor-pointer"
-                    title={isFullscreen ? 'Exit Fullscreen (F)' : 'Fullscreen (F)'}
+                    className="min-w-[38px] min-h-[38px] p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white backdrop-blur-md border border-white/10 transition-colors cursor-pointer"
+                    title={isFullscreen ? 'Exit full screen (F)' : 'Full screen (F)'}
                   >
                     {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
                   </button>
@@ -1521,12 +1528,13 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
             </>
           ) : (
             <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-slate-100 to-slate-50 dark:from-[#111520] dark:to-[#0b0e14]">
-              <div className="w-16 h-16 rounded-2xl bg-[var(--brand-blue)]/10 border border-[var(--brand-blue)]/30 flex items-center justify-center mb-4">
+              <div className="w-[76px] h-[76px] rounded-[26px] bg-white/80 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 shadow-xl shadow-slate-300/20 dark:shadow-black/20 flex items-center justify-center mb-5">
                 <Tv className="w-8 h-8 text-[var(--brand-blue)]" />
               </div>
-              <h2 className="text-lg font-extrabold text-slate-900 dark:text-white mb-1">Select a Live Channel</h2>
-              <p className="text-xs text-slate-600 dark:text-slate-400 max-w-sm">
-                Pick any channel from the guide to start streaming live TV with real-time program schedules and ratings.
+              <p className="text-[10px] font-bold tracking-[0.2em] uppercase text-[var(--brand-blue)] mb-2">Your screen is ready</p>
+              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white mb-2">Find something good to watch</h2>
+              <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-400 max-w-sm">
+                Pick a channel from the guide and settle in. You can see what's on now and what's coming up next.
               </p>
             </div>
           )}
@@ -1534,7 +1542,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
 
         {/* Mobile / Tablet Compact Channel Info & Quick Switcher Below Video */}
         {selectedChannel && !isFullscreen && !isSearchFocused && (
-          <div className="lg:hidden bg-white dark:bg-[#080c15] border-t border-slate-200 dark:border-[#1c2a48] px-3 py-2 shrink-0">
+          <div className="lg:hidden bg-white dark:bg-[#0d1422] border-t border-slate-200/80 dark:border-white/[0.07] px-3.5 py-3 shrink-0">
             <div className="flex items-center gap-2.5">
               <div className="flex items-center justify-center min-w-[2.75rem] h-8 px-1.5 rounded-lg bg-[var(--brand-blue)] text-white text-sm font-extrabold tabular-nums shrink-0">
                 {selectedChannelNumber}
@@ -1613,12 +1621,23 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
 
         {/* Channel Guide Sidebar */}
         {isGuideVisible && (
-          <div className="w-full lg:w-[390px] xl:w-[420px] flex-1 lg:flex-initial min-h-0 bg-white dark:bg-[#0f131b] border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-[#1f1f2e] flex flex-col overflow-hidden transition-colors">
+          <div className="w-full lg:w-[390px] xl:w-[420px] flex-1 lg:flex-initial min-h-0 bg-[#fbfcff] dark:bg-[#0d1422] border-t lg:border-t-0 lg:border-l border-slate-200/80 dark:border-white/[0.07] flex flex-col overflow-hidden transition-colors">
             {/* Search Header */}
-            <div className="p-2.5 sm:p-3 border-b border-slate-100 dark:border-[#1f1f2e] shrink-0">
+            <div className="px-3.5 sm:px-4 pt-4 pb-3 border-b border-slate-200/70 dark:border-white/[0.07] shrink-0">
+              <div className="flex items-start justify-between gap-3 mb-3">
+                <div className="min-w-0">
+                  <p className="text-[9px] font-bold tracking-[0.2em] uppercase text-[var(--brand-blue)] mb-1">The channel guide</p>
+                  <h3 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">Find your next watch</h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{filteredChannels.length.toLocaleString()} channels to explore</p>
+                </div>
+                <div className="shrink-0 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-[9px] font-bold tracking-wide">
+                  <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                  LIVE
+                </div>
+              </div>
               <div className="flex items-center gap-2">
                 <div className="relative flex-1 min-w-0">
-                  <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     ref={guideSearchInputRef}
                     type="text"
@@ -1634,8 +1653,8 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                       }, 120);
                     }}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={`Search ${filteredChannels.length} channels...`}
-                    className="w-full pl-9 pr-9 py-2.5 sm:py-2 bg-slate-100 dark:bg-[#161b26] border border-slate-200 dark:border-[#242938] focus:border-[var(--brand-blue)] rounded-xl text-base sm:text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none transition-colors"
+                    placeholder="Find a channel..."
+                    className="w-full pl-10 pr-9 py-3 sm:py-2.5 bg-white dark:bg-[#111a2a] border border-slate-200 dark:border-white/10 focus:border-[var(--brand-blue)] focus:ring-2 focus:ring-[var(--brand-blue)]/10 rounded-2xl text-base sm:text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none transition-all shadow-sm"
                   />
                   {searchQuery && (
                     <button
@@ -1661,18 +1680,19 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                       setIsSearchFocused(false);
                       guideSearchInputRef.current?.blur();
                     }}
-                    className="lg:hidden shrink-0 px-3 py-2 rounded-xl bg-slate-100 dark:bg-[#1a2030] border border-slate-200 dark:border-[#2a3248] text-xs font-bold text-[var(--brand-blue)] cursor-pointer"
+                    className="lg:hidden shrink-0 px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-white/[0.07] border border-slate-200 dark:border-white/10 text-xs font-semibold text-[var(--brand-blue)] cursor-pointer"
                   >
-                    Done
+                    Back
                   </button>
                 )}
               </div>
             </div>
 
-            <div className="flex items-center h-7 bg-slate-50 dark:bg-[#0a0f1a] border-b border-slate-200 dark:border-[#1c2a48] text-[10px] font-bold uppercase tracking-wider text-slate-500 shrink-0">
-              <span className="w-14 text-center">Ch</span>
-              <span className="w-14 shrink-0" />
-              <span className="flex-1 pl-3">Program</span>
+            <div className="flex items-center h-8 px-2 bg-slate-50/80 dark:bg-white/[0.025] border-b border-slate-200/70 dark:border-white/[0.06] text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400 dark:text-slate-500 shrink-0">
+              <span className="w-9 text-center">#</span>
+              <span className="w-12 shrink-0" />
+              <span className="flex-1 pl-3">Playing now</span>
+              <span className="w-10" />
             </div>
 
             {/* Channel List */}
@@ -1691,8 +1711,12 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
               ))}
 
               {visibleChannels.length === 0 && (
-                <div className="py-12 text-center">
-                  <p className="text-xs font-semibold text-slate-400 dark:text-slate-500">No matching channels found.</p>
+                <div className="px-6 py-14 text-center">
+                  <div className="w-11 h-11 mx-auto mb-3 rounded-2xl bg-slate-100 dark:bg-white/[0.05] flex items-center justify-center">
+                    <Search className="w-4 h-4 text-slate-400" />
+                  </div>
+                  <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">No channels found</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Try another name or switch categories.</p>
                 </div>
               )}
 
@@ -1701,16 +1725,16 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                   <button
                     type="button"
                     onClick={() => setVisibleCount((prev) => prev + 160)}
-                    className="flex-1 py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#161b26] dark:hover:bg-[#1e2433] border border-slate-200 dark:border-[#242938] text-xs font-bold text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white transition-colors cursor-pointer"
+                    className="flex-1 py-3 px-3 rounded-xl bg-white hover:bg-slate-100 dark:bg-white/[0.05] dark:hover:bg-white/[0.09] border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white transition-colors cursor-pointer"
                   >
-                    Load More ({filteredChannels.length - visibleCount} left)
+                    Show more channels ({filteredChannels.length - visibleCount} left)
                   </button>
                   <button
                     type="button"
                     onClick={() => setVisibleCount(filteredChannels.length)}
                     className="py-2.5 px-3 rounded-xl bg-[var(--brand-blue)] hover:opacity-90 text-xs font-bold text-white transition-opacity cursor-pointer shrink-0"
                   >
-                    Load All
+                    Show all
                   </button>
                 </div>
               )}
