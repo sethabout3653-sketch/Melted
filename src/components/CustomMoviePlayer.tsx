@@ -14,11 +14,11 @@ import {
   Subtitles,
   Settings,
   X,
+  ArrowLeft,
   SkipForward,
   SkipBack,
   Check,
   AlertCircle,
-  Loader2,
   Sliders,
   Tv,
   Server,
@@ -182,6 +182,23 @@ function formatTime(seconds: number): string {
     return `${hrs}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   }
   return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+// Friendly, human wording for the loading screen (purely presentational)
+function friendlyLoadingCopy(phase: 'pstream' | 'fallback' | 'player', elapsedSec: number): { headline: string; sub: string } {
+  if (phase === 'player') {
+    return { headline: 'Starting your show', sub: 'Almost there…' };
+  }
+  if (elapsedSec < 6) {
+    return { headline: 'Getting things ready', sub: 'Finding the best way to play this for you.' };
+  }
+  if (elapsedSec < 16) {
+    return { headline: 'Looking for a good source', sub: 'Hang tight, this usually only takes a moment.' };
+  }
+  if (elapsedSec < 35) {
+    return { headline: 'Still looking', sub: 'This one is taking a little longer than usual.' };
+  }
+  return { headline: 'Thanks for waiting', sub: 'We’re still trying — some titles just need extra time.' };
 }
 
 function parseVttCues(vttText: string): ParsedCue[] {
@@ -375,7 +392,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       setIsPrerollPlaying(false);
     }
   }, []);
-  const [statusMessage, setStatusMessage] = useState('Searching servers...');
+  const [statusMessage, setStatusMessage] = useState('Finding the best source for you…');
   const [connectionPhase, setConnectionPhase] = useState<'pstream' | 'fallback' | 'player'>('pstream');
   const [serverAttempts, setServerAttempts] = useState<
     Array<{
@@ -392,19 +409,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       state: idx === 0 ? 'connecting' : 'idle',
     }))
   );
-  const serverListContainerRef = useRef<HTMLDivElement | null>(null);
-  const activeServerItemRef = useRef<HTMLDivElement | null>(null);
   const skipActiveJobRef = useRef<(() => void) | null>(null);
-
-  useEffect(() => {
-    if (status !== 'loading') return;
-    const activeEl = activeServerItemRef.current;
-    const container = serverListContainerRef.current;
-    if (activeEl && container) {
-      const topOffset = activeEl.offsetTop - container.offsetTop;
-      container.scrollTo({ top: Math.max(0, topOffset - 24), behavior: 'smooth' });
-    }
-  }, [serverAttempts, status]);
 
   const [switchingServerLabel, setSwitchingServerLabel] = useState<string | null>(null);
   const currentMediaKey = `${media.id}:${isTV ? `${season}:${episode}` : 'movie'}`;
@@ -877,7 +882,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       }))
     );
     setSwitchingServerLabel(null);
-    setStatusMessage('Searching servers...');
+    setStatusMessage('Finding the best source for you…');
 
     const params = new URLSearchParams();
     if (retryCount > 0) params.set('refresh', '1');
@@ -1059,12 +1064,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     const handleEmptyResult = () => {
       if (cancelled || streamsRef.current.length > 0 || activePlaybackUrlRef.current) return;
       if (scanMode === 'auto' && retryCount === 0) {
-        setStatusMessage('Expanding search across all servers...');
+        setStatusMessage('Looking a little deeper…');
         setRetryCount(1);
         return;
       }
       setStatus('error');
-      setStatusMessage('No working stream responded yet. Click Retry to scan again.');
+      setStatusMessage('We couldn’t find a working source for this one just yet. Give it another try in a moment.');
     };
 
     const runProviderJobs = async (): Promise<boolean> => {
@@ -1194,7 +1199,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         if (cancelled) return;
         setConnectionPhase(phase);
         if (!activePlaybackUrlRef.current && collected.length === 0) {
-          setStatusMessage(`Connecting to ${pretty(pid)}...`);
+          setStatusMessage('Looking for a good source…');
         }
         setServerAttempts((prev) =>
           prev.map((item) =>
@@ -1441,11 +1446,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     setHlsLevels([]);
     setDetectedHeight(null);
     setSelectedQuality('auto');
-    const qualityBadge =
-      stream.quality && !stream.providerName.includes(stream.quality) ? ` (${stream.quality})` : '';
-    const connectingMsg = `Connecting to ${stream.providerName}${qualityBadge}...`;
+    const connectingMsg = 'Switching to a smoother source…';
     setConnectionPhase('player');
-    setStatusMessage(connectingMsg);
+    setStatusMessage('Starting your show…');
     setServerAttempts((prev) => {
       const rest = prev.filter((item) => item.id !== stream.provider);
       const attemptPhase: 'pstream' | 'fallback' = stream.provider.startsWith('pstream-') ? 'pstream' : 'fallback';
@@ -1514,8 +1517,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       const distinctNextIdx = list.findIndex((s, idx) => idx > curIdx && s.url !== stream.url);
       const nextIdx = distinctNextIdx >= 0 ? distinctNextIdx : curIdx + 1;
       if (nextIdx < list.length) {
-        const nextStream = list[nextIdx];
-        const nextMsg = `${stream.providerName} unavailable — trying ${nextStream.providerName}...`;
+        const nextMsg = 'Hit a bump — switching to another source…';
         setStatusMessage(nextMsg);
         if (!hasStartedPlayingRef.current) setStatus('loading');
         else setSwitchingServerLabel(nextMsg);
@@ -1527,7 +1529,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         setSwitchingServerLabel(null);
         setStatus('loading');
         setConnectionPhase('fallback');
-        setStatusMessage('Expanding search across all servers...');
+        setStatusMessage('Looking a little deeper…');
         failoverExhausted = true;
         setScanMode('fallback');
       } else if (!autoRefreshedRef.current) {
@@ -1536,14 +1538,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         hasStartedPlayingRef.current = false;
         setSwitchingServerLabel(null);
         setStatus('loading');
-        setStatusMessage('Servers expired — refreshing...');
+        setStatusMessage('Refreshing sources…');
         failoverExhausted = true;
         setRetryCount((c) => c + 1);
       } else {
         failoverExhausted = true;
         setSwitchingServerLabel(null);
         setStatus('error');
-        setStatusMessage('All tested servers were unavailable. Click Retry to scan again.');
+        setStatusMessage('None of our sources are responding right now. Please try again in a moment.');
       }
 
     };
@@ -2306,8 +2308,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     }
   };
 
-
-
   const handleRateChange = (rate: number) => {
     const video = videoRef.current;
     if (!video) return;
@@ -2437,6 +2437,16 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
   const toImgUrl = (p: string | null | undefined) =>
     !p ? null : p.startsWith('http') ? p : `${IMAGE_BASE_URL}/w300${p}`;
+
+  // Soft blurred backdrop for the loading screen
+  const loadingBackdropPath = enrichedMedia.backdrop_path || media.backdrop_path || enrichedMedia.poster_path || media.poster_path;
+  const loadingBackdropUrl = loadingBackdropPath
+    ? loadingBackdropPath.startsWith('http')
+      ? loadingBackdropPath
+      : `${IMAGE_BASE_URL}/w780${loadingBackdropPath}`
+    : null;
+  const loadingCopy = friendlyLoadingCopy(connectionPhase, searchElapsedSec);
+  const unavailableSourceCount = serverAttempts.filter((a) => a.state === 'unavailable').length;
 
   const availablePreviewImages = useMemo(() => {
     const list: string[] = [];
@@ -2805,6 +2815,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const progressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
   const bufferedPercent = duration > 0 ? (bufferedTime / duration) * 100 : 0;
 
+  // Shared look & feel for floating menus and round icon buttons
+  const menuSurface =
+    'bg-neutral-900/90 border border-white/10 rounded-2xl shadow-2xl shadow-black/60 backdrop-blur-xl text-sm text-white';
+  const iconBtn =
+    'w-10 h-10 rounded-full hover:bg-white/15 active:scale-95 text-white/90 hover:text-white flex items-center justify-center transition-all cursor-pointer';
+
   return (
     <div
       ref={containerRef}
@@ -2816,7 +2832,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     >
       {/* 1. Top Header Bar */}
       <div
-        className={`absolute top-0 inset-x-0 z-40 bg-gradient-to-b from-black/95 via-black/60 to-transparent px-4 sm:px-6 py-3.5 pt-[max(0.75rem,env(safe-area-inset-top))] flex items-center justify-between gap-4 shadow-xl transition-all duration-300 ${
+        className={`absolute top-0 inset-x-0 z-40 bg-gradient-to-b from-black/80 via-black/40 to-transparent px-4 sm:px-6 py-4 pt-[max(1rem,env(safe-area-inset-top))] flex items-center justify-between gap-4 transition-all duration-300 ${
           (status !== 'playing' && !isPrerollActive) || showControls || (isPrerollActive ? !isPrerollPlaying : !isPlaying)
             ? 'opacity-100 translate-y-0 pointer-events-auto'
             : 'opacity-0 -translate-y-2 pointer-events-none'
@@ -2829,36 +2845,26 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               flushLatestProgressNow();
               onClose();
             }}
-            aria-label="Back to browse"
-            className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-white flex items-center justify-center transition-all cursor-pointer shrink-0"
+            aria-label="Go back"
+            className="w-10 h-10 rounded-full bg-black/40 hover:bg-white/20 backdrop-blur-md active:scale-95 text-white flex items-center justify-center transition-all cursor-pointer shrink-0"
           >
-            <X className="w-5 h-5" />
+            <ArrowLeft className="w-5 h-5" />
           </button>
           <div className="min-w-0">
-            <h1 className="text-sm sm:text-base font-bold text-white truncate drop-shadow">{title}</h1>
+            <h1 className="text-base sm:text-lg font-semibold text-white truncate drop-shadow">{title}</h1>
             {isTV && (
-              <p className="text-xs text-[var(--brand-blue)] font-semibold tabular-nums truncate max-w-[200px] sm:max-w-md">
-                Season {season} · Episode {episode}
+              <p className="text-xs sm:text-[13px] text-white/70 truncate max-w-[200px] sm:max-w-md">
+                Season {season}, Episode {episode}
                 {currentEpMeta?.name ? ` · ${currentEpMeta.name}` : ''}
               </p>
             )}
           </div>
         </div>
 
-        {/* Right Header Actions: TV Selector + Download Button */}
+        {/* Right Header Actions: TV episode navigation */}
         <div className="flex items-center gap-2 shrink-0">
-          {/* TV Episode Selector */}
           {isTV && (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowEpisodesModal(true)}
-                className="px-3 py-1.5 rounded-lg bg-[var(--brand-blue)] hover:bg-[var(--brand-blue-hover)] text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer shadow"
-              >
-                <Tv className="w-3.5 h-3.5" />
-                <span>Episodes</span>
-              </button>
-
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -2876,41 +2882,21 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   }
                 }}
                 disabled={season === (resolvedSeasons[0]?.season_number || 1) && episode === 1}
-                className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 text-xs font-semibold text-white flex items-center gap-1 cursor-pointer transition-all"
+                aria-label="Previous episode"
+                title="Previous episode"
+                className="w-10 h-10 rounded-full bg-black/40 hover:bg-white/20 backdrop-blur-md disabled:opacity-30 disabled:hover:bg-black/40 text-white flex items-center justify-center cursor-pointer transition-all"
               >
-                <SkipBack className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Prev</span>
+                <SkipBack className="w-4 h-4" />
               </button>
 
-              <select
-                value={season}
-                onChange={(e) => onSelectSeasonEpisode?.(Number(e.target.value), 1)}
-                className="bg-black/80 text-[var(--brand-blue)] border border-white/20 rounded-lg px-2 py-1.5 text-xs font-bold focus:outline-none"
+              <button
+                type="button"
+                onClick={() => setShowEpisodesModal(true)}
+                className="h-10 px-4 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-sm font-medium text-white flex items-center gap-2 cursor-pointer transition-all"
               >
-                {resolvedSeasons.map((s) => (
-                  <option key={s.season_number} value={s.season_number}>
-                    S{s.season_number}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={episode}
-                onChange={(e) => onSelectSeasonEpisode?.(season, Number(e.target.value))}
-                className="bg-black/80 text-[var(--brand-blue)] border border-white/20 rounded-lg px-2 py-1.5 text-xs font-bold focus:outline-none max-w-[140px] sm:max-w-[200px]"
-              >
-                {activeSeasonEpisodes.length > 0
-                  ? activeSeasonEpisodes.map((ep) => (
-                      <option key={ep.id || ep.episode_number} value={ep.episode_number}>
-                        E{ep.episode_number}: {ep.name}
-                      </option>
-                    ))
-                  : Array.from({ length: Math.max(1, resolvedEpisodeCount) }, (_, i) => (
-                      <option key={i + 1} value={i + 1}>
-                        E{i + 1}
-                      </option>
-                    ))}
-              </select>
+                <Tv className="w-4 h-4" />
+                <span>Episodes</span>
+              </button>
 
               <button
                 type="button"
@@ -2929,10 +2915,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   }
                 }}
                 disabled={season === resolvedTotalSeasons && episode >= resolvedEpisodeCount}
-                className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 text-xs font-semibold text-white flex items-center gap-1 cursor-pointer transition-all"
+                aria-label="Next episode"
+                title="Next episode"
+                className="w-10 h-10 rounded-full bg-black/40 hover:bg-white/20 backdrop-blur-md disabled:opacity-30 disabled:hover:bg-black/40 text-white flex items-center justify-center cursor-pointer transition-all"
               >
-                <span className="hidden sm:inline">Next</span>
-                <SkipForward className="w-3.5 h-3.5" />
+                <SkipForward className="w-4 h-4" />
               </button>
             </div>
           )}
@@ -3013,8 +3000,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             {/* Pause indicator if paused */}
             {!isPrerollPlaying && (
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                <div className="w-16 h-16 rounded-full bg-black/60 border border-white/20 backdrop-blur-md flex items-center justify-center text-white shadow-2xl">
-                  <Play className="w-8 h-8 fill-current translate-x-0.5" />
+                <div className="w-20 h-20 rounded-full bg-black/50 backdrop-blur-md flex items-center justify-center text-white shadow-2xl">
+                  <Play className="w-9 h-9 fill-current translate-x-0.5" />
                 </div>
               </div>
             )}
@@ -3031,165 +3018,109 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           className="absolute w-px h-px opacity-0 pointer-events-none -z-50"
         />
 
-        {/* Center Playback Indicator (when clicked) */}
+        {/* Center Playback Indicator (when paused) */}
         {!isPlaying && status === 'playing' && !isPrerollActive && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-black/60 border border-white/20 backdrop-blur-md flex items-center justify-center text-white shadow-2xl transition-transform transform scale-100">
-              <Play className="w-8 h-8 sm:w-10 sm:h-10 fill-current translate-x-1" />
+            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-black/50 backdrop-blur-md flex items-center justify-center text-white shadow-2xl">
+              <Play className="w-9 h-9 sm:w-11 sm:h-11 fill-current translate-x-1" />
             </div>
           </div>
         )}
 
-        {/* Loading Spinner & Live Server Connection Status */}
+        {/* Friendly loading screen */}
         {status === 'loading' && !isPrerollActive && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/95 backdrop-blur-2xl gap-5 pointer-events-none px-4 text-center z-20">
-            <div className="space-y-1.5 max-w-md">
-              <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-white/5 border border-white/10 mb-2">
-                <Loader2 className="w-6 h-6 text-[var(--brand-blue)] animate-spin" />
-              </div>
-              <p className="text-sm font-semibold text-[var(--brand-blue)] tracking-wider uppercase">
-                {connectionPhase === 'player' ? 'Opening Stream' : 'Finding Server'}
-              </p>
-              <p className="text-base sm:text-lg font-bold text-white tracking-wide">{statusMessage}</p>
-              <p className="text-xs font-mono text-white/50 tabular-nums">
-                Connecting · {searchElapsedSec}s
-              </p>
-            </div>
-
-            {serverAttempts.length > 0 && (
-              <div
-                ref={serverListContainerRef}
-                onWheel={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                }}
-                onTouchMove={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                }}
-                className="w-full max-w-xs sm:max-w-sm mt-4 space-y-3.5 text-left max-h-60 overflow-hidden select-none"
-                style={{ touchAction: 'none' }}
-              >
-                {/* 1. Show every server that has successfully connected */}
-                {serverAttempts
-                  .filter((a) => a.state === 'connected')
-                  .map((attempt) => (
-                    <div
-                      key={`conn-${attempt.id}`}
-                      className="flex items-start gap-3.5 select-none bg-emerald-500/10 border border-emerald-500/25 rounded-2xl p-2.5 transition-all duration-300"
-                    >
-                      <div className="w-5 h-5 rounded-full bg-emerald-500/20 flex items-center justify-center shrink-0 mt-0.5">
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      </div>
-                      <div className="flex flex-col flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[15px] font-bold tracking-wide text-emerald-300">
-                            {attempt.name}
-                          </span>
-                          <span className="bg-emerald-400/20 text-emerald-300 text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
-                            Connected
-                          </span>
-                        </div>
-                        <span className="text-[12px] text-emerald-400/80 font-normal mt-0.5">
-                          Stream connected & ready
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-
-                {/* 2. Show active resolving server and standby servers */}
-                {serverAttempts
-                  .filter((a) => a.state !== 'connected')
-                  .map((attempt) => {
-                    const isActive = attempt.state === 'connecting' || attempt.state === 'checking';
-                    const isUnavailable = attempt.state === 'unavailable';
-
-                    return (
-                      <div
-                        key={attempt.id}
-                        ref={isActive ? activeServerItemRef : undefined}
-                        className="flex items-start gap-3.5 select-none transition-all duration-300 px-1"
-                      >
-                        {/* Left Icon matching reference screenshot */}
-                        {isActive ? (
-                          <div className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-0.5">
-                            <svg className="w-5 h-5 text-[#6384ff] animate-spin shrink-0" viewBox="0 0 24 24" fill="none">
-                              <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2.5" strokeOpacity="0.25" />
-                              <path d="M12 3a9 9 0 0 1 9 9h-9V3z" fill="currentColor" />
-                            </svg>
-                          </div>
-                        ) : (
-                          <div className="w-5 h-5 rounded-full border-2 border-white/20 shrink-0 mt-0.5" />
-                        )}
-
-                        <div className="flex flex-col flex-1 min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`text-[15px] font-bold tracking-wide ${
-                                isActive
-                                  ? 'text-white'
-                                  : isUnavailable
-                                  ? 'text-white/20 line-through'
-                                  : 'text-white/40'
-                              }`}
-                            >
-                              {attempt.name}
-                            </span>
-                            </div>
-
-                          {isActive && (
-                            <span className="text-[13px] text-white/40 font-normal mt-0.5">
-                              Resolving...
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-              </div>
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center px-6 text-center pointer-events-none overflow-hidden bg-black">
+            {loadingBackdropUrl && (
+              <img
+                src={loadingBackdropUrl}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 w-full h-full object-cover opacity-30 blur-2xl scale-110"
+              />
             )}
+            <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-black/70 to-black" />
+
+            <div className="relative flex flex-col items-center gap-6 max-w-md">
+              <div className="relative w-14 h-14">
+                <div className="absolute inset-0 rounded-full border-[3px] border-white/10" />
+                <div className="absolute inset-0 rounded-full border-[3px] border-transparent border-t-[var(--brand-blue)] animate-spin" />
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-white/50 tracking-wide">
+                  {isTV ? `${title} · Season ${season}, Episode ${episode}` : title}
+                </p>
+                <h2 className="text-2xl sm:text-3xl font-semibold text-white">{loadingCopy.headline}</h2>
+                <p className="text-sm sm:text-base text-white/65 leading-relaxed">{loadingCopy.sub}</p>
+              </div>
+
+              {searchElapsedSec >= 8 && unavailableSourceCount > 0 && (
+                <p className="text-xs text-white/40">
+                  Skipped {unavailableSourceCount} {unavailableSourceCount === 1 ? 'source' : 'sources'} that weren’t responding
+                </p>
+              )}
+            </div>
           </div>
         )}
 
-        {/* Server Switch Connection Banner (while switching servers mid-playback) */}
+        {/* Source switch banner (while switching mid-playback) */}
         {switchingServerLabel && status === 'playing' && (
-          <div className="absolute top-20 left-1/2 -translate-x-1/2 z-30 bg-black/85 border border-white/15 rounded-xl px-4 py-2 flex items-center gap-2.5 text-xs font-semibold text-white shadow-xl backdrop-blur-md pointer-events-none">
-            <Loader2 className="w-3.5 h-3.5 text-[var(--brand-blue)] animate-spin shrink-0" />
+          <div className="absolute top-20 left-1/2 -translate-x-1/2 z-30 bg-black/70 rounded-full pl-3.5 pr-4 py-2 flex items-center gap-2.5 text-sm text-white shadow-xl backdrop-blur-md pointer-events-none">
+            <span className="w-4 h-4 rounded-full border-2 border-white/25 border-t-white animate-spin shrink-0" />
             <span className="whitespace-nowrap">{switchingServerLabel}</span>
           </div>
         )}
 
         {/* Error Screen with Retry */}
         {status === 'error' && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/90 gap-4 px-6 text-center z-20">
-            <AlertCircle className="w-12 h-12 text-rose-500" />
-            <p className="text-sm sm:text-base font-semibold text-white/90 max-w-md">{statusMessage}</p>
-            <button
-              type="button"
-              onClick={() => {
-                setScanMode('auto');
-                setRetryCount((c) => c + 1);
-              }}
-              className="press inline-flex items-center gap-2 rounded-xl bg-[var(--brand-blue)] px-6 py-2.5 text-xs font-bold text-white hover:bg-[var(--brand-blue-hover)] transition-all cursor-pointer shadow-lg whitespace-nowrap shrink-0"
-            >
-              <RotateCw className="w-4 h-4" />
-              Retry Movie Server
-            </button>
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/90 gap-5 px-6 text-center z-20">
+            <div className="w-16 h-16 rounded-full bg-white/10 flex items-center justify-center">
+              <AlertCircle className="w-8 h-8 text-white/80" />
+            </div>
+            <div className="space-y-1.5 max-w-sm">
+              <h2 className="text-xl font-semibold text-white">Couldn’t start playback</h2>
+              <p className="text-sm sm:text-base text-white/65 leading-relaxed">{statusMessage}</p>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setScanMode('auto');
+                  setRetryCount((c) => c + 1);
+                }}
+                className="press inline-flex items-center gap-2 rounded-full bg-[var(--brand-blue)] px-6 h-11 text-sm font-semibold text-white hover:bg-[var(--brand-blue-hover)] transition-all cursor-pointer shadow-lg whitespace-nowrap shrink-0"
+              >
+                <RotateCw className="w-4 h-4" />
+                Try again
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  flushLatestProgressNow();
+                  onClose();
+                }}
+                className="inline-flex items-center rounded-full bg-white/10 hover:bg-white/20 px-6 h-11 text-sm font-medium text-white transition-all cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Go back
+              </button>
+            </div>
           </div>
         )}
 
-        {/* Custom High-Contrast Styled Subtitle Cues */}
+        {/* Subtitle cues */}
         {activeCueText && (
           <div
-            className={`absolute inset-x-4 sm:inset-x-12 z-30 flex justify-center pointer-events-none transition-all duration-150 ${
+            className={`absolute inset-x-4 sm:inset-x-12 z-30 flex justify-center pointer-events-none transition-all duration-200 ${
               showControls ? 'bottom-28 sm:bottom-24' : 'bottom-10 sm:bottom-12'
             }`}
           >
             <div
-              className={`max-w-3xl text-center bg-black/85 border border-white/10 text-white font-medium rounded-lg px-4 py-1.5 shadow-2xl backdrop-blur-sm tracking-wide ${
+              className={`max-w-3xl text-center bg-black/70 text-white font-medium rounded-xl px-4 py-1.5 leading-snug ${
                 captionFontSize === 'small' ? 'text-xs sm:text-sm' : captionFontSize === 'large' ? 'text-lg sm:text-2xl' : 'text-sm sm:text-lg'
               }`}
-              style={{ textShadow: '0 2px 4px rgba(0,0,0,0.9)' }}
+              style={{ textShadow: '0 1px 3px rgba(0,0,0,0.8)' }}
             >
               {activeCueText}
             </div>
@@ -3198,8 +3129,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
         {/* Resumed Progress Toast */}
         {resumeToast && (
-          <div className="absolute top-16 left-6 z-40 bg-black/85 border border-white/20 rounded-xl px-4 py-2 flex items-center gap-3 text-xs text-white shadow-xl backdrop-blur-md">
-            <span>Resumed from {formatTime(resumeToast.time)}</span>
+          <div className="absolute top-20 left-4 sm:left-6 z-40 bg-black/70 rounded-2xl pl-4 pr-3 py-2.5 flex items-center gap-3 text-sm text-white shadow-xl backdrop-blur-md">
+            <span>Picking up at {formatTime(resumeToast.time)}</span>
             <button
               type="button"
               onClick={(e) => {
@@ -3216,7 +3147,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   allowResetToZero: true,
                 });
               }}
-              className="text-[var(--brand-blue)] hover:underline font-bold"
+              className="px-3 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition-colors cursor-pointer"
             >
               Start over
             </button>
@@ -3225,9 +3156,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
       </div>
 
-      {/* 3. Bottom Cinema Control Bar */}
+      {/* 3. Bottom Control Bar */}
       <div
-        className={`absolute bottom-0 inset-x-0 z-40 transition-opacity duration-300 bg-gradient-to-t from-black/95 via-black/60 to-transparent px-4 sm:px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col gap-2.5 ${
+        className={`absolute bottom-0 inset-x-0 z-40 transition-opacity duration-300 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-4 sm:px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col gap-2 ${
           status === 'loading' && !isPrerollActive
             ? 'opacity-0 pointer-events-none'
             : showControls || (isPrerollActive ? !isPrerollPlaying : !isPlaying)
@@ -3238,7 +3169,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       >
         {/* Timeline Scrubber */}
         <div
-          className="relative w-full h-4 flex items-center cursor-pointer group touch-none"
+          className="relative w-full h-5 flex items-center cursor-pointer group touch-none"
           onMouseDown={handleTimelineMouseDown}
           onMouseMove={handleTimelineMouseMove}
           onMouseLeave={() => setHoverPosition(null)}
@@ -3255,21 +3186,21 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             setHoverTime(nextTime);
           }}
         >
-          {/* YouTube-style Hover Thumbnail Card */}
+          {/* Hover Thumbnail Card */}
           {hoverPosition !== null && duration > 0 && (
             <div
-              className="absolute bottom-6 -translate-x-1/2 pointer-events-none z-50 flex flex-col items-center drop-shadow-2xl select-none"
+              className="absolute bottom-7 -translate-x-1/2 pointer-events-none z-50 flex flex-col items-center drop-shadow-2xl select-none"
               style={{
                 left: `clamp(100px, ${hoverPosition}%, calc(100% - 100px))`,
               }}
             >
-              <div className="w-48 sm:w-56 aspect-video bg-black/95 border-2 border-white/20 rounded-xl overflow-hidden shadow-2xl relative flex items-center justify-center">
+              <div className="w-44 sm:w-52 aspect-video bg-black rounded-xl overflow-hidden shadow-2xl ring-1 ring-white/20 relative flex items-center justify-center">
                 {/* Fallback Episode Still or Backdrop (hidden once real seeked frame renders) */}
                 {!hasPreviewFrame && (
                   previewBackdropUrl ? (
                     <img
                       src={previewBackdropUrl}
-                      alt="Timeline Preview"
+                      alt=""
                       className="absolute inset-0 w-full h-full object-cover opacity-85 transition-transform duration-150"
                       style={{
                         objectPosition: `${panProgress}% center`,
@@ -3289,31 +3220,20 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   className="absolute inset-0 w-full h-full object-cover"
                 />
 
-                <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/30" />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
 
-                {/* Top Info Bar */}
-                <div className="absolute top-1.5 left-2 right-2 flex items-center justify-between text-[10px] text-white/80 font-bold drop-shadow">
-                  <span className="truncate max-w-[120px]">{isTV ? `S${season} · E${episode}` : title}</span>
-                  <span className="tabular-nums font-mono text-[9px] bg-black/70 px-1.5 py-0.5 rounded text-white/90">
-                    {Math.floor(hoverTime / 60)}m {Math.floor(hoverTime % 60)}s
-                  </span>
-                </div>
-
-                {/* Bottom Time Pill */}
+                {/* Time label */}
                 <div className="absolute bottom-1.5 inset-x-2 flex items-center justify-center">
-                  <span className="bg-black/90 border border-white/25 text-white font-mono font-bold text-xs px-2.5 py-0.5 rounded-lg shadow-lg tabular-nums">
+                  <span className="bg-black/70 text-white font-medium text-xs px-2.5 py-0.5 rounded-full tabular-nums">
                     {formatTime(hoverTime)}
                   </span>
                 </div>
               </div>
-
-              {/* Downward Pointer Caret */}
-              <div className="w-2.5 h-2.5 bg-black border-r-2 border-b-2 border-white/20 transform rotate-45 -mt-1.5 shadow-lg" />
             </div>
           )}
 
           {/* Rail Background */}
-          <div className="w-full h-1 group-hover:h-2 bg-white/20 rounded-full overflow-hidden transition-all duration-150 relative">
+          <div className="w-full h-1 group-hover:h-1.5 bg-white/25 rounded-full overflow-hidden transition-all duration-150 relative">
             {/* Buffered Bar */}
             <div
               className="absolute top-0 bottom-0 left-0 bg-white/30 rounded-full transition-all duration-200"
@@ -3338,12 +3258,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         {/* Controls Toolbar */}
         <div className="flex items-center justify-between gap-3">
           {/* Left: Playback & Volume */}
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-1 sm:gap-2">
             <button
               type="button"
               onClick={togglePlay}
               aria-label={(isPrerollActive ? isPrerollPlaying : isPlaying) ? 'Pause' : 'Play'}
-              className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-white flex items-center justify-center transition-all cursor-pointer"
+              className="w-11 h-11 rounded-full bg-white text-black hover:bg-white/90 active:scale-95 flex items-center justify-center transition-all cursor-pointer shadow-lg"
             >
               {(isPrerollActive ? isPrerollPlaying : isPlaying) ? (
                 <Pause className="w-5 h-5 fill-current" />
@@ -3355,24 +3275,26 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             <button
               type="button"
               onClick={() => skip(-10)}
-              aria-label="Skip backward 10 seconds"
-              className="w-9 h-9 rounded-lg hover:bg-white/10 text-white/80 hover:text-white flex items-center justify-center transition-all cursor-pointer"
+              aria-label="Back 10 seconds"
+              title="Back 10 seconds"
+              className={iconBtn}
             >
-              <RotateCcw className="w-4 h-4" />
+              <RotateCcw className="w-[18px] h-[18px]" />
             </button>
 
             <button
               type="button"
               onClick={() => skip(10)}
-              aria-label="Skip forward 10 seconds"
-              className="w-9 h-9 rounded-lg hover:bg-white/10 text-white/80 hover:text-white flex items-center justify-center transition-all cursor-pointer"
+              aria-label="Forward 10 seconds"
+              title="Forward 10 seconds"
+              className={iconBtn}
             >
-              <RotateCw className="w-4 h-4" />
+              <RotateCw className="w-[18px] h-[18px]" />
             </button>
 
             {/* Volume Control */}
             <div
-              className="flex items-center gap-1.5 group/vol"
+              className="flex items-center gap-1 group/vol"
               onMouseEnter={() => setIsHoveringVolume(true)}
               onMouseLeave={() => setIsHoveringVolume(false)}
               onWheel={(e) => {
@@ -3384,14 +3306,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 type="button"
                 onClick={toggleMute}
                 aria-label={isMuted || volume === 0 ? 'Unmute' : 'Mute'}
-                className="w-9 h-9 rounded-lg hover:bg-white/10 active:scale-95 text-white/85 hover:text-white flex items-center justify-center transition-all cursor-pointer shrink-0"
+                className={`${iconBtn} shrink-0`}
               >
                 {isMuted || volume === 0 ? (
-                  <VolumeX className="w-4 h-4 text-rose-400" />
+                  <VolumeX className="w-[18px] h-[18px]" />
                 ) : volume < 0.5 ? (
-                  <Volume1 className="w-4 h-4" />
+                  <Volume1 className="w-[18px] h-[18px]" />
                 ) : (
-                  <Volume2 className="w-4 h-4" />
+                  <Volume2 className="w-[18px] h-[18px]" />
                 )}
               </button>
 
@@ -3418,24 +3340,24 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                         changeVolume(-0.05);
                       }
                     }}
-                    className="relative w-16 sm:w-24 h-8 flex items-center cursor-pointer touch-none select-none focus:outline-none"
+                    className="relative w-14 sm:w-24 h-8 flex items-center cursor-pointer touch-none select-none focus:outline-none"
                   >
                     {activeVol && (
                       <div
-                        className="absolute -top-6 -translate-x-1/2 px-1.5 py-0.5 rounded bg-black/90 border border-white/15 text-[10px] font-mono font-bold text-white tabular-nums pointer-events-none shadow-lg"
+                        className="absolute -top-6 -translate-x-1/2 px-2 py-0.5 rounded-full bg-black/80 text-[11px] font-medium text-white tabular-nums pointer-events-none"
                         style={{ left: `${volPct}%` }}
                       >
                         {volPct}%
                       </div>
                     )}
                     <div
-                      className={`w-full rounded-full bg-white/20 overflow-hidden transition-[height] duration-150 ${
+                      className={`w-full rounded-full bg-white/25 overflow-hidden transition-[height] duration-150 ${
                         activeVol ? 'h-1.5' : 'h-1'
                       }`}
                     >
                       <div
                         className={`h-full rounded-full ${
-                          isMuted || volume === 0 ? 'bg-white/40' : 'bg-white group-hover/vol:bg-[var(--brand-blue)]'
+                          isMuted || volume === 0 ? 'bg-white/40' : 'bg-white'
                         }`}
                         style={{ width: `${volPct}%` }}
                       />
@@ -3456,16 +3378,16 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             </div>
 
             {/* Time Indicator */}
-            <div className="text-xs font-mono tabular-nums text-white/80 flex items-center gap-1">
+            <div className="ml-1 text-sm tabular-nums text-white/85 flex items-center gap-1.5">
               <span>{formatTime(currentTime)}</span>
-              <span className="text-white/40">/</span>
-              <span>{formatTime(duration)}</span>
+              <span className="text-white/35">/</span>
+              <span className="text-white/60">{formatTime(duration)}</span>
             </div>
           </div>
 
-          {/* Right: Servers, Captions, Settings, Fullscreen */}
-          <div className="flex items-center gap-1.5 sm:gap-2 relative">
-            {/* Server Switcher Button & Menu */}
+          {/* Right: Sources, Subtitles, Settings, Fullscreen */}
+          <div className="flex items-center gap-0.5 sm:gap-1.5 relative">
+            {/* Source Switcher Button & Menu */}
             {streams.length > 0 && (
               <div className="relative">
                 <button
@@ -3475,101 +3397,74 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                     setShowCaptionsMenu(false);
                     setShowSettingsMenu(false);
                   }}
-                  aria-label="Switch Movie Server"
-                  className="px-2.5 h-9 rounded-lg hover:bg-white/10 text-white/85 hover:text-white flex items-center gap-1.5 transition-all cursor-pointer text-xs font-semibold whitespace-nowrap shrink-0"
+                  aria-label="Choose a source"
+                  title="Choose a source"
+                  className={`h-10 px-3 rounded-full flex items-center gap-2 transition-all cursor-pointer text-sm font-medium whitespace-nowrap shrink-0 ${
+                    showServersMenu ? 'bg-white/20 text-white' : 'hover:bg-white/15 text-white/90 hover:text-white'
+                  }`}
                 >
-                  <Server className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
-                  <span className="hidden md:inline max-w-[180px] truncate">{currentStream ? getPrettyServerName(currentStream.provider) : 'Server'}</span>
-                  <span className="text-[10px] font-mono text-white/50 tabular-nums">({streams.length})</span>
+                  <Server className="w-4 h-4" />
+                  <span className="hidden md:inline">Source {currentStreamIndex + 1}</span>
                 </button>
 
                 {showServersMenu && (
-                  <div className="absolute bottom-12 right-0 w-80 max-h-96 bg-slate-900/95 border border-white/20 rounded-xl p-3 shadow-2xl backdrop-blur-md flex flex-col z-50 overflow-hidden text-xs text-white">
-                    <div className="flex items-center justify-between pb-2 border-b border-white/10 font-bold">
-                      <span>Working Servers ({streams.length})</span>
-                      <div className="flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowServersMenu(false);
-                            setScanMode('auto');
-                            setRetryCount((c) => c + 1);
-                          }}
-                          className="text-[11px] text-[var(--brand-blue)] hover:underline cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          Rescan
-                        </button>
+                  <div className={`absolute bottom-14 right-0 w-72 max-h-96 p-2 flex flex-col z-50 overflow-hidden ${menuSurface}`}>
+                    <div className="flex items-center justify-between px-3 pt-2 pb-2">
+                      <div>
+                        <p className="font-semibold">Sources</p>
+                        <p className="text-xs text-white/50 mt-0.5">Not playing well? Try another one.</p>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowServersMenu(false);
+                          setScanMode('auto');
+                          setRetryCount((c) => c + 1);
+                        }}
+                        className="text-xs font-medium px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Refresh
+                      </button>
                     </div>
-                    <div className="flex-1 max-h-72 overflow-y-auto overscroll-contain scroll-smooth mt-2 space-y-1 pr-1.5 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/20 hover:[&::-webkit-scrollbar-thumb]:bg-white/35">
+                    <div className="flex-1 max-h-72 overflow-y-auto overscroll-contain scroll-smooth space-y-0.5 pr-1 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/20 hover:[&::-webkit-scrollbar-thumb]:bg-white/35">
                       {streams.map((s, idx) => {
-                        const labelQuality =
-                          s.quality && !s.providerName.toLowerCase().includes(s.quality.toLowerCase())
-                            ? ` (${s.quality})`
-                            : '';
+                        const labelQuality = s.quality ? ` · ${s.quality}` : '';
                         return (
-                          <React.Fragment key={`${s.provider}-${idx}`}>
-                            {idx === 0 && (
-                              <div className="px-2 pt-1 pb-0.5 text-[11px] font-semibold text-emerald-400/90">
-                                Verified Working Servers
-                              </div>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const preserved = getPreservedResumeTime();
-                                if (preserved && preserved > 5) {
-                                  pendingSeekTimeRef.current = preserved;
-                                  resumeTargetRef.current = preserved;
-                                  initialResumeHandled.current = false;
-                                }
-                                setCurrentStreamIndex(idx);
-                                setShowServersMenu(false);
-                                try {
-                                  localStorage.setItem(`frosthub_manual_server_${media.id}`, s.provider);
-                                } catch {}
-                              }}
-                              className={`w-full text-left px-3 py-2.5 rounded-lg flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer ${
-                                idx === currentStreamIndex ? 'bg-white/15 text-[var(--brand-blue)] font-bold' : 'text-white/80'
-                              }`}
-                            >
-                              <span className="truncate pr-2 font-medium">
-                                {getPrettyServerName(s.provider)}
-                                {labelQuality}
-                              </span>
-                              {idx === currentStreamIndex && <Check className="w-3.5 h-3.5 shrink-0 text-emerald-400" />}
-                            </button>
-                          </React.Fragment>
+                          <button
+                            key={`${s.provider}-${idx}`}
+                            type="button"
+                            onClick={() => {
+                              const preserved = getPreservedResumeTime();
+                              if (preserved && preserved > 5) {
+                                pendingSeekTimeRef.current = preserved;
+                                resumeTargetRef.current = preserved;
+                                initialResumeHandled.current = false;
+                              }
+                              setCurrentStreamIndex(idx);
+                              setShowServersMenu(false);
+                              try {
+                                localStorage.setItem(`frosthub_manual_server_${media.id}`, s.provider);
+                              } catch {}
+                            }}
+                            className={`w-full text-left px-3 py-2.5 rounded-xl flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer ${
+                              idx === currentStreamIndex ? 'bg-white/10 text-white font-semibold' : 'text-white/75'
+                            }`}
+                          >
+                            <span className="truncate pr-2">
+                              Source {idx + 1}
+                              <span className="text-white/45 font-normal">{labelQuality}</span>
+                            </span>
+                            {idx === currentStreamIndex && <Check className="w-4 h-4 shrink-0 text-[var(--brand-blue)]" />}
+                          </button>
                         );
                       })}
-
-                      {serverAttempts.some((a) => a.state !== 'connected') && (
-                        <div className="pt-2 mt-2 border-t border-white/10 space-y-1">
-                          <div className="px-2 pb-0.5 text-[11px] font-semibold text-white/50">
-                            Other Checked Servers
-                          </div>
-                          {serverAttempts
-                            .filter((a) => a.state !== 'connected')
-                            .map((a) => (
-                              <div
-                                key={a.id}
-                                className="w-full px-3 py-1.5 rounded-lg flex items-center justify-between text-white/45"
-                              >
-                                <span className="truncate pr-2">{a.name}</span>
-                                <span className="text-[10px] font-mono shrink-0">
-                                  {a.state === 'unavailable' ? 'Unavailable' : 'Checking'}
-                                </span>
-                              </div>
-                            ))}
-                        </div>
-                      )}
                     </div>
                   </div>
                 )}
               </div>
             )}
 
-            {/* Captions Button & Menu */}
+            {/* Subtitles Button & Menu */}
             <div className="relative">
               <button
                 type="button"
@@ -3578,38 +3473,42 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   setShowSettingsMenu(false);
                   setShowServersMenu(false);
                 }}
-                aria-label="Subtitles & Captions"
-                className={`w-9 h-9 rounded-lg flex items-center justify-center transition-all cursor-pointer ${
+                aria-label="Subtitles"
+                title="Subtitles (C)"
+                className={`w-10 h-10 rounded-full flex items-center justify-center transition-all cursor-pointer ${
                   selectedCaptionId !== 'off'
-                    ? 'bg-[var(--brand-blue)] text-white shadow-md'
-                    : 'hover:bg-white/10 text-white/80 hover:text-white'
+                    ? 'bg-white text-black'
+                    : showCaptionsMenu
+                      ? 'bg-white/20 text-white'
+                      : 'hover:bg-white/15 text-white/90 hover:text-white'
                 }`}
               >
-                <Subtitles className="w-4 h-4" />
+                <Subtitles className="w-[18px] h-[18px]" />
               </button>
 
-              {/* Captions Modal Dropdown */}
               {showCaptionsMenu && (
-                <div className="absolute bottom-12 right-0 w-72 max-h-80 bg-slate-900/95 border border-white/20 rounded-xl p-3 shadow-2xl backdrop-blur-md flex flex-col z-50 overflow-hidden text-xs text-white">
-                  <div className="flex items-center justify-between pb-2 border-b border-white/10 font-bold">
-                    <span>Subtitles & Captions</span>
-                    <div className="flex items-center gap-1">
+                <div className={`absolute bottom-14 right-0 w-72 max-h-80 p-2 flex flex-col z-50 overflow-hidden ${menuSurface}`}>
+                  <div className="flex items-center justify-between px-3 pt-2 pb-2">
+                    <span className="font-semibold">Subtitles</span>
+                    <div className="flex items-center gap-1 bg-white/10 rounded-full p-0.5">
                       {(['small', 'medium', 'large'] as const).map((s) => (
                         <button
                           key={s}
                           type="button"
                           onClick={() => setCaptionFontSize(s)}
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                            captionFontSize === s ? 'bg-[var(--brand-blue)] text-white' : 'text-white/60 hover:text-white'
-                          }`}
+                          aria-label={`${s} text`}
+                          title={`${s[0].toUpperCase()}${s.slice(1)} text`}
+                          className={`w-7 h-7 rounded-full flex items-center justify-center font-semibold cursor-pointer transition-colors ${
+                            s === 'small' ? 'text-[11px]' : s === 'medium' ? 'text-[13px]' : 'text-[16px]'
+                          } ${captionFontSize === s ? 'bg-white text-black' : 'text-white/70 hover:text-white'}`}
                         >
-                          {s[0].toUpperCase()}
+                          A
                         </button>
                       ))}
                     </div>
                   </div>
 
-                  <div className="flex-1 overflow-y-auto mt-2 space-y-1 pr-1 scrollbar-thin">
+                  <div className="flex-1 overflow-y-auto space-y-0.5 pr-1 scrollbar-thin">
                     <button
                       type="button"
                       onClick={() => {
@@ -3617,12 +3516,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                         preferredSubtitleLangRef.current = 'off';
                         setShowCaptionsMenu(false);
                       }}
-                      className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer ${
-                        selectedCaptionId === 'off' ? 'bg-white/15 text-[var(--brand-blue)] font-bold' : 'text-white/80'
+                      className={`w-full text-left px-3 py-2.5 rounded-xl flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer ${
+                        selectedCaptionId === 'off' ? 'bg-white/10 text-white font-semibold' : 'text-white/75'
                       }`}
                     >
                       <span>Off</span>
-                      {selectedCaptionId === 'off' && <Check className="w-3.5 h-3.5" />}
+                      {selectedCaptionId === 'off' && <Check className="w-4 h-4 text-[var(--brand-blue)]" />}
                     </button>
 
                     {captionsList.map((cap) => (
@@ -3634,20 +3533,22 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                           preferredSubtitleLangRef.current = cap.lang || 'en';
                           setShowCaptionsMenu(false);
                         }}
-                        className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer ${
-                          selectedCaptionId === cap.id ? 'bg-white/15 text-[var(--brand-blue)] font-bold' : 'text-white/80'
+                        className={`w-full text-left px-3 py-2.5 rounded-xl flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer ${
+                          selectedCaptionId === cap.id ? 'bg-white/10 text-white font-semibold' : 'text-white/75'
                         }`}
                       >
                         <div className="min-w-0 pr-2">
-                          <p className="truncate font-medium">{cap.label}</p>
-                          {cap.release && <p className="text-[10px] text-white/50 truncate">{cap.release}</p>}
+                          <p className="truncate">{cap.label}</p>
+                          {cap.release && <p className="text-[11px] text-white/45 font-normal truncate">{cap.release}</p>}
                         </div>
-                        {selectedCaptionId === cap.id && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        {selectedCaptionId === cap.id && <Check className="w-4 h-4 shrink-0 text-[var(--brand-blue)]" />}
                       </button>
                     ))}
 
                     {captionsList.length === 0 && (
-                      <div className="py-4 text-center text-white/50 text-[11px]">Searching for captions...</div>
+                      <div className="py-5 px-3 text-center text-white/50 text-xs">
+                        No subtitles found yet. We’ll keep looking.
+                      </div>
                     )}
                   </div>
                 </div>
@@ -3663,75 +3564,77 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   setShowCaptionsMenu(false);
                   setShowServersMenu(false);
                 }}
-                aria-label="Quality and Speed Settings"
-                className="w-9 h-9 rounded-lg hover:bg-white/10 text-white/80 hover:text-white flex items-center justify-center transition-all cursor-pointer"
+                aria-label="Quality and speed"
+                title="Quality and speed"
+                className={`w-10 h-10 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+                  showSettingsMenu ? 'bg-white/20 text-white' : 'hover:bg-white/15 text-white/90 hover:text-white'
+                }`}
               >
-                <Settings className="w-4 h-4" />
+                <Settings className="w-[18px] h-[18px]" />
               </button>
 
-              {/* Settings Dropdown */}
               {showSettingsMenu && (
-                <div className="absolute bottom-12 right-0 w-64 bg-slate-900/95 border border-white/20 rounded-xl p-3 shadow-2xl backdrop-blur-md flex flex-col z-50 text-xs text-white">
-                  <div className="font-bold pb-2 border-b border-white/10 flex items-center gap-1.5">
-                    <Sliders className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
-                    <span>Playback Settings</span>
+                <div className={`absolute bottom-14 right-0 w-64 p-4 flex flex-col z-50 ${menuSurface}`}>
+                  <div className="font-semibold flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-white/60" />
+                    <span>Quality &amp; speed</span>
                   </div>
 
                   {/* Playback Rate */}
-                  <div className="mt-2">
-                    <p className="text-[10px] text-white/50 uppercase font-bold tracking-wider mb-1">Speed</p>
-                    <div className="grid grid-cols-4 gap-1">
+                  <div className="mt-3">
+                    <p className="text-xs text-white/50 mb-1.5">Playback speed</p>
+                    <div className="grid grid-cols-4 gap-1 bg-white/10 rounded-full p-1">
                       {[0.75, 1, 1.25, 1.5].map((rate) => (
                         <button
                           key={rate}
                           type="button"
                           onClick={() => handleRateChange(rate)}
-                          className={`py-1 rounded font-bold transition-colors cursor-pointer ${
+                          className={`py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                             playbackRate === rate
-                              ? 'bg-[var(--brand-blue)] text-white'
-                              : 'bg-white/10 hover:bg-white/20 text-white/80'
+                              ? 'bg-white text-black'
+                              : 'text-white/75 hover:text-white'
                           }`}
                         >
-                          {rate}x
+                          {rate === 1 ? 'Normal' : `${rate}x`}
                         </button>
                       ))}
                     </div>
                   </div>
 
-                    {/* Resolution Picker */}
-                    <div className="mt-3">
-                      <p className="text-[10px] text-white/50 uppercase font-bold tracking-wider mb-1">Resolution</p>
-                      <div className="space-y-1 max-h-36 overflow-y-auto">
+                  {/* Resolution Picker */}
+                  <div className="mt-4">
+                    <p className="text-xs text-white/50 mb-1.5">Picture quality</p>
+                    <div className="space-y-0.5 max-h-36 overflow-y-auto">
+                      <button
+                        type="button"
+                        onClick={() => handleQualityChange('auto')}
+                        className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between cursor-pointer transition-colors ${
+                          selectedQuality === 'auto' ? 'bg-white/10 text-white font-semibold' : 'text-white/75 hover:bg-white/10'
+                        }`}
+                      >
+                        <span>{detectedHeight && detectedHeight > 0 ? `Auto (${detectedHeight}p)` : 'Auto'}</span>
+                        {selectedQuality === 'auto' && <Check className="w-4 h-4 text-[var(--brand-blue)]" />}
+                      </button>
+                      {hlsLevels.map((lvl) => (
                         <button
+                          key={lvl.id}
                           type="button"
-                          onClick={() => handleQualityChange('auto')}
-                          className={`w-full text-left px-2.5 py-1.5 rounded flex items-center justify-between cursor-pointer ${
-                            selectedQuality === 'auto' ? 'bg-white/15 text-[var(--brand-blue)] font-bold' : 'hover:bg-white/10'
+                          onClick={() => handleQualityChange(lvl.id)}
+                          className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between cursor-pointer transition-colors ${
+                            selectedQuality === lvl.id ? 'bg-white/10 text-white font-semibold' : 'text-white/75 hover:bg-white/10'
                           }`}
                         >
-                          <span>{detectedHeight && detectedHeight > 0 ? `Auto (${detectedHeight}p)` : 'Auto (HD)'}</span>
-                          {selectedQuality === 'auto' && <Check className="w-3.5 h-3.5" />}
+                          <span>{lvl.height}p</span>
+                          {selectedQuality === lvl.id && <Check className="w-4 h-4 text-[var(--brand-blue)]" />}
                         </button>
-                        {hlsLevels.map((lvl) => (
-                          <button
-                            key={lvl.id}
-                            type="button"
-                            onClick={() => handleQualityChange(lvl.id)}
-                            className={`w-full text-left px-2.5 py-1.5 rounded flex items-center justify-between cursor-pointer ${
-                              selectedQuality === lvl.id ? 'bg-white/15 text-[var(--brand-blue)] font-bold' : 'hover:bg-white/10'
-                            }`}
-                          >
-                            <span>{lvl.height}p</span>
-                            {selectedQuality === lvl.id && <Check className="w-3.5 h-3.5" />}
-                          </button>
-                        ))}
-                        {hlsLevels.length === 0 && (
-                          <p className="px-2.5 py-1 text-[11px] text-white/45">
-                            Single resolution stream from this server
-                          </p>
-                        )}
-                      </div>
+                      ))}
+                      {hlsLevels.length === 0 && (
+                        <p className="px-3 py-1.5 text-xs text-white/45">
+                          This source only offers one quality.
+                        </p>
+                      )}
                     </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -3749,10 +3652,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                     void video.requestPictureInPicture().catch(() => {});
                   }
                 }}
-                aria-label="Picture-in-Picture"
-                className="w-9 h-9 rounded-lg hover:bg-white/10 text-white/80 hover:text-white flex items-center justify-center transition-all cursor-pointer"
+                aria-label="Picture-in-picture"
+                title="Picture-in-picture"
+                className={iconBtn}
               >
-                <svg className="w-4 h-4 fill-none stroke-current" viewBox="0 0 24 24" strokeWidth="2">
+                <svg className="w-[18px] h-[18px] fill-none stroke-current" viewBox="0 0 24 24" strokeWidth="2">
                   <rect x="2" y="3" width="20" height="14" rx="2" />
                   <rect x="12" y="9" width="8" height="6" rx="1" fill="currentColor" fillOpacity="0.3" />
                 </svg>
@@ -3763,10 +3667,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             <button
               type="button"
               onClick={toggleFullscreen}
-              aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-              className="w-9 h-9 rounded-lg hover:bg-white/10 text-white/80 hover:text-white flex items-center justify-center transition-all cursor-pointer"
+              aria-label={isFullscreen ? 'Exit full screen' : 'Full screen'}
+              title="Full screen (F)"
+              className={iconBtn}
             >
-              {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+              {isFullscreen ? <Minimize className="w-[18px] h-[18px]" /> : <Maximize className="w-[18px] h-[18px]" />}
             </button>
           </div>
         </div>
@@ -3774,39 +3679,45 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
       {/* Episodes Picker Modal */}
       {showEpisodesModal && createPortal(
-        <div className="fixed inset-0 z-[9999999] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-8">
-          <div className="bg-[#111318] border border-white/10 rounded-2xl w-full max-w-4xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden text-white">
-            <div className="p-4 sm:p-6 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg sm:text-xl font-black">{title} - Season {modalSeason}</h2>
-                <p className="text-xs text-white/50 mt-0.5">Select an episode to stream</p>
+        <div
+          className="fixed inset-0 z-[9999999] bg-black/75 backdrop-blur-md flex items-center justify-center p-4 sm:p-8"
+          onClick={() => setShowEpisodesModal(false)}
+        >
+          <div
+            className="bg-neutral-900 border border-white/10 rounded-3xl w-full max-w-3xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden text-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 sm:px-7 pt-5 sm:pt-6 pb-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-lg sm:text-xl font-semibold truncate">{title}</h2>
+                <p className="text-sm text-white/50 mt-0.5">Season {modalSeason} · Pick an episode</p>
               </div>
               <div className="flex items-center gap-2">
                 <select
                   value={modalSeason}
                   onChange={(e) => setModalSeason(Number(e.target.value))}
-                  className="bg-black/80 text-white border border-white/20 rounded-xl px-3 py-2 text-xs font-bold focus:outline-none cursor-pointer"
+                  className="bg-white/10 hover:bg-white/15 text-white rounded-full px-4 h-10 text-sm font-medium focus:outline-none cursor-pointer appearance-none"
                 >
                   {resolvedSeasons.map((s) => (
-                    <option key={s.season_number} value={s.season_number}>
-                      Season {s.season_number} ({s.episode_count} eps)
+                    <option key={s.season_number} value={s.season_number} className="bg-neutral-900">
+                      Season {s.season_number} · {s.episode_count} {s.episode_count === 1 ? 'episode' : 'episodes'}
                     </option>
                   ))}
                 </select>
                 <button
                   type="button"
                   onClick={() => setShowEpisodesModal(false)}
-                  aria-label="Close episodes"
-                  className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                  aria-label="Close"
+                  className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer transition-colors"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3 scrollbar-thin">
+            <div className="flex-1 overflow-y-auto px-3 sm:px-5 pb-5 space-y-1.5 scrollbar-thin">
               {loadingSeasonEpisodes ? (
-                <div className="text-center py-12 text-white/50 text-sm">Loading Season {modalSeason} episodes...</div>
+                <div className="text-center py-14 text-white/50 text-sm">Loading episodes…</div>
               ) : seasonEpisodes.map((ep) => {
                 const isCurrent = modalSeason === season && ep.episode_number === episode;
                 return (
@@ -3817,50 +3728,47 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                       onSelectSeasonEpisode?.(modalSeason, ep.episode_number);
                       setShowEpisodesModal(false);
                     }}
-                    className={`press w-full text-left rounded-xl p-3 flex flex-col sm:flex-row items-start sm:items-center gap-4 border transition-all cursor-pointer ${
+                    className={`press w-full text-left rounded-2xl p-2.5 sm:p-3 flex flex-col sm:flex-row items-start sm:items-center gap-3 sm:gap-4 transition-all cursor-pointer ${
                       isCurrent
-                        ? 'bg-[var(--brand-blue)]/20 border-[var(--brand-blue)] shadow-md'
-                        : 'bg-white/5 border-white/10 hover:bg-white/10 hover:border-white/25'
+                        ? 'bg-white/10 ring-1 ring-white/25'
+                        : 'hover:bg-white/[0.07]'
                     }`}
                   >
-                    <div className="relative w-full sm:w-40 aspect-video rounded-lg bg-slate-800 overflow-hidden shrink-0">
+                    <div className="relative w-full sm:w-40 aspect-video rounded-xl bg-neutral-800 overflow-hidden shrink-0">
                       {ep.still_path ? (
                         <img
                           src={ep.still_path.startsWith('http') ? ep.still_path : `${IMAGE_BASE_URL}/w300${ep.still_path}`}
-                          alt={ep.name}
+                          alt=""
                           className="w-full h-full object-cover"
                           loading="lazy"
                         />
                       ) : (
-                        <div className="w-full h-full flex items-center justify-center text-white/40 text-xs font-semibold">
-                          No Thumbnail
+                        <div className="w-full h-full flex items-center justify-center text-white/35 text-xs">
+                          No preview
                         </div>
                       )}
-                      <div className="absolute bottom-2 left-2 bg-black/80 text-white text-[10px] font-bold px-2 py-0.5 rounded tabular-nums">
-                        S{modalSeason} · E{ep.episode_number}
-                      </div>
                     </div>
 
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
-                        <h3 className="text-sm sm:text-base font-bold truncate">
+                        <h3 className="text-sm sm:text-base font-semibold truncate">
                           {ep.episode_number}. {ep.name}
                         </h3>
                         {isCurrent && (
-                          <span className="bg-[var(--brand-blue)] text-white text-[10px] font-bold px-2 py-0.5 rounded shrink-0">
-                            Playing
+                          <span className="bg-white text-black text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0">
+                            Now playing
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-white/60 mt-1 line-clamp-2 leading-relaxed">
-                        {ep.overview || 'No synopsis available for this episode.'}
+                      <p className="text-sm text-white/55 mt-1 line-clamp-2 leading-relaxed">
+                        {ep.overview || 'No description yet.'}
                       </p>
                     </div>
                   </button>
                 );
               })}
               {!loadingSeasonEpisodes && seasonEpisodes.length === 0 && (
-                <div className="text-center py-12 text-white/50 text-sm">No episodes found for Season {modalSeason}.</div>
+                <div className="text-center py-14 text-white/50 text-sm">We couldn’t find any episodes for Season {modalSeason}.</div>
               )}
             </div>
           </div>
