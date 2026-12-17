@@ -1184,14 +1184,6 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
     <div className="flex flex-col h-full min-h-0 flex-1 bg-[#f5f7fb] dark:bg-[#080d17] text-slate-900 dark:text-white overflow-hidden transition-colors">
       {/* Guide Header */}
       <div className="flex items-stretch bg-white/90 dark:bg-[#0b1220]/95 backdrop-blur-xl border-b border-slate-200/80 dark:border-white/[0.07] shrink-0 transition-colors">
-        <div className="hidden sm:flex items-center gap-2 px-4 border-r border-slate-200 dark:border-[#1c2a48] shrink-0">
-          <span className="relative flex h-2.5 w-2.5">
-            <span className="absolute inline-flex h-full w-full rounded-full bg-rose-400/60 animate-ping" />
-            <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-rose-500" />
-          </span>
-          <span className="text-[11px] font-bold tracking-[0.16em] text-slate-800 dark:text-slate-100">LIVE TV</span>
-        </div>
-
         {isGuideVisible ? (
           <div
             onWheel={handleCategoryWheel}
@@ -1629,10 +1621,6 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                   <p className="text-[9px] font-bold tracking-[0.2em] uppercase text-[var(--brand-blue)] mb-1">The channel guide</p>
                   <h3 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">Find your next watch</h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{filteredChannels.length.toLocaleString()} channels to explore</p>
-                </div>
-                <div className="shrink-0 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-[9px] font-bold tracking-wide">
-                  <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                  LIVE
                 </div>
               </div>
               <div className="flex items-center gap-2">
