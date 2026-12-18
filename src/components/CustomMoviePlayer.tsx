@@ -286,10 +286,15 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const hasPlayedPrerollRef = useRef<Record<string, boolean>>({});
   const streamsEpisodeKeyRef = useRef<string>('');
   const [isPrerollPlaying, setIsPrerollPlaying] = useState(true);
+  const [prerollCurrentTime, setPrerollCurrentTime] = useState(0);
+  const [prerollDuration, setPrerollDuration] = useState(0);
 
   const stopPrerollPlayback = useCallback(() => {
     isPrerollActiveRef.current = false;
     setIsPrerollActive(false);
+    setPrerollCurrentTime(0);
+    setPrerollDuration(0);
+    setIsPrerollPlaying(true);
     const pv = prerollVideoRef.current;
     if (pv) {
       try {
@@ -2812,8 +2817,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     }
   }, [hoverTime, hoverPosition, duration]);
 
-  const progressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
-  const bufferedPercent = duration > 0 ? (bufferedTime / duration) * 100 : 0;
+  const effectiveCurrentTime = isPrerollActive ? prerollCurrentTime : currentTime;
+  const effectiveDuration = isPrerollActive ? (prerollDuration || 5) : duration;
+  const progressPercent = effectiveDuration > 0 ? (effectiveCurrentTime / effectiveDuration) * 100 : 0;
+  const bufferedPercent = effectiveDuration > 0 ? (bufferedTime / effectiveDuration) * 100 : 0;
 
   // Shared look & feel for floating menus and round icon buttons
   const menuSurface =
@@ -2984,11 +2991,20 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 if (!pv) return;
                 pv.volume = volume;
                 pv.muted = isMuted;
+                setPrerollDuration(pv.duration || 0);
                 pv.play().catch(() => {
                   // Browser autoplay fallback if unmuted blocked
                   pv.muted = true;
                   pv.play().catch(() => finishPreroll());
                 });
+              }}
+              onTimeUpdate={() => {
+                const pv = prerollVideoRef.current;
+                if (pv) setPrerollCurrentTime(pv.currentTime);
+              }}
+              onDurationChange={() => {
+                const pv = prerollVideoRef.current;
+                if (pv && pv.duration) setPrerollDuration(pv.duration);
               }}
               onPlay={() => setIsPrerollPlaying(true)}
               onPause={() => setIsPrerollPlaying(false)}
@@ -3379,9 +3395,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
             {/* Time Indicator */}
             <div className="ml-1 text-sm tabular-nums text-white/85 flex items-center gap-1.5">
-              <span>{formatTime(currentTime)}</span>
+              <span>{formatTime(effectiveCurrentTime)}</span>
               <span className="text-white/35">/</span>
-              <span className="text-white/60">{formatTime(duration)}</span>
+              <span className="text-white/60">{formatTime(effectiveDuration)}</span>
             </div>
           </div>
 
