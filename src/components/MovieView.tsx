@@ -162,9 +162,10 @@ const HeroSection = React.memo(function HeroSection({
 
   return (
     <section
-      className="relative w-full min-h-[300px] sm:min-h-[420px] lg:min-h-[460px] rounded-3xl overflow-hidden bg-slate-950 shadow-[0_24px_70px_-30px_rgba(0,0,0,0.65)] cursor-pointer group ring-1 ring-black/5 dark:ring-white/10"
+      className="relative w-full min-h-[340px] sm:min-h-[460px] lg:min-h-[520px] rounded-3xl overflow-hidden bg-slate-950 shadow-[0_32px_80px_-30px_rgba(0,0,0,0.7)] cursor-pointer group ring-2 ring-black/5 dark:ring-white/10 hover:shadow-2xl transition-shadow"
       onClick={() => onOpenDetails(featuredItem)}
       onMouseEnter={() => tmdbService.prefetchDetails(featuredItem.id, isTV ? 'tv' : 'movie')}
+      onFocus={() => tmdbService.prefetchDetails(featuredItem.id, isTV ? 'tv' : 'movie')}
     >
       {backdropUrl && (
         <img
@@ -173,55 +174,56 @@ const HeroSection = React.memo(function HeroSection({
           loading="eager"
           decoding="async"
           fetchPriority="high"
-          className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-1000 ease-out group-hover:scale-[1.035]"
+          className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-1500 ease-out hover:scale-[1.04] transition-all"
           onError={(e) => { (e.target as HTMLImageElement).src = '/placeholder-poster.svg'; }}
         />
       )}
 
-      {/* Soft cinema lighting keeps the artwork readable without feeling boxed in. */}
-      <div className="absolute inset-0 bg-gradient-to-t from-[#07080c] via-[#07080c]/45 to-black/10" />
-      <div className="absolute inset-0 bg-gradient-to-r from-[#07080c]/90 via-[#07080c]/45 to-transparent" />
-      <div className="absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-black/35 to-transparent" />
+      {/* Sophisticated cinema lighting with layered gradients for depth */}
+      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-950/50 to-slate-950/30" />
+      <div className="absolute inset-0 bg-gradient-to-r from-slate-950/80 via-slate-950/40 to-transparent" />
+      <div className="absolute inset-x-0 bottom-0 h-1/4 bg-gradient-to-t from-slate-950/40 to-transparent" />
 
-      <div className="relative z-10 h-full min-h-[300px] sm:min-h-[420px] lg:min-h-[460px] flex flex-col justify-end p-5 sm:p-8 lg:p-10">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-          <div className="max-w-2xl space-y-3">
-            <div className="flex flex-wrap items-center gap-2 text-xs sm:text-[13px] font-medium text-white/80 tabular-nums">
+      <div className="relative z-10 h-full min-h-[340px] sm:min-h-[460px] lg:min-h-[520px] flex flex-col justify-end p-6 sm:p-8 lg:p-10">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-8">
+          <div className="max-w-2xl space-y-4">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs sm:text-[13px] font-medium text-slate/60 tabular-nums">
               <span className="font-semibold text-[var(--brand-blue)]">Picked for you</span>
               {date ? (
                 <>
-                  <span aria-hidden="true" className="text-white/40">·</span>
-                  <span>{date.slice(0, 4)}</span>
+                  <span aria-hidden="true" className="text-slate/40">·</span>
+                  <span className="text-slate/50 capitalize">{date.slice(0, 4)}</span>
                 </>
               ) : null}
               {featuredItem.vote_average ? (
                 <>
-                  <span aria-hidden="true" className="text-white/40">·</span>
-                  <span className="text-amber-400 font-semibold">★ {featuredItem.vote_average.toFixed(1)}</span>
+                  <span aria-hidden="true" className="text-slate/40">·</span>
+                  <span className="text-amber-400 font-semibold tracking-tighter">★ {featuredItem.vote_average.toFixed(1)}</span>
                 </>
               ) : null}
-              <span aria-hidden="true" className="text-white/40">·</span>
-              <span>{isTV ? 'Series' : 'Movie'}</span>
+              <span aria-hidden="true" className="text-slate/40">·</span>
+              <span className="font-medium text-slate/50">{isTV ? 'Series' : 'Movie'}</span>
             </div>
 
-            <h2 className="text-2xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-white leading-[1.08] text-balance">
+            <h1
+              className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tighter text-white balance leading-[1.1]">
               {title}
-            </h2>
+            </h1>
 
             {featuredItem.overview && (
-              <p className="text-xs sm:text-sm lg:text-[15px] text-white/75 line-clamp-2 max-w-xl leading-relaxed">
+              <p className="mt-2 text-sm sm:text-base lg:text-lg text-slate/60 leading-relaxed max-w-xl">
                 {featuredItem.overview}
               </p>
             )}
 
-            <div className="flex flex-wrap items-center gap-3 pt-1">
+            <div className="mt-4 flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onWatchNow(featuredItem);
                 }}
-                className="inline-flex items-center gap-2.5 bg-white text-slate-950 hover:bg-slate-200 px-6 py-3 rounded-xl text-xs sm:text-sm font-bold shadow-lg shadow-black/20 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-3 bg-white/90 backdrop-blur-sm px-7 py-3 rounded-full text-sm font-medium text-slate-950 hover:bg-white transition-all duration-200 cursor-pointer shadow-sm shadow-black/10"
               >
                 <Play className="w-4 h-4 fill-current" /> Watch now
               </button>
@@ -231,16 +233,16 @@ const HeroSection = React.memo(function HeroSection({
                   e.stopPropagation();
                   onOpenDetails(featuredItem);
                 }}
-                className="inline-flex items-center gap-2 bg-white/10 hover:bg-white/20 text-white backdrop-blur-md border border-white/20 px-5 py-3 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-2.5 bg-white/80 backdrop-blur-sm border border-white/10 rounded-full px-5 py-2.5 text-sm font-medium text-slate-400 hover:text-slate-800 transition-all duration-200 cursor-pointer whitespace-nowrap"
               >
-                <Info className="w-4 h-4" /> Take a look
+                <Info className="w-3.5 h-3.5" /> Take a look
               </button>
             </div>
           </div>
 
           {spotlightCandidates.length > 1 && (
             <div
-              className="hidden lg:flex items-center gap-2.5 shrink-0"
+              className="hidden lg:flex items-center gap-3.5 shrink-0"
               onClick={(e) => e.stopPropagation()}
             >
               {spotlightCandidates.slice(0, 4).map((candidate) => {
@@ -256,10 +258,8 @@ const HeroSection = React.memo(function HeroSection({
                     title={cTitle}
                     aria-label={`Show ${cTitle}`}
                     onClick={() => onSelectSpotlight(candidate)}
-                    className={`relative w-24 h-14 rounded-xl overflow-hidden transition-all duration-200 cursor-pointer border ${
-                      isActive
-                        ? 'border-white scale-105 shadow-xl ring-2 ring-white/30'
-                        : 'border-white/20 opacity-65 hover:opacity-100 hover:scale-[1.03]'
+                    className={`relative w-28 h-16 rounded-xl overflow-hidden transition-all duration-200 cursor-pointer border ${
+                      isActive ? 'border-white scale-105 shadow-xl ring-2 ring-white/30' : 'border-white/20 opacity-65 hover:opacity-100 hover:scale-[1.03]'
                     }`}
                   >
                     {thumb ? (
@@ -297,11 +297,14 @@ const MovieCard = React.memo(function MovieCard({
 
   return (
     <div
-      className="group cursor-pointer flex flex-col"
+      className="group cursor-pointer flex flex-col hover:translate-y--[-2] transition-transform duration-200"
       onClick={() => onSelect(item)}
       onMouseEnter={() => tmdbService.prefetchDetails(item.id, isTV ? 'tv' : 'movie')}
+      onMouseLeave={() => {}}
     >
-      <div className="relative aspect-[2/3] w-full rounded-2xl overflow-hidden bg-slate-200 dark:bg-slate-900 shadow-sm ring-1 ring-black/5 dark:ring-white/[0.06] group-hover:shadow-2xl group-hover:shadow-black/20 transition-all duration-300 group-hover:-translate-y-1">
+      <div
+        className="relative aspect-[2/3] w-full rounded-2xl overflow-hidden bg-slate-200 dark:bg-slate-900 shadow-sm ring-1 ring-black/5 dark:ring-white/[0.06] group-hover:shadow-lg group-hover:shadow-black/15 transition-all duration-300"
+      >
         {posterUrl ? (
           <img
             src={posterUrl}
@@ -309,7 +312,7 @@ const MovieCard = React.memo(function MovieCard({
             loading="eager"
             decoding={index < 15 ? 'sync' : 'async'}
             fetchPriority={index < 15 ? 'high' : 'auto'}
-            className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
+            className="w-full h-full object-cover transition-transform ease-out transition-all duration-500 hover:scale-[105%] transition-shadow"
             onError={(e) => { (e.target as HTMLImageElement).src = '/placeholder-poster.svg'; }}
           />
         ) : (
@@ -318,30 +321,40 @@ const MovieCard = React.memo(function MovieCard({
           </div>
         )}
 
-        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center justify-center">
-          <div className="w-12 h-12 rounded-full bg-white/95 text-slate-950 flex items-center justify-center shadow-xl transition-transform duration-200 scale-90 group-hover:scale-100">
+        <div
+          className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center justify-center"
+        >
+          <div
+            className="w-12 h-12 rounded-full bg-white/95 text-slate-950 flex items-center justify-center shadow-md transition-transform duration-200 scale-90 group-hover:scale-100"
+          >
             <Play className="w-5 h-5 fill-current translate-x-0.5" />
           </div>
         </div>
 
         {typeof rank === 'number' && (
-          <span className="absolute bottom-2 left-2.5 text-2xl sm:text-3xl font-black tracking-tighter text-white/95 drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] tabular-nums select-none">
+          <span
+            className="absolute bottom-2 left-2.5 text-lg sm:text-xl font-black tracking-tighter text-white/95 drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] tabular-nums select-none"
+          >
             {rank}
           </span>
         )}
 
         {item.vote_average ? (
-          <span className="absolute top-2 right-2 px-2 py-1 rounded-lg bg-black/70 backdrop-blur-sm text-[11px] font-semibold text-amber-400 tabular-nums">
+          <span
+            className="absolute top-2 right-2 px-2 py-1 rounded-lg bg-black/70 backdrop-blur-sm text-[12px] font-semibold text-amber-400 tabular-nums"
+          >
             ★ {item.vote_average.toFixed(1)}
           </span>
         ) : null}
       </div>
 
-      <div className="pt-2.5 px-0.5 space-y-0.5">
-        <h4 className="text-xs sm:text-[13px] font-semibold text-slate-900 dark:text-white/95 line-clamp-1 group-hover:text-[var(--brand-blue)] transition-colors">
+      <div className="pt-3 px-0.5 space-y-1">
+        <h4
+          className="text-xs sm:text-sm font-medium text-slate-900 dark:text-white/95 line-clamp-1 group-hover:text-[var(--brand-blue)] transition-colors"
+        >
           {name}
         </h4>
-        <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-white/55 tabular-nums">
+        <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-white/55 tabular-nums">
           {date ? <span>{date.slice(0, 4)}</span> : null}
           {date ? <span aria-hidden="true">·</span> : null}
           <span>{isTV ? 'Series' : 'Movie'}</span>
@@ -1039,7 +1052,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
           </div>
 
           {isLoading && items.length === 0 ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 sm:gap-5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-6 sm:gap-8">
               {Array.from({ length: 12 }).map((_, i) => (
                 <div key={i} className="space-y-2.5 animate-pulse">
                   <div className="aspect-[2/3] w-full rounded-2xl bg-slate-200 dark:bg-white/10" />
@@ -1070,7 +1083,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
               )}
             </div>
           ) : (
-            <div className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 sm:gap-5 transition-opacity duration-150 ${isLoading ? 'opacity-65' : 'opacity-100'}`}>
+            <div className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-6 sm:gap-8 transition-opacity duration-150 ${isLoading ? 'opacity-65' : 'opacity-100'}`}>
               {gridItems.map((item, index) => {
                 const mType = item.media_type || (item.first_air_date && !item.title ? 'tv' : 'movie');
                 return (

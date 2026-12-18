@@ -1347,7 +1347,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
       <div
         key={track.id}
         onClick={() => playTrackFromList(track, list)}
-        className={`group flex items-center gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2 min-h-[56px] rounded-xl cursor-pointer transition-colors ${
+        className={`group flex items-center gap-3 sm:gap-4 px-3 sm:px-4 py-3 min-h-[60px] rounded-xl cursor-pointer transition-all duration-200 group-hover:scale-102 shadow-sm ${
           active
             ? 'bg-[var(--brand-blue)]/10 text-[var(--brand-blue)] dark:bg-white/[0.08] dark:text-white'
             : 'hover:bg-slate-100/80 dark:hover:bg-white/[0.05]'
@@ -1573,7 +1573,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
       {/* Slim Docked Mini-Player when User Switches to Another Frosted Tab While Music Plays */}
       {!isActive && currentTrack && (
-        <div className="fixed bottom-4 right-4 left-4 sm:left-auto z-[90] flex items-center gap-2.5 sm:max-w-sm px-3 py-2 rounded-2xl bg-white/95 dark:bg-[#111625]/95 border border-slate-200/80 dark:border-white/10 shadow-xl backdrop-blur-md">
+        <div className="fixed bottom-4 right-4 left-4 sm:left-auto z-[90] flex items-center gap-3 sm:max-w-sm max-w-md px-4 py-3 rounded-3xl bg-white/95 dark:bg-[#111625]/95 border border-slate-200/80 dark:border-white/10 shadow-2xl backdrop-blur-md transition-all duration-300 hover:shadow-3xl">
           <button
             type="button"
             onClick={() => onReturnToMusic?.()}
@@ -1581,10 +1581,10 @@ export const MusicView: React.FC<MusicViewProps> = ({
           >
             <CoverImage src={currentTrack.cover} alt={currentTrack.title} className="w-10 h-10" />
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+              <div className="text-sm font-medium text-slate-950 dark:text-white/90 truncate">
                 {currentTrack.title}
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              <div className="text-sm text-slate-500 dark:text-slate-400/80 truncate">
                 {currentTrack.artist}
               </div>
             </div>
@@ -2517,7 +2517,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       <CoverImage src={item.cover} alt={item.title} className="w-10 h-10" />
                       <div className="min-w-0 flex-1">
                         <div className="text-xs font-medium truncate">{item.title}</div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{item.artist}</div>
+                        <div className="text-sm text-slate-500 dark:text-slate-400/80 truncate">{item.artist}</div>
                       </div>
                     </button>
                   );
