@@ -695,7 +695,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
 
         {/* Streaming providers */}
         {!query && (
-          <section aria-label="Streaming providers" className="relative h-full min-h-[560px] sm:min-h-[720px] lg:min-h-[880px]">
+          <section aria-label="Streaming providers" className="relative w-96 max-w-lg aspect-[16/9]">
             <div className="flex items-center justify-between mb-3">
               <div>
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white">Your streaming services</h2>
