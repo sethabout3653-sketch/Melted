@@ -679,7 +679,10 @@ export default function App() {
         }}
       />
       <AppCanvasBackground themeConfig={themeConfig} isDark={theme === 'dark'} />
-      <div 
+      <motion.div 
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.3, ease: 'easeOut' }}
         className={`relative z-10 text-slate-900 dark:text-slate-100 flex font-sans selection:bg-[var(--brand-blue)] selection:text-white dark:border-slate-900 transition-colors overflow-hidden ${
           themeConfig.bgMode !== 'solid' || (themeConfig.bgSolidColor !== '#090d16' && themeConfig.bgSolidColor !== '#0a1128')
             ? 'bg-white/90 dark:bg-transparent'
@@ -961,7 +964,7 @@ export default function App() {
         />
       )}
 
-      </div>
+      </motion.div>
     </>
   );
 }
