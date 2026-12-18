@@ -137,6 +137,14 @@ function formatTime(totalSeconds: number): string {
   return `${mins}:${rem.toString().padStart(2, '0')}`;
 }
 
+function formatDuration(durationMs: number): string {
+  if (!durationMs || durationMs <= 0) return '—';
+  const totalSecs = Math.floor(durationMs / 1000);
+  const mins = Math.floor(totalSecs / 60);
+  const secs = totalSecs % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
 function loadStoredTracks(key: string): MusicTrack[] {
   try {
     const raw = localStorage.getItem(key);
