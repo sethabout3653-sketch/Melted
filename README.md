@@ -67,6 +67,30 @@ npm ci
 
 ---
 
+## Music Tab (Spotify‑like Structure)
+
+Below is an example layout that mimics Spotify’s navigation hierarchy for a music tab:
+
+```
+- Home
+- Search
+  - Genres & Moods
+  - New Releases
+  - Charts
+- Your Library
+  - Playlists
+  - Artists
+  - Albums
+  - Podcasts
+- Now Playing
+  - Track info
+  - Controls (Play/Pause, Next, Previous, Shuffle, Repeat)
+  - Progress bar
+```
+
+You can implement this structure using a simple router or component hierarchy in your front‑end framework. Each item can be a route/component that loads the corresponding view.
+
+
 ## Configuration
 
 All configurable options are stored in the `.env` file. Refer to `.env.example` for a full list of supported variables.
