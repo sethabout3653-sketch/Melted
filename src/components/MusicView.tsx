@@ -204,14 +204,6 @@ const CoverImage: React.FC<{
 
   if (!src || failed) {
     return (
-    <div className="bg-[#121212] text-white h-full flex flex-col">
-      {/* Spotify-like header */}
-      <div className="flex items-center p-4 space-x-4">
-        <img src="/spotify-logo.svg" alt="Spotify" className="h-8 w-8" />
-        <h1 className="text-xl font-semibold">Music</h1>
-      </div>
-      {/* Rest of the component remains unchanged */}
-      
       <div
         className={`${className} ${rounded} bg-slate-200 dark:bg-white/[0.07] text-slate-400 dark:text-slate-500 flex items-center justify-center shrink-0 select-none`}
       >
