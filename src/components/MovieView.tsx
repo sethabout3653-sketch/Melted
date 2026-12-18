@@ -757,7 +757,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
                       setSelectedProviderId((prev) => (prev === prov.id ? null : prov.id));
                     }}
                     style={isSelected ? { borderColor: prov.accentColor, boxShadow: `0 10px 26px -6px ${prov.accentColor}55` } : undefined}
-                    className={`group relative flex-1 min-w-[160px] sm:min-w-[190px] xl:min-w-0 flex items-center justify-center h-24 sm:h-28 px-4 xl:px-3 rounded-2xl overflow-hidden transition-all duration-200 cursor-pointer border hover:-translate-y-0.5 ${
+                    className={`group relative flex-1 min-w-[160px] sm:min-w-[190px] xl:min-w-0 flex items-center justify-center h-32 sm:h-40 px-4 xl:px-3 rounded-2xl overflow-hidden transition-all duration-200 cursor-pointer border hover:-translate-y-0.5 ${
                       isSelected
                         ? prov.darkSurfaceOnly
                           ? 'bg-[#1a1f2c] text-white'
