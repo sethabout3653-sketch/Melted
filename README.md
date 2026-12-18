@@ -1,16 +1,96 @@
-# Melted Project
+# Melted
 
-This is the README for the Melted project. It provides an overview of the repository, usage instructions, and contribution guidelines.
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Overview
+Melted is a lightweight demo project that showcases a collection of scripts and utilities. It is intended for educational purposes and as a starting point for new developers to explore a well‑structured Node.js codebase.
 
-Melted is a sample project used for demonstration purposes. It contains various scripts and resources.
+---
+
+## Table of Contents
+
+- [Features](#features)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Configuration](#configuration)
+- [Contributing](#contributing)
+- [License](#license)
+
+---
+
+## Features
+
+- Simple, modular script layout
+- Example environment configuration (`.env.example`)
+- Basic CI workflow via GitHub Actions (see `.github/workflows`)
+- Ready‑to‑run npm scripts for linting, testing and building
+
+---
+
+## Installation
+
+```bash
+# Clone the repository
+git clone https://github.com/your-username/Melted.git
+cd Melted
+
+# Install dependencies
+npm ci
+```
+
+> **Note**: The project uses a lockfile, so `npm ci` ensures a reproducible install.
+
+---
 
 ## Usage
 
-- Clone the repository.
-- Follow the instructions in the documentation to get started.
+1. Copy the example environment file and adjust values as needed:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Run the development script:
+
+   ```bash
+   npm run dev
+   ```
+
+   This will start the application in watch mode.
+
+3. For a production build:
+
+   ```bash
+   npm run build
+   ```
+
+   The compiled output will be placed in the `dist/` directory.
+
+---
+
+## Configuration
+
+All configurable options are stored in the `.env` file. Refer to `.env.example` for a full list of supported variables.
+
+---
 
 ## Contributing
 
-Feel free to open issues or submit pull requests.
+Contributions are welcome! Please follow these steps:
+
+1. Fork the repository.
+2. Create a feature branch (`git checkout -b feature/your-feature`).
+3. Commit your changes with clear messages.
+4. Open a pull request describing the changes.
+
+Make sure to run the linting and tests before submitting:
+
+```bash
+npm run lint
+npm test
+```
+
+---
+
+## License
+
+This project is licensed under the MIT License – see the [LICENSE](LICENSE) file for details.
