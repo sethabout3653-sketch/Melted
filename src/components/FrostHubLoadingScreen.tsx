@@ -7,6 +7,7 @@ interface FrostHubLoadingScreenProps {
 export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({ onComplete }) => {
   const [phase, setPhase] = useState<'visible' | 'fading' | 'done'>('visible');
   const audioPlayedRef = useRef(false);
+  const isFirstVisitRef = useRef(true);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
