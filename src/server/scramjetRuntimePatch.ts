@@ -65,7 +65,7 @@ export function patchScramjetRuntimeJs(code: string): string {
 
   // 3. Guard Function constructor proxy with fast-path and try/catch fallback
   out = out.replace(
-    'function n(e,t){let r=e.call().toString(),n=(0,i.o)(`return ${r}`,"(function proxy)",t.context,t.meta);e.return(e.fn(n)())}',
+    'function n(e,t){let o=e.call().toString(),n=(0,i.o)(`return ${r}`,"(function proxy)",t.context,t.meta);e.return(e.fn(n)())}',
     `function n(e,t){let o=e.call(),r=o.toString();if(!${EVAL_PROXY_SENSITIVE_RE}.test(r)){e.return(o);return}try{let n=(0,i.o)(\`return \${r}\`,"(function proxy)",t.context,t.meta);e.return(e.fn(n)())}catch{e.return(o)}}`
   );
 
