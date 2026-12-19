@@ -40,6 +40,7 @@ import { ChatView } from './components/ChatView';
 import { MovieView } from './components/MovieView';
 import { MusicView } from './components/MusicView';
 import { LiveTVView } from './components/LiveTVView';
+import { AssistantView } from './components/AssistantView';
 import { ThemeSelectorModal } from './components/ThemeSelectorModal';
 import { PersistentVoiceDock } from './components/PersistentVoiceDock';
 import { StartupTabConfigModal } from './components/StartupTabConfigModal';
@@ -615,7 +616,7 @@ export default function App() {
 
   // Sync scrolling and overflow based on active tab or game
   useEffect(() => {
-    if (currentTab === 'chat' || activeGame) {
+    if (currentTab === 'chat' || currentTab === 'assistant' || activeGame) {
       document.body.style.overflow = 'hidden';
       document.documentElement.style.overflow = 'hidden';
     } else {
@@ -683,10 +684,10 @@ export default function App() {
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={{ duration: 0.3, ease: 'easeOut' }}
-        className={`relative z-10 text-slate-900 dark:text-slate-100 flex font-sans selection:bg-[var(--brand-blue)] selection:text-white dark:border-slate-900 transition-colors overflow-hidden ${
+        className={`relative z-10 text-slate-900 dark:text-slate-100 flex font-sans selection:bg-[var(--brand-blue)] selection:text-white transition-colors overflow-hidden ${
           themeConfig.bgMode !== 'solid' || (themeConfig.bgSolidColor !== '#090d16' && themeConfig.bgSolidColor !== '#0a1128')
             ? 'bg-white/90 dark:bg-transparent'
-            : 'bg-[#f8fafc] dark:bg-slate-950'
+            : 'bg-[#f8f9fa] dark:bg-[var(--brand-navy-bg)]'
         } h-[100dvh] max-h-[100dvh] pb-[env(safe-area-inset-bottom)]`}
         style={
           theme === 'dark' && themeConfig.bgMode === 'solid'
@@ -726,6 +727,17 @@ export default function App() {
             className="flex-1 flex flex-col min-h-0 h-full w-full"
           >
             <ChatView globalChat={globalChat} initialChannel={targetChatChannel} />
+          </motion.div>
+        ) : currentTab === 'assistant' ? (
+          <motion.div
+            key="assistant-tab-view"
+            variants={tabTransition}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            className="flex-1 flex flex-col min-h-0 h-full w-full overflow-hidden"
+          >
+            <AssistantView onNavigateTab={(tab) => setCurrentTab(tab)} />
           </motion.div>
         ) : currentTab === 'movies' ? (
           <motion.div
@@ -790,60 +802,69 @@ export default function App() {
 
             {/* Search status */}
             {searchQuery && (
-              <div className="mb-4 sm:mb-8 flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 px-4 sm:px-6 py-2.5 sm:py-4 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm">
-                <div className="flex items-center gap-2.5 sm:gap-3 text-xs sm:text-sm text-slate-600 dark:text-slate-300 font-medium">
-                  <Search className="w-4 h-4 sm:w-5 sm:h-5 text-[var(--brand-blue)] dark:text-[var(--brand-accent-tint)] shrink-0" />
+              <motion.div
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                className="mb-5 flex items-center justify-between gap-3 py-2 border-b border-slate-200/70 dark:border-white/[0.07]"
+              >
+                <div className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+                  <Search className="w-4 h-4 text-[var(--brand-blue)] shrink-0" />
                   <span>
-                    <strong className="text-slate-900 dark:text-white">{filteredGames.length}</strong> {filteredGames.length === 1 ? 'result' : 'results'} for &ldquo;{searchQuery}&rdquo;
+                    <strong className="font-semibold text-slate-900 dark:text-white tabular-nums">{filteredGames.length}</strong>{' '}
+                    {filteredGames.length === 1 ? 'game' : 'games'} matching &ldquo;{searchQuery}&rdquo;
                   </span>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    onClick={() => setSearchQuery('')}
-                    className="text-sm text-[var(--brand-blue)] dark:text-[var(--brand-accent-tint)] hover:opacity-80 font-semibold cursor-pointer px-3 py-1 rounded-full hover:bg-[var(--brand-blue)]/10 transition-colors shrink-0"
-                  >
-                    Clear
-                  </button>
-                </div>
-              </div>
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="press text-xs font-semibold text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white cursor-pointer px-2.5 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.07] transition-colors shrink-0"
+                >
+                  Clear search
+                </button>
+              </motion.div>
             )}
 
             {/* Empty State */}
             {filteredGames.length === 0 ? (
-              <div className="py-24 text-center bg-white dark:bg-slate-900 rounded-3xl border border-slate-100 dark:border-slate-800 p-12 max-w-lg mx-auto space-y-6 shadow-xl shadow-slate-200/20 dark:shadow-none">
-                <div className="w-16 h-16 rounded-2xl bg-[var(--brand-blue)]/15 text-[var(--brand-blue)] dark:text-[var(--brand-accent-tint)] flex items-center justify-center mx-auto">
-                  <Gamepad2 className="w-8 h-8" />
+              <motion.div
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                className="py-20 text-center max-w-md mx-auto space-y-4"
+              >
+                <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-white/[0.06] text-slate-400 dark:text-slate-400 flex items-center justify-center mx-auto">
+                  <Gamepad2 className="w-6 h-6" />
                 </div>
-                <h3 className="text-xl font-semibold text-slate-900 dark:text-white">
-                  {showFavoritesOnly ? 'Nothing saved yet' : 'No games found'}
-                </h3>
-                <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                  {showFavoritesOnly
-                    ? 'Tap the heart on any game in this library to keep it here for quick access.'
-                    : searchQuery ? `Nothing turned up for "${searchQuery}" in Frosted games. Try another search or browse all games.` : 'Try another category or switch libraries.'}
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-3">
+                <div className="space-y-1.5">
+                  <h3 className="text-lg font-semibold text-slate-900 dark:text-white">
+                    {showFavoritesOnly ? 'No saved games yet' : 'No matching games'}
+                  </h3>
+                  <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+                    {showFavoritesOnly
+                      ? 'Tap the heart on any game to keep it right here.'
+                      : searchQuery
+                        ? `Nothing matched "${searchQuery}". Try another title or browse the full catalog.`
+                        : 'Try another category or switch libraries.'}
+                  </p>
+                </div>
+                <div className="pt-2">
                   <button
+                    type="button"
                     onClick={() => {
                       setSearchQuery('');
                       setSelectedCategory('All');
                       setShowFavoritesOnly(false);
                     }}
-                    className={`px-6 py-3 active:scale-95 text-sm font-semibold rounded-full transition duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
-                      searchQuery
-                        ? 'bg-slate-100 hover:bg-slate-200 text-slate-800 dark:bg-white/10 dark:hover:bg-white/15 dark:text-white'
-                        : 'bg-[var(--brand-blue)] hover:opacity-90 text-white shadow-md shadow-[var(--brand-blue-glow)]'
-                    }`}
+                    className="press px-5 py-2.5 text-sm font-semibold rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 transition-colors cursor-pointer"
                   >
-                    Show all {libraryGames.length} games
+                    Browse all {libraryGames.length} games
                   </button>
                 </div>
-              </div>
+              </motion.div>
             ) : (
-              /* Game Grid - Animated Container */
-              <div 
-                className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4 lg:gap-5"
-              >
+              /* Game Grid */
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-x-3.5 gap-y-5 sm:gap-x-4 sm:gap-y-6 lg:gap-x-5 lg:gap-y-7">
                 {visibleGames.map((game, index) => (
                   <GameCard
                     key={game.id}
@@ -859,44 +880,44 @@ export default function App() {
 
             {/* Load More Pagination & Auto-Scroll Sentinel */}
             {hasMore && (
-              <div ref={loadMoreSentinelRef} className="mt-12 flex flex-wrap items-center justify-center gap-3">
+              <div ref={loadMoreSentinelRef} className="mt-12 flex flex-wrap items-center justify-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => setVisibleCount((prev) => Math.min(filteredGames.length, prev + 120))}
-                  className="inline-flex items-center gap-3 px-6 py-3 bg-white hover:bg-slate-50 active:scale-95 text-slate-900 font-medium text-sm rounded-full border border-slate-200 hover:border-[var(--brand-blue)]/40 transition duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shadow-sm dark:bg-[#181824] dark:hover:bg-[#202030] dark:text-white dark:border-[#2a2a3e]"
+                  className="press inline-flex items-center gap-2.5 px-5 py-2.5 bg-white hover:bg-slate-50 text-slate-800 font-medium text-sm rounded-xl border border-slate-200/90 hover:border-slate-300 transition-colors cursor-pointer dark:bg-white/[0.05] dark:hover:bg-white/[0.09] dark:text-slate-100 dark:border-white/10"
                 >
-                  <span>Show more</span>
-                  <span className="text-xs bg-slate-100 dark:bg-[#090d16] px-2 py-0.5 rounded-full text-[var(--brand-blue)] font-semibold tabular-nums">
-                    {visibleCount} / {filteredGames.length}
+                  <span>Load more</span>
+                  <span className="text-xs text-slate-400 dark:text-slate-500 tabular-nums">
+                    {visibleCount} of {filteredGames.length}
                   </span>
                   <ArrowRight className="w-4 h-4 text-[var(--brand-blue)]" />
                 </button>
                 <button
                   type="button"
                   onClick={() => setVisibleCount(filteredGames.length)}
-                  className="inline-flex items-center gap-2 px-6 py-3 bg-[var(--brand-blue)] hover:opacity-90 active:scale-95 text-white font-medium text-sm rounded-full transition duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shadow-md shadow-[var(--brand-blue-glow)]"
+                  className="press inline-flex items-center gap-2 px-5 py-2.5 bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 font-semibold text-sm rounded-xl transition-colors cursor-pointer"
                 >
-                  <span>Show all {filteredGames.length}</span>
+                  <span>Show all</span>
                 </button>
               </div>
             )}
 
             </div>
 
-            {/* Footer */}
-            <footer className="mt-16 border-t border-slate-200 bg-slate-50 dark:border-[#1f1f2e] dark:bg-[#0d0d12] py-8 transition-colors">
+            {/* Minimal Footer */}
+            <footer className="mt-16 border-t border-slate-200/70 dark:border-white/[0.06] py-7 transition-colors">
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400 dark:text-slate-500">
                   <button
                     type="button"
                     onClick={handleGoHome}
-                    className="flex items-center gap-2 group cursor-pointer focus:outline-none"
+                    className="flex items-center gap-2 cursor-pointer focus:outline-none"
                   >
                     <FrostHubLogo size="sm" />
                   </button>
 
-                  <div className="text-slate-500 font-medium text-[11px]">
-                    &copy; {new Date().getFullYear()} Frosted. All rights reserved.
+                  <div className="text-[12px]">
+                    &copy; {new Date().getFullYear()} Frosted
                   </div>
                 </div>
               </div>

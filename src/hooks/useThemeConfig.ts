@@ -15,42 +15,43 @@ export interface ThemeConfig {
 }
 
 export const ACCENT_PRESETS = [
-  { name: 'Frosted Blue', color: '#2563eb', hover: '#1d4ed8', glow: 'rgba(37, 99, 235, 0.4)' },
-  { name: 'Emerald Cyber', color: '#10b981', hover: '#059669', glow: 'rgba(16, 185, 129, 0.4)' },
-  { name: 'Amethyst Purple', color: '#8b5cf6', hover: '#7c3aed', glow: 'rgba(139, 92, 246, 0.4)' },
-  { name: 'Electric Crimson', color: '#f43f5e', hover: '#e11d48', glow: 'rgba(244, 63, 94, 0.4)' },
-  { name: 'Amber Gold', color: '#f59e0b', hover: '#d97706', glow: 'rgba(245, 158, 11, 0.4)' },
-  { name: 'Neon Pink', color: '#ec4899', hover: '#db2777', glow: 'rgba(236, 72, 153, 0.4)' },
-  { name: 'Teal Ocean', color: '#14b8a6', hover: '#0d9488', glow: 'rgba(20, 184, 166, 0.4)' },
-  { name: 'Cyber Sunset', color: '#ff5e36', hover: '#e04822', glow: 'rgba(255, 94, 54, 0.4)' },
-  { name: 'Obsidian Slate', color: '#64748b', hover: '#475569', glow: 'rgba(100, 116, 139, 0.4)' },
+  { name: 'Glacier Sky', color: '#0ea5e9', hover: '#0284c7', glow: 'rgba(14, 165, 233, 0.28)' },
+  { name: 'Cobalt', color: '#2563eb', hover: '#1d4ed8', glow: 'rgba(37, 99, 235, 0.28)' },
+  { name: 'Sage Emerald', color: '#10b981', hover: '#059669', glow: 'rgba(16, 185, 129, 0.28)' },
+  { name: 'Iris Violet', color: '#8b5cf6', hover: '#7c3aed', glow: 'rgba(139, 92, 246, 0.28)' },
+  { name: 'Coral Rose', color: '#f43f5e', hover: '#e11d48', glow: 'rgba(244, 63, 94, 0.28)' },
+  { name: 'Warm Amber', color: '#f59e0b', hover: '#d97706', glow: 'rgba(245, 158, 11, 0.28)' },
+  { name: 'Blush Pink', color: '#ec4899', hover: '#db2777', glow: 'rgba(236, 72, 153, 0.28)' },
+  { name: 'Coastal Teal', color: '#14b8a6', hover: '#0d9488', glow: 'rgba(20, 184, 166, 0.28)' },
+  { name: 'Terracotta', color: '#f97316', hover: '#ea580c', glow: 'rgba(249, 115, 22, 0.28)' },
+  { name: 'Graphite', color: '#64748b', hover: '#475569', glow: 'rgba(100, 116, 139, 0.28)' },
 ];
 
 export const RADIUS_PRESETS = [
-  { id: 'sharp', label: 'Sharp Modern', class: 'rounded-md', px: '6px' },
-  { id: 'standard', label: 'Standard', class: 'rounded-xl', px: '12px' },
-  { id: 'balanced', label: 'Balanced Frosted', class: 'rounded-2xl', px: '16px' },
-  { id: 'soft', label: 'Ultra Soft', class: 'rounded-3xl', px: '24px' },
-  { id: 'pill', label: 'Max Squircle', class: 'rounded-3xl', px: '28px' },
+  { id: 'sharp', label: 'Crisp', class: 'rounded-md', px: '6px' },
+  { id: 'standard', label: 'Clean', class: 'rounded-xl', px: '12px' },
+  { id: 'balanced', label: 'Soft', class: 'rounded-2xl', px: '16px' },
+  { id: 'soft', label: 'Plush', class: 'rounded-3xl', px: '24px' },
+  { id: 'pill', label: 'Rounded', class: 'rounded-3xl', px: '28px' },
 ] as const;
 
 export const BG_SOLID_PRESETS = [
-  { name: 'Deep Slate (Default)', color: '#090d16' },
-  { name: 'Pitch Black', color: '#000000' },
-  { name: 'Midnight Onyx', color: '#0b0f19' },
-  { name: 'Cyber Navy', color: '#0a1128' },
-  { name: 'Deep Plum', color: '#13091f' },
-  { name: 'Dark Emerald', color: '#061410' },
-  { name: 'Warm Espresso', color: '#180e0a' },
-  { name: 'Soft Light', color: '#f8fafc' },
+  { name: 'Charcoal (Default)', color: '#090d16' },
+  { name: 'True Black', color: '#000000' },
+  { name: 'Midnight Ink', color: '#0b0e14' },
+  { name: 'Deep Navy', color: '#0a1128' },
+  { name: 'Plum Dusk', color: '#120c18' },
+  { name: 'Forest Night', color: '#0a1310' },
+  { name: 'Warm Espresso', color: '#14100d' },
+  { name: 'Warm Paper', color: '#fafaf9' },
 ];
 
 export const BG_GRADIENT_PRESETS = [
-  { id: 'aurora', name: 'Aurora Borealis', css: 'radial-gradient(ellipse at top left, color-mix(in srgb, var(--brand-blue) 30%, #0f172a), var(--brand-navy-bg) 60%), radial-gradient(at bottom right, color-mix(in srgb, var(--brand-blue) 45%, transparent), transparent 70%)' },
-  { id: 'cosmic', name: 'Cosmic Nebula', css: 'radial-gradient(circle at 50% 20%, color-mix(in srgb, var(--brand-blue) 35%, #1e1b4b), var(--brand-navy-bg) 70%), radial-gradient(at 80% 80%, color-mix(in srgb, var(--brand-blue) 45%, transparent), transparent 50%)' },
-  { id: 'glacier', name: 'Frosted Glacier', css: 'radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--brand-blue) 35%, #1e293b), var(--brand-navy-bg) 75%), radial-gradient(at 10% 90%, color-mix(in srgb, var(--brand-blue) 45%, transparent), transparent 50%)' },
-  { id: 'sunset', name: 'Cyber Sunset', css: 'radial-gradient(ellipse at 80% 10%, color-mix(in srgb, var(--brand-blue) 35%, #31121d), var(--brand-navy-bg) 70%), radial-gradient(at 20% 90%, color-mix(in srgb, var(--brand-blue) 45%, transparent), transparent 50%)' },
-  { id: 'matrix', name: 'Midnight Matrix', css: 'radial-gradient(circle at 30% 20%, color-mix(in srgb, var(--brand-blue) 35%, #064e3b), var(--brand-navy-bg) 75%), radial-gradient(at 90% 80%, color-mix(in srgb, var(--brand-blue) 45%, transparent), transparent 50%)' },
+  { id: 'aurora', name: 'Soft Aurora', css: 'radial-gradient(ellipse 90% 60% at 15% 0%, color-mix(in srgb, var(--brand-blue) 12%, #11141c), var(--brand-navy-bg) 65%), radial-gradient(ellipse 70% 50% at 88% 100%, color-mix(in srgb, var(--brand-blue) 8%, transparent), transparent 70%)' },
+  { id: 'cosmic', name: 'Evening Dusk', css: 'radial-gradient(circle at 50% 10%, color-mix(in srgb, var(--brand-blue) 14%, #141320), var(--brand-navy-bg) 70%)' },
+  { id: 'glacier', name: 'Mist', css: 'radial-gradient(ellipse 85% 55% at 50% 0%, color-mix(in srgb, var(--brand-blue) 11%, #131720), var(--brand-navy-bg) 72%)' },
+  { id: 'sunset', name: 'Warm Horizon', css: 'radial-gradient(ellipse 80% 55% at 80% 5%, color-mix(in srgb, var(--brand-blue) 12%, #1e1318), var(--brand-navy-bg) 70%)' },
+  { id: 'matrix', name: 'Pine Canopy', css: 'radial-gradient(circle at 25% 15%, color-mix(in srgb, var(--brand-blue) 12%, #0c1a16), var(--brand-navy-bg) 75%)' },
 ] as const;
 
 export const BG_IMAGE_PRESETS = [
@@ -62,12 +63,12 @@ export const BG_IMAGE_PRESETS = [
 ];
 
 export const DEFAULT_THEME_CONFIG: ThemeConfig = {
-  accentColor: '#2563eb',
-  accentHover: '#1d4ed8',
-  accentGlow: 'rgba(37, 99, 235, 0.4)',
+  accentColor: '#0ea5e9',
+  accentHover: '#0284c7',
+  accentGlow: 'rgba(14, 165, 233, 0.28)',
   radius: 'balanced',
-  bgMode: 'gradient',
-  bgSolidColor: '#0a1128',
+  bgMode: 'solid',
+  bgSolidColor: '#090d16',
   bgGradientPreset: 'glacier',
   bgImageUrl: '',
   bgBlur: 0,
@@ -101,42 +102,42 @@ export function useThemeConfig() {
     root.style.setProperty('--brand-blue-glow', config.accentGlow);
     root.style.setProperty(
       '--brand-accent-tint',
-      `color-mix(in srgb, ${config.accentColor} 76%, #ffffff)`
+      `color-mix(in srgb, ${config.accentColor} 78%, #ffffff)`
     );
 
-    // Dynamic accent-tinted dark surfaces (replaces static navy blue UI elements)
+    // Calm, neutral charcoal surfaces with only a whisper of accent warmth
     root.style.setProperty(
       '--brand-navy-bg',
-      `color-mix(in srgb, ${config.accentColor} 14%, #050609)`
+      `color-mix(in srgb, ${config.accentColor} 3%, #0b0d11)`
     );
     root.style.setProperty(
       '--brand-navy-surface',
-      `color-mix(in srgb, ${config.accentColor} 10%, #090a0f)`
+      `color-mix(in srgb, ${config.accentColor} 4%, #12141a)`
     );
     root.style.setProperty(
       '--brand-navy-elevated',
-      `color-mix(in srgb, ${config.accentColor} 15%, #12131c)`
+      `color-mix(in srgb, ${config.accentColor} 5%, #1a1d26)`
     );
     root.style.setProperty(
       '--brand-navy-border',
-      `color-mix(in srgb, ${config.accentColor} 22%, #1d1e29)`
+      `color-mix(in srgb, ${config.accentColor} 7%, #262934)`
     );
 
     // Override Tailwind v4 blue/cyan/sky/indigo palette variables to follow current accent
     const accentMix = (pct: number, base: string) =>
       `color-mix(in srgb, ${config.accentColor} ${pct}%, ${base})`;
     for (const family of ['blue', 'cyan', 'sky', 'indigo']) {
-      root.style.setProperty(`--color-${family}-50`, accentMix(10, '#ffffff'));
-      root.style.setProperty(`--color-${family}-100`, accentMix(18, '#ffffff'));
-      root.style.setProperty(`--color-${family}-200`, accentMix(35, '#ffffff'));
-      root.style.setProperty(`--color-${family}-300`, accentMix(65, '#ffffff'));
-      root.style.setProperty(`--color-${family}-400`, accentMix(85, '#ffffff'));
+      root.style.setProperty(`--color-${family}-50`, accentMix(8, '#ffffff'));
+      root.style.setProperty(`--color-${family}-100`, accentMix(15, '#ffffff'));
+      root.style.setProperty(`--color-${family}-200`, accentMix(30, '#ffffff'));
+      root.style.setProperty(`--color-${family}-300`, accentMix(62, '#ffffff'));
+      root.style.setProperty(`--color-${family}-400`, accentMix(82, '#ffffff'));
       root.style.setProperty(`--color-${family}-500`, config.accentColor);
       root.style.setProperty(`--color-${family}-600`, config.accentColor);
       root.style.setProperty(`--color-${family}-700`, config.accentHover);
-      root.style.setProperty(`--color-${family}-800`, accentMix(45, '#090a0f'));
-      root.style.setProperty(`--color-${family}-900`, accentMix(30, '#07080d'));
-      root.style.setProperty(`--color-${family}-950`, accentMix(18, '#050609'));
+      root.style.setProperty(`--color-${family}-800`, accentMix(35, '#12141a'));
+      root.style.setProperty(`--color-${family}-900`, accentMix(22, '#0d0f14'));
+      root.style.setProperty(`--color-${family}-950`, accentMix(12, '#0b0d11'));
     }
 
     // Border Radius mapping

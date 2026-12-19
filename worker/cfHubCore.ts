@@ -803,18 +803,20 @@ export class CfHubCore {
         }
 
         case 'RTC_SIGNAL': {
-          if (msg.targetUserId && msg.targetUserId !== (msg.fromUserId || boundUserId)) {
+          const fromId = msg.fromUserId || boundUserId;
+          if (msg.targetUserId && msg.targetUserId !== fromId) {
+            const isVolatileAudio = msg.signal?.type === 'ws-audio';
             const signalPayload = {
               type: 'RTC_SIGNAL' as const,
-              fromUserId: msg.fromUserId || boundUserId || 'anon',
+              fromUserId: fromId || 'anon',
               targetUserId: msg.targetUserId,
               signal: msg.signal,
-              sigId: msg.sigId,
+              sigId: isVolatileAudio ? undefined : msg.sigId,
               timestamp: Date.now(),
             };
 
             const delivered = this.sendToUserSockets(msg.targetUserId, signalPayload);
-            if (!delivered) {
+            if (!delivered && !isVolatileAudio) {
               this.addPendingSignal({
                 id: `sig-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
                 fromUserId: signalPayload.fromUserId,

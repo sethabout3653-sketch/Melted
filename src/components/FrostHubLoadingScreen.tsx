@@ -5,29 +5,42 @@ interface FrostHubLoadingScreenProps {
 }
 
 export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({ onComplete }) => {
-  const [visible, setVisible] = useState(true);
+  const [phase, setPhase] = useState<'visible' | 'fading' | 'done'>('visible');
   const audioPlayedRef = useRef(false);
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
 
   useEffect(() => {
     const audio = new Audio('/assets/aistudio/undertale-flicker_cab9144e.mp3');
     audio.preload = 'auto';
 
+    let unmountTimer: number | undefined;
     const timer = window.setTimeout(() => {
       if (!audioPlayedRef.current) {
         audioPlayedRef.current = true;
         audio.play().catch(() => {});
       }
-      setVisible(false);
-      onComplete?.();
+      setPhase('fading');
+      unmountTimer = window.setTimeout(() => {
+        setPhase('done');
+        onCompleteRef.current?.();
+      }, 300);
     }, 2000); // 2 seconds on initial site load
 
-    return () => window.clearTimeout(timer);
-  }, [onComplete]);
+    return () => {
+      window.clearTimeout(timer);
+      if (unmountTimer !== undefined) window.clearTimeout(unmountTimer);
+    };
+  }, []);
 
-  if (!visible) return null;
+  if (phase === 'done') return null;
 
   return (
-    <div className="fixed inset-0 z-[99999] bg-black pointer-events-none select-none" />
+    <div
+      className={`fixed inset-0 z-[99999] bg-black pointer-events-none select-none transition-opacity duration-300 ease-out ${
+        phase === 'fading' ? 'opacity-0' : 'opacity-100'
+      }`}
+    />
   );
 };
 

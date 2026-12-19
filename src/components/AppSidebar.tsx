@@ -1,10 +1,28 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
-import { Film, Gamepad2, Heart, LogOut, LucideIcon, MessageSquare, Moon, Music, Palette, Shuffle, Sliders, Sun, Tv, X } from 'lucide-react';
+import {
+  Film,
+  Gamepad2,
+  Heart,
+  LogOut,
+  LucideIcon,
+  MessageSquare,
+  Moon,
+  Music,
+  Palette,
+  Shuffle,
+  Sliders,
+  Sparkles,
+  Sun,
+  Tv,
+  X,
+  ChevronUp,
+} from 'lucide-react';
 import { FrostHubLogo } from './FrostHubLogo';
 import type { FrostedAccountSession } from '../services/frostedAuthService';
+import { snappySpring, smoothEase } from '../utils/animations';
 
-export type AppTab = 'games' | 'chat' | 'movies' | 'tv' | 'music';
+export type AppTab = 'games' | 'chat' | 'movies' | 'tv' | 'music' | 'assistant';
 
 export interface NavigationProps {
   currentTab: AppTab;
@@ -30,6 +48,7 @@ const ALL_NAV_ITEMS: { id: AppTab; label: string; icon: LucideIcon }[] = [
   { id: 'music', label: 'Music', icon: Music },
   { id: 'tv', label: 'Live TV', icon: Tv },
   { id: 'chat', label: 'Community', icon: MessageSquare },
+  { id: 'assistant', label: 'Assistant', icon: Sparkles },
 ];
 
 interface NavLinksProps extends NavigationProps {
@@ -37,7 +56,14 @@ interface NavLinksProps extends NavigationProps {
   layoutGroupId: string;
 }
 
-const NavLinks: React.FC<NavLinksProps> = ({ currentTab, onTabChange, onlineCount, onNavigate, layoutGroupId, disabledTabs = [] }) => {
+const NavLinks: React.FC<NavLinksProps> = ({
+  currentTab,
+  onTabChange,
+  onlineCount,
+  onNavigate,
+  layoutGroupId,
+  disabledTabs = [],
+}) => {
   const [hoveredId, setHoveredId] = useState<AppTab | null>(null);
   const activeNavItems = ALL_NAV_ITEMS.filter((item) => !disabledTabs.includes(item.id));
 
@@ -46,7 +72,7 @@ const NavLinks: React.FC<NavLinksProps> = ({ currentTab, onTabChange, onlineCoun
       <nav
         aria-label="Main navigation"
         onMouseLeave={() => setHoveredId(null)}
-        className="flex flex-col gap-1"
+        className="flex flex-col gap-0.5"
       >
         {activeNavItems.map(({ id, label, icon: Icon }) => {
           const isActive = currentTab === id;
@@ -62,10 +88,10 @@ const NavLinks: React.FC<NavLinksProps> = ({ currentTab, onTabChange, onlineCoun
                 onNavigate?.();
               }}
               aria-current={isActive ? 'page' : undefined}
-              className={`group relative flex items-center gap-3 w-full px-4 py-[0.7rem] rounded-[1.15rem] text-[15px] font-medium transition duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:translate-x-1 active:scale-[0.98] cursor-pointer ${
+              className={`group relative flex items-center gap-3 w-full px-3.5 py-2.5 rounded-xl text-[14.5px] font-medium transition-colors duration-150 active:scale-[0.98] cursor-pointer whitespace-nowrap ${
                 isActive
-                  ? 'text-[var(--brand-blue)]'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  ? 'text-slate-950 dark:text-white font-semibold'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
               }`}
             >
               <AnimatePresence>
@@ -75,26 +101,35 @@ const NavLinks: React.FC<NavLinksProps> = ({ currentTab, onTabChange, onlineCoun
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
-                    transition={{ type: 'spring', stiffness: 500, damping: 36, mass: 0.7 }}
-                    className="pointer-events-none absolute inset-0 rounded-[1.15rem] bg-slate-100/90 dark:bg-white/[0.07]"
+                    transition={snappySpring}
+                    className="pointer-events-none absolute inset-0 rounded-xl bg-slate-900/[0.045] dark:bg-white/[0.05]"
                   />
                 )}
               </AnimatePresence>
               {isActive && (
                 <motion.span
                   layoutId="sidebar-active-pill"
-                  transition={{ type: 'spring', stiffness: 460, damping: 35, mass: 0.8 }}
-                  className="pointer-events-none absolute inset-0 rounded-[1.15rem] bg-[var(--brand-blue)]/12 ring-1 ring-inset ring-[var(--brand-blue)]/25"
+                  transition={snappySpring}
+                  className="pointer-events-none absolute inset-0 rounded-xl bg-slate-900/[0.07] dark:bg-white/[0.09]"
+                />
+              )}
+              {isActive && (
+                <motion.span
+                  layoutId="sidebar-active-bar"
+                  transition={snappySpring}
+                  className="pointer-events-none absolute left-1 top-2.5 bottom-2.5 w-[3px] rounded-full bg-[var(--brand-blue)]"
                 />
               )}
               <Icon
-                className={`relative z-10 w-5 h-5 shrink-0 transition duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-110 ${
-                  isActive ? 'scale-105' : ''
+                className={`relative z-10 w-[18px] h-[18px] shrink-0 transition-colors duration-150 ${
+                  isActive
+                    ? 'text-[var(--brand-blue)]'
+                    : 'text-slate-400 group-hover:text-slate-600 dark:text-slate-500 dark:group-hover:text-slate-300'
                 }`}
               />
-              <span className="relative z-10 flex-1 text-left">{label}</span>
+              <span className="relative z-10 flex-1 text-left truncate">{label}</span>
               {id === 'chat' && onlineCount > 0 && (
-                <span className="relative z-10 bg-[var(--brand-blue)] text-slate-950 text-[11px] font-semibold px-1.5 py-0.5 rounded-full tabular-nums transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-105">
+                <span className="relative z-10 text-xs font-medium text-slate-400 dark:text-slate-500 tabular-nums">
                   {onlineCount}
                 </span>
               )}
@@ -113,10 +148,23 @@ const AccountSection: React.FC<NavigationProps & { onNavigate?: () => void }> = 
   onNavigate,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [menuOpen]);
+
   return (
-    <div className="mb-2.5 relative">
+    <div ref={wrapRef} className="mb-2 relative">
       {frostedAccount ? (
-        <div className="flex items-center gap-2.5 p-2 rounded-xl bg-slate-100/80 dark:bg-white/[0.05] border border-slate-200/70 dark:border-white/10">
+        <div className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.05] transition-colors">
           <button
             type="button"
             onClick={() => setMenuOpen((v) => !v)}
@@ -125,59 +173,68 @@ const AccountSection: React.FC<NavigationProps & { onNavigate?: () => void }> = 
             className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
           >
             <div
-              className="w-8 h-8 rounded-lg text-white flex items-center justify-center text-xs font-bold shrink-0"
+              className="w-8 h-8 rounded-full text-white flex items-center justify-center text-xs font-semibold shrink-0 shadow-xs"
               style={{ backgroundColor: frostedAccount.avatarColor || 'var(--brand-blue)' }}
             >
               {frostedAccount.username.charAt(0).toUpperCase()}
             </div>
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+              <div className="text-[13px] font-semibold text-slate-900 dark:text-white truncate leading-tight">
                 {frostedAccount.username}
               </div>
-              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                Frosted Account
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5">
+                Signed in
               </div>
             </div>
+            <ChevronUp
+              className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-200 ${
+                menuOpen ? 'rotate-180' : ''
+              }`}
+            />
           </button>
-          {menuOpen && (
-            <div
-              role="menu"
-              className="absolute bottom-full left-0 right-0 mb-2 p-1.5 rounded-xl bg-white dark:bg-[#15151f] border border-slate-200/80 dark:border-white/10 shadow-xl z-20"
-            >
-              <div className="px-2.5 py-1.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {frostedAccount.username}
-              </div>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => { setMenuOpen(false); onOpenAuthModal?.('login'); onNavigate?.(); }}
-                className="w-full text-left px-2.5 py-2 rounded-lg text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+          <AnimatePresence>
+            {menuOpen && (
+              <motion.div
+                role="menu"
+                initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                transition={{ duration: 0.16, ease: smoothEase }}
+                className="absolute bottom-full left-0 right-0 mb-2 p-1.5 rounded-xl bg-white dark:bg-[#171a22] border border-slate-200/80 dark:border-white/10 shadow-xl z-20"
               >
-                Switch account
-              </button>
-              {onFrostedSignOut && (
+                <div className="px-2.5 py-1.5 text-[11px] text-slate-400 dark:text-slate-500 truncate">
+                  {frostedAccount.username}
+                </div>
                 <button
                   type="button"
                   role="menuitem"
-                  onClick={() => { setMenuOpen(false); onFrostedSignOut(); onNavigate?.(); }}
-                  className="w-full text-left px-2.5 py-2 rounded-lg text-sm text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenAuthModal?.('login');
+                    onNavigate?.();
+                  }}
+                  className="w-full text-left px-2.5 py-2 rounded-lg text-[13px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
                 >
-                  Sign out
+                  Switch account
                 </button>
-              )}
-            </div>
-          )}
-          {onFrostedSignOut && (
-            <button
-              type="button"
-              onClick={() => { setMenuOpen(false); onFrostedSignOut(); }}
-              title="Log out"
-              aria-label="Log out of Frosted account"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer shrink-0"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-            </button>
-          )}
+                {onFrostedSignOut && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onFrostedSignOut();
+                      onNavigate?.();
+                    }}
+                    className="w-full text-left px-2.5 py-2 rounded-lg text-[13px] font-medium text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer flex items-center gap-2"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Sign out</span>
+                  </button>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       ) : (
         <button
@@ -186,9 +243,9 @@ const AccountSection: React.FC<NavigationProps & { onNavigate?: () => void }> = 
             onOpenAuthModal?.('login');
             onNavigate?.();
           }}
-          className="flex items-center justify-center gap-2 w-full px-3 py-2 rounded-xl bg-[var(--brand-blue)] hover:bg-[var(--brand-blue-hover)] text-white text-xs font-semibold shadow-sm transition duration-150 active:scale-[0.98] cursor-pointer"
+          className="press flex items-center justify-center gap-2 w-full px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 text-[13px] font-semibold transition-colors cursor-pointer"
         >
-          <span>Get started</span>
+          <span>Sign in</span>
         </button>
       )}
     </div>
@@ -207,14 +264,18 @@ const UtilityButton: React.FC<UtilityButtonProps> = ({ icon: Icon, label, onClic
     type="button"
     onClick={onClick}
     aria-pressed={active}
-    className={`group flex items-center gap-3 w-full px-4 py-2.5 rounded-[1.15rem] text-[15px] font-medium transition duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:translate-x-1 active:scale-[0.98] cursor-pointer ${
+    className={`press group flex items-center gap-3 w-full px-3.5 py-2 rounded-xl text-[13.5px] font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap ${
       active
-        ? 'bg-rose-500/15 text-rose-500 dark:text-rose-400'
-        : 'text-slate-500 hover:bg-slate-100/90 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.07] dark:hover:text-white'
+        ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+        : 'text-slate-500 hover:bg-slate-900/[0.045] hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-slate-100'
     }`}
   >
-    <Icon className="w-4 h-4 shrink-0 transition duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-110" />
-    <span>{label}</span>
+    <Icon
+      className={`w-4 h-4 shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-105 ${
+        active ? 'fill-current' : ''
+      }`}
+    />
+    <span className="truncate">{label}</span>
   </button>
 );
 
@@ -228,16 +289,16 @@ const UtilityActions: React.FC<NavigationProps & { onNavigate?: () => void }> = 
   onOpenStartupConfig,
   onNavigate,
 }) => (
-  <div className="flex flex-col gap-1">
+  <div className="flex flex-col gap-0.5">
     <UtilityButton
       icon={Shuffle}
-      label="Surprise me"
+      label="Random game"
       onClick={() => {
         onRandomGame();
         onNavigate?.();
       }}
     />
-    <UtilityButton icon={Heart} label="Saved games" active={showFavoritesOnly} onClick={onToggleFavoritesOnly} />
+    <UtilityButton icon={Heart} label="Saved" active={showFavoritesOnly} onClick={onToggleFavoritesOnly} />
     <UtilityButton
       icon={theme === 'dark' ? Sun : Moon}
       label={theme === 'dark' ? 'Light mode' : 'Dark mode'}
@@ -245,7 +306,7 @@ const UtilityActions: React.FC<NavigationProps & { onNavigate?: () => void }> = 
     />
     <UtilityButton
       icon={Palette}
-      label="Customize theme"
+      label="Appearance"
       onClick={() => {
         onOpenThemeSelector();
         onNavigate?.();
@@ -253,7 +314,7 @@ const UtilityActions: React.FC<NavigationProps & { onNavigate?: () => void }> = 
     />
     <UtilityButton
       icon={Sliders}
-      label="Startup & tabs"
+      label="Preferences"
       onClick={() => {
         onOpenStartupConfig();
         onNavigate?.();
@@ -265,14 +326,14 @@ const UtilityActions: React.FC<NavigationProps & { onNavigate?: () => void }> = 
 export const AppSidebar: React.FC<NavigationProps> = (props) => (
   <aside
     aria-label="Sidebar"
-    className="hidden lg:flex flex-col w-60 shrink-0 h-full border-r border-slate-200/70 dark:border-white/10 bg-white/85 dark:bg-[#090d16]/85 backdrop-blur-xl transition-colors duration-[250ms]"
+    className="hidden lg:flex flex-col w-[232px] shrink-0 h-full border-r border-slate-200/70 dark:border-white/[0.07] bg-white/80 dark:bg-[#0e1015]/85 backdrop-blur-xl transition-colors duration-200"
   >
-    <div className="h-[4.25rem] flex items-center px-5 shrink-0">
+    <div className="h-[4rem] flex items-center px-5 shrink-0">
       <button
         type="button"
         onClick={props.onGoHome}
         aria-label="Go to Frosted home"
-        className="cursor-pointer rounded-xl transition duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-[1.03] active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-blue)]"
+        className="press cursor-pointer rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-blue)]"
       >
         <FrostHubLogo size="md" />
       </button>
@@ -280,9 +341,11 @@ export const AppSidebar: React.FC<NavigationProps> = (props) => (
     <div className="flex-1 overflow-y-auto px-3 py-2">
       <NavLinks {...props} layoutGroupId="desktop-sidebar-nav" />
     </div>
-    <div className="px-3 py-3 border-t border-slate-200/70 dark:border-white/10">
-      <AccountSection {...props} />
+    <div className="px-3 py-3 border-t border-slate-200/70 dark:border-white/[0.07] space-y-1">
       <UtilityActions {...props} />
+      <div className="pt-2 mt-1 border-t border-slate-200/60 dark:border-white/[0.06]">
+        <AccountSection {...props} />
+      </div>
     </div>
   </aside>
 );
@@ -300,9 +363,9 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({ isOpen, onClose, ...nav 
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+        transition={{ duration: 0.2, ease: smoothEase }}
       >
-        <div aria-hidden="true" onClick={onClose} className="absolute inset-0 bg-black/50" />
+        <div aria-hidden="true" onClick={onClose} className="absolute inset-0 bg-black/55 backdrop-blur-[2px]" />
         <motion.aside
           role="dialog"
           aria-modal="true"
@@ -310,16 +373,16 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({ isOpen, onClose, ...nav 
           initial={{ x: '-100%' }}
           animate={{ x: 0 }}
           exit={{ x: '-100%' }}
-          transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
-          className="absolute inset-y-0 left-0 w-72 max-w-[85vw] flex flex-col bg-white dark:bg-[#0d0d12] shadow-2xl"
+          transition={{ type: 'spring', stiffness: 420, damping: 38, mass: 0.85 }}
+          className="absolute inset-y-0 left-0 w-72 max-w-[85vw] flex flex-col bg-white dark:bg-[#111319] shadow-2xl border-r border-slate-200/70 dark:border-white/[0.08]"
         >
-          <div className="h-14 flex items-center justify-between px-4 border-b border-slate-200 dark:border-white/10 shrink-0">
+          <div className="h-14 flex items-center justify-between px-4 border-b border-slate-200/70 dark:border-white/[0.07] shrink-0">
             <FrostHubLogo size="sm" />
             <button
               type="button"
               onClick={onClose}
               aria-label="Close menu"
-              className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/5 transition duration-150 active:scale-90 cursor-pointer"
+              className="press p-2 rounded-xl text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/[0.06] cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -327,9 +390,11 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({ isOpen, onClose, ...nav 
           <div className="flex-1 overflow-y-auto px-3 py-3">
             <NavLinks {...nav} onNavigate={onClose} layoutGroupId="mobile-drawer-nav" />
           </div>
-          <div className="px-3 py-3 border-t border-slate-200 dark:border-white/10 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-            <AccountSection {...nav} onNavigate={onClose} />
+          <div className="px-3 py-3 border-t border-slate-200/70 dark:border-white/[0.07] pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-1">
             <UtilityActions {...nav} onNavigate={onClose} />
+            <div className="pt-2 mt-1 border-t border-slate-200/60 dark:border-white/[0.06]">
+              <AccountSection {...nav} onNavigate={onClose} />
+            </div>
           </div>
         </motion.aside>
       </motion.div>

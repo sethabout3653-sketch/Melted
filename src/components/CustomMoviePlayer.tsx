@@ -26,6 +26,7 @@ import {
 import { TMDBMedia, TMDBEpisode, tmdbService, IMAGE_BASE_URL } from '../services/tmdbService';
 import { watchHistoryService } from '../services/watchHistoryService';
 import { detectPreroll, PrerollConfig } from '../services/prerollService';
+import { fetchSkipSegments, type MediaSkipSegments } from '../services/skipSegmentsService';
 
 export interface MovieCaption {
   id: string;
@@ -56,6 +57,8 @@ interface CustomMoviePlayerProps {
   totalSeasons?: number;
   episodeCount?: number;
   seasons?: TMDBMedia['seasons'];
+  skipPreroll?: boolean;
+  initialResumeTime?: number;
   onClose: () => void;
   onNextEpisode?: () => void;
   onPrevEpisode?: () => void;
@@ -248,6 +251,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   totalSeasons = 1,
   episodeCount = 1,
   seasons,
+  skipPreroll = false,
+  initialResumeTime,
   onClose,
   onNextEpisode,
   onPrevEpisode,
@@ -286,8 +291,52 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const hasPlayedPrerollRef = useRef<Record<string, boolean>>({});
   const streamsEpisodeKeyRef = useRef<string>('');
   const [isPrerollPlaying, setIsPrerollPlaying] = useState(true);
+  const hasUserPausedPrerollRef = useRef(false);
+  const hasUserPausedRef = useRef(false);
   const [prerollCurrentTime, setPrerollCurrentTime] = useState(0);
   const [prerollDuration, setPrerollDuration] = useState(0);
+  const [skipSegments, setSkipSegments] = useState<MediaSkipSegments>({ intro: null, recap: null, credits: null });
+  const [dismissedCreditsAutoplayKey, setDismissedCreditsAutoplayKey] = useState<string | null>(null);
+  const [creditsCountdown, setCreditsCountdown] = useState<number | null>(null);
+  const creditsAutoTriggeredRef = useRef<string | null>(null);
+
+  // Fetch real intro / recap / credits timestamps per episode/movie
+  useEffect(() => {
+    let cancelled = false;
+    setSkipSegments({ intro: null, recap: null, credits: null });
+    setCreditsCountdown(null);
+    setDismissedCreditsAutoplayKey(null);
+    creditsAutoTriggeredRef.current = null;
+    fetchSkipSegments(media.id, isTV, season, episode)
+      .then((segs) => {
+        if (!cancelled) setSkipSegments(segs);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [media.id, isTV, season, episode]);
+
+  // If TMDB details resolve shortly after playback starts (e.g. Cartoon Network detected via networks/studios),
+  // still trigger the preroll once at the very beginning.
+  useEffect(() => {
+    if (!activePreroll) return;
+    if (skipPreroll) return;
+    if (isPrerollActiveRef.current) return;
+    if (hasPlayedPrerollRef.current[activeEpisodeKey]) return;
+    if (!initialResumeHandled.current && resumeTargetRef.current && resumeTargetRef.current >= 5) return;
+    const v = videoRef.current;
+    if (!v || !hasStartedPlayingRef.current) return;
+    if (v.currentTime < 3.5) {
+      if (isFinite(v.duration) && v.duration > 0) setDuration(v.duration);
+      isPrerollActiveRef.current = true;
+      hasUserPausedRef.current = false;
+      hasUserPausedPrerollRef.current = false;
+      try { v.pause(); } catch {}
+      setIsPrerollActive(true);
+      setIsPrerollPlaying(true);
+    }
+  }, [activePreroll, activeEpisodeKey, skipPreroll]);
 
   const stopPrerollPlayback = useCallback(() => {
     isPrerollActiveRef.current = false;
@@ -340,9 +389,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   }, [stopCurrentPlayback, stopPrerollPlayback]);
 
   // Playback state
-  const [isPlaying, setIsPlaying] = useState(false);
+  const initialRuntimeSec = isTV
+    ? 45 * 60
+    : (((media as any).runtime || (enrichedMedia as any).runtime || 110) * 60);
+  const [isPlaying, setIsPlaying] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
+  const [duration, setDuration] = useState(initialRuntimeSec > 0 ? initialRuntimeSec : 7200);
   const [bufferedTime, setBufferedTime] = useState(0);
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
@@ -364,14 +416,19 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const finishPreroll = useCallback(() => {
     const wasActive = isPrerollActiveRef.current;
     isPrerollActiveRef.current = false;
-    setIsPrerollActive(false);
+    hasUserPausedRef.current = false;
     hasPlayedPrerollRef.current[activeEpisodeKey] = true;
     if (prerollVideoRef.current) {
       try {
         prerollVideoRef.current.pause();
       } catch {}
     }
-    if (!wasActive) return;
+    if (!wasActive) {
+      setIsPrerollActive(false);
+      return;
+    }
+    setIsPlaying(true);
+    setIsPrerollActive(false);
     const v = videoRef.current;
     if (v) {
       v.muted = isMuted;
@@ -380,9 +437,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         setStatus('playing');
       }
       void v.play().then(() => {
+        hasUserPausedRef.current = false;
         setIsPlaying(true);
         setStatus('playing');
-      }).catch(() => {});
+      }).catch(() => {
+        setIsPlaying(false);
+      });
     }
   }, [activeEpisodeKey, isMuted, volume]);
 
@@ -392,9 +452,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     if (pv.paused) {
       pv.play().catch(() => {});
       setIsPrerollPlaying(true);
+      hasUserPausedPrerollRef.current = false;
     } else {
       pv.pause();
       setIsPrerollPlaying(false);
+      hasUserPausedPrerollRef.current = true;
     }
   }, []);
   const [statusMessage, setStatusMessage] = useState('Finding the best source for you…');
@@ -843,10 +905,21 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     }, 1000);
 
     const saved = watchHistoryService.get(media.id, isTV ? 'tv' : 'movie', season, episode);
-    const savedTime =
-      saved && saved.currentTime >= 20 && isFinite(saved.duration) && saved.currentTime < saved.duration - 15
+    const savedFromHistory =
+      saved && saved.currentTime >= 5 && (!isFinite(saved.duration) || saved.duration <= 0 || saved.currentTime < saved.duration - 15)
         ? saved.currentTime
         : null;
+    const savedFromProp =
+      skipPreroll && typeof initialResumeTime === 'number' && isFinite(initialResumeTime) && initialResumeTime >= 5
+        ? initialResumeTime
+        : null;
+    const savedTime = savedFromHistory ?? savedFromProp;
+
+    if (skipPreroll || savedTime !== null) {
+      hasPlayedPrerollRef.current[activeEpisodeKey] = true;
+    } else if (!saved) {
+      delete hasPlayedPrerollRef.current[activeEpisodeKey];
+    }
 
     if (pendingSeekTimeRef.current && pendingSeekTimeRef.current > 5) {
       resumeTargetRef.current = pendingSeekTimeRef.current;
@@ -1005,16 +1078,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       setStreams(incomingList);
       setCurrentStreamIndex(targetIndex);
       harvestCaptions(incomingList);
-      if (incomingList.length > 0 && activePrerollRef.current && !hasPlayedPrerollRef.current[activeEpisodeKey]) {
-        if (!isPrerollActiveRef.current) {
-          isPrerollActiveRef.current = true;
-          setIsPrerollActive(true);
-          setIsPrerollPlaying(true);
-          if (videoRef.current) {
-            try { videoRef.current.pause(); } catch {}
-          }
-        }
-      }
       if (isFinal) {
         setConnectionPhase('player');
       }
@@ -1468,18 +1531,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       ].slice(-8);
     });
 
-    if (
-      streamsEpisodeKeyRef.current === activeEpisodeKey &&
-      activePrerollRef.current &&
-      !hasPlayedPrerollRef.current[activeEpisodeKey]
-    ) {
-      if (!isPrerollActiveRef.current) {
-        isPrerollActiveRef.current = true;
-        setIsPrerollActive(true);
-        setIsPrerollPlaying(true);
-      }
-    }
-
     if (!hasStartedPlayingRef.current) {
       setStatus('loading');
     } else {
@@ -1624,11 +1675,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         }
         return;
       }
+      if (video.seekable && video.seekable.length === 0 && video.readyState < 1) {
+        return;
+      }
       seekAttemptCount += 1;
       try {
         video.currentTime = target;
       } catch {}
-      if (seekAttemptCount >= 6) {
+      if (seekAttemptCount >= 12) {
         initialResumeHandled.current = true;
         pendingSeekTimeRef.current = null;
         resumeTargetRef.current = null;
@@ -1636,27 +1690,31 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     };
 
     const ensureInitialContinueWatchingEntry = () => {
-      if (cancelled || !initialResumeHandled.current) return;
-      if (!video.duration || !isFinite(video.duration) || video.duration <= 0) return;
-      const existing = watchHistoryService.get(media.id, isTV ? 'tv' : 'movie', season, episode);
-      if (!existing) {
-        const startPos = Math.max(1, Math.floor(video.currentTime || 1));
-        lastSavedTime.current = startPos;
-        latestSnapshotRef.current = {
-          episodeKey: activeEpisodeKey,
-          currentTime: startPos,
-          duration: video.duration,
-          season,
-          episode,
-        };
-        watchHistoryService.saveProgress(media, startPos, video.duration, isTV, season, episode, {
-          forceImmediate: true,
-        });
-      }
+      // Do not save very short watches (< 30s) to Continue Watching.
+      return;
     };
 
     const onPlaying = () => {
       if (cancelled) return;
+      const shouldSkipPreroll =
+        skipPreroll ||
+        Boolean(!initialResumeHandled.current && resumeTargetRef.current && resumeTargetRef.current >= 5) ||
+        Boolean(hasPlayedPrerollRef.current[activeEpisodeKey]);
+      if (activePrerollRef.current && !shouldSkipPreroll) {
+        if (isFinite(video.duration) && video.duration > 0) {
+          setDuration(video.duration);
+        }
+        isPrerollActiveRef.current = true;
+        hasUserPausedRef.current = false;
+        hasUserPausedPrerollRef.current = false;
+        try { video.pause(); } catch {}
+        setIsPrerollActive(true);
+        setIsPrerollPlaying(true);
+        return;
+      }
+      if (shouldSkipPreroll) {
+        hasPlayedPrerollRef.current[activeEpisodeKey] = true;
+      }
       if (isPrerollActiveRef.current) {
         try { video.pause(); } catch {}
         return;
@@ -1676,6 +1734,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       );
       setStatus('playing');
       setIsPlaying(true);
+      hasUserPausedRef.current = false;
       if (video.videoHeight > 0) {
         setDetectedHeight(video.videoHeight);
       }
@@ -2074,13 +2133,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         season,
         episode,
       };
-      const existing = watchHistoryService.get(media.id, isTV ? 'tv' : 'movie', season, episode);
-      if (!existing && cur >= 1) {
-        lastSavedTime.current = cur;
-        watchHistoryService.saveProgress(media, cur, video.duration, isTV, season, episode, {
-          forceImmediate: true,
-        });
-      } else if (Math.abs(cur - lastSavedTime.current) > 2) {
+      if (cur >= 30 && Math.abs(cur - lastSavedTime.current) > 2) {
         lastSavedTime.current = cur;
         watchHistoryService.saveProgress(media, cur, video.duration, isTV, season, episode);
       }
@@ -2109,22 +2162,15 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         try {
           video.currentTime = target;
         } catch {}
-      } else if (hasStartedPlayingRef.current && initialResumeHandled.current) {
-        const existing = watchHistoryService.get(media.id, isTV ? 'tv' : 'movie', season, episode);
-        if (!existing) {
-          const startPos = Math.max(1, Math.floor(video.currentTime || 1));
-          lastSavedTime.current = startPos;
-          watchHistoryService.saveProgress(media, startPos, video.duration, isTV, season, episode, {
-            forceImmediate: true,
-          });
-        }
       }
     }
   };
 
   // Save Progress on pause (immediately sync remote too)
   const handlePause = () => {
+    if (isPrerollActiveRef.current) return;
     setIsPlaying(false);
+    hasUserPausedRef.current = true;
     const video = videoRef.current;
     if (video && initialResumeHandled.current && !isScrubbingRef.current && video.duration && isFinite(video.duration) && video.currentTime >= 1) {
       latestSnapshotRef.current = {
@@ -2817,10 +2863,110 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     }
   }, [hoverTime, hoverPosition, duration]);
 
-  const effectiveCurrentTime = isPrerollActive ? prerollCurrentTime : currentTime;
-  const effectiveDuration = isPrerollActive ? (prerollDuration || 5) : duration;
+  const liveVideoDuration = videoRef.current?.duration;
+  const effectiveCurrentTime = currentTime;
+  const effectiveDuration =
+    duration > 0
+      ? duration
+      : liveVideoDuration && isFinite(liveVideoDuration) && liveVideoDuration > 0
+        ? liveVideoDuration
+        : 0;
   const progressPercent = effectiveDuration > 0 ? (effectiveCurrentTime / effectiveDuration) * 100 : 0;
   const bufferedPercent = effectiveDuration > 0 ? (bufferedTime / effectiveDuration) * 100 : 0;
+
+  const canGoNextEpisode = useMemo(() => {
+    if (!isTV) return false;
+    if (activeSeasonEpisodes.length > 0) {
+      const idx = activeSeasonEpisodes.findIndex((e) => e.episode_number === episode);
+      if (idx >= 0 && idx + 1 < activeSeasonEpisodes.length) return true;
+    }
+    if (resolvedEpisodeCount > 0 && episode < resolvedEpisodeCount) return true;
+    if (resolvedTotalSeasons > 0 && season < resolvedTotalSeasons) return true;
+    if (
+      onNextEpisode &&
+      !(resolvedTotalSeasons > 0 && season >= resolvedTotalSeasons && resolvedEpisodeCount > 0 && episode >= resolvedEpisodeCount)
+    ) {
+      return true;
+    }
+    return false;
+  }, [isTV, activeSeasonEpisodes, episode, season, resolvedEpisodeCount, resolvedTotalSeasons, onNextEpisode]);
+
+  const triggerNextEpisodeNow = useCallback(() => {
+    if (creditsAutoTriggeredRef.current === activeEpisodeKey) return;
+    creditsAutoTriggeredRef.current = activeEpisodeKey;
+    setCreditsCountdown(null);
+    if (activeSeasonEpisodes.length > 0) {
+      const currentIdx = activeSeasonEpisodes.findIndex((e) => e.episode_number === episode);
+      if (currentIdx >= 0 && currentIdx + 1 < activeSeasonEpisodes.length) {
+        onSelectSeasonEpisode?.(season, activeSeasonEpisodes[currentIdx + 1].episode_number);
+        return;
+      }
+    }
+    if (onNextEpisode) {
+      onNextEpisode();
+    } else if (episode < resolvedEpisodeCount) {
+      onSelectSeasonEpisode?.(season, episode + 1);
+    }
+  }, [activeEpisodeKey, activeSeasonEpisodes, episode, season, resolvedEpisodeCount, onSelectSeasonEpisode, onNextEpisode]);
+
+  const activeSkipAction = useMemo<{ kind: 'recap' | 'intro' | 'credits'; label: string; target: number } | null>(() => {
+    if (isPrerollActive || status !== 'playing') return null;
+    const t = effectiveCurrentTime;
+    if (skipSegments.recap && t >= skipSegments.recap.start && t < skipSegments.recap.end - 1) {
+      return { kind: 'recap', label: 'Skip Recap', target: skipSegments.recap.end };
+    }
+    if (skipSegments.intro && t >= skipSegments.intro.start && t < skipSegments.intro.end - 1) {
+      return { kind: 'intro', label: 'Skip Intro', target: skipSegments.intro.end };
+    }
+    if (skipSegments.credits && t >= skipSegments.credits.start) {
+      const creditsEnd = skipSegments.credits.end;
+      if (canGoNextEpisode) {
+        return { kind: 'credits', label: 'Next Episode', target: creditsEnd };
+      }
+      if (t < creditsEnd - 1) {
+        return { kind: 'credits', label: 'Skip Credits', target: creditsEnd };
+      }
+    }
+    return null;
+  }, [isPrerollActive, status, effectiveCurrentTime, skipSegments, canGoNextEpisode]);
+
+  const inCreditsForAutoplay = Boolean(
+    !isPrerollActive &&
+      status === 'playing' &&
+      canGoNextEpisode &&
+      skipSegments.credits &&
+      effectiveCurrentTime >= skipSegments.credits.start &&
+      (effectiveDuration <= 0 || effectiveCurrentTime <= effectiveDuration)
+  );
+
+  // Start a 5-second countdown to auto-play the next episode when entering real credits
+  useEffect(() => {
+    if (
+      !inCreditsForAutoplay ||
+      dismissedCreditsAutoplayKey === activeEpisodeKey ||
+      creditsAutoTriggeredRef.current === activeEpisodeKey
+    ) {
+      setCreditsCountdown(null);
+      return;
+    }
+    setCreditsCountdown((prev) => (prev === null ? 5 : prev));
+  }, [inCreditsForAutoplay, dismissedCreditsAutoplayKey, activeEpisodeKey]);
+
+  // Tick down the credits auto-play countdown only while actively playing main content
+  useEffect(() => {
+    if (creditsCountdown === null || !inCreditsForAutoplay || !isPlaying) return;
+    if (creditsCountdown <= 0) {
+      triggerNextEpisodeNow();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setCreditsCountdown((prev) => {
+        if (prev === null) return null;
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [creditsCountdown, inCreditsForAutoplay, isPlaying, triggerNextEpisodeNow]);
 
   // Shared look & feel for floating menus and round icon buttons
   const menuSurface =
@@ -2951,6 +3097,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               try { videoRef.current?.pause(); } catch {}
               return;
             }
+            hasUserPausedRef.current = false;
             setIsPlaying(true);
           }}
           onPause={handlePause}
@@ -3012,15 +3159,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               onError={finishPreroll}
               className="w-full h-full object-contain"
             />
-
-            {/* Pause indicator if paused */}
-            {!isPrerollPlaying && (
-              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                <div className="w-20 h-20 rounded-full bg-black/50 backdrop-blur-md flex items-center justify-center text-white shadow-2xl">
-                  <Play className="w-9 h-9 fill-current translate-x-0.5" />
-                </div>
-              </div>
-            )}
           </div>
         )}
 
@@ -3033,15 +3171,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           crossOrigin="anonymous"
           className="absolute w-px h-px opacity-0 pointer-events-none -z-50"
         />
-
-        {/* Center Playback Indicator (when paused) */}
-        {!isPlaying && status === 'playing' && !isPrerollActive && (
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-black/50 backdrop-blur-md flex items-center justify-center text-white shadow-2xl">
-              <Play className="w-9 h-9 sm:w-11 sm:h-11 fill-current translate-x-1" />
-            </div>
-          </div>
-        )}
 
         {/* Friendly loading screen */}
         {status === 'loading' && !isPrerollActive && (
@@ -3169,6 +3298,61 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             </button>
           </div>
         )}
+
+        {/* Skip Intro / Skip Recap / Skip Credits & Auto-Play Next Episode (never shown during preroll) */}
+        {!isPrerollActive && status === 'playing' && (creditsCountdown !== null && canGoNextEpisode ? (
+          <div
+            className={`absolute right-4 sm:right-6 z-40 flex items-center gap-2 rounded-2xl bg-black/80 border border-white/15 pl-4 pr-2.5 py-2 backdrop-blur-md shadow-2xl transition-all duration-200 ${
+              showControls ? 'bottom-28 sm:bottom-24' : 'bottom-8 sm:bottom-10'
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="text-xs sm:text-sm font-medium text-white whitespace-nowrap">
+              Next episode in {creditsCountdown}s
+            </span>
+            <button
+              type="button"
+              onClick={() => triggerNextEpisodeNow()}
+              className="px-3.5 py-1.5 rounded-xl bg-white text-black hover:bg-white/90 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Play now
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDismissedCreditsAutoplayKey(activeEpisodeKey);
+                setCreditsCountdown(null);
+              }}
+              className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white/90 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Stay
+            </button>
+          </div>
+        ) : activeSkipAction ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (activeSkipAction.kind === 'credits' && canGoNextEpisode) {
+                triggerNextEpisodeNow();
+                return;
+              }
+              const v = videoRef.current;
+              if (v) {
+                const maxTarget = isFinite(v.duration) && v.duration > 0 ? Math.min(activeSkipAction.target, v.duration - 0.5) : activeSkipAction.target;
+                v.currentTime = maxTarget;
+                setCurrentTime(maxTarget);
+                lastManualSeekRef.current = { time: maxTarget, at: Date.now() };
+              }
+            }}
+            className={`absolute right-4 sm:right-6 z-40 inline-flex items-center gap-2 rounded-xl bg-white/95 hover:bg-white text-black px-4 py-2.5 text-xs sm:text-sm font-bold shadow-2xl transition-all duration-200 cursor-pointer ${
+              showControls ? 'bottom-28 sm:bottom-24' : 'bottom-8 sm:bottom-10'
+            }`}
+          >
+            <SkipForward className="w-4 h-4" />
+            {activeSkipAction.label}
+          </button>
+        ) : null)}
 
       </div>
 

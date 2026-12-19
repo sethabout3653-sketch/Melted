@@ -27,30 +27,24 @@ export const DEFAULT_ICE_SERVERS: IceServerEntry[] = [
       'stun:stun1.l.google.com:19302',
       'stun:stun2.l.google.com:19302',
       'stun:stun3.l.google.com:19302',
-      'stun:stun.relay.metered.ca:80',
+      'stun:stun4.l.google.com:19302',
     ],
-  },
-  {
-    urls: [
-      'turn:global.relay.metered.ca:80',
-      'turn:global.relay.metered.ca:80?transport=tcp',
-      'turn:global.relay.metered.ca:443',
-      'turn:global.relay.metered.ca:443?transport=tcp',
-      'turns:global.relay.metered.ca:443?transport=tcp',
-      'turn:standard.relay.metered.ca:80',
-      'turn:standard.relay.metered.ca:80?transport=tcp',
-      'turn:standard.relay.metered.ca:443',
-      'turn:standard.relay.metered.ca:443?transport=tcp',
-      'turns:standard.relay.metered.ca:443?transport=tcp',
-      'turn:a.relay.metered.ca:80?transport=tcp',
-      'turn:a.relay.metered.ca:443?transport=tcp',
-    ],
-    username: 'openrelayproject',
-    credential: 'openrelayproject',
   },
 ];
 
-export async function resolveDynamicIceServers(env: IceServerEnv = {}): Promise<IceServerEntry[]> {
+export interface ResolvedIceServersResult {
+  iceServers: IceServerEntry[];
+  hasTurn: boolean;
+}
+
+function hasTurnUrl(entry: IceServerEntry): boolean {
+  const urls = Array.isArray(entry.urls) ? entry.urls : [entry.urls];
+  return urls.some((u) => typeof u === 'string' && /^turns?:/i.test(u.trim()));
+}
+
+export async function resolveDynamicIceServersWithMeta(
+  env: IceServerEnv = {}
+): Promise<ResolvedIceServersResult> {
   const servers: IceServerEntry[] = [];
 
   // 1. Optional Cloudflare Realtime TURN (ephemeral short-lived credentials across global UDP/TCP/TLS 443)
@@ -121,8 +115,16 @@ export async function resolveDynamicIceServers(env: IceServerEnv = {}): Promise<
     });
   }
 
-  // 4. Always include multi-port STUN + live relay fallbacks
-  return [...servers, ...DEFAULT_ICE_SERVERS];
+  const combined = [...servers, ...DEFAULT_ICE_SERVERS];
+  return {
+    iceServers: combined,
+    hasTurn: combined.some(hasTurnUrl),
+  };
+}
+
+export async function resolveDynamicIceServers(env: IceServerEnv = {}): Promise<IceServerEntry[]> {
+  const result = await resolveDynamicIceServersWithMeta(env);
+  return result.iceServers;
 }
 
 export async function onRequest(context: { request: Request; env?: IceServerEnv }): Promise<Response> {
@@ -137,10 +139,11 @@ export async function onRequest(context: { request: Request; env?: IceServerEnv 
     });
   }
 
-  const iceServers = await resolveDynamicIceServers(context.env || {});
+  const { iceServers, hasTurn } = await resolveDynamicIceServersWithMeta(context.env || {});
   return new Response(
     JSON.stringify({
       iceServers,
+      hasTurn,
       ttl: 600,
     }),
     {

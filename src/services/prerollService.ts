@@ -17,7 +17,7 @@ export const PREROLL_CONFIGS: Record<string, PrerollConfig> = {
   paramount_plus: {
     id: 'paramount_plus',
     name: 'Paramount+',
-    videoSrc: '/assets/aistudio/videoplayback__1__521afb4f.mp4',
+    videoSrc: '/assets/aistudio/YTSave.to_YouTube_Media_Rbd34fwMT88_Paramount-MTV-Entertainment-Studios-2021_002_1440p__online-video-cutter.com__09f55eed.mp4',
     badgeColor: '#0064ff',
   },
   crunchyroll: {
@@ -143,109 +143,121 @@ export function detectPreroll(media: TMDBMedia, providerHint?: string): PrerollC
   const hasProvider = (regex: RegExp) => watchProviders.some((p) => regex.test(p.provider_name || ''));
   const hasProviderId = (ids: number[]) => watchProviders.some((p) => p.provider_id && ids.includes(p.provider_id));
 
-  // 1. Cartoon Network (always prioritize Cartoon Network originals even if watched via Max/Hulu)
+  const hintMatch = matchProviderHint(providerHint);
+
+  // 1. Cartoon Network originals always take top priority
   if (
-    hasNetwork(/cartoon network/i) ||
-    hasCompany(/cartoon network/i) ||
+    hasNetwork(/cartoon network|\bcn\b/i) ||
+    hasCompany(/cartoon network|cn studios|hanna-barbera/i) ||
     hasProvider(/cartoon network/i) ||
     CARTOON_NETWORK_REGEX.test(title)
   ) {
     return PREROLL_CONFIGS.cartoon_network;
   }
 
-  // 2. Explicit streaming provider selected in MovieView
-  const hintMatch = matchProviderHint(providerHint);
+  // 2. Match based on the title's own original network, studio, or title
+  //    (do not blindly force the currently filtered provider in MovieView).
+  const originRules: Array<{
+    config: PrerollConfig;
+    network: RegExp;
+    company: RegExp;
+    provider: RegExp;
+    providerIds: number[];
+    titleRegex: RegExp;
+  }> = [
+    {
+      config: PREROLL_CONFIGS.paramount_plus,
+      network: /paramount|cbs|showtime|nickelodeon|comedy central/i,
+      company: /paramount/i,
+      provider: /paramount/i,
+      providerIds: [531, 582, 2303, 2616],
+      titleRegex: PARAMOUNT_REGEX,
+    },
+    {
+      config: PREROLL_CONFIGS.crunchyroll,
+      network: /crunchyroll|funimation|tokyo mx|tv tokyo|aniplex|mbs|fuji tv/i,
+      company: /crunchyroll|funimation|toei animation|mappa|bones|ufotable|madhouse|wit studio|cloverworks|pierrot/i,
+      provider: /crunchyroll/i,
+      providerIds: [283],
+      titleRegex: CRUNCHYROLL_REGEX,
+    },
+    {
+      config: PREROLL_CONFIGS.peacock,
+      network: /peacock|\bnbc\b|bravo|syfy/i,
+      company: /peacock|universal television/i,
+      provider: /peacock/i,
+      providerIds: [386, 387],
+      titleRegex: PEACOCK_REGEX,
+    },
+    {
+      config: PREROLL_CONFIGS.prime_video,
+      network: /amazon|prime video/i,
+      company: /amazon studios|amazon mgm|amazon/i,
+      provider: /amazon prime|prime video/i,
+      providerIds: [9, 119],
+      titleRegex: PRIME_REGEX,
+    },
+    {
+      config: PREROLL_CONFIGS.hbo_max,
+      network: /\bhbo\b|\bmax\b/i,
+      company: /home box office|\bhbo\b/i,
+      provider: /\bmax\b|hbo/i,
+      providerIds: [1899, 384],
+      titleRegex: HBO_MAX_REGEX,
+    },
+    {
+      config: PREROLL_CONFIGS.apple_tv,
+      network: /apple tv/i,
+      company: /apple studios|apple original/i,
+      provider: /apple tv/i,
+      providerIds: [350],
+      titleRegex: APPLE_TV_REGEX,
+    },
+    {
+      config: PREROLL_CONFIGS.hulu,
+      network: /\bhulu\b|\bfx\b/i,
+      company: /\bhulu\b|searchlight/i,
+      provider: /\bhulu\b/i,
+      providerIds: [15],
+      titleRegex: HULU_REGEX,
+    },
+    {
+      config: PREROLL_CONFIGS.disney_plus,
+      network: /disney/i,
+      company: /walt disney|pixar|marvel studios|lucasfilm/i,
+      provider: /disney/i,
+      providerIds: [337],
+      titleRegex: DISNEY_PLUS_REGEX,
+    },
+  ];
+
+  // 2a. Strongest match: original network / production company / title
+  const originMatches = originRules.filter(
+    (r) => hasNetwork(r.network) || hasCompany(r.company) || r.titleRegex.test(title)
+  );
+  if (originMatches.length > 0) {
+    if (hintMatch) {
+      const hintInOrigin = originMatches.find((r) => r.config.id === hintMatch.id);
+      if (hintInOrigin) return hintInOrigin.config;
+    }
+    return originMatches[0].config;
+  }
+
+  // 2b. Next best match: where the title actually streams (US flatrate providers)
+  const watchMatches = originRules.filter(
+    (r) => hasProvider(r.provider) || hasProviderId(r.providerIds)
+  );
+  if (watchMatches.length > 0) {
+    if (hintMatch) {
+      const hintInWatch = watchMatches.find((r) => r.config.id === hintMatch.id);
+      if (hintInWatch) return hintInWatch.config;
+    }
+    return watchMatches[0].config;
+  }
+
+  // 3. Fallback: only use the filtered provider hint when the title has no own match
   if (hintMatch) {
     return hintMatch;
-  }
-
-  // 3. Original network / studio / US flatrate watch provider / title match
-  // Paramount+
-  if (
-    hasNetwork(/paramount|cbs|showtime|nickelodeon|comedy central/i) ||
-    hasCompany(/paramount/i) ||
-    hasProvider(/paramount/i) ||
-    hasProviderId([531, 582, 2303, 2616]) ||
-    PARAMOUNT_REGEX.test(title)
-  ) {
-    return PREROLL_CONFIGS.paramount_plus;
-  }
-
-  // Crunchyroll
-  if (
-    hasNetwork(/crunchyroll|funimation|tokyo mx|tv tokyo|aniplex|mbs|fuji tv/i) ||
-    hasCompany(/crunchyroll|funimation|toei animation|mappa|bones|ufotable|madhouse|wit studio|cloverworks|pierrot/i) ||
-    hasProvider(/crunchyroll/i) ||
-    hasProviderId([283]) ||
-    CRUNCHYROLL_REGEX.test(title)
-  ) {
-    return PREROLL_CONFIGS.crunchyroll;
-  }
-
-  // Peacock
-  if (
-    hasNetwork(/peacock|\bnbc\b|bravo|syfy/i) ||
-    hasCompany(/peacock|universal television/i) ||
-    hasProvider(/peacock/i) ||
-    hasProviderId([386, 387]) ||
-    PEACOCK_REGEX.test(title)
-  ) {
-    return PREROLL_CONFIGS.peacock;
-  }
-
-  // Prime Video
-  if (
-    hasNetwork(/amazon|prime video/i) ||
-    hasCompany(/amazon studios|amazon mgm|amazon/i) ||
-    hasProvider(/amazon prime|prime video/i) ||
-    hasProviderId([9, 119]) ||
-    PRIME_REGEX.test(title)
-  ) {
-    return PREROLL_CONFIGS.prime_video;
-  }
-
-  // HBO Max
-  if (
-    hasNetwork(/\bhbo\b|\bmax\b/i) ||
-    hasCompany(/home box office|\bhbo\b/i) ||
-    hasProvider(/\bmax\b|hbo/i) ||
-    hasProviderId([1899, 384]) ||
-    HBO_MAX_REGEX.test(title)
-  ) {
-    return PREROLL_CONFIGS.hbo_max;
-  }
-
-  // Apple TV+
-  if (
-    hasNetwork(/apple tv/i) ||
-    hasCompany(/apple studios|apple original/i) ||
-    hasProvider(/apple tv/i) ||
-    hasProviderId([350]) ||
-    APPLE_TV_REGEX.test(title)
-  ) {
-    return PREROLL_CONFIGS.apple_tv;
-  }
-
-  // Hulu
-  if (
-    hasNetwork(/\bhulu\b|\bfx\b/i) ||
-    hasCompany(/\bhulu\b|searchlight/i) ||
-    hasProvider(/\bhulu\b/i) ||
-    hasProviderId([15]) ||
-    HULU_REGEX.test(title)
-  ) {
-    return PREROLL_CONFIGS.hulu;
-  }
-
-  // Disney+
-  if (
-    hasNetwork(/disney/i) ||
-    hasCompany(/walt disney|pixar|marvel studios|lucasfilm/i) ||
-    hasProvider(/disney/i) ||
-    hasProviderId([337]) ||
-    DISNEY_PLUS_REGEX.test(title)
-  ) {
-    return PREROLL_CONFIGS.disney_plus;
   }
 
   return null;

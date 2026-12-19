@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { LayoutGroup, motion } from 'motion/react';
+import { snappySpring } from '../utils/animations';
 import {
   ChevronLeft,
   Disc3,
@@ -1620,7 +1622,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
       {/* Main Music Workspace */}
       <div className={`${isActive ? 'flex' : 'hidden'} flex-1 flex-col min-h-0 h-full w-full overflow-hidden`}>
         {/* Sticky Top Header & Search Bar */}
-        <header className="shrink-0 px-3 sm:px-6 lg:px-8 pt-3 pb-3 border-b border-slate-200/70 dark:border-white/10 bg-white/85 dark:bg-[#090d16]/85 backdrop-blur-md space-y-2.5">
+        <header className="shrink-0 px-3 sm:px-6 lg:px-8 pt-3 pb-3 border-b border-slate-200/70 dark:border-white/[0.07] bg-white/85 dark:bg-[#0e1015]/85 backdrop-blur-xl space-y-2.5">
           <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3">
             <div className="flex items-center justify-between sm:justify-start gap-2">
               <div className="flex items-center gap-1.5">
@@ -1629,51 +1631,67 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     type="button"
                     onClick={goBack}
                     aria-label="Go back"
-                    className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                    className="press min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/[0.07] transition-colors cursor-pointer"
                   >
                     <ChevronLeft className="w-5 h-5" />
                   </button>
                 )}
 
-                <nav className="flex items-center gap-1" aria-label="Music navigation">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setNavStack([{ kind: 'home' }]);
-                    }}
-                    className={`flex items-center gap-2 min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                      !searchQuery && currentPage.kind === 'home'
-                        ? 'bg-[var(--brand-blue)] text-white shadow-sm'
-                        : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10'
-                    }`}
-                  >
-                    <Home className="w-4 h-4 shrink-0" />
-                    <span>Listen</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setNavStack([{ kind: 'library' }]);
-                    }}
-                    className={`flex items-center gap-2 min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                      !searchQuery && currentPage.kind === 'library'
-                        ? 'bg-[var(--brand-blue)] text-white shadow-sm'
-                        : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10'
-                    }`}
-                  >
-                    <Library className="w-4 h-4 shrink-0" />
-                    <span>Library</span>
-                  </button>
-                </nav>
+                <LayoutGroup id="music-nav-tabs">
+                  <nav className="flex items-center gap-1" aria-label="Music navigation">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setNavStack([{ kind: 'home' }]);
+                      }}
+                      className={`press relative flex items-center gap-2 min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                        !searchQuery && currentPage.kind === 'home'
+                          ? 'text-slate-950 dark:text-white font-semibold'
+                          : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                      }`}
+                    >
+                      {!searchQuery && currentPage.kind === 'home' && (
+                        <motion.span
+                          layoutId="music-nav-active"
+                          transition={snappySpring}
+                          className="pointer-events-none absolute inset-0 rounded-xl bg-slate-900/[0.08] dark:bg-white/[0.11]"
+                        />
+                      )}
+                      <Home className={`relative z-10 w-4 h-4 shrink-0 ${!searchQuery && currentPage.kind === 'home' ? 'text-[var(--brand-blue)]' : ''}`} />
+                      <span className="relative z-10">Listen</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setNavStack([{ kind: 'library' }]);
+                      }}
+                      className={`press relative flex items-center gap-2 min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                        !searchQuery && currentPage.kind === 'library'
+                          ? 'text-slate-950 dark:text-white font-semibold'
+                          : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                      }`}
+                    >
+                      {!searchQuery && currentPage.kind === 'library' && (
+                        <motion.span
+                          layoutId="music-nav-active"
+                          transition={snappySpring}
+                          className="pointer-events-none absolute inset-0 rounded-xl bg-slate-900/[0.08] dark:bg-white/[0.11]"
+                        />
+                      )}
+                      <Library className={`relative z-10 w-4 h-4 shrink-0 ${!searchQuery && currentPage.kind === 'library' ? 'text-[var(--brand-blue)]' : ''}`} />
+                      <span className="relative z-10">Library</span>
+                    </button>
+                  </nav>
+                </LayoutGroup>
               </div>
 
               {currentTrack && (
                 <button
                   type="button"
                   onClick={() => setIsLyricsOpen(true)}
-                  className="sm:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-white/10 text-xs font-semibold text-slate-700 dark:text-white cursor-pointer"
+                  className="press sm:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-white/[0.08] text-xs font-semibold text-slate-700 dark:text-white cursor-pointer"
                 >
                   <Mic2 className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
                   <span>Lyrics</span>
@@ -1682,13 +1700,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
             </div>
 
             <div className="relative flex-1 max-w-xl sm:ml-auto">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search songs, artists, albums..."
-                className="w-full bg-slate-100 dark:bg-[#131929] text-sm text-slate-900 dark:text-white placeholder-slate-400 rounded-xl pl-10 pr-10 py-2.5 border border-slate-200/80 dark:border-white/10 focus:border-[var(--brand-blue)] focus:outline-none transition-colors"
+                className="w-full h-10 bg-slate-100/90 hover:bg-slate-200/60 focus:bg-white dark:bg-white/[0.05] dark:hover:bg-white/[0.07] dark:focus:bg-white/[0.08] text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 rounded-xl pl-10 pr-10 border border-slate-200/80 dark:border-white/[0.08] focus:border-[var(--brand-blue)]/70 focus:ring-2 focus:ring-[var(--brand-blue)]/15 focus:outline-none transition-[background-color,border-color,box-shadow] duration-150"
               />
               {searchQuery && (
                 <button
@@ -1712,7 +1730,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     key={mood}
                     type="button"
                     onClick={() => setSearchQuery(mood)}
-                    className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.06] dark:hover:bg-white/[0.12] text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                    className="press px-3 py-1.5 rounded-xl bg-slate-100/90 hover:bg-slate-200/70 dark:bg-white/[0.05] dark:hover:bg-white/[0.1] text-xs font-medium text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                   >
                     {mood}
                   </button>

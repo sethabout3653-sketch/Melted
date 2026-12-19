@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useWebSocketDatabase } from '../services/wsDatabaseClient';
 import { useWebRTC } from '../services/useWebRTC';
+import { useInstantMediaRelay } from '../services/instantMediaRelay';
 import {
   auth,
   db,
@@ -297,22 +298,26 @@ export function useGlobalChat({
     }
   }, []);
 
+  const rawMicStreamRef = useRef<MediaStream | null>(null);
+  const micDspCleanupRef = useRef<(() => void) | null>(null);
+  const remoteSpeakingAnyRef = useRef(false);
+
   const acquireCameraStream = useCallback(async (): Promise<MediaStream> => {
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: 'user',
-          width: { ideal: 1280, min: 640 },
-          height: { ideal: 720, min: 360 },
-          frameRate: { ideal: 60, min: 30, max: 60 },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+          frameRate: { ideal: 30, max: 60 },
         },
         audio: false,
       });
     } catch {
       try {
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', frameRate: { ideal: 60, max: 60 } },
+          video: { facingMode: 'user' },
           audio: false,
         });
       } catch {
@@ -323,32 +328,219 @@ export function useGlobalChat({
     if (track) {
       try {
         if ('contentHint' in track) track.contentHint = 'motion';
+        track.enabled = true;
       } catch {}
-      track.applyConstraints({ frameRate: { ideal: 60, max: 60 } }).catch(() => {});
     }
     return stream;
   }, []);
 
-  const requestMicrophonePermission = useCallback(async () => {
+  const disposeMicPipeline = useCallback(() => {
+    if (micDspCleanupRef.current) {
+      try { micDspCleanupRef.current(); } catch {}
+      micDspCleanupRef.current = null;
+    }
+    if (rawMicStreamRef.current) {
+      rawMicStreamRef.current.getTracks().forEach((t) => {
+        t.onended = null;
+        t.enabled = false;
+        t.stop();
+      });
+      rawMicStreamRef.current = null;
+    }
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach((t) => {
+        t.onended = null;
+        t.enabled = false;
+        t.stop();
+      });
+      micStreamRef.current = null;
+    }
+  }, []);
+
+  // Acquire mic with strict acoustic echo cancellation + close-device anti-feedback suppressor
+  // (Screen share audio is NEVER routed through this pipeline — stays full-range stereo.)
+  const acquireCleanMicStream = useCallback(async (): Promise<{ raw: MediaStream; processed: MediaStream; cleanup: () => void }> => {
+    let raw: MediaStream;
     try {
-      let stream: MediaStream;
+      raw = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          // Avoid AGC boosting speaker bleed from nearby devices into a feedback howl
+          autoGainControl: false,
+          channelCount: 1,
+          sampleRate: 48000,
+          advanced: [
+            { googEchoCancellation: true } as any,
+            { googDAEchoCancellation: true } as any,
+            { googNoiseSuppression: true } as any,
+            { googHighpassFilter: true } as any,
+            { googTypingNoiseDetection: true } as any,
+            { googAutoGainControl: false } as any,
+          ],
+        } as MediaTrackConstraints,
+        video: false,
+      });
+    } catch {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
+        raw = await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: true,
             noiseSuppression: true,
-            autoGainControl: true,
+            autoGainControl: false,
             channelCount: 1,
-            sampleRate: 48000,
           },
           video: false,
         });
       } catch {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        try {
+          raw = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true },
+            video: false,
+          });
+        } catch {
+          raw = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        }
       }
-      micStreamRef.current?.getTracks().forEach((track) => track.stop());
-      micStreamRef.current = stream;
-      setLocalAudioStream(stream);
+    }
+
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) {
+        return { raw, processed: raw, cleanup: () => {} };
+      }
+
+      const ctx: AudioContext = new AudioCtx();
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+
+      const source = ctx.createMediaStreamSource(raw);
+
+      // Cut low-end speaker/table rumble that triggers echo loops
+      const highpass = ctx.createBiquadFilter();
+      highpass.type = 'highpass';
+      highpass.frequency.value = 120;
+      highpass.Q.value = 0.7;
+
+      // Cut piercing high-frequency acoustic feedback band (>7.2kHz)
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.value = 7200;
+      lowpass.Q.value = 0.7;
+
+      // Modest clean voice makeup gain (since AGC is off)
+      const makeupGain = ctx.createGain();
+      makeupGain.gain.value = 1.25;
+
+      // Hard safety limiter prevents loud feedback screeches/clipping from ever leaving the mic
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -14;
+      limiter.knee.value = 6;
+      limiter.ratio.value = 12;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.14;
+
+      // Adaptive anti-howl & close-device echo ducking gain
+      const gateGain = ctx.createGain();
+      gateGain.gain.value = 1.0;
+
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.35;
+
+      const dest = ctx.createMediaStreamDestination();
+
+      source.connect(highpass);
+      highpass.connect(lowpass);
+      lowpass.connect(analyser);
+      lowpass.connect(makeupGain);
+      makeupGain.connect(limiter);
+      limiter.connect(gateGain);
+      gateGain.connect(dest);
+
+      const timeData = new Float32Array(analyser.fftSize);
+      const freqData = new Uint8Array(analyser.frequencyBinCount);
+      let howlHoldUntil = 0;
+
+      const timer = window.setInterval(() => {
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+          return;
+        }
+        analyser.getFloatTimeDomainData(timeData);
+        analyser.getByteFrequencyData(freqData);
+
+        let sumSq = 0;
+        for (let i = 0; i < timeData.length; i++) {
+          sumSq += timeData[i] * timeData[i];
+        }
+        const rms = Math.sqrt(sumSq / timeData.length);
+
+        // Detect narrowband acoustic feedback howl (one frequency bin drastically louder than average)
+        let maxBin = 0;
+        let sumBin = 0;
+        // Skip lowest DC/rumble bins (0..4)
+        const startBin = 4;
+        for (let i = startBin; i < freqData.length; i++) {
+          const v = freqData[i];
+          if (v > maxBin) maxBin = v;
+          sumBin += v;
+        }
+        const avgBin = sumBin / Math.max(1, freqData.length - startBin);
+        const now = Date.now();
+        const isHowlSpike = maxBin > 165 && avgBin > 4 && maxBin / avgBin > 9.5 && rms > 0.035;
+
+        if (isHowlSpike) {
+          howlHoldUntil = now + 450;
+        }
+
+        const remoteSpeaking = remoteSpeakingAnyRef.current;
+        let targetGain = 1.0;
+
+        if (now < howlHoldUntil) {
+          // Immediately choke out any screeching feedback loop
+          targetGain = 0.015;
+        } else if (remoteSpeaking && rms < 0.055) {
+          // Smoothly duck quiet nearby-speaker bleed when another device is speaking
+          targetGain = 0.06;
+        } else if (rms < 0.008) {
+          // Soft noise floor gate so idle mics stay silent
+          targetGain = 0.15;
+        }
+
+        const tau = targetGain < gateGain.gain.value ? 0.012 : 0.045;
+        gateGain.gain.setTargetAtTime(targetGain, ctx.currentTime, tau);
+      }, 40);
+
+      const cleanup = () => {
+        clearInterval(timer);
+        try { source.disconnect(); } catch {}
+        try { highpass.disconnect(); } catch {}
+        try { lowpass.disconnect(); } catch {}
+        try { analyser.disconnect(); } catch {}
+        try { makeupGain.disconnect(); } catch {}
+        try { limiter.disconnect(); } catch {}
+        try { gateGain.disconnect(); } catch {}
+        if (ctx.state !== 'closed') {
+          ctx.close().catch(() => {});
+        }
+      };
+
+      return { raw, processed: dest.stream, cleanup };
+    } catch {
+      return { raw, processed: raw, cleanup: () => {} };
+    }
+  }, []);
+
+  const requestMicrophonePermission = useCallback(async () => {
+    try {
+      const { raw, processed, cleanup } = await acquireCleanMicStream();
+      disposeMicPipeline();
+      rawMicStreamRef.current = raw;
+      micDspCleanupRef.current = cleanup;
+      micStreamRef.current = processed;
+      setLocalAudioStream(processed);
       setMicPermissionStatus('granted');
       setMicError(null);
       setIsMuted(false);
@@ -356,7 +548,7 @@ export function useGlobalChat({
       setMicPermissionStatus('denied');
       setMicError(error instanceof Error ? error.message : 'Microphone permission was denied.');
     }
-  }, []);
+  }, [acquireCleanMicStream, disposeMicPipeline]);
   const [isInVideo, setIsInVideo] = useState(false);
   const [isVideoEnabled, setIsVideoEnabled] = useState(false);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
@@ -396,8 +588,52 @@ export function useGlobalChat({
     setMediaHandlers,
   });
 
+  const instantMedia = useInstantMediaRelay({
+    currentUserId: currentUser.id,
+    isInVideo,
+    isVideoEnabled,
+    isScreenSharing,
+    isDeafened,
+    cameraStream,
+    screenStream,
+    sendMediaPacket: chat.sendMediaPacket,
+    setMediaPacketHandler: chat.setMediaPacketHandler,
+    peers: activePeers,
+  });
+
+  const remoteCameraStreams = useMemo(() => {
+    return {
+      ...instantMedia.remoteCameraStreams,
+      ...rtc.remoteCameraStreams,
+    };
+  }, [instantMedia.remoteCameraStreams, rtc.remoteCameraStreams]);
+
+  const remoteScreenStreams = useMemo(() => {
+    return {
+      ...instantMedia.remoteScreenStreams,
+      ...rtc.remoteScreenStreams,
+    };
+  }, [instantMedia.remoteScreenStreams, rtc.remoteScreenStreams]);
+
+  const remoteScreenAudioStreams = useMemo(() => {
+    return {
+      ...instantMedia.remoteScreenAudioStreams,
+      ...rtc.remoteScreenAudioStreams,
+    };
+  }, [instantMedia.remoteScreenAudioStreams, rtc.remoteScreenAudioStreams]);
+
+  // Track whether any remote peer is actively speaking for close-device anti-feedback ducking
+  useEffect(() => {
+    remoteSpeakingAnyRef.current = activePeers.some(
+      (p) => Boolean(rtc.remoteSpeaking[p.id] || p.is_speaking)
+    );
+  }, [activePeers, rtc.remoteSpeaking]);
+
   // Sync isMuted and isDeafened to tracks and server without re-running on unrelated chat state ticks
   useEffect(() => {
+    if (rawMicStreamRef.current) {
+      rawMicStreamRef.current.getAudioTracks().forEach(t => t.enabled = !isMuted);
+    }
     if (micStreamRef.current) {
       micStreamRef.current.getAudioTracks().forEach(t => t.enabled = !isMuted);
     }
@@ -540,50 +776,36 @@ export function useGlobalChat({
 
       // Acquire microphone & optional camera concurrently without blocking initial WebRTC peer connection
       const micPromise = (async () => {
-        let audioStream: MediaStream | null = null;
+        let micBundle: { raw: MediaStream; processed: MediaStream; cleanup: () => void } | null = null;
         let micGranted = false;
         try {
-          audioStream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-              channelCount: 1,
-              sampleRate: 48000,
-            },
-            video: false,
-          });
+          micBundle = await acquireCleanMicStream();
           micGranted = true;
           setMicPermissionStatus('granted');
           setIsMuted(false);
         } catch (micErr) {
-          try {
-            audioStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-            micGranted = true;
-            setMicPermissionStatus('granted');
-            setIsMuted(false);
-          } catch (retryError) {
-            console.warn('[useGlobalChat] Microphone capture failed:', retryError || micErr);
-            setMicError(retryError instanceof Error ? retryError.message : 'Microphone access was denied or no microphone is available.');
-            setIsMuted(true);
-            setMicPermissionStatus('denied');
-          }
+          console.warn('[useGlobalChat] Microphone capture failed:', micErr);
+          setMicError(micErr instanceof Error ? micErr.message : 'Microphone access was denied or no microphone is available.');
+          setIsMuted(true);
+          setMicPermissionStatus('denied');
         }
 
         if (!isInVideoRef.current) {
-          audioStream?.getTracks().forEach((t) => t.stop());
+          micBundle?.cleanup();
+          micBundle?.raw.getTracks().forEach((t) => t.stop());
+          micBundle?.processed.getTracks().forEach((t) => t.stop());
           return false;
         }
 
-        if (micStreamRef.current && micStreamRef.current !== audioStream) {
-          micStreamRef.current.getTracks().forEach((t) => {
-            t.onended = null;
-            t.enabled = false;
-            t.stop();
-          });
+        disposeMicPipeline();
+        if (micBundle) {
+          rawMicStreamRef.current = micBundle.raw;
+          micDspCleanupRef.current = micBundle.cleanup;
+          micStreamRef.current = micBundle.processed;
+          setLocalAudioStream(micBundle.processed);
+        } else {
+          setLocalAudioStream(null);
         }
-        micStreamRef.current = audioStream;
-        setLocalAudioStream(audioStream);
         setCurrentUser(prev => ({ ...prev, is_muted: !micGranted }));
         updateUserRef.current({ is_muted: !micGranted });
         return micGranted;
@@ -629,9 +851,10 @@ export function useGlobalChat({
     } finally {
       isJoiningVoiceRef.current = false;
     }
-  }, [acquireCameraStream]);
+  }, [acquireCameraStream, acquireCleanMicStream, disposeMicPipeline]);
 
   const stopVoiceChannel = useCallback(() => {
+    disposeMicPipeline();
     [micStreamRef, cameraStreamRef, screenStreamRef].forEach(ref => {
       if (ref.current) {
         ref.current.getTracks().forEach(t => {
@@ -685,7 +908,13 @@ export function useGlobalChat({
       has_video: false,
       is_screen_sharing: false,
     });
-  }, [cameraStream, localAudioStream, screenStream]);
+  }, [cameraStream, localAudioStream, screenStream, disposeMicPipeline]);
+
+  useEffect(() => {
+    return () => {
+      disposeMicPipeline();
+    };
+  }, [disposeMicPipeline]);
 
   const presenceChannel = (currentUser as any).current_channel;
   useEffect(() => {
@@ -918,8 +1147,11 @@ export function useGlobalChat({
       setCameraError,
       setScreenShareError,
       micPermissionStatus,
-      requestMicrophonePermission,
       ...rtc,
+      remoteCameraStreams,
+      remoteScreenStreams,
+      remoteScreenAudioStreams,
+      peerOrientations: instantMedia.peerOrientations,
       joinVoiceChannel,
       stopVoiceChannel,
       toggleCamera,
@@ -950,6 +1182,10 @@ export function useGlobalChat({
       micPermissionStatus,
       requestMicrophonePermission,
       rtc,
+      remoteCameraStreams,
+      remoteScreenStreams,
+      remoteScreenAudioStreams,
+      instantMedia.peerOrientations,
       joinVoiceChannel,
       stopVoiceChannel,
       toggleCamera,

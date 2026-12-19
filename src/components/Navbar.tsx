@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
-import { Film, Gamepad2, Menu, MessageSquare, Music, Search, Tv, X } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Film, Gamepad2, Menu, MessageSquare, Music, Search, Sparkles, Tv, X } from 'lucide-react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { FrostHubLogo } from './FrostHubLogo';
 import { AppTab } from './AppSidebar';
 import { LibrarySelector } from './LibrarySelector';
 import { GameLibrarySelection } from '../types/game';
+import { snappySpring, smoothEase } from '../utils/animations';
 
 interface NavbarProps {
   currentTab: AppTab;
@@ -23,6 +24,7 @@ const MOBILE_QUICK_TABS: { id: AppTab; label: string; icon: React.ComponentType<
   { id: 'music', label: 'Music', icon: Music },
   { id: 'tv', label: 'TV', icon: Tv },
   { id: 'chat', label: 'Chat', icon: MessageSquare },
+  { id: 'assistant', label: 'Assistant', icon: Sparkles },
 ];
 
 interface NavSearchInputProps {
@@ -35,10 +37,27 @@ const NavSearchInput: React.FC<NavSearchInputProps> = React.memo(({
   onSearchChange,
 }) => {
   const [localVal, setLocalVal] = useState(searchQuery);
+  const [focused, setFocused] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setLocalVal(searchQuery);
   }, [searchQuery]);
+
+  // Press "/" anywhere outside an input to focus search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (document.activeElement?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || (document.activeElement as HTMLElement)?.isContentEditable) {
+        return;
+      }
+      e.preventDefault();
+      inputRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
@@ -51,33 +70,55 @@ const NavSearchInput: React.FC<NavSearchInputProps> = React.memo(({
   const handleClear = () => {
     setLocalVal('');
     onSearchChange('');
+    inputRef.current?.focus();
   };
 
   return (
     <div className="relative group">
-      <Search className="w-4 h-4 text-[var(--brand-blue)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-focus-within:scale-110" />
+      <Search
+        className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none transition-colors duration-150 ${
+          focused ? 'text-[var(--brand-blue)]' : 'text-slate-400 dark:text-slate-500'
+        }`}
+      />
       <input
+        ref={inputRef}
         type="text"
         value={localVal}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         onChange={handleChange}
-        placeholder="What are you in the mood for?"
-        className="w-full bg-slate-100 hover:bg-slate-200/70 focus:bg-white dark:bg-[#181824] dark:hover:bg-[#1e1e2d] dark:focus:bg-[#13131c] text-base sm:text-sm text-slate-900 dark:text-white placeholder-slate-400 rounded-full pl-10 pr-10 py-2.5 border border-slate-200 dark:border-[#2a2a3c] focus:border-[var(--brand-blue)] focus:ring-1 focus:ring-[var(--brand-blue)] transition-[background-color,border-color,box-shadow] duration-[250ms] ease-[cubic-bezier(0.22,1,0.36,1)] focus:outline-none shadow-inner"
+        placeholder="Search games..."
+        aria-label="Search games"
+        className="w-full h-10 bg-slate-100/90 hover:bg-slate-200/60 focus:bg-white dark:bg-white/[0.05] dark:hover:bg-white/[0.07] dark:focus:bg-white/[0.08] text-base sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 rounded-xl pl-10 pr-10 border border-slate-200/80 dark:border-white/[0.08] focus:border-[var(--brand-blue)]/70 focus:ring-2 focus:ring-[var(--brand-blue)]/15 transition-[background-color,border-color,box-shadow] duration-150 focus:outline-none"
       />
-      <AnimatePresence>
-        {localVal && (
+      <AnimatePresence mode="wait" initial={false}>
+        {localVal ? (
           <motion.button
-            initial={{ opacity: 0, scale: 0.75 }}
+            key="clear-btn"
+            initial={{ opacity: 0, scale: 0.8 }}
             animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.75 }}
-            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            exit={{ opacity: 0, scale: 0.8 }}
+            transition={{ duration: 0.14, ease: smoothEase }}
             type="button"
             onClick={handleClear}
             aria-label="Clear search"
-            className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white transition-colors cursor-pointer"
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 dark:hover:text-white dark:hover:bg-white/10 transition-colors cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5" />
           </motion.button>
-        )}
+        ) : !focused ? (
+          <motion.kbd
+            key="slash-hint"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.12 }}
+            aria-hidden="true"
+            className="hidden sm:inline-flex items-center justify-center absolute right-3 top-1/2 -translate-y-1/2 w-5 h-5 rounded-md text-[11px] font-mono text-slate-400 dark:text-slate-500 border border-slate-200/90 dark:border-white/10 bg-white/70 dark:bg-white/[0.04] pointer-events-none select-none"
+          >
+            /
+          </motion.kbd>
+        ) : null}
       </AnimatePresence>
     </div>
   );
@@ -96,23 +137,20 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
   const isGames = currentTab === 'games';
 
   return (
-    <motion.header
-      initial={{ opacity: 0, y: -12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
-      className={`sticky top-0 z-50 w-full shrink-0 text-slate-900 dark:text-white lg:transition-[max-height,opacity,translate,transform] lg:duration-[280ms] lg:ease-[cubic-bezier(0.22,1,0.36,1)] ${
+    <header
+      className={`sticky top-0 z-50 w-full shrink-0 text-slate-900 dark:text-white lg:transition-[max-height,opacity,transform] lg:duration-200 lg:ease-[cubic-bezier(0.22,1,0.36,1)] ${
         isGames
-          ? 'lg:max-h-[69px] lg:opacity-100 lg:translate-y-0'
-          : 'lg:max-h-0 lg:opacity-0 lg:-translate-y-2 lg:pointer-events-none lg:overflow-hidden'
+          ? 'lg:max-h-[65px] lg:opacity-100 lg:translate-y-0'
+          : 'lg:max-h-0 lg:opacity-0 lg:-translate-y-1 lg:pointer-events-none lg:overflow-hidden'
       }`}
     >
-      <div className="bg-white/85 dark:bg-[#070d1a]/80 backdrop-blur-xl border-b border-slate-200/70 dark:border-white/10 transition-colors duration-[250ms]">
-        <div className="h-14 lg:h-[4.25rem] px-3 sm:px-6 lg:px-8 flex items-center gap-2 sm:gap-4">
+      <div className="bg-white/80 dark:bg-[#0b0d11]/85 backdrop-blur-xl border-b border-slate-200/70 dark:border-white/[0.07] transition-colors duration-200">
+        <div className="h-14 lg:h-[4rem] px-3 sm:px-6 lg:px-8 flex items-center gap-2 sm:gap-3">
           <button
             type="button"
             onClick={onOpenMenu}
             aria-label="Open menu"
-            className="lg:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-white/10 transition duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-95 cursor-pointer shrink-0 touch-manipulation"
+            className="press lg:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/[0.07] cursor-pointer shrink-0 touch-manipulation"
           >
             <Menu className="w-5 h-5" />
           </button>
@@ -121,7 +159,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
             type="button"
             onClick={onGoHome}
             aria-label="Go to Frosted home"
-            className="lg:hidden shrink-0 cursor-pointer rounded-xl transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-[1.03] active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-blue)]"
+            className="press lg:hidden shrink-0 cursor-pointer rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-blue)]"
           >
             <FrostHubLogo size="sm" />
           </button>
@@ -130,11 +168,11 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
             {isGames ? (
               <motion.div
                 key="navbar-search-zone"
-                initial={{ opacity: 0, y: -4 }}
+                initial={{ opacity: 0, y: -3 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 4 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className="flex-1 min-w-0 max-w-4xl flex items-center gap-2 sm:gap-2.5"
+                exit={{ opacity: 0, y: 3 }}
+                transition={{ duration: 0.16, ease: smoothEase }}
+                className="flex-1 min-w-0 max-w-3xl flex items-center gap-2 sm:gap-2.5"
               >
                 <div className="flex-1 min-w-0">
                   <NavSearchInput searchQuery={searchQuery} onSearchChange={onSearchChange} />
@@ -148,10 +186,10 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
               <motion.nav
                 key="navbar-tabs-zone"
                 aria-label="Quick tabs"
-                initial={{ opacity: 0, y: -4 }}
+                initial={{ opacity: 0, y: -3 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 4 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                exit={{ opacity: 0, y: 3 }}
+                transition={{ duration: 0.16, ease: smoothEase }}
                 className="lg:hidden flex-1 min-w-0 flex items-center justify-end gap-1 overflow-x-auto scrollbar-none"
               >
                 <LayoutGroup id="navbar-mobile-tabs">
@@ -164,20 +202,20 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                         onClick={() => onTabChange(id)}
                         aria-label={label}
                         aria-current={active ? 'page' : undefined}
-                        className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold shrink-0 transition duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-95 cursor-pointer touch-manipulation ${
+                        className={`press relative flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 whitespace-nowrap cursor-pointer touch-manipulation ${
                           active
-                            ? 'text-white'
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 dark:text-slate-300 dark:hover:text-white dark:hover:bg-white/10'
+                            ? 'text-slate-950 dark:text-white'
+                            : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                         }`}
                       >
                         {active && (
                           <motion.span
                             layoutId="navbar-active-pill"
-                            transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.8 }}
-                            className="absolute inset-0 rounded-full bg-[var(--brand-blue)] shadow-sm"
+                            transition={snappySpring}
+                            className="absolute inset-0 rounded-xl bg-slate-900/[0.08] dark:bg-white/[0.11]"
                           />
                         )}
-                        <Icon className="relative z-10 w-4 h-4 shrink-0" />
+                        <Icon className={`relative z-10 w-4 h-4 shrink-0 ${active ? 'text-[var(--brand-blue)]' : ''}`} />
                         <span className="relative z-10 hidden xs:inline sm:inline">{label}</span>
                       </button>
                     );
@@ -188,6 +226,6 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
           </AnimatePresence>
         </div>
       </div>
-    </motion.header>
+    </header>
   );
 });

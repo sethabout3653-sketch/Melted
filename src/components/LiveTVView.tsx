@@ -1,5 +1,7 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { LayoutGroup, motion } from 'motion/react';
 import Hls from 'hls.js';
+import { snappySpring } from '../utils/animations';
 import {
   Tv,
   Search,
@@ -1181,32 +1183,48 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
   const clockLabel = formatEpgTime(clockNow.getTime());
 
   return (
-    <div className="flex flex-col h-full min-h-0 flex-1 bg-[#f5f7fb] dark:bg-[#080d17] text-slate-900 dark:text-white overflow-hidden transition-colors">
+    <div className="flex flex-col h-full min-h-0 flex-1 bg-[#f8f9fa] dark:bg-[var(--brand-navy-bg)] text-slate-900 dark:text-white overflow-hidden transition-colors">
       {/* Guide Header */}
-      <div className="flex items-stretch bg-white/90 dark:bg-[#0b1220]/95 backdrop-blur-xl border-b border-slate-200/80 dark:border-white/[0.07] shrink-0 transition-colors">
+      <div className="flex items-stretch bg-white/85 dark:bg-[#0e1015]/90 backdrop-blur-xl border-b border-slate-200/70 dark:border-white/[0.07] shrink-0 transition-colors">
         {isGuideVisible ? (
-          <div
-            onWheel={handleCategoryWheel}
-            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-1 min-w-0 px-3 py-2"
-          >
-            {categories.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setSelectedCategory(cat)}
-                className={`px-3.5 py-2 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-all duration-200 cursor-pointer shrink-0 ${
-                  selectedCategory === cat
-                    ? 'border-[var(--brand-blue)]/20 bg-[var(--brand-blue)]/10 text-[var(--brand-blue)] dark:text-blue-300'
-                    : 'border-transparent bg-transparent text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-white'
-                }`}
-              >
-                {cat}
-                {cat === 'Favorites' && favoriteIds.length > 0 && (
-                  <span className="ml-1.5 text-[10px] opacity-80">({favoriteIds.length})</span>
-                )}
-              </button>
-            ))}
-          </div>
+          <LayoutGroup id="livetv-category-tabs">
+            <div
+              onWheel={handleCategoryWheel}
+              className="flex items-center gap-1 overflow-x-auto no-scrollbar flex-1 min-w-0 px-3 py-2"
+            >
+              {categories.map((cat) => {
+                const isSelected = selectedCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`press relative px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-colors duration-150 cursor-pointer shrink-0 ${
+                      isSelected
+                        ? 'text-slate-950 dark:text-white font-semibold'
+                        : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                    }`}
+                  >
+                    {isSelected && (
+                      <motion.span
+                        layoutId="livetv-cat-active"
+                        transition={snappySpring}
+                        className="pointer-events-none absolute inset-0 rounded-xl bg-slate-900/[0.08] dark:bg-white/[0.11]"
+                      />
+                    )}
+                    <span className="relative z-10">
+                      {cat}
+                      {cat === 'Favorites' && favoriteIds.length > 0 && (
+                        <span className="ml-1 text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+                          {favoriteIds.length}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </LayoutGroup>
         ) : (
           <div className="flex items-center gap-5 flex-1 min-w-0 px-4 overflow-hidden">
             {!selectedChannel ? (

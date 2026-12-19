@@ -407,21 +407,23 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
         }
 
         case 'RTC_SIGNAL': {
-          if (msg.targetUserId && msg.targetUserId !== boundUserId) {
+          const fromId = msg.fromUserId || boundUserId;
+          if (msg.targetUserId && msg.targetUserId !== fromId) {
+            const isVolatileAudio = msg.signal?.type === 'ws-audio';
             const signalPayload = {
               type: 'RTC_SIGNAL',
-              fromUserId: msg.fromUserId || boundUserId,
+              fromUserId: fromId,
               targetUserId: msg.targetUserId,
               signal: msg.signal,
-              sigId: msg.sigId,
+              sigId: isVolatileAudio ? undefined : msg.sigId,
             };
 
             const delivered = sendToUserSockets(msg.targetUserId, signalPayload);
 
-            if (!delivered) {
+            if (!delivered && !isVolatileAudio) {
               globalWsDb.addPendingSignal({
                 id: `sig-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-                fromUserId: msg.fromUserId || boundUserId || 'anon',
+                fromUserId: fromId || 'anon',
                 targetUserId: msg.targetUserId,
                 type: 'RTC_SIGNAL',
                 signal: msg.signal,
@@ -429,6 +431,30 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
                 timestamp: Date.now(),
               });
             }
+          }
+          break;
+        }
+
+        case 'MEDIA_FRAME':
+        case 'MEDIA_AUDIO':
+        case 'MEDIA_STOP':
+        case 'media_packet': {
+          const fromId = msg.fromUserId || boundUserId;
+          const outbound = { ...msg, fromUserId: fromId };
+          if (transport.kind === 'io') {
+            transport.socket.broadcast.emit('media_packet', outbound);
+            transport.socket.broadcast.emit('message', outbound);
+          } else {
+            activeIo?.emit('media_packet', outbound);
+            activeIo?.emit('message', outbound);
+          }
+          if (rawWss) {
+            const rawStr = JSON.stringify(outbound);
+            rawWss.clients.forEach((client) => {
+              if (client !== (transport.kind === 'ws' ? transport.socket : null) && client.readyState === RawWebSocket.OPEN) {
+                try { client.send(rawStr); } catch {}
+              }
+            });
           }
           break;
         }
@@ -534,6 +560,11 @@ export function initWebSocketDatabase(server: Server): void {
       (cb) => socket.on('disconnect', cb),
       (cb) => socket.on('message', cb)
     );
+    socket.on('media_packet', (data: any) => {
+      try {
+        socket.broadcast.emit('media_packet', data);
+      } catch {}
+    });
   });
 
   console.log('🔌 Socket.IO (/socket.io) & Native WebSocket (/ws-db) hub mounted');

@@ -234,11 +234,10 @@ function checkIsVideoFrameBlack(video: HTMLVideoElement | null): boolean {
       if (luma > maxLuma) maxLuma = luma;
     }
     const avgLuminance = totalLuminance / 256;
-    // If average brightness is less than 10 (out of 255) and max pixel brightness < 20,
-    // the frame is black / dark void
-    return avgLuminance < 10 && maxLuma < 20;
+    // Only treat truly pitch-black/closed-shutter frames as black so dim rooms still show video
+    return avgLuminance < 4 && maxLuma < 10;
   } catch {
-    return true; // If error reading canvas, treat as black so avatar shows!
+    return false; // Do not hide a working camera if canvas readback fails
   }
 }
 
@@ -2083,109 +2082,91 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
       />
 
       {/* LEFT NAVIGATION SIDEBAR - Desktop & Tablet view */}
-      <aside className="hidden md:flex w-60 lg:w-72 bg-slate-50 dark:bg-slate-900 border-r border-slate-100 dark:border-slate-800 flex-col justify-between shrink-0 overflow-hidden">
-        <div className="p-6 space-y-6 flex-1 min-h-0 overflow-y-auto">
+      <aside className="hidden md:flex w-60 lg:w-64 bg-slate-50/80 dark:bg-[#0e1015] border-r border-slate-200/70 dark:border-white/[0.07] flex-col justify-between shrink-0 overflow-hidden">
+        <div className="p-4 space-y-6 flex-1 min-h-0 overflow-y-auto">
           
           {/* Header Branding */}
-          <div className="flex items-center justify-center py-4 pb-6 border-b border-slate-200 dark:border-slate-800 shrink-0 w-full">
-            <motion.div 
-              whileHover={{ scale: 1.05 }}
-              transition={{ type: "spring", stiffness: 180, damping: 18 }}
-              className="cursor-pointer"
-            >
-              <FrostHubLogo variant="community" size="lg" />
-            </motion.div>
+          <div className="flex items-center justify-center py-3 pb-4 border-b border-slate-200/70 dark:border-white/[0.07] shrink-0 w-full">
+            <FrostHubLogo variant="community" size="md" />
           </div>
 
           {/* CHANNELS SECTION */}
-          <div className="space-y-6">
+          <div className="space-y-5">
             
             {/* Text Channels */}
-            <div className="space-y-2">
-              <div className="px-2 text-[10px] font-black text-slate-400 dark:text-slate-500 tracking-[0.2em] uppercase">
-                Text Channels
+            <div className="space-y-1">
+              <div className="px-3 text-xs font-medium text-slate-400 dark:text-slate-500">
+                Text
               </div>
 
               {/* General Text Channel */}
-              <motion.button
-                whileHover={{ x: 4 }}
-                whileTap={{ scale: 0.98 }}
+              <button
+                type="button"
                 onClick={() => handleChannelSelect('text-general')}
-                className={`w-full px-4 py-3 rounded-2xl flex items-center justify-between transition-all cursor-pointer border ${
+                className={`press w-full px-3 py-2.5 rounded-xl flex items-center justify-between transition-colors cursor-pointer ${
                   activeChannel === 'text-general'
-                    ? 'bg-cyan-500 text-white font-black shadow-xl shadow-cyan-500/20 border-cyan-400'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80 border-transparent'
+                    ? 'bg-slate-900/[0.08] dark:bg-white/[0.1] text-slate-950 dark:text-white font-semibold'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.05]'
                 }`}
               >
-                <div className="flex items-center gap-3">
-                  <Hash className="w-4 h-4 opacity-70" />
-                  <span className="text-sm font-bold">general</span>
+                <div className="flex items-center gap-2.5">
+                  <Hash className={`w-4 h-4 ${activeChannel === 'text-general' ? 'text-[var(--brand-blue)]' : 'opacity-60'}`} />
+                  <span className="text-sm">general</span>
                 </div>
-                <span className={`text-[10px] px-2 py-0.5 rounded-lg font-black border ${
-                  activeChannel === 'text-general' ? 'bg-white/20 border-white/20' : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 dark:text-slate-300'
-                }`}>
+                <span className="text-xs text-slate-400 dark:text-slate-500 tabular-nums">
                   {messages.filter((m: any) => !m.channel_id || m.channel_id === 'text-general' || m.channel_id === 'general').length}
                 </span>
-              </motion.button>
+              </button>
             </div>
 
             {/* Voice Channels */}
-            <div className="space-y-2">
-              <div className="px-2 text-[10px] font-black text-slate-400 dark:text-slate-500 tracking-[0.2em] uppercase flex items-center justify-between">
-                <span>Voice Channels</span>
+            <div className="space-y-1">
+              <div className="px-3 text-xs font-medium text-slate-400 dark:text-slate-500 flex items-center justify-between">
+                <span>Voice</span>
               </div>
 
-              <motion.button
-                whileHover={{ x: 4 }}
-                whileTap={{ scale: 0.98 }}
+              <button
+                type="button"
                 onClick={() => handleChannelSelect('video-general')}
-                className={`w-full px-4 py-3 rounded-2xl flex items-center justify-between transition-all cursor-pointer border ${
+                className={`press w-full px-3 py-2.5 rounded-xl flex items-center justify-between transition-colors cursor-pointer ${
                   activeChannel === 'video-general'
-                    ? 'bg-cyan-500 text-white font-black shadow-xl shadow-cyan-500/20 border-cyan-400'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80 border-transparent'
+                    ? 'bg-slate-900/[0.08] dark:bg-white/[0.1] text-slate-950 dark:text-white font-semibold'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.05]'
                 }`}
               >
-                <div className="flex items-center gap-3">
-                  <Mic className={`w-4 h-4 ${activeChannel === 'video-general' ? 'text-white' : 'text-cyan-500 dark:text-cyan-400'}`} />
-                  <span className="text-sm font-bold">General Voice</span>
+                <div className="flex items-center gap-2.5">
+                  <Mic className={`w-4 h-4 ${activeChannel === 'video-general' ? 'text-[var(--brand-blue)]' : 'opacity-60'}`} />
+                  <span className="text-sm">General Voice</span>
                 </div>
-                <span className={`text-[10px] px-2 py-0.5 rounded-lg font-black border ${
-                  activeChannel === 'video-general' ? 'bg-white/20 border-white/20' : 'bg-blue-50 dark:bg-blue-900/40 border-blue-100 dark:border-blue-800 text-cyan-500 dark:text-cyan-300'
-                }`}>
+                <span className="text-xs text-slate-400 dark:text-slate-500 tabular-nums">
                   {voiceUsers.length + (isInVideo ? 1 : 0)}
                 </span>
-              </motion.button>
+              </button>
             </div>
-
-
-            
-            
-            
           </div>
         </div>
 
         {/* CURRENT USER FOOTER */}
-        <div className="p-3 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 shrink-0">
-          <div className="flex items-center justify-between">
-            <motion.div
-              whileHover={{ scale: 1.01 }}
+        <div className="p-3 bg-white/80 dark:bg-[#0e1015] border-t border-slate-200/70 dark:border-white/[0.07] shrink-0">
+          <div className="flex items-center justify-between gap-1">
+            <div
               onClick={() => setIsProfileModalOpen(true)}
-              className="flex items-center gap-3 min-w-0 cursor-pointer p-1.5 rounded-2xl hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors flex-1"
+              className="flex items-center gap-2.5 min-w-0 cursor-pointer p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-white/[0.05] transition-colors flex-1"
             >
               <div className="relative shrink-0">
-                {renderAvatar(currentUser, 'w-10 h-10 text-xs')}
-                <div className="absolute bottom-0 right-0 w-3 h-3 rounded-sm bg-emerald-500 border-2 border-white dark:border-slate-900" />
+                {renderAvatar(currentUser, 'w-9 h-9 text-xs')}
+                <div className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#0e1015]" />
               </div>
 
               <div className="min-w-0">
-                <div className="font-black text-slate-900 dark:text-white text-sm truncate tracking-tight">
+                <div className="font-semibold text-slate-900 dark:text-white text-[13px] truncate leading-tight">
                   {currentUser.username}
                 </div>
-                <div className="text-[10px] text-slate-400 dark:text-slate-500 font-bold truncate">
-                  ACTIVE NOW
+                <div className="text-[11px] text-slate-400 dark:text-slate-500 truncate leading-tight mt-0.5">
+                  Online
                 </div>
               </div>
-            </motion.div>
+            </div>
 
             <div className="flex items-center gap-1">
               <motion.button
@@ -3089,7 +3070,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                         scrStream &&
                         scrStream.getVideoTracks().some((t: MediaStreamTrack) => t.readyState === 'live' && t.enabled)
                       );
-                      const isPeerCameraVertical = Boolean(peerOrientations[`${u.id}-camera`]);
+                      const isPeerCameraVertical = Boolean(peerOrientations[`${u.id}-camera`] || (globalChat as any)?.peerOrientations?.[`${u.id}-camera`]);
                       const isPeerCameraBlack = Boolean(peerCameraBlack[u.id]);
                       const isPeerDisplayingVideo = hasCamera && !isPeerCameraBlack;
 

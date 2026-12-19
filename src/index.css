@@ -10,20 +10,19 @@
 
 @layer base {
   :root {
-    --bg-light: #f8fafc;
+    --bg-light: #f8f9fa;
     --bg-white: #ffffff;
-    /* Frosty teal brand (was corporate SaaS blue #2563eb) */
-    --brand-blue: #0891b2;
-    --brand-blue-hover: #0e7490;
-    --brand-blue-glow: rgba(8, 145, 178, 0.45);
-    --brand-accent-tint: color-mix(in srgb, var(--brand-blue) 76%, #ffffff);
-    --brand-navy-bg: color-mix(in srgb, var(--brand-blue) 14%, #050609);
-    --brand-navy-surface: color-mix(in srgb, var(--brand-blue) 10%, #090a0f);
-    --brand-navy-elevated: color-mix(in srgb, var(--brand-blue) 15%, #12131c);
-    --brand-navy-border: color-mix(in srgb, var(--brand-blue) 22%, #1d1e29);
-    --text-slate: #0f172a;
+    --brand-blue: #0ea5e9;
+    --brand-blue-hover: #0284c7;
+    --brand-blue-glow: rgba(14, 165, 233, 0.28);
+    --brand-accent-tint: color-mix(in srgb, var(--brand-blue) 78%, #ffffff);
+    --brand-navy-bg: color-mix(in srgb, var(--brand-blue) 3%, #0b0d11);
+    --brand-navy-surface: color-mix(in srgb, var(--brand-blue) 4%, #12141a);
+    --brand-navy-elevated: color-mix(in srgb, var(--brand-blue) 5%, #1a1d26);
+    --brand-navy-border: color-mix(in srgb, var(--brand-blue) 7%, #262934);
+    --text-slate: #111827;
     --text-muted: #64748b;
-    --border-slate: #f1f5f9;
+    --border-slate: #eef0f4;
 
     /* Tailwind v4 theme color variable overrides */
     --color-blue-400: var(--brand-blue);
@@ -44,31 +43,28 @@
 
   body {
     font-family: var(--app-font-family);
-    background-color: var(--bg-white);
+    background-color: var(--bg-light);
     @variant dark {
       background-color: var(--brand-navy-bg);
-      color: #f1f5f9;
-      /* Soft organic glows instead of flat robotic black */
-      background-image:
-        radial-gradient(1100px 560px at 12% -10%, rgba(8, 145, 178, 0.16), transparent 62%),
-        radial-gradient(900px 520px at 92% 112%, rgba(245, 158, 11, 0.06), transparent 58%);
+      color: #f3f4f6;
+      background-image: radial-gradient(950px 480px at 20% -12%, color-mix(in srgb, var(--brand-blue) 7%, transparent), transparent 65%);
       background-attachment: fixed;
     }
     color: var(--text-slate);
     overflow-x: hidden;
     scrollbar-width: thin;
-    scrollbar-color: rgba(8, 145, 178, 0.55) transparent;
-    letter-spacing: -0.015em;
+    scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+    letter-spacing: -0.01em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     -webkit-overflow-scrolling: touch;
-    text-rendering: optimizeSpeed;
+    text-rendering: optimizeLegibility;
   }
 
-  /* Characterful headings (Bricolage) instead of uniform sans everywhere */
   h1, h2, h3 {
     font-family: var(--app-font-heading);
     letter-spacing: -0.02em;
+    text-wrap: balance;
   }
 
   ::selection {
@@ -104,7 +100,7 @@
   @keyframes frostCardIn {
     from {
       opacity: 0;
-      transform: translate3d(0, 14px, 0) scale(0.985);
+      transform: translate3d(0, 10px, 0) scale(0.99);
     }
     to {
       opacity: 1;
@@ -160,18 +156,18 @@
   }
 
   .card-smooth-in {
-    animation: frostCardIn 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: frostCardIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   .card-smooth-hover {
-    transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease;
     will-change: transform;
   }
   .card-smooth-hover:hover {
-    transform: translate3d(0, -5px, 0) scale(1.025);
+    transform: translate3d(0, -3px, 0);
   }
   .card-smooth-hover:active {
-    transform: translate3d(0, -2px, 0) scale(0.985);
+    transform: translate3d(0, -1px, 0) scale(0.985);
   }
 
   /* Render containment for smooth mobile & desktop scrolling */
@@ -256,10 +252,10 @@
 
 @layer components {
   .press {
-    transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), background-color 300ms cubic-bezier(0.22, 1, 0.36, 1), color 300ms cubic-bezier(0.22, 1, 0.36, 1), border-color 300ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 300ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, color 180ms ease, border-color 180ms ease, box-shadow 200ms ease;
   }
   .press:active:not(:disabled) {
-    transform: scale(0.97);
+    transform: scale(0.975);
   }
 }
 

@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { GameLibrarySelection } from '../types/game';
+import { smoothEase } from '../utils/animations';
 
 interface LibrarySelectorProps {
   selectedLibrary: GameLibrarySelection;
@@ -9,7 +10,7 @@ interface LibrarySelectorProps {
 }
 
 const LIBRARIES: { id: GameLibrarySelection; label: string }[] = [
-  { id: 'all', label: 'Library' },
+  { id: 'all', label: 'All libraries' },
   { id: 'gn-math', label: 'GN Math' },
   { id: 'ugs', label: 'UGS' },
   { id: 'ckv', label: 'CKV' },
@@ -22,7 +23,7 @@ export const LibrarySelector: React.FC<LibrarySelectorProps> = React.memo(({
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  const activeLabel = LIBRARIES.find((l) => l.id === selectedLibrary)?.label || 'Library';
+  const activeLabel = LIBRARIES.find((l) => l.id === selectedLibrary)?.label || 'All libraries';
 
   useEffect(() => {
     if (!isOpen) return;
@@ -52,15 +53,15 @@ export const LibrarySelector: React.FC<LibrarySelectorProps> = React.memo(({
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         aria-label={`Select game library (current: ${activeLabel})`}
-        className={`flex items-center gap-2 min-h-[40px] sm:min-h-[42px] px-3.5 sm:px-4 rounded-xl border text-sm font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap ${
+        className={`press flex items-center gap-2 h-10 px-3.5 rounded-xl border text-sm font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap ${
           isOpen || selectedLibrary !== 'all'
-            ? 'bg-white dark:bg-[#13131c] text-slate-900 dark:text-white border-[var(--brand-blue)] ring-1 ring-[var(--brand-blue)]/30 shadow-sm'
-            : 'bg-slate-100 hover:bg-slate-200/70 dark:bg-[#181824] dark:hover:bg-[#1e1e2d] text-slate-800 dark:text-slate-100 border-slate-200 dark:border-[#2a2a3c]'
+            ? 'bg-white dark:bg-white/[0.09] text-slate-900 dark:text-white border-[var(--brand-blue)]/60 ring-2 ring-[var(--brand-blue)]/15'
+            : 'bg-slate-100/90 hover:bg-slate-200/60 dark:bg-white/[0.05] dark:hover:bg-white/[0.08] text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-white/[0.08]'
         }`}
       >
         <span>{activeLabel}</span>
         <ChevronDown
-          className={`w-4 h-4 text-slate-400 dark:text-slate-400 transition-transform duration-150 ${
+          className={`w-4 h-4 text-slate-400 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
             isOpen ? 'rotate-180 text-[var(--brand-blue)]' : ''
           }`}
         />
@@ -71,11 +72,11 @@ export const LibrarySelector: React.FC<LibrarySelectorProps> = React.memo(({
           <motion.div
             role="listbox"
             aria-label="Game libraries"
-            initial={{ opacity: 0, y: -4, scale: 0.98 }}
+            initial={{ opacity: 0, y: -6, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -4, scale: 0.98 }}
-            transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
-            className="absolute right-0 top-full mt-1.5 w-44 rounded-xl bg-white dark:bg-[#14141f] border border-slate-200 dark:border-white/10 shadow-xl py-1.5 z-[120] overflow-hidden"
+            exit={{ opacity: 0, y: -4, scale: 0.97 }}
+            transition={{ duration: 0.16, ease: smoothEase }}
+            className="absolute right-0 top-full mt-1.5 w-44 rounded-xl bg-white dark:bg-[#171a22] border border-slate-200/80 dark:border-white/10 shadow-xl p-1.5 z-[120]"
           >
             {LIBRARIES.map((lib) => {
               const isSelected = selectedLibrary === lib.id;
@@ -89,13 +90,14 @@ export const LibrarySelector: React.FC<LibrarySelectorProps> = React.memo(({
                     onSelectLibrary(lib.id);
                     setIsOpen(false);
                   }}
-                  className={`w-full text-left px-4 py-2.5 text-sm font-medium transition-colors cursor-pointer flex items-center justify-between ${
+                  className={`w-full text-left px-3 py-2 rounded-lg text-[13.5px] font-medium transition-colors cursor-pointer flex items-center justify-between gap-2 ${
                     isSelected
-                      ? 'bg-[var(--brand-blue)]/15 text-[var(--brand-blue)] dark:bg-white/[0.08] dark:text-white'
-                      : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-white/[0.05]'
+                      ? 'bg-slate-900/[0.06] dark:bg-white/[0.09] text-slate-950 dark:text-white'
+                      : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/[0.05] dark:hover:text-white'
                   }`}
                 >
                   <span>{lib.label}</span>
+                  {isSelected && <Check className="w-3.5 h-3.5 text-[var(--brand-blue)] shrink-0" />}
                 </button>
               );
             })}

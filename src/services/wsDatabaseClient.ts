@@ -342,10 +342,11 @@ export function useWebSocketDatabase(currentUser: {
         if (cancelled) return;
         setIsFirebaseActive(true);
 
-        // 1. Messages (Authoritative chat persistence across all channels)
+        // 1. Messages (Authoritative chat persistence across all channels with 0ms cache-latency compensation)
         const msgQuery = query(collection(db, 'messages'), orderBy('created_at', 'desc'), limit(200));
         unsubscribeMessages = onSnapshot(
           msgQuery,
+          { includeMetadataChanges: true },
           (snapshot) => {
             const incoming: DbMessage[] = [];
             snapshot.forEach((msgDoc) => incoming.push(msgDoc.data() as DbMessage));
@@ -364,9 +365,10 @@ export function useWebSocketDatabase(currentUser: {
           }
         );
 
-        // 2. Shared Tombstones (Permanent Deletion Sync)
+        // 2. Shared Tombstones (Permanent Deletion Sync with 0ms metadata change)
         unsubscribeDeletions = onSnapshot(
           collection(db, 'deletions'),
+          { includeMetadataChanges: true },
           (snapshot) => {
             const newlyDeleted: string[] = [];
             snapshot.docChanges().forEach((change) => {
@@ -403,11 +405,15 @@ export function useWebSocketDatabase(currentUser: {
   }, []);
 
   const onRtcSignalRef = useRef<((fromUserId: string, signal: any) => void) | null>(null);
+  const onMediaPacketRef = useRef<((packet: any) => void) | null>(null);
   const onUserJoinedMediaRef = useRef<((userId: string, channel: string) => void) | null>(null);
   const onUserLeftMediaRef = useRef<((userId: string, channel: string) => void) | null>(null);
 
   const setRtcSignalHandler = useCallback((fn: (fromUserId: string, signal: any) => void) => {
     onRtcSignalRef.current = fn;
+  }, []);
+  const setMediaPacketHandler = useCallback((fn: (packet: any) => void) => {
+    onMediaPacketRef.current = fn;
   }, []);
   const setMediaHandlers = useCallback(
     (onJoined: (userId: string, channel: string) => void, onLeft: (userId: string, channel: string) => void) => {
@@ -447,6 +453,23 @@ export function useWebSocketDatabase(currentUser: {
       if (outgoingQueueRef.current.length > 50) outgoingQueueRef.current.shift();
     },
     [sendTransportMessage]
+  );
+
+  const sendMediaPacket = useCallback(
+    (packet: any): boolean => {
+      try {
+        if (socketRef.current?.connected) {
+          socketRef.current.emit('media_packet', packet);
+          return true;
+        }
+        if (rawWsRef.current && rawWsRef.current.readyState === WebSocket.OPEN) {
+          rawWsRef.current.send(JSON.stringify(packet));
+          return true;
+        }
+      } catch {}
+      return false;
+    },
+    []
   );
 
   // Multi-tab BroadcastChannel for sync across tabs in same browser
@@ -634,7 +657,8 @@ export function useWebSocketDatabase(currentUser: {
           );
         } else if (msg.type === 'RTC_SIGNAL') {
           if (msg.targetUserId === currentUserRef.current.id && msg.fromUserId !== currentUserRef.current.id) {
-            if (msg.sigId) {
+            const isVolatileAudio = msg.signal?.type === 'ws-audio';
+            if (!isVolatileAudio && msg.sigId) {
               if (processedRtcSignalsRef.current.has(msg.sigId)) return;
               processedRtcSignalsRef.current.add(msg.sigId);
               if (processedRtcSignalsRef.current.size > 200) {
@@ -648,6 +672,13 @@ export function useWebSocketDatabase(currentUser: {
           if (onUserJoinedMediaRef.current) onUserJoinedMediaRef.current(msg.userId, msg.channel);
         } else if (msg.type === 'USER_LEFT_MEDIA') {
           if (onUserLeftMediaRef.current) onUserLeftMediaRef.current(msg.userId, msg.channel);
+        } else if (
+          msg.type === 'MEDIA_FRAME' ||
+          msg.type === 'MEDIA_AUDIO' ||
+          msg.type === 'MEDIA_STOP' ||
+          msg.type === 'media_packet'
+        ) {
+          if (onMediaPacketRef.current) onMediaPacketRef.current(msg);
         }
       } catch {}
     },
@@ -692,6 +723,9 @@ export function useWebSocketDatabase(currentUser: {
     });
 
     socket.on('message', handleIncomingMessage);
+    socket.on('media_packet', (packet: any) => {
+      if (onMediaPacketRef.current) onMediaPacketRef.current(packet);
+    });
 
     socket.on('disconnect', (reason) => {
       if (!isTransportConnected()) {
@@ -972,20 +1006,18 @@ export function useWebSocketDatabase(currentUser: {
         }).catch(() => {});
       }
 
-      // 3. Firebase ONLY saves chat messages (skip oversize raw data URLs > 850KB while /uploads/... & /api/upload/... save normally)
+      // 3. 0ms Non-blocking Firebase persistent message write
       if (deletedIdsRef.current.has(msgId)) return;
       if (typeof finalMsg.attachment_url === 'string' && finalMsg.attachment_url.startsWith('data:') && finalMsg.attachment_url.length > 850_000) return;
-      try {
-        await setDoc(doc(db, 'messages', finalMsg.id), cleanData(finalMsg));
-      } catch (err) {
+      setDoc(doc(db, 'messages', finalMsg.id), cleanData(finalMsg)).catch((err) => {
         handleFirestoreError(err, OperationType.CREATE, `messages/${finalMsg.id}`);
-      }
+      });
     },
     [safeSend, isTransportConnected]
   );
 
   const deleteMessage = useCallback(
-    async (messageId: string) => {
+    (messageId: string) => {
       if (!messageId) return;
       deletedIdsRef.current.add(messageId);
 
@@ -998,32 +1030,34 @@ export function useWebSocketDatabase(currentUser: {
         } catch {}
       }
 
-      // 1. Optimistic local state + multi-tab sync
+      // 1. Optimistic local state + multi-tab sync (0ms)
       setMessages((prev) => prev.filter((m) => m && m.id !== messageId));
       broadcastChannelRef.current?.postMessage({ type: 'SYNC_DELETIONS', deletedId: messageId });
 
-      // 2. WebSocket + HTTP deletion relay
+      // 2. WebSocket + HTTP deletion relay (0ms)
       safeSend({ type: 'SQL_DELETE', table: 'messages', id: messageId });
       if (!isTransportConnected()) {
         apiFetch(`/api/ws-db/message/${encodeURIComponent(messageId)}`, { method: 'DELETE' }).catch(() => {});
       }
 
-      // 3. Atomic Firebase persistent delete + shared tombstone
-      try {
-        const batch = writeBatch(db);
-        batch.set(doc(db, 'deletions', messageId), { id: messageId, deleted_at: Date.now() });
-        batch.delete(doc(db, 'messages', messageId));
-        await batch.commit();
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, `messages/${messageId}`);
-      }
+      // 3. 0ms Non-blocking Atomic Firebase persistent delete + shared tombstone
+      (async () => {
+        try {
+          const batch = writeBatch(db);
+          batch.set(doc(db, 'deletions', messageId), { id: messageId, deleted_at: Date.now() });
+          batch.delete(doc(db, 'messages', messageId));
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, `messages/${messageId}`);
+        }
+      })();
     },
     [safeSend, isTransportConnected]
   );
 
   const deleteChannelMessages = useCallback(
-    async (channelId: string) => {
-      // 1. Optimistic local state
+    (channelId: string) => {
+      // 1. Optimistic local state (0ms)
       setMessages((prev) =>
         prev.filter((m) => {
           if (m && m.channel_id === channelId) {
@@ -1039,35 +1073,37 @@ export function useWebSocketDatabase(currentUser: {
         })
       );
 
-      // 2. WebSocket live relay
+      // 2. WebSocket live relay (0ms)
       safeSend({ type: 'SQL_DELETE_CHANNEL', table: 'messages', channel_id: channelId });
       if (!isTransportConnected()) {
         apiFetch(`/api/ws-db/channel-messages/${encodeURIComponent(channelId)}`, { method: 'DELETE' }).catch(() => {});
       }
 
-      // 3. Firebase persistent channel delete (chunked for > 200 docs)
-      try {
-        const q = query(collection(db, 'messages'), where('channel_id', '==', channelId));
-        const snap = await getDocs(q);
-        const docs = snap.docs;
-        for (let i = 0; i < docs.length; i += 200) {
-          const chunk = docs.slice(i, i + 200);
-          const batch = writeBatch(db);
-          chunk.forEach((msgDoc) => {
-            deletedIdsRef.current.add(msgDoc.id);
-            batch.delete(msgDoc.ref);
-            batch.set(doc(db, 'deletions', msgDoc.id), { id: msgDoc.id, deleted_at: Date.now() });
-          });
-          await batch.commit();
+      // 3. 0ms Non-blocking Firebase persistent channel delete
+      (async () => {
+        try {
+          const q = query(collection(db, 'messages'), where('channel_id', '==', channelId));
+          const snap = await getDocs(q);
+          const docs = snap.docs;
+          for (let i = 0; i < docs.length; i += 200) {
+            const chunk = docs.slice(i, i + 200);
+            const batch = writeBatch(db);
+            chunk.forEach((msgDoc) => {
+              deletedIdsRef.current.add(msgDoc.id);
+              batch.delete(msgDoc.ref);
+              batch.set(doc(db, 'deletions', msgDoc.id), { id: msgDoc.id, deleted_at: Date.now() });
+            });
+            await batch.commit();
+          }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, `messages?channel_id=${channelId}`);
         }
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, `messages?channel_id=${channelId}`);
-      }
+      })();
     },
     [safeSend, isTransportConnected]
   );
 
-  const clearAllMessages = useCallback(async () => {
+  const clearAllMessages = useCallback(() => {
     pendingUploadAbortsRef.current.forEach((abort) => {
       try { abort(); } catch {}
     });
@@ -1081,23 +1117,26 @@ export function useWebSocketDatabase(currentUser: {
       apiFetch('/api/ws-db/messages/all', { method: 'DELETE' }).catch(() => {});
     }
 
-    try {
-      const msgSnap = await getDocs(collection(db, 'messages'));
-      for (let i = 0; i < msgSnap.docs.length; i += 400) {
-        const batch = writeBatch(db);
-        msgSnap.docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
-        await batch.commit();
-      }
+    // 0ms Non-blocking full database wipe
+    (async () => {
+      try {
+        const msgSnap = await getDocs(collection(db, 'messages'));
+        for (let i = 0; i < msgSnap.docs.length; i += 400) {
+          const batch = writeBatch(db);
+          msgSnap.docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+          await batch.commit();
+        }
 
-      const delSnap = await getDocs(collection(db, 'deletions'));
-      for (let i = 0; i < delSnap.docs.length; i += 400) {
-        const batch = writeBatch(db);
-        delSnap.docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
-        await batch.commit();
+        const delSnap = await getDocs(collection(db, 'deletions'));
+        for (let i = 0; i < delSnap.docs.length; i += 400) {
+          const batch = writeBatch(db);
+          delSnap.docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+          await batch.commit();
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, 'messages');
       }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, 'messages');
-    }
+    })();
   }, [safeSend, isTransportConnected]);
 
   const registerUser = useCallback(
@@ -1146,10 +1185,15 @@ export function useWebSocketDatabase(currentUser: {
 
   const sendRtcSignal = useCallback((targetUserId: string, signal: any) => {
     const fromUserId = currentUserRef.current.id;
-    const sigId = `sig-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const isVolatileAudio = signal?.type === 'ws-audio';
+    const sigId = isVolatileAudio ? undefined : `sig-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const payload = { type: 'RTC_SIGNAL', fromUserId, targetUserId, signal, sigId };
 
     if (sendTransportMessage(payload)) {
+      return;
+    }
+
+    if (isVolatileAudio) {
       return;
     }
 
@@ -1177,6 +1221,8 @@ export function useWebSocketDatabase(currentUser: {
       sendRtcSignal,
       setRtcSignalHandler,
       setMediaHandlers,
+      sendMediaPacket,
+      setMediaPacketHandler,
     }),
     [
       users,
@@ -1192,6 +1238,8 @@ export function useWebSocketDatabase(currentUser: {
       sendRtcSignal,
       setRtcSignalHandler,
       setMediaHandlers,
+      sendMediaPacket,
+      setMediaPacketHandler,
     ]
   );
 }

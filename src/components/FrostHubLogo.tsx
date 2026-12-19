@@ -15,44 +15,42 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
 }) => {
   const sizeClasses = {
     sm: {
-      text: 'text-lg font-black',
-      icon: 'w-4 h-4',
-      community: 'text-[10px] tracking-[0.4em] mt-0.5',
+      text: 'text-[17px] font-bold',
+      community: 'text-[10px] tracking-[0.26em] mt-0.5',
     },
     md: {
-      text: 'text-xl sm:text-2xl lg:text-3xl font-black',
-      icon: 'w-5 h-5 sm:w-6 sm:h-6',
-      community: 'text-[10px] sm:text-xs tracking-[0.42em] mt-0.5 sm:mt-1',
+      text: 'text-[22px] font-bold',
+      community: 'text-[11px] tracking-[0.28em] mt-0.5',
     },
     lg: {
-      text: 'text-3xl sm:text-4xl font-black',
-      icon: 'w-8 h-8 sm:w-9 sm:h-9',
-      community: 'text-xs sm:text-sm tracking-[0.45em] mt-1.5',
+      text: 'text-3xl font-bold',
+      community: 'text-xs tracking-[0.3em] mt-1',
     },
     xl: {
-      text: 'text-4xl sm:text-5xl font-black',
-      icon: 'w-10 h-10 sm:w-12 sm:h-12',
-      community: 'text-sm sm:text-base tracking-[0.5em] mt-2',
+      text: 'text-4xl font-bold',
+      community: 'text-sm tracking-[0.32em] mt-1.5',
     },
   }[size];
 
   return (
-    <div 
+    <div
       onClick={onClick}
-      className={`frosthub-logo inline-flex flex-col items-center justify-center select-none leading-none ${onClick ? 'cursor-pointer' : ''} ${className}`}
+      className={`frosthub-logo group/logo inline-flex flex-col items-center justify-center select-none leading-none ${onClick ? 'cursor-pointer' : ''} ${className}`}
       style={{ fontFamily: 'var(--app-font-family)' }}
     >
-      <div className={`flex items-center gap-2 tracking-tight leading-none ${sizeClasses.text}`} style={{ fontFamily: 'var(--app-font-heading)' }}>
-        <svg 
-          className={`shrink-0 text-[var(--brand-blue)]`} 
-          style={{ filter: 'drop-shadow(0 0 10px var(--brand-blue-glow))' }}
-          viewBox="0 0 64 64" 
-          width="1em" 
-          height="1em" 
-          fill="none" 
-          stroke="currentColor" 
-          strokeWidth="5.5" 
-          strokeLinecap="round" 
+      <div
+        className={`flex items-center gap-2 tracking-[-0.03em] leading-none ${sizeClasses.text}`}
+        style={{ fontFamily: 'var(--app-font-heading)' }}
+      >
+        <svg
+          className="shrink-0 text-[var(--brand-blue)] transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/logo:rotate-[60deg]"
+          viewBox="0 0 64 64"
+          width="0.95em"
+          height="0.95em"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="5"
+          strokeLinecap="round"
           strokeLinejoin="round"
           aria-hidden="true"
         >
@@ -66,19 +64,18 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
             </g>
           ))}
         </svg>
-        <span 
-          className="frosthub-logo-text text-slate-900 dark:text-white tracking-tight transition-colors font-black"
-          style={{ fontFamily: 'var(--app-font-heading)', fontWeight: 900 }}
+        <span
+          className="frosthub-logo-text text-slate-900 dark:text-white tracking-[-0.03em] transition-colors font-bold"
+          style={{ fontFamily: 'var(--app-font-heading)' }}
         >
           Frosted
         </span>
       </div>
       {variant === 'community' && (
-        <span 
-          className={`frosthub-logo-community text-slate-600 dark:text-slate-100 tracking-widest lowercase opacity-95 font-semibold ${sizeClasses.community}`}
-          style={{ 
+        <span
+          className={`frosthub-logo-community text-slate-500 dark:text-slate-400 lowercase font-medium ${sizeClasses.community}`}
+          style={{
             fontFamily: 'var(--app-font-family)',
-            fontWeight: 600 
           }}
         >
           community

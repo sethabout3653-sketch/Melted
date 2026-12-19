@@ -92,6 +92,8 @@ const getVnOphimCached = getVidnestTaskCached('vn-ophim');
 const getVnVidzeeCached = getVidnestTaskCached('vn-vidzee');
 const getVnVidlinkCached = getVidnestTaskCached('vn-vidlink');
 const getVnAllmoviesCached = getVidnestTaskCached('vn-allmovies');
+const getVnZetaCached = getVidnestTaskCached('vn-zeta');
+const getVnHollymoviehdCached = getVidnestTaskCached('vn-hollymoviehd');
 
 const rawHeadersByUrl = new Map<string, Record<string, string | null>>();
 
@@ -341,6 +343,86 @@ const INDIVIDUAL_SOURCES: IndividualSourceSpec[] = [
   { id: 'mw-vn-vidzee', name: 'VidZee MKV Direct', rank: 227, fetchAll: getVnVidzeeCached },
   { id: 'mw-vn-vidlink', name: 'VidLink Vault 4K', rank: 226, fetchAll: getVnVidlinkCached },
   { id: 'mw-vn-allmovies', name: 'AllMovies 1080p', rank: 225, fetchAll: getVnAllmoviesCached },
+  { id: 'mw-vn-zeta', name: 'Zeta 4K/HD', rank: 224, fetchAll: getVnZetaCached },
+  { id: 'mw-vn-hollymoviehd', name: 'HollyMovieHD 4K/HD', rank: 223, fetchAll: getVnHollymoviehdCached },
+  // Dedicated 4K (2160p) server variants — only return streams whose manifest/metadata is genuinely 4K/2160p
+  {
+    id: 'mw-vidrock-4k',
+    name: 'VidRock 4K (2160p)',
+    rank: 375,
+    fetchAll: getVidrockCached,
+    match: (s) => /4k|2160/i.test(`${s.quality || ''} ${s.providerName}`),
+  },
+  {
+    id: 'mw-vidlink-4k',
+    name: 'VidLink 4K (2160p)',
+    rank: 374,
+    fetchAll: getVidlinkCached,
+    match: (s) => /4k|2160/i.test(`${s.quality || ''} ${s.providerName}`),
+  },
+  {
+    id: 'mw-vn-vidlink-4k',
+    name: 'VidLink Vault 4K (2160p)',
+    rank: 373,
+    fetchAll: getVnVidlinkCached,
+    match: (s) => /4k|2160/i.test(`${s.quality || ''} ${s.providerName}`),
+  },
+  {
+    id: 'mw-vidsrc-4k',
+    name: 'VidSrc 4K (2160p)',
+    rank: 372,
+    fetchAll: getVidsrcCached,
+    match: (s) => /4k|2160/i.test(`${s.quality || ''} ${s.providerName}`),
+  },
+  {
+    id: 'mw-autoembed-4k',
+    name: 'AutoEmbed 4K (2160p)',
+    rank: 371,
+    fetchAll: getAutoembedCached,
+    match: (s) => /4k|2160/i.test(`${s.quality || ''} ${s.providerName}`),
+  },
+  {
+    id: 'mw-vn-primesrc-4k',
+    name: 'PrimeSrc 4K (2160p)',
+    rank: 370,
+    fetchAll: getVnPrimesrcCached,
+    match: (s) => /4k|2160/i.test(`${s.quality || ''} ${s.providerName}`),
+  },
+  {
+    id: 'mw-vn-rogflix-4k',
+    name: 'RogFlix 4K (2160p)',
+    rank: 369,
+    fetchAll: getVnRogflixCached,
+    match: (s) => /4k|2160/i.test(`${s.quality || ''} ${s.providerName}`),
+  },
+  {
+    id: 'mw-vn-yflix-4k',
+    name: 'YFlix 4K (2160p)',
+    rank: 368,
+    fetchAll: getVnYflixCached,
+    match: (s) => /4k|2160/i.test(`${s.quality || ''} ${s.providerName}`),
+  },
+  {
+    id: 'mw-vn-vidzee-4k',
+    name: 'VidZee Core 4K (2160p)',
+    rank: 367,
+    fetchAll: getVnVidzeeCached,
+    match: (s) => /4k|2160/i.test(`${s.quality || ''} ${s.providerName}`),
+  },
+  {
+    id: 'mw-vn-zeta-4k',
+    name: 'Zeta 4K (2160p)',
+    rank: 366,
+    fetchAll: getVnZetaCached,
+    match: (s) => /4k|2160/i.test(`${s.quality || ''} ${s.providerName}`),
+  },
+  {
+    id: 'mw-vn-hollymoviehd-4k',
+    name: 'HollyMovieHD 4K (2160p)',
+    rank: 365,
+    fetchAll: getVnHollymoviehdCached,
+    match: (s) => /4k|2160/i.test(`${s.quality || ''} ${s.providerName}`),
+  },
 ];
 
 function makeIndividualSourcer(spec: IndividualSourceSpec, uniqueRank: number) {

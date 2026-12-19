@@ -14,7 +14,8 @@ const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
       'stun:stun.l.google.com:19302',
       'stun:stun1.l.google.com:19302',
       'stun:stun2.l.google.com:19302',
-      'stun:stun.relay.metered.ca:80',
+      'stun:stun3.l.google.com:19302',
+      'stun:stun4.l.google.com:19302',
     ],
   },
   ...(customTurnUrls.length
@@ -26,42 +27,32 @@ const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
         },
       ]
     : []),
-  {
-    urls: [
-      'turn:global.relay.metered.ca:80',
-      'turn:global.relay.metered.ca:80?transport=tcp',
-      'turn:global.relay.metered.ca:443',
-      'turn:global.relay.metered.ca:443?transport=tcp',
-      'turns:global.relay.metered.ca:443?transport=tcp',
-      'turn:standard.relay.metered.ca:80',
-      'turn:standard.relay.metered.ca:80?transport=tcp',
-      'turn:standard.relay.metered.ca:443',
-      'turn:standard.relay.metered.ca:443?transport=tcp',
-      'turns:standard.relay.metered.ca:443?transport=tcp',
-      'turn:a.relay.metered.ca:80?transport=tcp',
-      'turn:a.relay.metered.ca:443?transport=tcp',
-    ],
-    username: 'openrelayproject',
-    credential: 'openrelayproject',
-  },
 ];
+
+function checkHasTurn(servers: RTCIceServer[]): boolean {
+  return servers.some((s) => {
+    const urls = Array.isArray(s.urls) ? s.urls : [s.urls];
+    return urls.some((u) => typeof u === 'string' && /^turns?:/i.test(u.trim()));
+  });
+}
 
 const DEFAULT_RTC_CONFIG: RTCConfiguration = {
   iceServers: DEFAULT_ICE_SERVERS,
   iceTransportPolicy: 'all',
   bundlePolicy: 'max-bundle',
   rtcpMuxPolicy: 'require',
-  iceCandidatePoolSize: 8,
+  iceCandidatePoolSize: customTurnUrls.length > 0 ? 4 : 2,
 };
 
 let cachedDynamicIceServers: RTCIceServer[] | null = null;
+let cachedHasTurn: boolean = customTurnUrls.length > 0;
 let lastIceFetchAt = 0;
-let inflightIcePromise: Promise<RTCIceServer[]> | null = null;
+let inflightIcePromise: Promise<{ iceServers: RTCIceServer[]; hasTurn: boolean }> | null = null;
 
-async function fetchDynamicIceServers(force = false): Promise<RTCIceServer[]> {
+async function fetchDynamicIceServers(force = false): Promise<{ iceServers: RTCIceServer[]; hasTurn: boolean }> {
   const now = Date.now();
   if (!force && cachedDynamicIceServers && now - lastIceFetchAt < 8 * 60 * 1000) {
-    return cachedDynamicIceServers;
+    return { iceServers: cachedDynamicIceServers, hasTurn: cachedHasTurn };
   }
   if (inflightIcePromise) return inflightIcePromise;
 
@@ -77,18 +68,78 @@ async function fetchDynamicIceServers(force = false): Promise<RTCIceServer[]> {
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data?.iceServers) && data.iceServers.length > 0) {
-          cachedDynamicIceServers = data.iceServers;
+          const servers = data.iceServers as RTCIceServer[];
+          const hasTurn = typeof data.hasTurn === 'boolean' ? data.hasTurn : checkHasTurn(servers);
+          cachedDynamicIceServers = servers;
+          cachedHasTurn = hasTurn;
           lastIceFetchAt = Date.now();
-          return data.iceServers as RTCIceServer[];
+          return { iceServers: servers, hasTurn };
         }
       }
     } catch {}
-    return cachedDynamicIceServers || DEFAULT_ICE_SERVERS;
+    const fallback = cachedDynamicIceServers || DEFAULT_ICE_SERVERS;
+    return { iceServers: fallback, hasTurn: cachedDynamicIceServers ? cachedHasTurn : checkHasTurn(fallback) };
   })().finally(() => {
     inflightIcePromise = null;
   });
 
   return inflightIcePromise;
+}
+
+// --- Pure-JS 16kHz µ-law codec for zero-config WSS voice relay fallback ---
+const WS_RELAY_SAMPLE_RATE = 16000;
+const WS_RELAY_CHUNK_SAMPLES = 1024; // ~64ms chunks at 16kHz
+const WS_RELAY_ACTIVATION_DELAY_MS = 5500;
+
+function linearToMuLaw(sample: number): number {
+  const clamped = Math.max(-1, Math.min(1, sample));
+  let pcm = Math.round(clamped * 32767);
+  const sign = (pcm >> 8) & 0x80;
+  if (sign !== 0) pcm = -pcm;
+  if (pcm > 32635) pcm = 32635;
+  pcm += 0x84;
+  let exponent = 7;
+  for (let expMask = 0x4000; (pcm & expMask) === 0 && exponent > 0; exponent--, expMask >>= 1) {}
+  const mantissa = (pcm >> (exponent + 3)) & 0x0f;
+  return (~(sign | (exponent << 4) | mantissa)) & 0xff;
+}
+
+function muLawToLinear(muByte: number): number {
+  const u = (~muByte) & 0xff;
+  const sign = u & 0x80;
+  const exponent = (u >> 4) & 0x07;
+  const mantissa = u & 0x0f;
+  let sample = ((mantissa << 3) + 0x84) << exponent;
+  sample -= 0x84;
+  return (sign !== 0 ? -sample : sample) / 32768;
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function isPeerRtcConnected(bundle?: PeerConnectionBundle | null): boolean {
+  if (!bundle) return false;
+  const pc = bundle.pc;
+  return (
+    pc.connectionState === 'connected' ||
+    pc.iceConnectionState === 'connected' ||
+    pc.iceConnectionState === 'completed'
+  );
 }
 
 // Optimizes Opus SDP for ultra-low-latency VBR stereo music/screen audio + FEC without starving weak WiFi
@@ -188,19 +239,21 @@ interface UseWebRTCProps {
   ) => void;
 }
 
-function configureCameraSenderParams(sender: RTCRtpSender, maxBitrate = 3_500_000) {
+function configureCameraSenderParams(sender: RTCRtpSender, maxBitrate = 1_500_000) {
   try {
     const params = sender.getParameters();
     if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
+    const trackFps = sender.track?.getSettings?.().frameRate;
+    const targetFps = typeof trackFps === 'number' && trackFps >= 15 ? Math.min(60, Math.round(trackFps)) : 30;
     params.encodings.forEach((enc) => {
-      enc.maxFramerate = 60;
+      enc.maxFramerate = targetFps;
       enc.maxBitrate = maxBitrate;
       enc.scaleResolutionDownBy = 1.0;
       (enc as any).priority = 'high';
       (enc as any).networkPriority = 'high';
     });
     if ('degradationPreference' in params) {
-      (params as any).degradationPreference = 'maintain-framerate';
+      (params as any).degradationPreference = 'balanced';
     }
     sender.setParameters(params).catch(() => {});
   } catch {}
@@ -242,6 +295,8 @@ function preferLowLatencyVideoCodecs(pc: RTCPeerConnection, sender: RTCRtpSender
   try {
     const transceiver = pc.getTransceivers().find((t) => t.sender === sender);
     if (!transceiver || typeof transceiver.setCodecPreferences !== 'function') return;
+    // Only set codec preferences before initial negotiation so active cameras never fail renegotiation
+    if (transceiver.mid !== null || transceiver.currentDirection !== null) return;
     const senderCaps =
       typeof RTCRtpSender !== 'undefined' && typeof RTCRtpSender.getCapabilities === 'function'
         ? RTCRtpSender.getCapabilities('video')
@@ -253,14 +308,16 @@ function preferLowLatencyVideoCodecs(pc: RTCPeerConnection, sender: RTCRtpSender
     const caps = senderCaps || receiverCaps;
     if (!caps?.codecs?.length) return;
 
+    // Prefer VP8 first for universal cross-browser/mobile/Chromebook camera compatibility, then H264, then VP9
     const scoreCodec = (mime: string) => {
       const m = mime.toLowerCase();
-      if (m === 'video/h264') return 0;
-      if (m === 'video/vp8') return 1;
+      if (m === 'video/vp8') return 0;
+      if (m === 'video/h264') return 1;
       if (m === 'video/vp9') return 2;
-      if (m === 'video/av1') return 4;
-      if (m === 'video/rtx' || m === 'video/red' || m === 'video/ulpfec') return 5;
-      return 3;
+      if (m === 'video/av1') return 3;
+      if (m === 'video/rtx') return 4;
+      if (m === 'video/red' || m === 'video/ulpfec') return 5;
+      return 6;
     };
 
     const sorted = [...caps.codecs].sort((a, b) => scoreCodec(a.mimeType) - scoreCodec(b.mimeType));
@@ -294,6 +351,9 @@ function hasUnnegotiatedLocalTracks(bundle: PeerConnectionBundle): boolean {
     if (sender && sender.track && sender.track.readyState === 'live') {
       const t = transceivers.find((tr) => tr.sender === sender);
       if (!t || t.mid === null) {
+        return true;
+      }
+      if (t.currentDirection !== 'sendrecv' && t.currentDirection !== 'sendonly') {
         return true;
       }
     }
@@ -336,7 +396,19 @@ export function useWebRTC({
   const signalQueuesRef = useRef<Map<string, Promise<void>>>(new Map());
   const iceFailureCountRef = useRef<Map<string, number>>(new Map());
   const forcedRelayPeersRef = useRef<Set<string>>(new Set());
+  const lastOfferSentAtRef = useRef<Map<string, number>>(new Map());
   const dynamicIceServersRef = useRef<RTCIceServer[]>(cachedDynamicIceServers || DEFAULT_ICE_SERVERS);
+  const hasTurnServersRef = useRef<boolean>(cachedHasTurn);
+  const wsRelayTargetPeersRef = useRef<Set<string>>(new Set());
+  const wsRelayPlaybackCtxRef = useRef<AudioContext | null>(null);
+  const wsRelayPeersRef = useRef<Map<string, { dest: MediaStreamAudioDestinationNode; nextPlayTime: number; lastPacketAt: number }>>(new Map());
+  const wsRelayEncoderRef = useRef<{
+    stream: MediaStream;
+    ctx: AudioContext;
+    source: MediaStreamAudioSourceNode;
+    processor: ScriptProcessorNode;
+    gain: GainNode;
+  } | null>(null);
   const renegotiateRef = useRef<(peerId: string) => void>(() => {});
   const processSignalRef = useRef<(fromUserId: string, signal: any) => Promise<void>>(async () => {});
 
@@ -408,6 +480,13 @@ export function useWebRTC({
     signalQueuesRef.current.delete(peerId);
     iceFailureCountRef.current.delete(peerId);
     forcedRelayPeersRef.current.delete(peerId);
+    lastOfferSentAtRef.current.delete(peerId);
+    wsRelayTargetPeersRef.current.delete(peerId);
+    const relayEntry = wsRelayPeersRef.current.get(peerId);
+    if (relayEntry) {
+      try { relayEntry.dest.disconnect(); } catch {}
+      wsRelayPeersRef.current.delete(peerId);
+    }
 
     setRemoteStreams((prev) => {
       if (!prev[peerId]) return prev;
@@ -441,16 +520,24 @@ export function useWebRTC({
     });
   }, []);
 
-  // Route audio tracks for a given peer (distinguishing mic vs screen share audio)
+  // Route audio tracks for a given peer (distinguishing mic vs screen share audio, with WSS relay fallback)
   const routeAudioTracksForPeer = useCallback((peerId: string) => {
     const peerAudioMap = remoteAudioTracks.current.get(peerId);
     const meta = peerTrackMetas.current.get(peerId);
     const peerDb = peersRef.current.find((p) => p.id === peerId);
+    const bundle = peerBundles.current.get(peerId);
+    const rtcConnected = isPeerRtcConnected(bundle);
+    const relayEntry = wsRelayPeersRef.current.get(peerId);
+    const hasFreshRelay = Boolean(relayEntry && Date.now() - relayEntry.lastPacketAt < 8000);
 
     const isPeerMuted = meta?.isMuted ?? peerDb?.is_muted ?? false;
 
     if (!peerAudioMap || peerAudioMap.size === 0) {
       setRemoteStreams((prev) => {
+        if (!isPeerMuted && !rtcConnected && hasFreshRelay && relayEntry) {
+          if (prev[peerId] === relayEntry.dest.stream) return prev;
+          return { ...prev, [peerId]: relayEntry.dest.stream };
+        }
         if (!prev[peerId]) return prev;
         const copy = { ...prev };
         delete copy[peerId];
@@ -509,10 +596,17 @@ export function useWebRTC({
       }
     });
 
+    const chosenMicStream: MediaStream | null =
+      rtcConnected && foundMicStream
+        ? foundMicStream
+        : hasFreshRelay && relayEntry
+          ? relayEntry.dest.stream
+          : foundMicStream;
+
     setRemoteStreams((prev) => {
-      if (foundMicStream && !isPeerMuted) {
-        if (prev[peerId] === foundMicStream) return prev;
-        return { ...prev, [peerId]: foundMicStream };
+      if (chosenMicStream && !isPeerMuted) {
+        if (prev[peerId] === chosenMicStream) return prev;
+        return { ...prev, [peerId]: chosenMicStream };
       }
       if (prev[peerId]) {
         const copy = { ...prev };
@@ -522,13 +616,8 @@ export function useWebRTC({
       return prev;
     });
 
-    const isSharingScreen =
-      meta && typeof meta.isScreenSharing === 'boolean'
-        ? meta.isScreenSharing
-        : Boolean(peerDb?.is_screen_sharing);
-
     setRemoteScreenAudioStreams((prev) => {
-      if (foundScreenAudioStream && isSharingScreen) {
+      if (foundScreenAudioStream) {
         if (prev[peerId] === foundScreenAudioStream) return prev;
         return { ...prev, [peerId]: foundScreenAudioStream };
       }
@@ -547,20 +636,7 @@ export function useWebRTC({
     const meta = peerTrackMetas.current.get(peerId);
     const peerDb = peersRef.current.find((p) => p.id === peerId);
 
-    // Authoritative flag: prefer explicit boolean in real-time track-meta, fall back to DB presence
-    const isCameraAllowed =
-      meta && typeof meta.hasCamera === 'boolean'
-        ? meta.hasCamera
-        : Boolean(peerDb?.has_video);
-    const isCameraDisallowed = !isCameraAllowed;
-
-    const isScreenAllowed =
-      meta && typeof meta.isScreenSharing === 'boolean'
-        ? meta.isScreenSharing
-        : Boolean(peerDb?.is_screen_sharing);
-    const isScreenDisallowed = !isScreenAllowed;
-
-    if (!peerMap || peerMap.size === 0 || (isCameraDisallowed && isScreenDisallowed)) {
+    if (!peerMap || peerMap.size === 0) {
       setRemoteCameraStreams((prev) => {
         if (!prev[peerId]) return prev;
         const copy = { ...prev };
@@ -578,64 +654,48 @@ export function useWebRTC({
 
     let foundCamStream: MediaStream | null = null;
     let foundScreenStream: MediaStream | null = null;
-    const unmatched: RemoteTrackEntry[] = [];
+    const liveTracks: { track: MediaStreamTrack; stream: MediaStream; mid: string | null }[] = [];
 
     peerMap.forEach((entry) => {
       const { track, stream, mid } = entry;
       if (track.readyState === 'ended' || !track.enabled) return;
+      const isolatedStream = stream.getVideoTracks().length > 1 ? new MediaStream([track]) : stream;
 
+      const label = (track.label || '').toLowerCase();
       const isExplicitScreen =
         (meta?.screenMid && mid === meta.screenMid) ||
-        (meta?.screenTrackId && track.id === meta.screenTrackId);
+        (meta?.screenTrackId && track.id === meta.screenTrackId) ||
+        label.includes('screen') ||
+        label.includes('window') ||
+        label.includes('display');
+
       const isExplicitCam =
         (meta?.camMid && mid === meta.camMid) ||
         (meta?.camTrackId && track.id === meta.camTrackId);
 
       if (isExplicitScreen) {
-        foundScreenStream = stream;
-        return;
+        foundScreenStream = isolatedStream;
+      } else if (isExplicitCam) {
+        foundCamStream = isolatedStream;
+      } else {
+        liveTracks.push({ track, stream: isolatedStream, mid });
       }
-      if (isExplicitCam) {
-        foundCamStream = stream;
-        return;
-      }
-
-      const label = track.label.toLowerCase();
-      const isScreenLabel = label.includes('screen') || label.includes('window') || label.includes('display');
-      if (isScreenLabel) {
-        foundScreenStream = stream;
-        return;
-      }
-
-      unmatched.push(entry);
     });
 
-    // Prefer live unmuted tracks over idle/muted transceiver tracks
-    unmatched.sort((a, b) => Number(a.track.muted) - Number(b.track.muted));
-    unmatched.forEach(({ stream }) => {
-      if (isScreenAllowed && !isCameraAllowed && !foundScreenStream) {
+    liveTracks.forEach(({ stream, track }) => {
+      const label = (track.label || '').toLowerCase();
+      const seemsScreen = label.includes('screen') || label.includes('display') || Boolean(peerDb?.is_screen_sharing);
+      if (seemsScreen && !foundScreenStream) {
         foundScreenStream = stream;
-      } else if (isCameraAllowed && !isScreenAllowed && !foundCamStream) {
+      } else if (!foundCamStream) {
         foundCamStream = stream;
-      } else if (!foundCamStream && isCameraAllowed) {
-        foundCamStream = stream;
-      } else if (!foundScreenStream && isScreenAllowed) {
+      } else if (!foundScreenStream) {
         foundScreenStream = stream;
       }
     });
 
     setRemoteCameraStreams((prev) => {
-      if (isCameraDisallowed) {
-        if (!prev[peerId]) return prev;
-        const copy = { ...prev };
-        delete copy[peerId];
-        return copy;
-      }
-
-      const hasLiveCamTrack = Boolean(
-        foundCamStream && foundCamStream.getVideoTracks().some((t) => t.readyState !== 'ended' && t.enabled)
-      );
-      if (hasLiveCamTrack && foundCamStream) {
+      if (foundCamStream) {
         if (prev[peerId] === foundCamStream) return prev;
         return { ...prev, [peerId]: foundCamStream };
       }
@@ -648,17 +708,7 @@ export function useWebRTC({
     });
 
     setRemoteScreenStreams((prev) => {
-      if (isScreenDisallowed) {
-        if (!prev[peerId]) return prev;
-        const copy = { ...prev };
-        delete copy[peerId];
-        return copy;
-      }
-
-      const hasLiveScreenTrack = Boolean(
-        foundScreenStream && foundScreenStream.getVideoTracks().some((t) => t.readyState !== 'ended' && t.enabled)
-      );
-      if (hasLiveScreenTrack && foundScreenStream) {
+      if (foundScreenStream) {
         if (prev[peerId] === foundScreenStream) return prev;
         return { ...prev, [peerId]: foundScreenStream };
       }
@@ -683,17 +733,21 @@ export function useWebRTC({
       const nextHasVideo = Boolean(p.has_video);
       const nextIsScreen = Boolean(p.is_screen_sharing);
 
-      // If DB state transitioned from true -> false, immediately invalidate any stale cached meta true flag
+      // Keep cached real-time metadata synced with DB media transitions in both directions
       const existingMeta = peerTrackMetas.current.get(p.id);
       if (existingMeta) {
         if (prevFlags?.has_video && !nextHasVideo) {
           existingMeta.hasCamera = false;
           existingMeta.camTrackId = null;
+        } else if (!prevFlags?.has_video && nextHasVideo) {
+          existingMeta.hasCamera = true;
         }
         if (prevFlags?.is_screen_sharing && !nextIsScreen) {
           existingMeta.isScreenSharing = false;
           existingMeta.screenTrackId = null;
           existingMeta.hasScreenAudio = false;
+        } else if (!prevFlags?.is_screen_sharing && nextIsScreen) {
+          existingMeta.isScreenSharing = true;
         }
       }
       prevPeerMediaFlags.current.set(p.id, {
@@ -707,6 +761,167 @@ export function useWebRTC({
 
     setRemoteSpeaking(speakingMap);
   }, [peers, isMediaActive, routeAudioTracksForPeer, routeVideoTracksForPeer]);
+
+  // Stop shared WSS audio relay encoder helper
+  const stopWsRelayEncoder = useCallback(() => {
+    const enc = wsRelayEncoderRef.current;
+    if (!enc) return;
+    wsRelayEncoderRef.current = null;
+    try {
+      enc.processor.onaudioprocess = null;
+      enc.source.disconnect();
+      enc.processor.disconnect();
+      enc.gain.disconnect();
+      if (enc.ctx.state !== 'closed') {
+        enc.ctx.close().catch(() => {});
+      }
+    } catch {}
+  }, []);
+
+  // Ensure shared WSS audio relay encoder is running whenever at least 1 peer needs relay fallback
+  const syncWsRelayEncoder = useCallback(() => {
+    const stream = localAudioRef.current;
+    const needsRelay = isMediaActiveRef.current && wsRelayTargetPeersRef.current.size > 0 && Boolean(stream && stream.getAudioTracks().length > 0);
+    if (!needsRelay) {
+      stopWsRelayEncoder();
+      return;
+    }
+    if (wsRelayEncoderRef.current && wsRelayEncoderRef.current.stream === stream) {
+      if (wsRelayEncoderRef.current.ctx.state === 'suspended') {
+        wsRelayEncoderRef.current.ctx.resume().catch(() => {});
+      }
+      return;
+    }
+    stopWsRelayEncoder();
+    if (!stream) return;
+
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx: AudioContext = new AudioCtx();
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+      const source = ctx.createMediaStreamSource(stream);
+      const processor = ctx.createScriptProcessor(2048, 1, 1);
+      const gain = ctx.createGain();
+      gain.gain.value = 0; // Never monitor local mic back to speakers
+
+      let outBuf: number[] = [];
+      let readPos = 0;
+      const ratio = ctx.sampleRate / WS_RELAY_SAMPLE_RATE;
+
+      processor.onaudioprocess = (ev) => {
+        if (!isMediaActiveRef.current || isMutedRef.current || wsRelayTargetPeersRef.current.size === 0) {
+          outBuf = [];
+          return;
+        }
+        const input = ev.inputBuffer.getChannelData(0);
+        while (readPos < input.length) {
+          const idx = Math.floor(readPos);
+          const frac = readPos - idx;
+          const s0 = input[idx] || 0;
+          const s1 = input[Math.min(idx + 1, input.length - 1)] || s0;
+          outBuf.push(linearToMuLaw(s0 + (s1 - s0) * frac));
+          readPos += ratio;
+        }
+        readPos -= input.length;
+
+        while (outBuf.length >= WS_RELAY_CHUNK_SAMPLES) {
+          const slice = outBuf.splice(0, WS_RELAY_CHUNK_SAMPLES);
+          const payload = {
+            type: 'ws-audio',
+            sr: WS_RELAY_SAMPLE_RATE,
+            pcm: uint8ToBase64(new Uint8Array(slice)),
+          };
+          wsRelayTargetPeersRef.current.forEach((peerId) => {
+            sendRtcSignal(peerId, payload);
+          });
+        }
+      };
+
+      source.connect(processor);
+      processor.connect(gain);
+      gain.connect(ctx.destination);
+      wsRelayEncoderRef.current = { stream, ctx, source, processor, gain };
+    } catch {}
+  }, [sendRtcSignal, stopWsRelayEncoder]);
+
+  // Decode & schedule incoming WSS relay audio frame into a peer's MediaStream
+  const handleIncomingWsAudio = useCallback((fromUserId: string, signal: any) => {
+    if (!isMediaActiveRef.current || !signal?.pcm || typeof signal.pcm !== 'string') return;
+    const bundle = peerBundles.current.get(fromUserId);
+    if (isPeerRtcConnected(bundle)) return;
+
+    try {
+      let ctx = wsRelayPlaybackCtxRef.current;
+      if (!ctx || ctx.state === 'closed') {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        if (!AudioCtx) return;
+        ctx = new AudioCtx();
+        wsRelayPlaybackCtxRef.current = ctx;
+      }
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+
+      let entry = wsRelayPeersRef.current.get(fromUserId);
+      if (!entry) {
+        const dest = ctx.createMediaStreamDestination();
+        entry = { dest, nextPlayTime: ctx.currentTime + 0.08, lastPacketAt: Date.now() };
+        wsRelayPeersRef.current.set(fromUserId, entry);
+      } else {
+        entry.lastPacketAt = Date.now();
+      }
+
+      const bytes = base64ToUint8(signal.pcm);
+      const sr = Math.max(8000, Math.min(48000, Number(signal.sr) || WS_RELAY_SAMPLE_RATE));
+      const buffer = ctx.createBuffer(1, bytes.length, sr);
+      const ch = buffer.getChannelData(0);
+      for (let i = 0; i < bytes.length; i++) {
+        ch[i] = muLawToLinear(bytes[i]);
+      }
+
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(entry.dest);
+
+      const now = ctx.currentTime;
+      if (entry.nextPlayTime < now + 0.01 || entry.nextPlayTime - now > 0.35) {
+        entry.nextPlayTime = now + 0.08;
+      }
+      source.start(entry.nextPlayTime);
+      entry.nextPlayTime += buffer.duration;
+
+      // Also mark peer as needing our WS relay return audio if their direct WebRTC isn't up
+      if (!wsRelayTargetPeersRef.current.has(fromUserId)) {
+        wsRelayTargetPeersRef.current.add(fromUserId);
+        syncWsRelayEncoder();
+      }
+
+      routeAudioTracksForPeer(fromUserId);
+    } catch {}
+  }, [routeAudioTracksForPeer, syncWsRelayEncoder]);
+
+  // Resume shared relay AudioContext on first user interaction so autoplay never blocks fallback voice
+  useEffect(() => {
+    const resume = () => {
+      if (wsRelayPlaybackCtxRef.current && wsRelayPlaybackCtxRef.current.state === 'suspended') {
+        wsRelayPlaybackCtxRef.current.resume().catch(() => {});
+      }
+      if (wsRelayEncoderRef.current && wsRelayEncoderRef.current.ctx.state === 'suspended') {
+        wsRelayEncoderRef.current.ctx.resume().catch(() => {});
+      }
+    };
+    window.addEventListener('click', resume, { passive: true });
+    window.addEventListener('touchstart', resume, { passive: true });
+    window.addEventListener('keydown', resume, { passive: true });
+    return () => {
+      window.removeEventListener('click', resume);
+      window.removeEventListener('touchstart', resume);
+      window.removeEventListener('keydown', resume);
+    };
+  }, []);
 
   // Clean up all connections when leaving media channels
   useEffect(() => {
@@ -729,20 +944,32 @@ export function useWebRTC({
       signalQueuesRef.current.clear();
       iceFailureCountRef.current.clear();
       forcedRelayPeersRef.current.clear();
+      lastOfferSentAtRef.current.clear();
+      wsRelayTargetPeersRef.current.clear();
+      stopWsRelayEncoder();
+      wsRelayPeersRef.current.forEach((entry) => {
+        try { entry.dest.disconnect(); } catch {}
+      });
+      wsRelayPeersRef.current.clear();
+      if (wsRelayPlaybackCtxRef.current && wsRelayPlaybackCtxRef.current.state !== 'closed') {
+        wsRelayPlaybackCtxRef.current.close().catch(() => {});
+        wsRelayPlaybackCtxRef.current = null;
+      }
       setRemoteStreams({});
       setRemoteScreenAudioStreams({});
       setRemoteCameraStreams({});
       setRemoteScreenStreams({});
       setRemoteSpeaking({});
     }
-  }, [isMediaActive]);
+  }, [isMediaActive, stopWsRelayEncoder]);
 
-  // Pre-fetch dynamic ephemeral TURN/STUN credentials from backend and refresh active peers
+  // Pre-fetch dynamic TURN/STUN config immediately on mount and refresh when entering voice
   useEffect(() => {
     let cancelled = false;
-    fetchDynamicIceServers().then((servers) => {
-      if (cancelled || !servers?.length) return;
-      dynamicIceServersRef.current = servers;
+    fetchDynamicIceServers().then(({ iceServers, hasTurn }) => {
+      if (cancelled || !iceServers?.length) return;
+      dynamicIceServersRef.current = iceServers;
+      hasTurnServersRef.current = hasTurn;
       peerBundles.current.forEach((bundle) => {
         if (
           bundle.pc.connectionState !== 'closed' &&
@@ -751,8 +978,9 @@ export function useWebRTC({
           try {
             bundle.pc.setConfiguration({
               ...DEFAULT_RTC_CONFIG,
-              iceServers: servers,
-              iceTransportPolicy: bundle.iceTransportPolicy,
+              iceServers,
+              iceCandidatePoolSize: hasTurn ? 4 : 2,
+              iceTransportPolicy: hasTurn ? bundle.iceTransportPolicy : 'all',
             });
           } catch {}
         }
@@ -776,11 +1004,18 @@ export function useWebRTC({
     const ensureSenderSendable = (sender: RTCRtpSender | null) => {
       if (!sender) return;
       const transceiver = pc.getTransceivers().find((t) => t.sender === sender);
-      if (transceiver && transceiver.direction !== 'sendrecv' && transceiver.direction !== 'sendonly') {
+      if (!transceiver) {
+        needsRenegotiation = true;
+        return;
+      }
+      if (transceiver.direction !== 'sendrecv' && transceiver.direction !== 'sendonly') {
         try {
           transceiver.direction = 'sendrecv';
           needsRenegotiation = true;
         } catch {}
+      }
+      if (transceiver.currentDirection !== 'sendrecv' && transceiver.currentDirection !== 'sendonly') {
+        needsRenegotiation = true;
       }
     };
 
@@ -829,10 +1064,33 @@ export function useWebRTC({
       } catch {}
       if (bundle.camSender) {
         if (bundle.camSender.track !== camTrack) {
-          bundle.camSender.replaceTrack(camTrack).catch(() => {});
+          const sender = bundle.camSender;
+          const wasEmpty = sender.track === null;
+          ensureSenderSendable(sender);
+          sender.replaceTrack(camTrack)
+            .then(() => {
+              configureCameraSenderParams(sender, bundle.camBitrate);
+            })
+            .catch(() => {
+              // If replaceTrack fails (e.g. stopped/mismatched transceiver), add fresh track and renegotiate
+              try {
+                if (cameraStreamRef.current) {
+                  const newSender = pc.addTrack(camTrack, cameraStreamRef.current);
+                  bundle.camSender = newSender;
+                  configureCameraSenderParams(newSender, bundle.camBitrate);
+                  peerBundles.current.forEach((b, id) => {
+                    if (b === bundle) {
+                      pendingRenegotiatePeersRef.current.add(id);
+                    }
+                  });
+                }
+              } catch {}
+            });
+          if (wasEmpty) {
+            needsRenegotiation = true;
+          }
+        } else {
           ensureSenderSendable(bundle.camSender);
-          configureCameraSenderParams(bundle.camSender, bundle.camBitrate);
-          preferLowLatencyVideoCodecs(pc, bundle.camSender);
         }
       } else {
         try {
@@ -892,10 +1150,12 @@ export function useWebRTC({
 
     lastSentMetaRef.current.delete(peerId);
 
-    const transportPolicy: RTCIceTransportPolicy = forcedRelayPeersRef.current.has(peerId) ? 'relay' : 'all';
+    const transportPolicy: RTCIceTransportPolicy =
+      hasTurnServersRef.current && forcedRelayPeersRef.current.has(peerId) ? 'relay' : 'all';
     const pc = new RTCPeerConnection({
       ...DEFAULT_RTC_CONFIG,
       iceServers: dynamicIceServersRef.current,
+      iceCandidatePoolSize: hasTurnServersRef.current ? 4 : 2,
       iceTransportPolicy: transportPolicy,
     });
     const newBundle: PeerConnectionBundle = {
@@ -906,7 +1166,7 @@ export function useWebRTC({
       screenAudioSender: null,
       camSender: null,
       screenSender: null,
-      camBitrate: 3_500_000,
+      camBitrate: 1_500_000,
       screenBitrate: 5_000_000,
     };
     peerBundles.current.set(peerId, newBundle);
@@ -986,31 +1246,39 @@ export function useWebRTC({
 
     const escalateOrRestartIce = () => {
       if (peerBundles.current.get(peerId) !== newBundle) return;
-      const isAlreadyConnected =
-        pc.connectionState === 'connected' ||
-        pc.iceConnectionState === 'connected' ||
-        pc.iceConnectionState === 'completed';
-      if (isAlreadyConnected) return;
+      if (isPeerRtcConnected(newBundle)) return;
 
       const nextFailures = (iceFailureCountRef.current.get(peerId) || 0) + 1;
       iceFailureCountRef.current.set(peerId, nextFailures);
 
-      // Strict WiFi firewall fallback: if P2P ICE stalls/fails twice, switch this peer to forced TURN relay over 443 TCP/TLS
-      if (nextFailures >= 2 && newBundle.iceTransportPolicy !== 'relay') {
-        forcedRelayPeersRef.current.add(peerId);
+      // Engage zero-config WSS audio relay fallback so users stay connected even on strict school/corporate WiFi
+      if (!wsRelayTargetPeersRef.current.has(peerId)) {
+        wsRelayTargetPeersRef.current.add(peerId);
+        syncWsRelayEncoder();
+      }
+
+      // Only attempt forced TURN relay if real TURN servers are actually configured, and cycle back to 'all' if relay also fails
+      if (hasTurnServersRef.current && nextFailures >= 2 && nextFailures % 2 === 0) {
+        const useRelay = newBundle.iceTransportPolicy !== 'relay';
+        if (useRelay) {
+          forcedRelayPeersRef.current.add(peerId);
+        } else {
+          forcedRelayPeersRef.current.delete(peerId);
+        }
         try { pc.close(); } catch {}
         if (peerBundles.current.get(peerId) === newBundle) {
           peerBundles.current.delete(peerId);
         }
-        pendingCandidates.current.delete(peerId);
         makingOfferRef.current.delete(peerId);
         isNegotiatingRef.current.delete(peerId);
+        lastOfferSentAtRef.current.delete(peerId);
         renegotiateRef.current(peerId);
         return;
       }
 
       try {
         pc.restartIce();
+        lastOfferSentAtRef.current.delete(peerId);
         renegotiateRef.current(peerId);
       } catch (error) {
         console.warn('[useWebRTC] ICE restart failed:', error);
@@ -1040,7 +1308,7 @@ export function useWebRTC({
         if (pc.iceConnectionState === 'checking' || pc.iceConnectionState === 'new') {
           escalateOrRestartIce();
         }
-      }, 4000);
+      }, 10000);
     };
 
     const clearRecoveryTimers = () => {
@@ -1054,14 +1322,24 @@ export function useWebRTC({
       if (pc.connectionState === 'connected') {
         clearRecoveryTimers();
         iceFailureCountRef.current.set(peerId, 0);
+        // WebRTC P2P is live — stop WSS audio relay fallback for this peer and switch back to direct audio
+        if (wsRelayTargetPeersRef.current.delete(peerId)) {
+          syncWsRelayEncoder();
+        }
+        routeAudioTracksForPeer(peerId);
         // Send authoritative track-meta once connected so peer always has accurate mids/trackIds
         const metaPayload = { type: 'track-meta' as const, ...buildLocalMetaFields(newBundle) };
         lastSentMetaRef.current.set(peerId, JSON.stringify(metaPayload));
         sendRtcSignal(peerId, metaPayload);
       } else if (pc.connectionState === 'failed') {
-        scheduleIceRestart(0);
+        if (!wsRelayTargetPeersRef.current.has(peerId)) {
+          wsRelayTargetPeersRef.current.add(peerId);
+          syncWsRelayEncoder();
+        }
+        routeAudioTracksForPeer(peerId);
+        scheduleIceRestart(500);
       } else if (pc.connectionState === 'disconnected') {
-        scheduleIceRestart(1500);
+        scheduleIceRestart(4000);
       } else if (pc.connectionState === 'closed') {
         clearRecoveryTimers();
       }
@@ -1071,12 +1349,21 @@ export function useWebRTC({
       if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
         clearRecoveryTimers();
         iceFailureCountRef.current.set(peerId, 0);
+        if (wsRelayTargetPeersRef.current.delete(peerId)) {
+          syncWsRelayEncoder();
+        }
+        routeAudioTracksForPeer(peerId);
       } else if (pc.iceConnectionState === 'checking') {
         startCheckingWatchdog();
       } else if (pc.iceConnectionState === 'failed') {
-        scheduleIceRestart(0);
+        if (!wsRelayTargetPeersRef.current.has(peerId)) {
+          wsRelayTargetPeersRef.current.add(peerId);
+          syncWsRelayEncoder();
+        }
+        routeAudioTracksForPeer(peerId);
+        scheduleIceRestart(500);
       } else if (pc.iceConnectionState === 'disconnected') {
-        scheduleIceRestart(1500);
+        scheduleIceRestart(4000);
       } else if (pc.iceConnectionState === 'closed') {
         clearRecoveryTimers();
       }
@@ -1200,6 +1487,7 @@ export function useWebRTC({
       const optimizedSdp = optimizeAudioSdp(offer.sdp || '');
       const finalOffer = { type: offer.type, sdp: optimizedSdp };
       await pc.setLocalDescription(finalOffer);
+      lastOfferSentAtRef.current.set(peerId, Date.now());
 
       const metaFields = buildLocalMetaFields(bundle);
       sendRtcSignal(peerId, {
@@ -1268,28 +1556,51 @@ export function useWebRTC({
     });
   }, [attachLocalTracksToBundle, buildLocalMetaFields, renegotiateWithPeer, sendRtcSignal]);
 
-  // Re-sync local tracks whenever local streams, mute, or peers list changes
+  // Re-sync local tracks and WS relay encoder whenever local streams, mute, or peers list changes
   useEffect(() => {
     if (!isMediaActive) return;
     syncLocalTracks();
-  }, [isMediaActive, localAudioStream, cameraStream, screenStream, isMuted, peers, syncLocalTracks]);
+    syncWsRelayEncoder();
+  }, [isMediaActive, localAudioStream, cameraStream, screenStream, isMuted, peers, syncLocalTracks, syncWsRelayEncoder]);
 
-  // Periodic health check + adaptive WiFi bitrate controller (keeps 60fps smooth on weak WiFi)
+  // Periodic health check + automatic WSS audio relay fallback + adaptive WiFi bitrate controller
   useEffect(() => {
     if (!isMediaActive) return;
     const interval = setInterval(() => {
       syncLocalTracks();
+      const now = Date.now();
+      let relayChanged = false;
       peerBundles.current.forEach((bundle, peerId) => {
         const pc = bundle.pc;
+        const connected = isPeerRtcConnected(bundle);
+
+        // Engage automatic WSS audio relay if peer hasn't completed WebRTC handshake after 5.5s
+        if (!connected && now - bundle.createdAt > WS_RELAY_ACTIVATION_DELAY_MS) {
+          if (!wsRelayTargetPeersRef.current.has(peerId)) {
+            wsRelayTargetPeersRef.current.add(peerId);
+            relayChanged = true;
+          }
+          routeAudioTracksForPeer(peerId);
+        } else if (connected && wsRelayTargetPeersRef.current.has(peerId)) {
+          wsRelayTargetPeersRef.current.delete(peerId);
+          relayChanged = true;
+          routeAudioTracksForPeer(peerId);
+        }
+
+        const lastOfferAt = lastOfferSentAtRef.current.get(peerId) || 0;
         if (
           pc.remoteDescription === null &&
           pc.signalingState === 'stable' &&
-          Date.now() - bundle.createdAt > 1000 &&
+          now - bundle.createdAt > 3500 &&
+          now - lastOfferAt > 4000 &&
           !isNegotiatingRef.current.get(peerId)
         ) {
           renegotiateWithPeer(peerId);
         }
       });
+      if (relayChanged) {
+        syncWsRelayEncoder();
+      }
     }, 1000);
 
     const adaptiveStatsInterval = setInterval(async () => {
@@ -1331,13 +1642,13 @@ export function useWebRTC({
             const prev = bundle.camBitrate;
             let next = prev;
             if (congested) {
-              next = Math.max(350_000, Math.round(prev * 0.72));
+              next = Math.max(250_000, Math.round(prev * 0.72));
             } else if (healthy) {
-              next = Math.min(3_500_000, Math.round(prev * 1.25));
+              next = Math.min(2_500_000, Math.round(prev * 1.2));
             }
             if (availableOutgoingBps > 0) {
               const budget = hasScreen ? availableOutgoingBps * 0.35 : availableOutgoingBps * 0.8;
-              if (budget < next) next = Math.max(350_000, Math.round(budget));
+              if (budget < next) next = Math.max(250_000, Math.round(budget));
             }
             if (Math.abs(next - prev) / prev > 0.08) {
               bundle.camBitrate = next;
@@ -1370,20 +1681,23 @@ export function useWebRTC({
       clearInterval(interval);
       clearInterval(adaptiveStatsInterval);
     };
-  }, [isMediaActive, syncLocalTracks, renegotiateWithPeer]);
+  }, [isMediaActive, syncLocalTracks, renegotiateWithPeer, routeAudioTracksForPeer, syncWsRelayEncoder]);
 
-  // Handle USER_JOINED_MEDIA / USER_LEFT_MEDIA events (e.g., peer refreshed tab with same userId)
+  // Handle USER_JOINED_MEDIA / USER_LEFT_MEDIA events without tearing down healthy active connections
   useEffect(() => {
     setMediaHandlers(
       (joinedUserId, _channel) => {
         if (!isMediaActiveRef.current || !joinedUserId || joinedUserId === currentUserIdRef.current) return;
         const existing = peerBundles.current.get(joinedUserId);
+        // Never destroy a healthy connected/completed or actively connecting peer on duplicate join broadcasts
+        if (existing && isPeerRtcConnected(existing)) {
+          return;
+        }
         const shouldResetExisting =
           existing &&
           (existing.pc.connectionState === 'failed' ||
             existing.pc.connectionState === 'closed' ||
-            (existing.pc.connectionState !== 'connected' && Date.now() - existing.createdAt > 1500) ||
-            (existing.pc.connectionState === 'connected' && Date.now() - existing.createdAt > 2500));
+            (existing.pc.connectionState !== 'connected' && Date.now() - existing.createdAt > 12000));
 
         if (!existing || shouldResetExisting) {
           if (existing) {
@@ -1405,10 +1719,14 @@ export function useWebRTC({
     );
   }, [setMediaHandlers, clearPeerState, renegotiateWithPeer, getOrCreatePeerBundle, sendRtcSignal]);
 
-  // Core signal processor (Perfect Negotiation + track-meta + peer-ready), serialized per peer
+  // Core signal processor (Perfect Negotiation + track-meta + peer-ready + ws-audio fallback), serialized per peer
   const processSignal = useCallback((fromUserId: string, signal: any): Promise<void> => {
     if (!isMediaActiveRef.current) return Promise.resolve();
     if (!fromUserId || fromUserId === currentUserIdRef.current) return Promise.resolve();
+    if (signal?.type === 'ws-audio') {
+      handleIncomingWsAudio(fromUserId, signal);
+      return Promise.resolve();
+    }
 
     const prevQueue = signalQueuesRef.current.get(fromUserId) || Promise.resolve();
     const nextTask = prevQueue
@@ -1528,10 +1846,26 @@ export function useWebRTC({
           if (!isPolite) {
             return;
           }
-          try {
-            await pc.setRemoteDescription({ type: 'rollback' });
-          } catch (rbErr) {
-            console.warn('[useWebRTC] Rollback notice:', rbErr);
+          if (pc.signalingState === 'have-local-offer') {
+            try {
+              await pc.setLocalDescription({ type: 'rollback' });
+            } catch (rbErr) {
+              console.warn('[useWebRTC] Rollback notice:', rbErr);
+              // Recover cleanly if the PC is wedged in an unrecoverable signaling state
+              try { pc.close(); } catch {}
+              peerBundles.current.delete(fromUserId);
+              const fresh = getOrCreatePeerBundle(fromUserId);
+              attachLocalTracksToBundle(fresh);
+              const freshOffer = { type: signal.offer.type, sdp: optimizeAudioSdp(signal.offer.sdp || '') };
+              await fresh.pc.setRemoteDescription(new RTCSessionDescription(freshOffer));
+              const freshAnswer = await fresh.pc.createAnswer();
+              const finalFreshAnswer = { type: freshAnswer.type, sdp: optimizeAudioSdp(freshAnswer.sdp || '') };
+              await fresh.pc.setLocalDescription(finalFreshAnswer);
+              const freshMeta = buildLocalMetaFields(fresh);
+              sendRtcSignal(fromUserId, { type: 'answer', answer: finalFreshAnswer, ...freshMeta });
+              lastSentMetaRef.current.set(fromUserId, JSON.stringify({ type: 'track-meta', ...freshMeta }));
+              return;
+            }
           }
         }
 
@@ -1675,6 +2009,7 @@ export function useWebRTC({
     routeAudioTracksForPeer,
     routeVideoTracksForPeer,
     attachLocalTracksToBundle,
+    handleIncomingWsAudio,
   ]);
 
   useEffect(() => {
@@ -1686,6 +2021,7 @@ export function useWebRTC({
     setRtcSignalHandler((fromUserId, signal) => {
       if (fromUserId === currentUserIdRef.current) return;
       if (!isMediaActiveRef.current) {
+        if (signal?.type === 'ws-audio') return;
         const now = Date.now();
         earlySignalsRef.current = [
           ...earlySignalsRef.current.filter((item) => now - item.receivedAt < 8000).slice(-29),
@@ -1729,7 +2065,7 @@ export function useWebRTC({
           // Notify existing peer we are ready so if they had an old connection or missed our join, they offer immediately
           sendRtcSignal(peer.id, { type: 'peer-ready' });
 
-          // Fast fallback: if no offer arrives within 500ms, proactively initiate (Perfect Negotiation resolves any glare)
+          // Fallback: if initiator's offer hasn't arrived within 2.5s, proactively initiate
           const oldTimer = fallbackTimersRef.current.get(peer.id);
           if (oldTimer) clearTimeout(oldTimer);
           const timer = setTimeout(() => {
@@ -1739,7 +2075,7 @@ export function useWebRTC({
             if (b && b.pc.remoteDescription === null && b.pc.signalingState === 'stable') {
               renegotiateWithPeer(peer.id);
             }
-          }, 500);
+          }, 2500);
           fallbackTimersRef.current.set(peer.id, timer);
         }
       }

@@ -32,6 +32,7 @@ const LEGACY_STORAGE_KEY = 'frosted_continue_watching_v3';
 const REMOVED_KEY = 'frosthub_continue_watching_removed_v1';
 const UPDATED_AT_KEY = 'frosthub_continue_watching_updated_v1';
 const MAX_ITEMS = 500;
+const MIN_CONTINUE_WATCHING_SEC = 30;
 
 let remoteSyncTimer: number | null = null;
 let cachedItems: WatchProgressItem[] | null = null;
@@ -284,7 +285,9 @@ function saveStore(items: WatchProgressItem[], removedIds = readRemovedIds(), im
 
 export const watchHistoryService = {
   getAll(): WatchProgressItem[] {
-    return [...getStore()].sort((a, b) => b.updatedAt - a.updatedAt);
+    return [...getStore()]
+      .filter((item) => item.currentTime >= MIN_CONTINUE_WATCHING_SEC)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
   },
 
   getLatest(tmdbId: string | number, mediaType: 'movie' | 'tv'): WatchProgressItem | null {
@@ -365,7 +368,7 @@ export const watchHistoryService = {
     const currentItems = getStore();
     const existingItem = currentItems.find((i) => i.id === id);
 
-    // Save per-episode independent progress for TV
+    // Save per-episode independent progress for TV (skip very short accidental watches)
     if (mediaType === 'tv') {
       try {
         const epKey = `frosthub_tv_ep_prog_${media.id}_s${season}_e${episode}`;
@@ -384,7 +387,7 @@ export const watchHistoryService = {
               updatedAt: Date.now(),
             })
           );
-        } else if (currentTime >= 1) {
+        } else if (currentTime >= MIN_CONTINUE_WATCHING_SEC) {
           localStorage.setItem(
             epKey,
             JSON.stringify({
@@ -439,12 +442,12 @@ export const watchHistoryService = {
       return;
     }
 
-    // Do not erase or overwrite a meaningfully watched item (> 5s on same episode) with < 5s unless user clicked "Start over"
+    // Do not show movies/shows in Continue Watching when only watched briefly (< 30s)
     const isSameEpisode =
       !existingItem ||
       mediaType === 'movie' ||
       (Number(existingItem.season ?? 1) === Number(season) && Number(existingItem.episode ?? 1) === Number(episode));
-    if (currentTime < 5) {
+    if (currentTime < MIN_CONTINUE_WATCHING_SEC) {
       if (options?.allowResetToZero && existingItem) {
         const removed = { ...readRemovedIds(), [id]: Date.now() };
         saveStore(
@@ -454,12 +457,10 @@ export const watchHistoryService = {
         );
         return;
       }
-      if (existingItem && isSameEpisode && existingItem.currentTime >= 5) {
+      if (existingItem && isSameEpisode && existingItem.currentTime >= MIN_CONTINUE_WATCHING_SEC) {
         return;
       }
-      if (currentTime < 1 && !options?.forceImmediate) {
-        return;
-      }
+      return;
     }
 
     const removed = { ...readRemovedIds() };
@@ -501,6 +502,15 @@ export const watchHistoryService = {
   remove(id: string) {
     const removed = { ...readRemovedIds(), [id]: Date.now() };
     const items = getStore().filter((i) => i.id !== id);
+    if (typeof localStorage !== 'undefined' && id.startsWith('tv-')) {
+      try {
+        const prefix = `frosthub_tv_ep_prog_${id.slice(3)}_`;
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith(prefix)) localStorage.removeItem(k);
+        }
+      } catch {}
+    }
     saveStore(items, removed, true);
   },
 
@@ -509,6 +519,14 @@ export const watchHistoryService = {
     const now = Date.now();
     for (const item of getStore()) {
       removed[item.id] = now;
+    }
+    if (typeof localStorage !== 'undefined') {
+      try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith('frosthub_tv_ep_prog_')) localStorage.removeItem(k);
+        }
+      } catch {}
     }
     saveStore([], removed, true);
   },

@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Play, Star, Clock, Calendar } from 'lucide-react';
+import { motion } from 'motion/react';
+import { X, Play, Star } from 'lucide-react';
 import { tmdbService, TMDBMedia, TMDBEpisode, getBackdropUrl, getPosterUrl } from '../services/tmdbService';
 import { watchHistoryService } from '../services/watchHistoryService';
+import { gentleSpring, smoothEase } from '../utils/animations';
 
 interface MediaDetailModalProps {
   media: TMDBMedia;
@@ -122,8 +124,11 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
   const releaseYear = (detailedMedia.release_date || detailedMedia.first_air_date || '').slice(0, 4);
 
   const modalContent = (
-    <div
-      className="fixed inset-0 z-[99999] bg-black/80 backdrop-blur-md overflow-y-auto overscroll-contain animate-fadeIn"
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.2, ease: smoothEase }}
+      className="fixed inset-0 z-[99999] bg-black/75 backdrop-blur-md overflow-y-auto overscroll-contain"
       role="dialog"
       aria-modal="true"
       aria-label={detailedMedia.title || detailedMedia.name || 'Media details'}
@@ -134,26 +139,31 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
           if (e.target === e.currentTarget) onClose();
         }}
       >
-        <div className="relative w-full max-w-5xl bg-[#111216] text-white rounded-2xl overflow-hidden border border-white/10 shadow-2xl my-2 sm:my-6">
+        <motion.div
+          initial={{ opacity: 0, y: 14, scale: 0.97 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={gentleSpring}
+          className="relative w-full max-w-5xl bg-[#111319] text-white rounded-3xl overflow-hidden border border-white/[0.08] shadow-2xl my-2 sm:my-6"
+        >
           {/* Close Button */}
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="absolute top-4 right-4 z-30 w-11 h-11 rounded-full bg-black/65 hover:bg-black/90 text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer backdrop-blur-md border border-white/15"
+            className="press absolute top-4 right-4 z-30 w-10 h-10 rounded-full bg-black/55 hover:bg-black/80 text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer backdrop-blur-md border border-white/10"
           >
             <X className="w-5 h-5" />
           </button>
 
           {/* Hero Backdrop Preview Header */}
-          <div className="relative w-full min-h-[280px] sm:min-h-[400px] overflow-hidden bg-slate-900 flex items-end">
+          <div className="relative w-full min-h-[280px] sm:min-h-[380px] overflow-hidden bg-[#0c0e13] flex items-end">
             <img
               src={getBackdropUrl(detailedMedia.backdrop_path || detailedMedia.poster_path)}
               alt={detailedMedia.title || detailedMedia.name || 'Preview'}
               className="absolute inset-0 w-full h-full object-cover"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#111216] via-[#111216]/60 to-black/20" />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#111216] via-[#111216]/40 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#111319] via-[#111319]/60 to-black/20" />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#111319] via-[#111319]/40 to-transparent" />
 
             <div className="relative z-10 w-full p-5 sm:p-8 flex flex-col sm:flex-row items-start sm:items-end justify-between gap-5">
               <div className="flex items-end gap-4 sm:gap-6 max-w-3xl">
@@ -161,44 +171,47 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                   <img
                     src={getPosterUrl(detailedMedia.poster_path, 'w342')}
                     alt={detailedMedia.title || detailedMedia.name || 'Poster'}
-                    className="hidden sm:block w-28 md:w-36 aspect-[2/3] object-cover rounded-xl shadow-2xl border border-white/15 shrink-0"
+                    className="hidden sm:block w-28 md:w-34 aspect-[2/3] object-cover rounded-2xl shadow-2xl ring-1 ring-white/10 shrink-0"
                   />
                 )}
                 <div>
-                  <div className="flex flex-wrap items-center gap-2 mb-2.5">
-                    <span className="bg-[var(--brand-blue)] text-white text-[10px] font-extrabold px-2.5 py-1 rounded tracking-wide">
-                      {isTV ? 'TV SERIES' : 'MOVIE'}
+                  <div className="flex flex-wrap items-center gap-2 text-xs sm:text-[13px] font-medium text-white/75 mb-2 tabular-nums">
+                    <span className="text-[var(--brand-accent-tint)] font-semibold">
+                      {isTV ? 'Series' : 'Movie'}
                     </span>
                     {contentRating && (
-                      <span className="bg-white/15 backdrop-blur-sm text-white text-[11px] font-bold px-2.5 py-0.5 rounded border border-white/30">
-                        {contentRating}
-                      </span>
-                    )}
-                    {detailedMedia.vote_average !== undefined && detailedMedia.vote_average > 0 && (
-                      <span className="inline-flex items-center gap-1 text-amber-400 text-xs font-bold tabular-nums bg-black/50 px-2 py-0.5 rounded">
-                        <Star className="w-3.5 h-3.5 fill-current" />
-                        {detailedMedia.vote_average.toFixed(1)}
-                      </span>
+                      <>
+                        <span aria-hidden="true" className="text-white/35">·</span>
+                        <span className="text-white/90 font-semibold">{contentRating}</span>
+                      </>
                     )}
                     {releaseYear && (
-                      <span className="inline-flex items-center gap-1 text-white/80 text-xs font-medium">
-                        <Calendar className="w-3.5 h-3.5 text-white/50" />
-                        {releaseYear}
-                      </span>
+                      <>
+                        <span aria-hidden="true" className="text-white/35">·</span>
+                        <span>{releaseYear}</span>
+                      </>
                     )}
                     {runtimeMinutes > 0 && (
-                      <span className="inline-flex items-center gap-1 text-white/80 text-xs font-medium">
-                        <Clock className="w-3.5 h-3.5 text-white/50" />
-                        {runtimeMinutes} min
-                      </span>
+                      <>
+                        <span aria-hidden="true" className="text-white/35">·</span>
+                        <span>{runtimeMinutes} min</span>
+                      </>
+                    )}
+                    {detailedMedia.vote_average !== undefined && detailedMedia.vote_average > 0 && (
+                      <>
+                        <span aria-hidden="true" className="text-white/35">·</span>
+                        <span className="inline-flex items-center gap-1 text-amber-400 font-semibold">
+                          ★ {detailedMedia.vote_average.toFixed(1)}
+                        </span>
+                      </>
                     )}
                   </div>
 
-                  <h1 className="text-2xl sm:text-4xl lg:text-5xl font-black text-white tracking-tight leading-tight">
+                  <h1 className="text-2xl sm:text-4xl lg:text-[42px] font-bold text-white tracking-tight leading-[1.1]">
                     {detailedMedia.title || detailedMedia.name}
                   </h1>
                   {detailedMedia.tagline && (
-                    <p className="mt-1.5 text-xs sm:text-sm text-white/65 italic">
+                    <p className="mt-1.5 text-xs sm:text-sm text-white/60 italic">
                       {detailedMedia.tagline}
                     </p>
                   )}
@@ -210,10 +223,10 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                 <button
                   type="button"
                   onClick={() => onPlay(selectedSeason, selectedEpisode)}
-                  className="press inline-flex items-center justify-center gap-3 px-7 py-3.5 rounded-xl bg-[var(--brand-blue)] hover:bg-[var(--brand-blue-hover)] text-white font-bold text-sm sm:text-base shadow-xl transition-all cursor-pointer shrink-0 flex-1 sm:flex-initial min-h-[44px]"
+                  className="press inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl bg-white hover:bg-slate-200 text-slate-950 font-semibold text-sm sm:text-[15px] shadow-xl transition-colors cursor-pointer shrink-0 flex-1 sm:flex-initial min-h-[44px]"
                 >
-                  <Play className="w-5 h-5 fill-current" />
-                  {isTV ? `Play S${selectedSeason} E${selectedEpisode}` : 'Play Movie'}
+                  <Play className="w-4 h-4 fill-current" />
+                  {isTV ? `Play S${selectedSeason} E${selectedEpisode}` : 'Watch now'}
                 </button>
               </div>
             </div>
@@ -223,22 +236,16 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
           <div className="p-5 sm:p-8 space-y-8">
             {/* Overview & Genres */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              <div className="lg:col-span-2 space-y-4">
-                <div>
-                  <h3 className="text-xs font-bold text-white/50 uppercase tracking-wider mb-2">Overview</h3>
-                  <p className="text-sm sm:text-base text-white/85 leading-relaxed">
-                    {detailedMedia.overview || (isLoading ? 'Loading synopsis...' : 'No synopsis available for this title.')}
-                  </p>
-                </div>
+              <div className="lg:col-span-2 space-y-3">
+                <h3 className="text-sm font-semibold text-white/90">Overview</h3>
+                <p className="text-sm sm:text-[15px] text-white/75 leading-relaxed">
+                  {detailedMedia.overview || (isLoading ? 'Loading synopsis...' : 'No synopsis available for this title.')}
+                </p>
 
                 {detailedMedia.genres && detailedMedia.genres.length > 0 && (
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {detailedMedia.genres.map((g) => (
-                      <span key={g.id} className="bg-white/10 text-white/90 text-xs font-semibold px-3 py-1 rounded-full border border-white/10">
-                        {g.name}
-                      </span>
-                    ))}
-                  </div>
+                  <p className="text-xs text-white/55 pt-1">
+                    {detailedMedia.genres.map((g) => g.name).join(' · ')}
+                  </p>
                 )}
               </div>
 
@@ -417,9 +424,9 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
               </div>
             )}
           </div>
-        </div>
+        </motion.div>
       </div>
-    </div>
+    </motion.div>
   );
 
   if (typeof document === 'undefined') return null;

@@ -1,0 +1,850 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import ReactMarkdown from 'react-markdown';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
+import {
+  ArrowUp,
+  Check,
+  Copy,
+  ExternalLink,
+  GitBranch,
+  PanelLeft,
+  Plus,
+  RotateCcw,
+  Settings2,
+  Sparkles,
+  Square,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type { AppTab } from './AppSidebar';
+import { GitHubAssistantPanel } from './GitHubAssistantPanel';
+import { autoFormatCodeBlocks } from '../utils/assistantCodeFormat';
+import {
+  DEFAULT_ASSISTANT_SETTINGS,
+  PERSONALITY_PROFILES,
+  generateAssistantReply,
+  loadAssistantMemory,
+  loadAssistantSettings,
+  loadAssistantThreads,
+  saveAssistantMemory,
+  saveAssistantSettings,
+  saveAssistantThreads,
+  type AssistantMemory,
+  type AssistantMessage,
+  type AssistantPacing,
+  type AssistantPersonality,
+  type AssistantSettings,
+  type AssistantThread,
+  type AssistantTone,
+} from '../services/localAssistantEngine';
+import { gentleSpring, smoothEase, snappySpring } from '../utils/animations';
+
+interface AssistantViewProps {
+  onNavigateTab?: (tab: AppTab) => void;
+}
+
+const STARTER_PROMPTS = [
+  'Who is Nikola Tesla?',
+  '25% of 480 + sqrt(144)',
+  'Define serendipity',
+  'Undo last git commit',
+];
+
+const TONE_OPTIONS: { id: AssistantTone; label: string }[] = [
+  { id: 'balanced', label: 'Balanced' },
+  { id: 'direct', label: 'Direct' },
+  { id: 'casual', label: 'Casual' },
+  { id: 'concise', label: 'Concise' },
+];
+
+function createId(): string {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function makeTitle(text: string): string {
+  const clean = text.trim().replace(/\s+/g, ' ');
+  return clean.length > 36 ? `${clean.slice(0, 36)}…` : clean || 'New chat';
+}
+
+const CodeBlock: React.FC<{ children?: React.ReactNode; className?: string }> = ({ children, className }) => {
+  const [copied, setCopied] = useState(false);
+  const code = String(children ?? '').replace(/\n$/, '');
+  const langMatch = /language-([a-zA-Z0-9_-]+)/.exec(className || '');
+  const isBlock = Boolean(langMatch) || code.includes('\n');
+
+  if (!isBlock) {
+    return (
+      <code className="px-1.5 py-0.5 rounded-md bg-slate-200/70 dark:bg-white/[0.1] text-[0.9em] font-mono">
+        {children}
+      </code>
+    );
+  }
+
+  const label = langMatch?.[1] || 'code';
+
+  return (
+    <div className="my-3 rounded-xl overflow-hidden border border-slate-200/80 dark:border-white/[0.1] bg-[#0d1117] text-slate-100 shadow-sm">
+      <div className="flex items-center justify-between px-3 py-1.5 bg-white/[0.04] border-b border-white/[0.07]">
+        <span className="text-[11px] font-mono uppercase tracking-wide text-slate-400">{label}</span>
+        <button
+          type="button"
+          onClick={() => {
+            navigator.clipboard?.writeText(code).catch(() => {});
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1400);
+          }}
+          className="px-2 py-0.5 rounded-md bg-white/[0.08] hover:bg-white/[0.15] text-[11px] font-medium text-white/90 inline-flex items-center gap-1 transition-colors cursor-pointer"
+        >
+          {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+          <span>{copied ? 'Copied' : 'Copy'}</span>
+        </button>
+      </div>
+      <pre className="p-3.5 overflow-x-auto text-[13px] leading-relaxed font-mono">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+};
+
+export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) => {
+  const [threads, setThreads] = useState<AssistantThread[]>(() => loadAssistantThreads());
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(() => {
+    const saved = loadAssistantThreads();
+    return saved[0]?.id ?? null;
+  });
+  const [settings, setSettings] = useState<AssistantSettings>(() => loadAssistantSettings());
+  const [memory, setMemory] = useState<AssistantMemory>(() => loadAssistantMemory());
+  const [input, setInput] = useState('');
+  const [isThinking, setIsThinking] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState(settings.name);
+  const [activeSubTab, setActiveSubTab] = useState<'chat' | 'github'>('chat');
+
+  const abortRef = useRef<AbortController | null>(null);
+  const delayTimerRef = useRef<number | null>(null);
+  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const settingsRef = useRef<HTMLDivElement | null>(null);
+
+  const activeThread = threads.find((t) => t.id === activeThreadId) ?? null;
+  const messages = activeThread?.messages ?? [];
+
+  useEffect(() => {
+    saveAssistantThreads(threads);
+  }, [threads]);
+
+  useEffect(() => {
+    saveAssistantSettings(settings);
+    setDraftName(settings.name);
+  }, [settings]);
+
+  useEffect(() => {
+    saveAssistantMemory(memory);
+  }, [memory]);
+
+  useEffect(() => {
+    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length, isThinking]);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
+        setSettingsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [settingsOpen]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      if (delayTimerRef.current !== null) window.clearTimeout(delayTimerRef.current);
+    };
+  }, []);
+
+  const stopGeneration = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    if (delayTimerRef.current !== null) {
+      window.clearTimeout(delayTimerRef.current);
+      delayTimerRef.current = null;
+    }
+    setIsThinking(false);
+  }, []);
+
+  const startNewChat = useCallback(() => {
+    stopGeneration();
+    setActiveThreadId(null);
+    setInput('');
+    setSidebarOpen(false);
+    window.setTimeout(() => textareaRef.current?.focus(), 40);
+  }, [stopGeneration]);
+
+  const deleteThread = useCallback(
+    (id: string) => {
+      setThreads((prev) => {
+        const next = prev.filter((t) => t.id !== id);
+        if (activeThreadId === id) {
+          setActiveThreadId(next[0]?.id ?? null);
+        }
+        return next;
+      });
+    },
+    [activeThreadId]
+  );
+
+  const sendMessage = useCallback(
+    async (rawText: string, overrideThreadId?: string, baseHistory?: AssistantMessage[]) => {
+      const text = rawText.trim();
+      if (!text || isThinking) return;
+
+      const targetId = overrideThreadId ?? activeThreadId ?? createId();
+      const userMsg: AssistantMessage = {
+        id: createId(),
+        role: 'user',
+        content: text,
+        createdAt: Date.now(),
+      };
+      const priorMessages = baseHistory ?? (threads.find((t) => t.id === targetId)?.messages ?? []);
+      const nextHistory = [...priorMessages, userMsg];
+
+      setInput('');
+      if (textareaRef.current) {
+        textareaRef.current.style.height = 'auto';
+      }
+      setActiveThreadId(targetId);
+      setThreads((prev) => {
+        const existing = prev.find((t) => t.id === targetId);
+        if (existing) {
+          return prev
+            .map((t) => (t.id === targetId ? { ...t, messages: nextHistory, updatedAt: Date.now() } : t))
+            .sort((a, b) => b.updatedAt - a.updatedAt);
+        }
+        return [{ id: targetId, title: makeTitle(text), messages: nextHistory, updatedAt: Date.now() }, ...prev];
+      });
+
+      setIsThinking(true);
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      try {
+        const result = await generateAssistantReply(text, priorMessages, settings, memory, controller.signal);
+        if (controller.signal.aborted) return;
+
+        // Apply crisp, length-scaled response delay
+        await new Promise<void>((resolve, reject) => {
+          const timer = window.setTimeout(() => {
+            delayTimerRef.current = null;
+            resolve();
+          }, result.delayMs);
+          delayTimerRef.current = timer;
+          controller.signal.addEventListener(
+            'abort',
+            () => {
+              window.clearTimeout(timer);
+              delayTimerRef.current = null;
+              reject(new DOMException('Aborted', 'AbortError'));
+            },
+            { once: true }
+          );
+        });
+
+        if (controller.signal.aborted) return;
+        if (result.updatedMemory) {
+          setMemory(result.updatedMemory);
+        }
+
+        const botMsg: AssistantMessage = {
+          id: createId(),
+          role: 'assistant',
+          content: result.content,
+          createdAt: Date.now(),
+          sources: result.sources,
+          followUps: result.followUps,
+          action: result.action,
+          topic: result.topic,
+        };
+
+        setThreads((prev) =>
+          prev
+            .map((t) => (t.id === targetId ? { ...t, messages: [...nextHistory, botMsg], updatedAt: Date.now() } : t))
+            .sort((a, b) => b.updatedAt - a.updatedAt)
+        );
+      } catch (err: any) {
+        if (err?.name !== 'AbortError') {
+          const errMsg: AssistantMessage = {
+            id: createId(),
+            role: 'assistant',
+            content: 'Something interrupted that reply. Try sending it again.',
+            createdAt: Date.now(),
+          };
+          setThreads((prev) =>
+            prev.map((t) => (t.id === targetId ? { ...t, messages: [...nextHistory, errMsg], updatedAt: Date.now() } : t))
+          );
+        }
+      } finally {
+        if (abortRef.current === controller) abortRef.current = null;
+        setIsThinking(false);
+      }
+    },
+    [activeThreadId, isThinking, memory, settings, threads]
+  );
+
+  const handleRegenerate = useCallback(
+    (assistantIndex: number) => {
+      if (!activeThread || isThinking) return;
+      const prevUserIdx = assistantIndex - 1;
+      if (prevUserIdx < 0 || activeThread.messages[prevUserIdx]?.role !== 'user') return;
+      const prompt = activeThread.messages[prevUserIdx].content;
+      const prior = activeThread.messages.slice(0, prevUserIdx);
+      void sendMessage(prompt, activeThread.id, prior);
+    },
+    [activeThread, isThinking, sendMessage]
+  );
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setInput(e.target.value);
+    e.target.style.height = 'auto';
+    e.target.style.height = `${Math.min(180, e.target.scrollHeight)}px`;
+  };
+
+  const handleCopy = (id: string, text: string) => {
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopiedId(id);
+    window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1400);
+  };
+
+  const threadListContent = (
+    <div className="flex flex-col h-full">
+      <div className="p-3 flex items-center justify-between gap-2 border-b border-slate-200/70 dark:border-white/[0.07]">
+        <button
+          type="button"
+          onClick={startNewChat}
+          className="press flex-1 flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 text-[13px] font-semibold transition-colors cursor-pointer"
+        >
+          <Plus className="w-4 h-4 shrink-0" />
+          <span>New chat</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSidebarOpen(false)}
+          aria-label="Close history"
+          className="lg:hidden p-2 rounded-xl text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/[0.07] cursor-pointer"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+      <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
+        {threads.length === 0 ? (
+          <p className="px-3 py-6 text-xs text-slate-400 dark:text-slate-500 text-center">No chats yet</p>
+        ) : (
+          threads.map((t) => {
+            const active = t.id === activeThreadId;
+            return (
+              <div
+                key={t.id}
+                className={`group flex items-center gap-1 rounded-xl px-2.5 py-2 transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-slate-900/[0.07] dark:bg-white/[0.09] text-slate-950 dark:text-white font-medium'
+                    : 'text-slate-600 hover:bg-slate-900/[0.04] dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-slate-200'
+                }`}
+                onClick={() => {
+                  stopGeneration();
+                  setActiveThreadId(t.id);
+                  setSidebarOpen(false);
+                }}
+              >
+                <span className="flex-1 truncate text-[13px]">{t.title}</span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    deleteThread(t.id);
+                  }}
+                  aria-label="Delete chat"
+                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-md text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition-all cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex-1 flex min-h-0 h-full w-full relative overflow-hidden">
+      {/* Desktop Chat History Rail (Chat sub-tab only) */}
+      {activeSubTab === 'chat' && (
+        <aside className="hidden xl:flex flex-col w-[240px] shrink-0 border-r border-slate-200/70 dark:border-white/[0.07] bg-white/55 dark:bg-[#0d0f14]/65 backdrop-blur-xl">
+          {threadListContent}
+        </aside>
+      )}
+
+      {/* Mobile / Compact Drawer */}
+      <AnimatePresence>
+        {sidebarOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16, ease: smoothEase }}
+            className="xl:hidden fixed inset-0 z-[200]"
+          >
+            <div onClick={() => setSidebarOpen(false)} className="absolute inset-0 bg-black/50 backdrop-blur-[2px]" />
+            <motion.aside
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={gentleSpring}
+              className="absolute inset-y-0 left-0 w-72 max-w-[85vw] bg-white dark:bg-[#111319] border-r border-slate-200/70 dark:border-white/[0.08] shadow-2xl"
+            >
+              {threadListContent}
+            </motion.aside>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Main Conversation Column */}
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full">
+        {/* Top Bar */}
+        <header className="h-14 shrink-0 px-3 sm:px-5 flex items-center justify-between gap-3 border-b border-slate-200/70 dark:border-white/[0.07] bg-white/60 dark:bg-[#0b0d11]/60 backdrop-blur-xl">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {activeSubTab === 'chat' && (
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                aria-label="Chat history"
+                className="xl:hidden press w-9 h-9 rounded-xl flex items-center justify-center text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/[0.07] cursor-pointer shrink-0"
+              >
+                <PanelLeft className="w-4 h-4" />
+              </button>
+            )}
+            <div className="w-8 h-8 rounded-xl bg-[var(--brand-blue)]/12 text-[var(--brand-blue)] flex items-center justify-center shrink-0">
+              {activeSubTab === 'github' ? <GitBranch className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
+            </div>
+            <div className="min-w-0 hidden sm:block">
+              <h1 className="text-[15px] font-semibold text-slate-900 dark:text-white truncate leading-tight">
+                {activeSubTab === 'github' ? 'GitHub Agent' : settings.name}
+              </h1>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight">
+                {activeSubTab === 'github'
+                  ? 'Edit & push straight to main'
+                  : `${PERSONALITY_PROFILES.find((p) => p.id === settings.personality)?.label || 'Chill'} personality`}
+              </p>
+            </div>
+
+            {/* Sub-tab Switcher: Chat | GitHub */}
+            <div className="flex items-center p-1 rounded-xl bg-slate-200/60 dark:bg-white/[0.06] shrink-0 ml-1">
+              {([
+                { id: 'chat', label: 'Chat', icon: Sparkles },
+                { id: 'github', label: 'GitHub', icon: GitBranch },
+              ] as const).map(({ id, label, icon: Icon }) => {
+                const active = activeSubTab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setActiveSubTab(id)}
+                    className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      active ? 'text-slate-950 dark:text-white' : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="assistant-subtab-pill"
+                        transition={snappySpring}
+                        className="absolute inset-0 rounded-lg bg-white dark:bg-white/[0.14] shadow-xs"
+                      />
+                    )}
+                    <Icon className="relative z-10 w-3.5 h-3.5" />
+                    <span className="relative z-10">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0" ref={settingsRef}>
+            {activeSubTab === 'chat' && (
+              <button
+                type="button"
+                onClick={startNewChat}
+                aria-label="New chat"
+                title="New chat"
+                className="xl:hidden press w-9 h-9 rounded-xl flex items-center justify-center text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/[0.07] cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            )}
+            <div className={`relative ${activeSubTab === 'github' ? 'hidden' : ''}`}>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen((v) => !v)}
+                aria-label="Assistant settings"
+                className={`press w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+                  settingsOpen
+                    ? 'bg-slate-900/[0.08] dark:bg-white/[0.1] text-slate-950 dark:text-white'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/[0.07]'
+                }`}
+              >
+                <Settings2 className="w-4 h-4" />
+              </button>
+
+              <AnimatePresence>
+                {settingsOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                    transition={{ duration: 0.16, ease: smoothEase }}
+                    className="absolute right-0 top-11 w-72 p-4 rounded-2xl bg-white dark:bg-[#161922] border border-slate-200/80 dark:border-white/[0.1] shadow-2xl z-50 space-y-4"
+                  >
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                        Assistant name
+                      </label>
+                      <input
+                        type="text"
+                        value={draftName}
+                        maxLength={32}
+                        onChange={(e) => setDraftName(e.target.value)}
+                        onBlur={() => {
+                          const clean = draftName.trim() || DEFAULT_ASSISTANT_SETTINGS.name;
+                          setSettings((prev) => ({ ...prev, name: clean }));
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            const clean = draftName.trim() || DEFAULT_ASSISTANT_SETTINGS.name;
+                            setSettings((prev) => ({ ...prev, name: clean }));
+                            (e.target as HTMLInputElement).blur();
+                          }
+                        }}
+                        className="w-full h-9 px-3 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-slate-200/80 dark:border-white/[0.08] text-sm text-slate-900 dark:text-white focus:outline-none focus:border-[var(--brand-blue)]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                        Personality
+                      </label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {PERSONALITY_PROFILES.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => setSettings((prev) => ({ ...prev, personality: p.id as AssistantPersonality }))}
+                            title={p.tagline}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                              settings.personality === p.id
+                                ? 'bg-[var(--brand-blue)] text-white'
+                                : 'bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.1]'
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                      {settings.personality === 'custom' && (
+                        <input
+                          type="text"
+                          value={settings.customPersonality}
+                          maxLength={120}
+                          onChange={(e) => setSettings((prev) => ({ ...prev, customPersonality: e.target.value }))}
+                          placeholder="Describe your vibe (e.g. hype gamer)"
+                          className="mt-2 w-full h-9 px-3 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-slate-200/80 dark:border-white/[0.08] text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[var(--brand-blue)]"
+                        />
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                        Reply style
+                      </label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {TONE_OPTIONS.map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => setSettings((prev) => ({ ...prev, tone: t.id }))}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                              settings.tone === t.id
+                                ? 'bg-[var(--brand-blue)] text-white'
+                                : 'bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.1]'
+                            }`}
+                          >
+                            {t.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                        Response pacing
+                      </label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(['natural', 'instant'] as AssistantPacing[]).map((p) => (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() => setSettings((prev) => ({ ...prev, pacing: p }))}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium capitalize transition-colors cursor-pointer ${
+                              settings.pacing === p
+                                ? 'bg-[var(--brand-blue)] text-white'
+                                : 'bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.1]'
+                            }`}
+                          >
+                            {p}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {(memory.userName || memory.notes.length > 0) && (
+                      <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.08] flex items-center justify-between gap-2">
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
+                          {memory.notes.length + (memory.userName ? 1 : 0)} saved memory item(s)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setMemory({ notes: [] })}
+                          className="text-xs font-medium text-rose-500 hover:underline cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          </div>
+        </header>
+
+        {/* Active Sub-Tab Body */}
+        {activeSubTab === 'github' ? (
+          <GitHubAssistantPanel />
+        ) : (
+        <>
+        {/* Messages Area */}
+        <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-6">
+          <div className="max-w-3xl mx-auto">
+            {messages.length === 0 ? (
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.28, ease: smoothEase }}
+                className="min-h-[56vh] flex flex-col items-center justify-center text-center px-2"
+              >
+                <div className="w-14 h-14 rounded-2xl bg-[var(--brand-blue)]/12 text-[var(--brand-blue)] flex items-center justify-center mb-4">
+                  <Sparkles className="w-7 h-7" />
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+                  {memory.userName ? `Hey ${memory.userName}, ask anything` : `Ask ${settings.name} anything`}
+                </h2>
+                <p className="mt-2 text-sm text-slate-500 dark:text-slate-400 max-w-md">
+                  Instant math, conversions, definitions, coding snippets, memory, and live facts—running as your own built-in assistant.
+                </p>
+                <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full max-w-lg">
+                  {STARTER_PROMPTS.map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      onClick={() => void sendMessage(prompt)}
+                      className="press text-left px-4 py-3 rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-white/70 dark:bg-white/[0.04] hover:bg-white dark:hover:bg-white/[0.08] text-sm font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              </motion.div>
+            ) : (
+              <div className="space-y-5 pb-4">
+                {messages.map((msg, idx) => {
+                  const isUser = msg.role === 'user';
+                  return (
+                    <motion.div
+                      key={msg.id}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.22, ease: smoothEase }}
+                      className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
+                    >
+                      <div className={`max-w-[88%] sm:max-w-[82%] ${isUser ? '' : 'w-full'}`}>
+                        {isUser ? (
+                          <div className="inline-block rounded-2xl rounded-br-md px-4 py-2.5 bg-slate-900 text-white dark:bg-white dark:text-slate-950 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words shadow-xs">
+                            {msg.content}
+                          </div>
+                        ) : (
+                          <div className="group space-y-2">
+                            <div className="text-[14.5px] leading-relaxed text-slate-800 dark:text-slate-100 prose prose-sm sm:prose-base dark:prose-invert max-w-none prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-headings:my-2 prose-a:text-[var(--brand-blue)]">
+                              <ReactMarkdown
+                                remarkPlugins={[remarkMath]}
+                                rehypePlugins={[rehypeKatex]}
+                                components={{
+                                  code: ({ className, children }) => (
+                                    <CodeBlock className={className}>{children}</CodeBlock>
+                                  ),
+                                  a: ({ href, children }) => (
+                                    <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                                      {children}
+                                    </a>
+                                  ),
+                                }}
+                              >
+                                {autoFormatCodeBlocks(msg.content)}
+                              </ReactMarkdown>
+                            </div>
+
+                            {msg.action && onNavigateTab && (
+                              <div>
+                                <button
+                                  type="button"
+                                  onClick={() => onNavigateTab(msg.action!.tab)}
+                                  className="press inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--brand-blue)] text-white text-xs font-semibold hover:opacity-95 transition-opacity cursor-pointer"
+                                >
+                                  <span>{msg.action.label}</span>
+                                </button>
+                              </div>
+                            )}
+
+                            {msg.sources && msg.sources.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                {msg.sources.map((src) => (
+                                  <a
+                                    key={src.url}
+                                    href={src.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium text-slate-600 dark:text-slate-300 bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/[0.1] transition-colors"
+                                  >
+                                    <span className="truncate max-w-[180px]">{src.title}</span>
+                                    <ExternalLink className="w-3 h-3 shrink-0 opacity-70" />
+                                  </a>
+                                ))}
+                              </div>
+                            )}
+
+                            {msg.followUps && msg.followUps.length > 0 && idx === messages.length - 1 && !isThinking && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                {msg.followUps.map((f) => (
+                                  <button
+                                    key={f}
+                                    type="button"
+                                    onClick={() => void sendMessage(f)}
+                                    className="press px-3 py-1 rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-white/60 dark:bg-white/[0.03] hover:bg-slate-100 dark:hover:bg-white/[0.08] text-xs font-medium text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+                                  >
+                                    {f}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(msg.id, msg.content)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-white/[0.06] cursor-pointer"
+                              >
+                                {copiedId === msg.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                                <span>{copiedId === msg.id ? 'Copied' : 'Copy'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRegenerate(idx)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-white/[0.06] cursor-pointer"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>Retry</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </motion.div>
+                  );
+                })}
+
+                {isThinking && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.16, ease: smoothEase }}
+                    className="flex items-center gap-1.5 py-2"
+                    aria-label="Thinking"
+                  >
+                    {[0, 1, 2].map((i) => (
+                      <motion.span
+                        key={i}
+                        className="w-2 h-2 rounded-full bg-slate-400 dark:bg-slate-500"
+                        animate={{ opacity: [0.35, 1, 0.35], y: [0, -3, 0] }}
+                        transition={{ duration: 0.9, repeat: Infinity, delay: i * 0.15, ease: 'easeInOut' }}
+                      />
+                    ))}
+                  </motion.div>
+                )}
+              </div>
+            )}
+            <div ref={scrollEndRef} />
+          </div>
+        </div>
+
+        {/* Composer */}
+        <div className="shrink-0 px-3 sm:px-6 pb-4 pt-2 bg-gradient-to-t from-white/80 dark:from-[#0b0d11]/85 to-transparent">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void sendMessage(input);
+            }}
+            className="max-w-3xl mx-auto flex items-end gap-2 p-2 pl-4 rounded-2xl border border-slate-200/90 dark:border-white/[0.1] bg-white dark:bg-[#141720] shadow-lg shadow-slate-900/[0.04] dark:shadow-black/30 focus-within:border-[var(--brand-blue)]/70 transition-colors"
+          >
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={input}
+              onChange={handleInputChange}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  void sendMessage(input);
+                }
+              }}
+              placeholder={`Message ${settings.name}...`}
+              className="flex-1 bg-transparent resize-none max-h-[180px] py-2 text-[15px] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none leading-snug"
+            />
+            {isThinking ? (
+              <button
+                type="button"
+                onClick={stopGeneration}
+                aria-label="Stop"
+                className="press w-10 h-10 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <Square className="w-3.5 h-3.5 fill-current" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!input.trim()}
+                aria-label="Send message"
+                className="press w-10 h-10 rounded-xl bg-[var(--brand-blue)] disabled:bg-slate-200 dark:disabled:bg-white/[0.08] text-white disabled:text-slate-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:cursor-default"
+              >
+                <ArrowUp className="w-4 h-4 stroke-[2.5]" />
+              </button>
+            )}
+          </form>
+        </div>
+        </>
+        )}
+      </div>
+    </div>
+  );
+};

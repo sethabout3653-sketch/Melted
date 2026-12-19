@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { Gamepad2, Film, Music, Tv, MessageSquare, Check, Power, Sliders } from 'lucide-react';
+import { motion } from 'motion/react';
+import { Gamepad2, Film, Music, Tv, MessageSquare, Sparkles, Check, Sliders } from 'lucide-react';
 import type { AppTab } from './AppSidebar';
+import { gentleSpring, smoothEase } from '../utils/animations';
 
 interface StartupTabConfigModalProps {
   isOpen: boolean;
@@ -11,11 +12,12 @@ interface StartupTabConfigModalProps {
 }
 
 const ALL_TABS: { id: AppTab; label: string; icon: any; description: string }[] = [
-  { id: 'games', label: 'Games', icon: Gamepad2, description: 'Retro & web arcade game catalogue' },
-  { id: 'movies', label: 'Movies', icon: Film, description: 'Stream films & video media' },
-  { id: 'music', label: 'Music', icon: Music, description: 'Audio player & tracks' },
-  { id: 'tv', label: 'Live TV', icon: Tv, description: 'Live broadcast channels & EPG' },
-  { id: 'chat', label: 'Community', icon: MessageSquare, description: 'Global chat & user channels' },
+  { id: 'games', label: 'Games', icon: Gamepad2, description: 'Playable web and arcade games' },
+  { id: 'movies', label: 'Movies', icon: Film, description: 'Movies and TV series' },
+  { id: 'music', label: 'Music', icon: Music, description: 'Songs, albums, and lyrics' },
+  { id: 'tv', label: 'Live TV', icon: Tv, description: 'Live channels and guide' },
+  { id: 'chat', label: 'Community', icon: MessageSquare, description: 'Chat rooms and voice channels' },
+  { id: 'assistant', label: 'Assistant', icon: Sparkles, description: 'Your personal local Q&A and tools assistant' },
 ];
 
 export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
@@ -35,7 +37,6 @@ export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
       if (isCurrentlyDisabled) {
         return prev.filter((t) => t !== tabId);
       } else {
-        // Prevent disabling all tabs (keep at least defaultTab or games)
         if (prev.length >= ALL_TABS.length - 1) return prev;
         return [...prev, tabId];
       }
@@ -43,7 +44,6 @@ export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
   };
 
   const handleLaunch = () => {
-    // If defaultTab was disabled, re-enable it automatically
     let finalDefault = defaultTab;
     let finalDisabled = disabledTabs;
     if (finalDisabled.includes(finalDefault)) {
@@ -53,31 +53,36 @@ export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md select-none">
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.2, ease: smoothEase }}
+      className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/65 backdrop-blur-md select-none"
+    >
       <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 12 }}
+        initial={{ opacity: 0, scale: 0.96, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.95, y: 12 }}
-        transition={{ type: 'spring', stiffness: 350, damping: 30 }}
-        className="w-full max-w-xl rounded-2xl bg-[#0f1117] border border-slate-800 p-6 shadow-2xl text-white overflow-hidden flex flex-col max-h-[90vh]"
+        exit={{ opacity: 0, scale: 0.96, y: 10 }}
+        transition={gentleSpring}
+        className="w-full max-w-lg rounded-3xl bg-white dark:bg-[#13161e] border border-slate-200/80 dark:border-white/[0.08] p-6 shadow-2xl text-slate-900 dark:text-white overflow-hidden flex flex-col max-h-[90vh]"
       >
-        <div className="flex items-center gap-3 mb-5 pb-4 border-b border-slate-800">
-          <div className="w-10 h-10 rounded-xl bg-[var(--brand-blue)]/20 border border-[var(--brand-blue)]/40 flex items-center justify-center text-[var(--brand-blue)]">
+        <div className="flex items-center gap-3 pb-4 mb-5 border-b border-slate-200/70 dark:border-white/[0.07]">
+          <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-white/[0.07] flex items-center justify-center text-[var(--brand-blue)] shrink-0">
             <Sliders className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-lg font-bold text-white tracking-wide">Startup & Tab Preferences</h2>
-            <p className="text-xs text-slate-400">Choose your default startup tab and filter out tabs you won't use.</p>
+            <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">Preferences</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Pick where Frosted opens and which sections to show.</p>
           </div>
         </div>
 
         <div className="flex-1 overflow-y-auto space-y-6 pr-1 custom-scrollbar">
           {/* Default Startup Tab Section */}
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">
-              Default Startup Tab (Opens First)
+            <label className="block text-sm font-semibold text-slate-800 dark:text-slate-200 mb-2.5">
+              Start on
             </label>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {ALL_TABS.map(({ id, label, icon: Icon }) => {
                 const isSelected = defaultTab === id;
                 const isDisabled = disabledTabs.includes(id);
@@ -91,32 +96,32 @@ export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
                         setDisabledTabs((prev) => prev.filter((t) => t !== id));
                       }
                     }}
-                    className={`flex items-center gap-2.5 p-3 rounded-xl border text-left transition cursor-pointer ${
+                    className={`press flex items-center gap-2.5 p-3 rounded-xl border text-left transition-colors cursor-pointer ${
                       isSelected
-                        ? 'bg-[var(--brand-blue)]/15 border-[var(--brand-blue)] text-white shadow-sm'
-                        : 'bg-white/[0.03] border-slate-800/80 hover:border-slate-700 text-slate-300 hover:text-white'
+                        ? 'bg-slate-900/[0.06] dark:bg-white/[0.1] border-[var(--brand-blue)] text-slate-950 dark:text-white'
+                        : 'bg-transparent border-slate-200/80 dark:border-white/[0.08] hover:border-slate-300 dark:hover:border-white/20 text-slate-600 dark:text-slate-300'
                     }`}
                   >
                     <Icon className={`w-4 h-4 shrink-0 ${isSelected ? 'text-[var(--brand-blue)]' : 'text-slate-400'}`} />
-                    <span className="text-xs font-semibold truncate">{label}</span>
-                    {isSelected && <Check className="w-3.5 h-3.5 ml-auto text-[var(--brand-blue)]" />}
+                    <span className="text-[13px] font-medium truncate">{label}</span>
+                    {isSelected && <Check className="w-3.5 h-3.5 ml-auto text-[var(--brand-blue)] shrink-0" />}
                   </button>
                 );
               })}
             </div>
           </div>
 
-          {/* Filter / Disable Tabs Section */}
+          {/* Visible Sections */}
           <div>
-            <div className="flex items-center justify-between mb-3">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Filter Tabs (Uncheck to Hide / Disable)
+            <div className="flex items-center justify-between mb-2.5">
+              <label className="block text-sm font-semibold text-slate-800 dark:text-slate-200">
+                Visible tabs
               </label>
-              <span className="text-[11px] text-slate-500">
-                {ALL_TABS.length - disabledTabs.length} of {ALL_TABS.length} enabled
+              <span className="text-xs text-slate-400 dark:text-slate-500 tabular-nums">
+                {ALL_TABS.length - disabledTabs.length} of {ALL_TABS.length} shown
               </span>
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               {ALL_TABS.map(({ id, label, icon: Icon, description }) => {
                 const isEnabled = !disabledTabs.includes(id);
                 const isDefault = defaultTab === id;
@@ -124,60 +129,58 @@ export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
                   <div
                     key={`filter-${id}`}
                     onClick={() => !isDefault && toggleTabFilter(id)}
-                    className={`flex items-center justify-between p-3 rounded-xl border transition ${
+                    className={`flex items-center justify-between p-3 rounded-xl border transition-colors ${
                       isDefault
-                        ? 'bg-white/[0.04] border-slate-700 cursor-not-allowed opacity-90'
+                        ? 'bg-slate-50 dark:bg-white/[0.04] border-slate-200/80 dark:border-white/[0.08] cursor-default'
                         : isEnabled
-                        ? 'bg-white/[0.02] border-slate-800 hover:border-slate-700 cursor-pointer'
-                        : 'bg-rose-950/20 border-rose-950/40 opacity-60 hover:opacity-85 cursor-pointer'
+                        ? 'bg-transparent border-slate-200/70 dark:border-white/[0.07] hover:bg-slate-50 dark:hover:bg-white/[0.04] cursor-pointer'
+                        : 'bg-transparent border-slate-200/50 dark:border-white/[0.04] opacity-55 hover:opacity-80 cursor-pointer'
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${isEnabled ? 'bg-white/10 text-white' : 'bg-rose-500/10 text-rose-400'}`}>
+                      <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
                         <Icon className="w-4 h-4" />
                       </div>
                       <div className="min-w-0">
-                        <div className="text-sm font-medium text-white flex items-center gap-2">
-                          {label}
+                        <div className="text-sm font-medium text-slate-900 dark:text-white flex items-center gap-2">
+                          <span>{label}</span>
                           {isDefault && (
-                            <span className="text-[10px] bg-[var(--brand-blue)]/20 text-[var(--brand-blue)] border border-[var(--brand-blue)]/30 px-1.5 py-0.5 rounded font-semibold">
-                              Startup Default
+                            <span className="text-[11px] font-medium text-[var(--brand-blue)]">
+                              · Default
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-slate-400 truncate">{description}</div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400 truncate">{description}</div>
                       </div>
                     </div>
                     <div className="shrink-0 ml-3">
-                      <div className={`w-5 h-5 rounded flex items-center justify-center transition border ${
-                        isEnabled
-                          ? 'bg-[var(--brand-blue)] border-[var(--brand-blue)] text-slate-950'
-                          : 'bg-transparent border-slate-700 text-transparent'
-                      }`}>
-                        {isEnabled && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                      <div
+                        className={`w-5 h-5 rounded-md flex items-center justify-center transition-colors border ${
+                          isEnabled
+                            ? 'bg-[var(--brand-blue)] border-[var(--brand-blue)] text-white'
+                            : 'bg-transparent border-slate-300 dark:border-white/20 text-transparent'
+                        }`}
+                      >
+                        {isEnabled && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
                       </div>
                     </div>
                   </div>
                 );
               })}
             </div>
-            <p className="text-[11px] text-slate-500 mt-2">
-              Note: The startup default tab cannot be filtered out. You can change these preferences anytime from settings.
-            </p>
           </div>
         </div>
 
-        <div className="mt-6 pt-4 border-t border-slate-800 flex items-center justify-end">
+        <div className="mt-6 pt-4 border-t border-slate-200/70 dark:border-white/[0.07] flex items-center justify-end">
           <button
             type="button"
             onClick={handleLaunch}
-            className="flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-[var(--brand-blue)] hover:bg-[var(--brand-blue-hover)] text-slate-950 font-bold text-sm shadow-lg transition active:scale-[0.98] cursor-pointer"
+            className="press inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 font-semibold text-sm transition-colors cursor-pointer"
           >
-            <Power className="w-4 h-4" />
-            <span>Launch App</span>
+            <span>Save preferences</span>
           </button>
         </div>
       </motion.div>
-    </div>
+    </motion.div>
   );
 };

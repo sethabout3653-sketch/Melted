@@ -587,12 +587,14 @@ async function isAlive(
         .find((l) => l && !l.startsWith('#'));
       if (!ref) return 'unverified';
       // Duration decoy check (complete VOD playlists only): EXTINF totals
-      // far from the TMDB runtime expose trailer/wrong-title clips that
-      // segment probes alone would pass.
+      // far from the TMDB runtime expose trailer/wrong-title clips.
+      // Paired kids/animated episodes (e.g. PAW Patrol, SpongeBob) often list
+      // an ~11-12m segment runtime on TMDB while CDNs serve the full ~22-26m broadcast.
       if (text.includes('#EXT-X-ENDLIST') && expectedSec && expectedSec > 120) {
         let totalSec = 0;
         for (const m of text.matchAll(/#EXTINF:(\d+(?:\.\d+)?)/g)) totalSec += parseFloat(m[1]) || 0;
-        if (totalSec > 0 && (totalSec < expectedSec * 0.55 || totalSec > expectedSec * 1.9)) return 'dead';
+        const maxMult = expectedSec <= 1200 ? 2.75 : 1.9;
+        if (totalSec > 0 && (totalSec < expectedSec * 0.5 || totalSec > expectedSec * maxMult)) return 'dead';
       }
       if (edge) {
         // Cheap availability probe: master playlists often pass while every
@@ -624,7 +626,8 @@ async function isAlive(
           if (vtext.includes('#EXT-X-ENDLIST') && expectedSec && expectedSec > 120) {
             let vTotalSec = 0;
             for (const m of vtext.matchAll(/#EXTINF:(\d+(?:\.\d+)?)/g)) vTotalSec += parseFloat(m[1]) || 0;
-            if (vTotalSec > 0 && (vTotalSec < expectedSec * 0.55 || vTotalSec > expectedSec * 1.9)) return 'dead';
+            const maxMult = expectedSec <= 1200 ? 2.75 : 1.9;
+            if (vTotalSec > 0 && (vTotalSec < expectedSec * 0.5 || vTotalSec > expectedSec * maxMult)) return 'dead';
           }
           // Probe the first segment too: some CDNs serve valid playlists
           // over decoy image segments that no demuxer can play.
@@ -653,7 +656,8 @@ async function isAlive(
           const isEndList = text.includes('#EXT-X-ENDLIST');
           const isDecoyHost = /dragonballzfans\.xyz/i.test(url) || /dragonballzfans\.xyz/i.test(stream.url);
           if (totalSec > 0 && expectedSec && expectedSec > 120) {
-            if (totalSec < expectedSec * 0.55 || totalSec > expectedSec * 1.9) return 'dead';
+            const maxMult = expectedSec <= 1200 ? 2.75 : 1.9;
+            if (totalSec < expectedSec * 0.5 || totalSec > expectedSec * maxMult) return 'dead';
           } else if (totalSec > 0 && ((isDecoyHost && totalSec <= 135) || (isEndList && totalSec <= 95))) {
             return 'dead';
           }
@@ -749,6 +753,8 @@ const CF_GOOD_PROVIDER_IDS = new Set([
   'vn-vidzee',
   'vn-ophim',
   'vn-allmovies',
+  'vn-zeta',
+  'vn-hollymoviehd',
 ]);
 
 export function listMovieProviders(): Array<{ id: string; name: string; sourceProvider?: string }> {
@@ -832,6 +838,12 @@ const FAST_WAVE1_IDS = new Set([
   'vn-vidzee',
   'vn-ophim',
   'vn-allmovies',
+  'vn-zeta',
+  'vn-hollymoviehd',
+  'mw-vidrock-4k',
+  'mw-vidlink-4k',
+  'mw-vidsrc-4k',
+  'mw-autoembed-4k',
   'vixsrc',
   'mw-vixsrc',
   'vidsrc-scraper',
@@ -879,7 +891,27 @@ const FAST_WAVE1_IDS = new Set([
   'mwsrc-zoechip',
   'mwsrc-vidsrcsu',
   'mwsrc-autoembed',
+  'mwsrc-soapertv',
+  'mwsrc-nepu',
+  'mwsrc-ridomovies',
+  'mwsrc-gomovies',
+  'mwsrc-smashystream',
+  'mwsrc-fsharetv',
+  'mwsrc-catflix',
+  'mwsrc-primewire',
   'mzsrc-rgshows',
+  'mzsrc-vidnest',
+  'mzsrc-cloudnestra',
+  'mzsrc-ridomovies',
+  'mzsrc-fsharetv',
+  'mwemb-voe',
+  'mwemb-filemoon',
+  'mwemb-streamwish',
+  'mwemb-vidplay',
+  'mwemb-dood',
+  'mwemb-streamtape',
+  'mwemb-turbovid',
+  'mwemb-dropload',
 ]);
 const EDGE_LIGHT_PROVIDER_IDS = new Set(['vidrock', 'vidzee', 'vidsrc-scraper', 'vidsrc', 'vixsrc', 'twoembed', 'xpass', 'vn-flixhq', 'vn-primesrc', 'vn-yflix', 'vn-rogflix']);
 

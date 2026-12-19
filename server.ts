@@ -14,7 +14,7 @@ import { promisify } from 'util';
 import { Readable } from 'stream';
 import { spawn } from 'child_process';
 import { initWebSocketDatabase, globalWsDb, broadcastTable, broadcastWss, sendToUserSockets, handleRawWsDbUpgrade } from './src/server/wsDatabase';
-import { resolveDynamicIceServers } from './functions/api/webrtc/ice-servers';
+import { resolveDynamicIceServersWithMeta } from './functions/api/webrtc/ice-servers';
 import { server as wispServer } from '@mercuryworkshop/wisp-js/server';
 import { scramjetPath } from '@mercuryworkshop/scramjet/path';
 import { controllerPath } from '@mercuryworkshop/scramjet-controller/path';
@@ -75,6 +75,11 @@ import {
   runGroqFileAnalysis,
   runGroqImageDescribe,
 } from './src/utils/groqAssistant';
+import {
+  readOpenRouterApiKeyFromEnv,
+  registerGitHubAssistantRoutes,
+  resolveBestOpenRouterModels,
+} from './src/server/githubAssistantRoutes';
 import {
   IMAGE_GEN_MODELS,
   IMAGE_TO_IMAGE_MODELS,
@@ -3669,19 +3674,20 @@ app.post('/api/ws-db/signal', (req, res) => {
       return res.status(400).json({ error: 'Invalid targetUserId' });
     }
 
+    const isVolatileAudio = signal?.type === 'ws-audio';
     const payload = {
       type: 'RTC_SIGNAL' as const,
       fromUserId,
       targetUserId,
       signal,
-      sigId: sigId || `sig-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      sigId: isVolatileAudio ? undefined : (sigId || `sig-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`),
       timestamp: Date.now(),
     };
 
     const delivered = sendToUserSockets(targetUserId, payload);
-    if (!delivered) {
+    if (!delivered && !isVolatileAudio) {
       globalWsDb.addPendingSignal({
-        id: payload.sigId,
+        id: payload.sigId || `sig-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         ...payload,
       });
     }
@@ -3704,9 +3710,9 @@ app.get('/api/ws-db/signals/:userId', (req, res) => {
 
 app.get('/api/webrtc/ice-servers', async (_req, res) => {
   try {
-    const iceServers = await resolveDynamicIceServers(process.env as any);
+    const { iceServers, hasTurn } = await resolveDynamicIceServersWithMeta(process.env as any);
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ iceServers, ttl: 600 });
+    res.json({ iceServers, hasTurn, ttl: 600 });
   } catch (err: any) {
     res.status(500).json({ error: 'ICE server resolution failed', message: err?.message });
   }
@@ -4070,6 +4076,310 @@ app.post('/api/ai/assistant', async (req, res) => {
     console.error('AI Assistant API Error:', err);
     res.status(500).json({ error: 'AI Assistant error', message: err?.message || 'Failed to generate response' });
   }
+});
+
+// Standalone Local Assistant Knowledge Lookup (Wikipedia, DuckDuckGo Instant Answer, Free Dictionary)
+const assistantKnowledgeCache = new Map<string, { data: any; expiresAt: number }>();
+const ASSISTANT_CACHE_TTL_MS = 10 * 60 * 1000;
+
+function sanitizeHttpsUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString();
+  } catch {}
+  return undefined;
+}
+
+app.get('/api/assistant/knowledge', async (req, res) => {
+  try {
+    const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const mode = req.query.mode === 'define' ? 'define' : 'general';
+    if (!rawQ) {
+      return res.status(400).json({ success: false, error: 'Missing query' });
+    }
+    const q = rawQ.slice(0, 200);
+    const cacheKey = `${mode}:${q.toLowerCase()}`;
+    const cached = assistantKnowledgeCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return res.json(cached.data);
+    }
+
+    const headers = { 'User-Agent': 'FrostedAssistant/1.0' };
+    const fetchJson = async (url: string) => {
+      try {
+        const r = await fetch(url, { headers, signal: AbortSignal.timeout(4500) });
+        if (!r.ok) return null;
+        return await r.json();
+      } catch {
+        return null;
+      }
+    };
+
+    const result: {
+      success: true;
+      query: string;
+      wiki?: { title: string; description?: string; extract: string; url?: string; thumbnail?: string };
+      related?: Array<{ title: string; snippet: string; url: string }>;
+      instant?: { heading?: string; abstract?: string; answer?: string; url?: string; source?: string };
+      dictionary?: {
+        word: string;
+        phonetic?: string;
+        meanings: Array<{ partOfSpeech: string; definition: string; example?: string; synonyms?: string[] }>;
+      };
+    } = { success: true, query: q };
+
+    if (mode === 'define') {
+      const word = q.split(/\s+/)[0].replace(/[^a-zA-Z'-]/g, '').toLowerCase();
+      if (word) {
+        const dictData = await fetchJson(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`);
+        if (Array.isArray(dictData) && dictData[0]) {
+          const entry = dictData[0];
+          const meanings: Array<{ partOfSpeech: string; definition: string; example?: string; synonyms?: string[] }> = [];
+          for (const m of entry.meanings || []) {
+            const def = m?.definitions?.[0];
+            if (!def?.definition) continue;
+            meanings.push({
+              partOfSpeech: String(m.partOfSpeech || ''),
+              definition: String(def.definition),
+              example: typeof def.example === 'string' ? def.example : undefined,
+              synonyms: Array.isArray(m.synonyms) ? m.synonyms.slice(0, 5).map(String) : undefined,
+            });
+            if (meanings.length >= 4) break;
+          }
+          if (meanings.length > 0) {
+            result.dictionary = {
+              word: String(entry.word || word),
+              phonetic: typeof entry.phonetic === 'string' ? entry.phonetic : undefined,
+              meanings,
+            };
+          }
+        }
+      }
+    }
+
+    const encoded = encodeURIComponent(q);
+    const [ddgData, wikiSearchData] = await Promise.all([
+      fetchJson(`https://api.duckduckgo.com/?q=${encoded}&format=json&no_html=1&skip_disambig=1`),
+      fetchJson(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encoded}&format=json&srlimit=4&utf8=1`),
+    ]);
+
+    if (ddgData && typeof ddgData === 'object') {
+      const answer = typeof ddgData.Answer === 'string' ? ddgData.Answer.trim() : '';
+      const abstract = typeof ddgData.AbstractText === 'string' ? ddgData.AbstractText.trim() : '';
+      if (answer || abstract) {
+        result.instant = {
+          heading: typeof ddgData.Heading === 'string' ? ddgData.Heading.trim() : undefined,
+          abstract: abstract || undefined,
+          answer: answer || undefined,
+          url: sanitizeHttpsUrl(ddgData.AbstractURL),
+          source: typeof ddgData.AbstractSource === 'string' ? ddgData.AbstractSource.trim() : undefined,
+        };
+      }
+    }
+
+    const searchHits: any[] = Array.isArray(wikiSearchData?.query?.search) ? wikiSearchData.query.search : [];
+    const stripHtml = (s: string) => s.replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&#039;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
+
+    if (searchHits.length > 0) {
+      const topTitle = String(searchHits[0].title || '').trim();
+      if (topTitle) {
+        const summary = await fetchJson(
+          `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(topTitle.replace(/\s+/g, '_'))}`
+        );
+        if (summary && typeof summary.extract === 'string' && summary.extract.trim()) {
+          result.wiki = {
+            title: String(summary.title || topTitle),
+            description: typeof summary.description === 'string' ? summary.description : undefined,
+            extract: summary.extract.trim(),
+            url: sanitizeHttpsUrl(summary?.content_urls?.desktop?.page),
+            thumbnail: sanitizeHttpsUrl(summary?.thumbnail?.source),
+          };
+        }
+      }
+      result.related = searchHits.slice(0, 4).map((hit) => {
+        const title = String(hit.title || '').trim();
+        return {
+          title,
+          snippet: stripHtml(String(hit.snippet || '')),
+          url: `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/\s+/g, '_'))}`,
+        };
+      });
+    }
+
+    if (assistantKnowledgeCache.size >= 200) {
+      const oldestKey = assistantKnowledgeCache.keys().next().value;
+      if (oldestKey) assistantKnowledgeCache.delete(oldestKey);
+    }
+    assistantKnowledgeCache.set(cacheKey, { data: result, expiresAt: Date.now() + ASSISTANT_CACHE_TTL_MS });
+    return res.json(result);
+  } catch (err: any) {
+    console.error('Assistant knowledge lookup error:', err?.message || err);
+    return res.status(500).json({ success: false, error: 'Lookup failed' });
+  }
+});
+
+// Dedicated Conversational Assistant endpoint (uses server Groq open-weight models with full personality & history)
+app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res) => {
+  try {
+    const body = req.body || {};
+    const message = typeof body.message === 'string' ? body.message.trim().slice(0, 4000) : '';
+    if (!message) {
+      return res.status(400).json({ success: false, error: 'Missing message' });
+    }
+
+    const openRouterKey = readOpenRouterApiKeyFromEnv(__dirname);
+    const groqKey = readGroqApiKey(typeof body.groqApiKey === 'string' ? body.groqApiKey : undefined);
+    const useOpenRouter = Boolean(openRouterKey);
+    if (!openRouterKey && !groqKey) {
+      return res.status(503).json({ success: false, error: 'OpenRouter API key is not configured on the server.' });
+    }
+
+    const assistantName =
+      typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 32) : 'Nova';
+    const personality = typeof body.personality === 'string' ? body.personality : 'chill';
+    const customPersonality =
+      typeof body.customPersonality === 'string' ? body.customPersonality.trim().slice(0, 200) : '';
+    const tone = typeof body.tone === 'string' ? body.tone : 'balanced';
+    const userName = typeof body.memory?.userName === 'string' ? body.memory.userName.trim().slice(0, 40) : '';
+    const notes: string[] = Array.isArray(body.memory?.notes)
+      ? body.memory.notes.filter((n: any) => typeof n === 'string').map((n: string) => n.slice(0, 160)).slice(0, 20)
+      : [];
+
+    const personalityGuides: Record<string, string> = {
+      friendly: 'Your personality is warm, upbeat, supportive, and genuinely friendly.',
+      chill: 'Your personality is laid-back, relaxed, casual, natural, and sharp — like a chill smart friend.',
+      witty: 'Your personality is witty, playful, quick on the draw, and lightly sarcastic in a fun way when joking around — still genuinely helpful.',
+      mentor: 'Your personality is calm, clear, thoughtful, encouraging, and practical.',
+      nerd: 'Your personality is curious, enthusiastic, loves interesting details, science, gaming, and clean explanations.',
+      custom: customPersonality
+        ? `Adopt this exact personality vibe naturally: ${customPersonality}`
+        : 'Your personality is relaxed, natural, and conversational.',
+    };
+
+    const toneGuides: Record<string, string> = {
+      balanced: 'Write naturally with clear formatting when helpful. Match the length to the question (short for casual chats, thorough for deep questions).',
+      direct: 'Be straightforward, clear, and to the point without fluff or filler.',
+      casual: 'Keep it conversational, relaxed, and everyday — like texting a smart friend.',
+      concise: 'Keep answers tight and concise — usually 1 to 3 sentences unless the user asks for detail.',
+    };
+
+    const memoryBlock =
+      userName || notes.length > 0
+        ? `\n\nWhat you remember about the user:\n${userName ? `- Name: ${userName}\n` : ''}${notes.map((n) => `- ${n}`).join('\n')}`
+        : '';
+
+    const systemPrompt = [
+      `You are ${assistantName}, the user's own personal AI assistant built inside their app Frosted.`,
+      personalityGuides[personality] || personalityGuides.chill,
+      toneGuides[tone] || toneGuides.balanced,
+      'Respond naturally to literally any everyday conversation, banter, jokes, insults (laugh it off or give a witty/chill comeback in character), questions, coding, math, writing, brainstorming, and follow-ups — just like a top conversational assistant.',
+      'Never do random dictionary/Wikipedia dumps for casual messages. Understand intent and context from the conversation history.',
+      'Never say robotic disclaimers like "As an AI language model" and never mention Gemini, Google, or Groq.',
+      'Use clean Markdown and code blocks with language tags when showing code.',
+      memoryBlock.trim(),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const rawHistory = Array.isArray(body.history) ? body.history.slice(-10) : [];
+    const trimmedHistory: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+    for (const h of rawHistory) {
+      if ((h?.role === 'user' || h?.role === 'assistant') && typeof h?.content === 'string' && h.content.trim()) {
+        trimmedHistory.push({ role: h.role, content: h.content.slice(0, 1600) });
+      }
+    }
+
+    const openRouterResolved = useOpenRouter
+      ? await resolveBestOpenRouterModels(openRouterKey, 'chat')
+      : null;
+    const candidateModels = useOpenRouter
+      ? openRouterResolved!.models
+      : ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
+    let lastError = '';
+    let paidExhausted = false;
+
+    for (const model of candidateModels) {
+      if (useOpenRouter && paidExhausted && !model.endsWith(':free') && model !== 'openrouter/free') {
+        continue;
+      }
+      for (const histSlice of [trimmedHistory, trimmedHistory.slice(-2), []]) {
+        const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+          { role: 'system', content: systemPrompt },
+          ...histSlice,
+          { role: 'user', content: message },
+        ];
+        try {
+          const payload: Record<string, unknown> = {
+            model,
+            messages,
+            temperature: personality === 'witty' ? 0.9 : personality === 'direct' ? 0.55 : 0.78,
+            max_tokens: useOpenRouter ? 2200 : 1800,
+          };
+          if (!useOpenRouter && model.startsWith('openai/gpt-oss-')) {
+            payload.reasoning_effort = 'low';
+          }
+          const endpointUrl = useOpenRouter
+            ? 'https://openrouter.ai/api/v1/chat/completions'
+            : 'https://api.groq.com/openai/v1/chat/completions';
+          const reqHeaders: Record<string, string> = {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${useOpenRouter ? openRouterKey : groqKey}`,
+          };
+          if (useOpenRouter) {
+            reqHeaders['HTTP-Referer'] = 'https://frosted.app';
+            reqHeaders['X-Title'] = 'Frosted';
+          }
+          const upstream = await fetch(endpointUrl, {
+            method: 'POST',
+            headers: reqHeaders,
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(25000),
+          });
+
+          if (upstream.status === 402 && useOpenRouter) {
+            paidExhausted = true;
+            lastError = 'HTTP 402';
+            break;
+          }
+          if (upstream.status === 413) {
+            lastError = 'HTTP 413';
+            continue;
+          }
+          if (upstream.status === 429 || upstream.status === 404 || upstream.status === 503) {
+            lastError = `HTTP ${upstream.status}`;
+            break; // Immediately fail over to the next model
+          }
+          if (!upstream.ok) {
+            lastError = `HTTP ${upstream.status}`;
+            break;
+          }
+
+          const data = await upstream.json();
+          let reply = String(data?.choices?.[0]?.message?.content || '').trim();
+          reply = reply.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+          if (reply) {
+            return res.json({ success: true, reply, modelUsed: model, provider: useOpenRouter ? 'openrouter' : 'groq' });
+          }
+        } catch (e: any) {
+          lastError = e?.message || 'request failed';
+          break;
+        }
+      }
+    }
+
+    return res.status(502).json({ success: false, error: lastError || 'No response from assistant backend.' });
+  } catch (err: any) {
+    console.error('Assistant chat error:', err?.message || err);
+    return res.status(500).json({ success: false, error: 'Chat error' });
+  }
+});
+
+// GitHub Repository Editing Agent (uses server GITHUB_TOKEN + OpenRouter tool-calling, pushes directly to main)
+registerGitHubAssistantRoutes(app, {
+  readOpenRouterApiKey: () => readOpenRouterApiKeyFromEnv(__dirname),
+  readGroqApiKey: () => readGroqApiKey(),
+  envDir: __dirname,
 });
 
 // Cover Image Proxy with Memory Cache
@@ -5581,6 +5891,7 @@ async function startServer() {
       reqPath.startsWith('/api/cover') ||
       reqPath.startsWith('/api/raw') ||
       reqPath.startsWith('/api/ai') ||
+      reqPath.startsWith('/api/assistant') ||
       reqPath.startsWith('/api/esrb') ||
       reqPath.startsWith('/api/epg') ||
       reqPath.startsWith('/api/webrtc') ||

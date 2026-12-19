@@ -104,26 +104,35 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-[150] flex items-center justify-center p-2.5 sm:p-6 bg-black/80 animate-in fade-in duration-200">
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.18 }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+        className="fixed inset-0 z-[150] flex items-center justify-center p-2.5 sm:p-6 bg-black/65 backdrop-blur-md"
+      >
         <motion.div
-          initial={{ opacity: 0, scale: 0.95, y: 15 }}
+          initial={{ opacity: 0, scale: 0.96, y: 12 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.95, y: 15 }}
-          transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl sm:rounded-3xl w-full max-w-2xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden"
+          exit={{ opacity: 0, scale: 0.96, y: 10 }}
+          transition={{ type: 'spring', stiffness: 380, damping: 32, mass: 0.85 }}
+          className="bg-white dark:bg-[#13161e] border border-slate-200/80 dark:border-white/[0.08] rounded-3xl w-full max-w-2xl max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden"
         >
           {/* Header */}
-          <div className="px-4 sm:px-6 py-4 sm:py-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between shrink-0 bg-slate-50/50 dark:bg-slate-900/50">
+          <div className="px-5 sm:px-6 py-4 border-b border-slate-200/70 dark:border-white/[0.07] flex items-center justify-between shrink-0">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-cyan-500/10 dark:bg-cyan-400/20 text-cyan-500 dark:text-cyan-300 flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-white/[0.07] text-[var(--brand-blue)] flex items-center justify-center shrink-0">
                 <Palette className="w-5 h-5" />
               </div>
               <div className="min-w-0">
-                <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white font-heading truncate">
-                  Theme & Customization
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white font-heading truncate">
+                  Appearance
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 font-medium truncate">
-                  Customize colors, rounding, and background
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  Colors, corner style, background, and fonts
                 </p>
               </div>
             </div>
@@ -132,13 +141,13 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                 <button
                   type="button"
                   onClick={onToggleTheme}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-cyan-500 transition-colors cursor-pointer"
+                  className="press flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50 dark:bg-white/[0.05] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-white/20 transition-colors cursor-pointer"
                   title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} mode`}
                   aria-label={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} mode`}
                 >
                   {theme === 'dark' ? (
                     <>
-                      <Moon className="w-3.5 h-3.5 text-sky-400" />
+                      <Moon className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
                       <span className="hidden sm:inline">Dark</span>
                     </>
                   ) : (
@@ -151,8 +160,8 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
               )}
               <button
                 onClick={onClose}
-                className="min-w-[38px] min-h-[38px] flex items-center justify-center p-2 rounded-xl text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
-                aria-label="Close theme modal"
+                className="press min-w-[36px] min-h-[36px] flex items-center justify-center p-2 rounded-xl text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.07] transition-colors cursor-pointer shrink-0"
+                aria-label="Close appearance modal"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -160,7 +169,7 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
           </div>
 
           {/* Navigation Tabs */}
-          <div className="flex border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 sm:px-6 pt-2 shrink-0 gap-1.5 sm:gap-2 overflow-x-auto scrollbar-none">
+          <div className="flex border-b border-slate-200/70 dark:border-white/[0.07] bg-slate-50/70 dark:bg-white/[0.02] px-4 sm:px-6 pt-2 shrink-0 gap-1 sm:gap-2 overflow-x-auto scrollbar-none">
             <button
               onClick={() => setActiveTab('accent')}
               className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs font-bold whitespace-nowrap shrink-0 rounded-t-xl transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer ${
@@ -749,26 +758,26 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                   cloak?.applyPreset('default');
                 } else {
                   onResetTheme();
-                  setCustomHexInput('#2563eb');
+                  setCustomHexInput('#0ea5e9');
                   setCustomBgHexInput('#090d16');
                   setCustomUrlInput('');
                 }
               }}
-              className="px-4 py-2.5 rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white text-xs font-bold transition-colors flex items-center gap-2 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="press px-3.5 py-2 rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white text-xs font-semibold transition-colors flex items-center gap-2 cursor-pointer hover:bg-slate-100 dark:hover:bg-white/[0.06]"
             >
-              <RotateCcw className="w-4 h-4" />
-              <span>{activeTab === 'tabSpoofing' ? 'Reset to Frosted' : 'Reset Defaults'}</span>
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{activeTab === 'tabSpoofing' ? 'Reset to Frosted' : 'Reset defaults'}</span>
             </button>
 
             <button
               onClick={onClose}
-              className="px-6 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-white font-extrabold text-xs shadow-lg shadow-cyan-500/30 transition-all cursor-pointer font-heading"
+              className="press px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 font-semibold text-xs transition-colors cursor-pointer"
             >
               Done
             </button>
           </div>
         </motion.div>
-      </div>
+      </motion.div>
     </AnimatePresence>
   );
 };

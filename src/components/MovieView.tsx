@@ -42,7 +42,7 @@ const STREAMING_PROVIDERS: StreamingProviderSpec[] = [
     name: 'Disney+',
     lightLogo: '/providers/disney-plus.svg',
     darkLogo: '/providers/disney-plus-dark.svg',
-    logoClass: 'h-10 sm:h-13 w-auto max-w-full',
+    logoClass: 'h-14 sm:h-16 w-auto max-w-[88%]',
     accentColor: '#1cc8ff',
   },
   {
@@ -50,7 +50,7 @@ const STREAMING_PROVIDERS: StreamingProviderSpec[] = [
     name: 'Hulu',
     lightLogo: '/providers/hulu.svg',
     darkLogo: '/providers/hulu.svg',
-    logoClass: 'h-7 sm:h-9 w-auto max-w-[90%]',
+    logoClass: 'h-12 sm:h-14 w-auto max-w-[88%]',
     accentColor: '#1ce783',
   },
   {
@@ -59,7 +59,7 @@ const STREAMING_PROVIDERS: StreamingProviderSpec[] = [
     lightLogo: '/assets/aistudio/image_838f3588.png',
     darkLogo: '/assets/aistudio/image_838f3588.png',
     darkSurfaceOnly: true,
-    logoClass: 'h-14 sm:h-18 w-auto max-w-full scale-[1.35]',
+    logoClass: 'h-20 sm:h-24 w-auto max-w-[90%] scale-[1.35]',
     accentColor: '#ffdc23',
   },
   {
@@ -67,7 +67,7 @@ const STREAMING_PROVIDERS: StreamingProviderSpec[] = [
     name: 'Crunchyroll',
     lightLogo: '/providers/crunchyroll.svg',
     darkLogo: '/providers/crunchyroll.svg',
-    logoClass: 'h-7 sm:h-9 w-auto max-w-full',
+    logoClass: 'h-12 sm:h-14 w-auto max-w-[90%]',
     accentColor: '#ff5e00',
   },
   {
@@ -75,7 +75,7 @@ const STREAMING_PROVIDERS: StreamingProviderSpec[] = [
     name: 'Netflix',
     lightLogo: '/providers/netflix.svg',
     darkLogo: '/providers/netflix.svg',
-    logoClass: 'h-7 sm:h-9 w-auto max-w-[92%]',
+    logoClass: 'h-12 sm:h-14 w-auto max-w-[90%]',
     accentColor: '#e50914',
   },
   {
@@ -83,7 +83,7 @@ const STREAMING_PROVIDERS: StreamingProviderSpec[] = [
     name: 'Prime Video',
     lightLogo: '/providers/prime-video.svg',
     darkLogo: '/providers/prime-video-dark.svg',
-    logoClass: 'h-9 sm:h-12 w-auto max-w-[96%]',
+    logoClass: 'h-14 sm:h-16 w-auto max-w-[92%]',
     accentColor: '#00a8e1',
   },
   {
@@ -91,7 +91,7 @@ const STREAMING_PROVIDERS: StreamingProviderSpec[] = [
     name: 'Max',
     lightLogo: '/providers/max.svg',
     darkLogo: '/providers/max-dark.svg',
-    logoClass: 'h-7 sm:h-9 w-auto max-w-[88%]',
+    logoClass: 'h-12 sm:h-14 w-auto max-w-[88%]',
     accentColor: '#3b82f6',
   },
   {
@@ -100,7 +100,7 @@ const STREAMING_PROVIDERS: StreamingProviderSpec[] = [
     lightLogo: '/providers/apple-tv.svg',
     darkLogo: '/providers/apple-tv.svg',
     invertOnDark: true,
-    logoClass: 'h-8 sm:h-10 w-auto max-w-[88%]',
+    logoClass: 'h-12 sm:h-14 w-auto max-w-[88%]',
     accentColor: '#a1a1aa',
   },
   {
@@ -108,7 +108,7 @@ const STREAMING_PROVIDERS: StreamingProviderSpec[] = [
     name: 'Paramount+',
     lightLogo: '/providers/paramount-plus.svg',
     darkLogo: '/providers/paramount-plus.svg',
-    logoClass: 'h-10 sm:h-14 w-auto max-w-full',
+    logoClass: 'h-16 sm:h-20 w-auto max-w-[90%]',
     accentColor: '#0064ff',
   },
 ];
@@ -695,7 +695,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
 
         {/* Streaming providers */}
         {!query && (
-          <section aria-label="Streaming providers" className="relative w-96 max-w-lg aspect-[16/9]">
+          <section aria-label="Streaming providers" className="relative w-full min-w-0">
             <div className="flex items-center justify-between mb-3">
               <div>
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white">Your streaming services</h2>
@@ -770,7 +770,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
                       setSelectedProviderId((prev) => (prev === prov.id ? null : prov.id));
                     }}
                     style={isSelected ? { borderColor: prov.accentColor, boxShadow: `0 10px 26px -6px ${prov.accentColor}55` } : undefined}
-                    className={`group relative flex-1 min-w-[160px] sm:min-w-[190px] xl:min-w-0 flex items-center justify-center h-44 sm:h-52 px-4 xl:px-3 rounded-2xl overflow-hidden transition-all duration-200 cursor-pointer border hover:-translate-y-0.5 ${
+                    className={`group relative shrink-0 w-[220px] sm:w-[260px] lg:w-[290px] aspect-video flex items-center justify-center px-4 rounded-2xl overflow-hidden transition-all duration-200 cursor-pointer border hover:-translate-y-0.5 ${
                       isSelected
                         ? prov.darkSurfaceOnly
                           ? 'bg-[#1a1f2c] text-white'

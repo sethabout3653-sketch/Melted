@@ -318,4 +318,22 @@ export const VIDNEST_PROVIDERS: ProviderTask[] = [
       return parseGenericPayload(data, 'vn-allmovies', 'AllMovies');
     },
   },
+  {
+    id: 'vn-zeta',
+    name: 'Zeta 4K/HD',
+    timeout: 18000,
+    extract: async (type, tmdbId, season, episode) => {
+      const data = await fetchPromoxEndpoint(mediaPath('/nextgencloudfabric', type, tmdbId, season, episode));
+      return parseGenericPayload(data, 'vn-zeta', 'Zeta');
+    },
+  },
+  {
+    id: 'vn-hollymoviehd',
+    name: 'HollyMovieHD 4K/HD',
+    timeout: 18000,
+    extract: async (type, tmdbId, season, episode) => {
+      const data = await fetchPromoxEndpoint(mediaPath('/hollymoviehd', type, tmdbId, season, episode));
+      return parseGenericPayload(data, 'vn-hollymoviehd', 'HollyMovieHD');
+    },
+  },
 ];
