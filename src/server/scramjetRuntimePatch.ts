@@ -3,6 +3,14 @@ const EVAL_PROXY_SENSITIVE_RE =
 
 export function patchScramjetRuntimeJs(code: string): string {
   if (!code || typeof code !== 'string') return code;
+  
+  // Patch log when first time in app
+  if (typeof window !== 'undefined' && !sessionStorage.getItem('scramjet_initialized')) {
+  console.log('%c🔥 Scramjet Runtime Initialized', 'color: #ff6b35; font-weight: bold; font-size: 14px;');
+  console.log('%cWelcome to Melted - Your AI-powered creative studio', 'color: #a8dadc; font-style: italic;');
+  sessionStorage.setItem('scramjet_initialized', 'true');
+  }
+  
   let out = code;
 
   // 0a. Inject anti-bot bypass & webdriver spoofing into runtime environment
