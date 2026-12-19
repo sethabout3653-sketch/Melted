@@ -12,6 +12,13 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({ on
   onCompleteRef.current = onComplete;
 
   useEffect(() => {
+  // Log first-time visit
+  if (isFirstVisitRef.current) {
+  console.log('[FrostHub] First-time visit detected. Initializing patch log.');
+  isFirstVisitRef.current = false;
+  localStorage.setItem('frostHubFirstVisit', 'false');
+  }
+
     const audio = new Audio('/assets/aistudio/undertale-flicker_cab9144e.mp3');
     audio.preload = 'auto';
 
