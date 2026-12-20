@@ -59,18 +59,18 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
             {/* Outer branches */}
             {[0, 60, 120, 180, 240, 300].map((angle) => (
               <g key={`outer-${angle}`} transform={`rotate(${angle} 32 32)`}>
-                <line x1="32" y1="32" x2="32" y2="8" />
-                <line x1="32" y1="18" x2="26" y2="16" stroke-width="2" />
-                <line x1="32" y1="18" x2="38" y2="16" stroke-width="2" />
+                <line x1="32" y1="32" x2="32" y2="8" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                <line x1="32" y1="18" x2="26" y2="16" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                <line x1="32" y1="18" x2="38" y2="16" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
               </g>
             ))}
 
             {/* Inner branches */}
             {[30, 90, 150, 210, 270, 330].map((angle) => (
               <g key={`inner-${angle}`} transform={`rotate(${angle} 32 32)`}>
-                <line x1="32" y1="32" x2="32" y2="14" stroke-width="2.5" />
-                <line x1="32" y1="22" x2="28" y2="21" stroke-width="2" />
-                <line x1="32" y1="22" x2="36" y2="21" stroke-width="2" />
+                <line x1="32" y1="32" x2="32" y2="14" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+                <line x1="32" y1="22" x2="28" y2="21" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                <line x1="32" y1="22" x2="36" y2="21" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
               </g>
             ))}
 
