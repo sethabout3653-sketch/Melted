@@ -6,7 +6,8 @@ import {
   Minimize2,
   X,
   AlertCircle,
-  ShieldAlert
+  ShieldAlert,
+  Gamepad2
 } from 'lucide-react';
 import { GameItem, GameRatingInfo } from '../types/game';
 import {
@@ -267,6 +268,39 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
     };
   }, [game.id, game.resolvedUrl, game.url, game.name, useScramjet, reloadNonce, ageConfirmed]);
 
+  const setEmbedCursorHidden = (hidden: boolean) => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.embedCursorHidden = hidden ? 'true' : 'false';
+    }
+  };
+
+  const attachIframeCursorBridge = (doc: Document) => {
+    const marker = doc as Document & { __frostCursorBridgeAttached?: boolean };
+    if (marker.__frostCursorBridgeAttached) return;
+    marker.__frostCursorBridgeAttached = true;
+
+    const hide = () => setEmbedCursorHidden(true);
+    const show = () => setEmbedCursorHidden(false);
+    const target = doc.documentElement || doc;
+
+    target.addEventListener('pointerenter', hide, { passive: true });
+    target.addEventListener('mouseenter', hide, { passive: true });
+    target.addEventListener('pointermove', hide, { passive: true });
+    target.addEventListener('mousemove', hide, { passive: true });
+    target.addEventListener('pointerdown', hide, { passive: true });
+    target.addEventListener('pointerleave', show, { passive: true });
+    target.addEventListener('mouseleave', show, { passive: true });
+  };
+
+  useEffect(() => {
+    if (!ageConfirmed || hasError || showKeybindsModal) {
+      setEmbedCursorHidden(false);
+    }
+    return () => {
+      setEmbedCursorHidden(false);
+    };
+  }, [ageConfirmed, hasError, showKeybindsModal]);
+
   if (!game) return null;
 
   const toggleFullscreen = async () => {
@@ -307,19 +341,28 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
             {/* Left info */}
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
               <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl overflow-hidden bg-slate-900/90 dark:bg-[#0c0d14] shrink-0 border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-center p-1">
-                <img
-                  src={game.resolvedCover || game.cover || game.fallbackCover || ''}
-                  alt={game.name}
-                  referrerPolicy="no-referrer"
-                  onError={(e) => {
-                    if (game.fallbackCover && e.currentTarget.src !== game.fallbackCover) {
-                      e.currentTarget.src = game.fallbackCover;
-                    } else {
-                      e.currentTarget.style.display = 'none';
-                    }
-                  }}
-                  className="w-full h-full object-contain"
-                />
+                {(() => {
+                  const headerCover = (game.resolvedCover || game.cover || game.fallbackCover || '').trim();
+                  if (!headerCover) {
+                    return <Gamepad2 className="w-5 h-5 text-slate-400" />;
+                  }
+                  return (
+                    <img
+                      src={headerCover}
+                      alt={game.name}
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const fallback = (game.fallbackCover || '').trim();
+                        if (fallback && e.currentTarget.src !== fallback) {
+                          e.currentTarget.src = fallback;
+                        } else {
+                          e.currentTarget.style.display = 'none';
+                        }
+                      }}
+                      className="w-full h-full object-contain"
+                    />
+                  );
+                })()}
               </div>
               <div className="min-w-0 flex items-center gap-2.5">
                 <div className="min-w-0">
@@ -500,13 +543,17 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
               data-frosthub-embed="true"
               key={`${game.id}-${useScramjet ? 'sj' : 'direct'}-${reloadNonce}`}
               ref={iframeRef}
-              src={useScramjet ? undefined : (reloadNonce > 0 && directUrl ? `${directUrl}${directUrl.includes('?') ? '&' : '?'}reload=${reloadNonce}` : directUrl)}
+              src={useScramjet ? undefined : (reloadNonce > 0 && directUrl ? `${directUrl}${directUrl.includes('?') ? '&' : '?'}reload=${reloadNonce}` : directUrl || undefined)}
               title={game.name}
               tabIndex={0}
               loading="eager"
               className="w-full h-full border-none outline-none"
               allow="fullscreen; autoplay; gamepad; clipboard-read; clipboard-write; microphone; camera; pointer-lock; display-capture; encrypted-media; picture-in-picture"
               allowFullScreen
+              onPointerEnter={() => setEmbedCursorHidden(true)}
+              onMouseEnter={() => setEmbedCursorHidden(true)}
+              onPointerLeave={() => setEmbedCursorHidden(false)}
+              onMouseLeave={() => setEmbedCursorHidden(false)}
               onLoad={() => {
                 setIsLoadingProxy(false);
                 if (iframeRef.current?.contentWindow) {
@@ -537,6 +584,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
                           return;
                         }
                         injectGameInputBridge(doc, win);
+                        attachIframeCursorBridge(doc);
                       }
                     } catch {}
                   } else {
@@ -565,6 +613,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
                           injectScaffolding(doc);
                         });
                         injectGameInputBridge(doc, win);
+                        attachIframeCursorBridge(doc);
                       }
                     } catch {
                       // Cross-origin frames restrict document access by browser security design; ignore silently.

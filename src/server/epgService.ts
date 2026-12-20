@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import express from 'express';
 import zlib from 'zlib';
@@ -177,7 +178,7 @@ const REFRESH_TTL_MS = 4 * 60 * 60 * 1000;
 const REFRESH_RETRY_MS = 5 * 60 * 1000;
 let lastRefreshAttemptAt = 0;
 const MAX_CONCURRENT_FEEDS = 2;
-const EPG_DISK_CACHE_PATH = path.join(process.cwd(), '.epg-cache.json');
+const EPG_DISK_CACHE_PATH = path.join(os.tmpdir(), 'frosted-epg-cache.json');
 const EPG_PUBLIC_CACHE_PATH = path.join(process.cwd(), 'public', 'epg-cache.json');
 
 let cachedProgramsByChannelId: Record<string, EpgProgramme[]> = {};
@@ -275,9 +276,6 @@ export function saveEpgToDisk(): void {
     };
     const json = JSON.stringify(payload);
     void fs.promises.writeFile(EPG_DISK_CACHE_PATH, json, 'utf8').catch(() => {});
-    if (fs.existsSync(path.dirname(EPG_PUBLIC_CACHE_PATH))) {
-      void fs.promises.writeFile(EPG_PUBLIC_CACHE_PATH, json, 'utf8').catch(() => {});
-    }
   } catch (err) {
     console.warn('[EPG] Disk cache save notice:', err);
   }

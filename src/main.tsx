@@ -154,17 +154,18 @@ function initBundleAutoUpdate(): void {
 }
 initBundleAutoUpdate();
 
-// Keep-alive ping every 3 minutes so the hosted server stays warm and responsive.
+// Keep-alive ping every 70 seconds so the hosted server stays warm and responsive.
 function initKeepAlivePing(): void {
   if (typeof window === 'undefined') return;
-  const INTERVAL_MS = 3 * 60 * 1000;
+  const INTERVAL_MS = 70 * 1000;
   let lastPing = 0;
   const ping = () => {
     const now = Date.now();
-    if (now - lastPing < 60_000) return;
+    if (now - lastPing < 30_000) return;
     lastPing = now;
     fetch('/api/health', { cache: 'no-store', keepalive: true }).catch(() => {});
   };
+  ping();
   window.setInterval(ping, INTERVAL_MS);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && Date.now() - lastPing >= INTERVAL_MS) {

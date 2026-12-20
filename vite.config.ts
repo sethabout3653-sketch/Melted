@@ -1,27 +1,12 @@
-import fs from 'fs';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import dyadComponentTagger from '@dyad-sh/react-vite-component-tagger';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-function copyEpgCachePlugin(): Plugin {
-  return {
-    name: 'copy-epg-cache-asset',
-    closeBundle() {
-      const outDir = path.resolve(__dirname, 'dist');
-      if (!fs.existsSync(outDir)) return;
-      const epgSnapshot = path.resolve(__dirname, '.epg-cache.json');
-      if (fs.existsSync(epgSnapshot)) {
-        fs.copyFileSync(epgSnapshot, path.resolve(outDir, 'epg-cache.json'));
-      }
-    },
-  };
-}
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
@@ -36,7 +21,6 @@ export default defineConfig(({ mode }) => {
       dyadComponentTagger(),
       react(),
       tailwindcss(),
-      copyEpgCachePlugin(),
     ],
     resolve: {
       alias: {
@@ -45,6 +29,7 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       target: 'es2022',
+      sourcemap: false,
       cssCodeSplit: true,
       chunkSizeWarningLimit: 1000,
       rollupOptions: {

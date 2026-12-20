@@ -672,6 +672,14 @@ export function useWebSocketDatabase(currentUser: {
           if (onUserJoinedMediaRef.current) onUserJoinedMediaRef.current(msg.userId, msg.channel);
         } else if (msg.type === 'USER_LEFT_MEDIA') {
           if (onUserLeftMediaRef.current) onUserLeftMediaRef.current(msg.userId, msg.channel);
+        } else if (msg.type === 'MOD_EVENT') {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('frosthub:mod_event', { detail: msg }));
+          }
+        } else if (msg.type === 'MOD_STATE_SYNC') {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('frosthub:mod_state_sync', { detail: msg }));
+          }
         } else if (
           msg.type === 'MEDIA_FRAME' ||
           msg.type === 'MEDIA_AUDIO' ||

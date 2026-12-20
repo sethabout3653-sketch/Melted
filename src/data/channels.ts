@@ -1,6 +1,7 @@
 import freeTvChannels from './freeTvChannels.json';
 import rokuChannels from './rokuChannels.json';
 import samsungChannels from './samsungChannels.json';
+import extraFastChannels from './extraFastChannels.json';
 
 export interface TVChannel {
   id: string;
@@ -4975,7 +4976,8 @@ const RAW_TV_CHANNELS: (TVChannel | undefined)[] = [
   },
 ...(freeTvChannels as TVChannel[]),
 ...(rokuChannels as TVChannel[]),
-...(samsungChannels as TVChannel[])
+...(samsungChannels as TVChannel[]),
+...(extraFastChannels as TVChannel[])
 ];
 
 const ENGLISH_FREE_TV_CATEGORIES = new Set([

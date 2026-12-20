@@ -828,7 +828,7 @@ export const FEATURED_APP_CONFIG = {
   },
   ddlc: {
     name: 'Doki Doki Literature Club',
-    url: 'https://sethabout3653-sketch.github.io/EmeraldGreenR.github.io/',
+    url: 'https://emeraldgreenr.github.io/',
     coverUrl: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRMamlkw5KBVusv5915HUGcPYcq7bVp4q1bvP60VydMhw&s=10',
     author: 'By Steam',
   },

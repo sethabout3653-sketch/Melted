@@ -722,12 +722,47 @@ function getAllTasks(_type: 'movie' | 'tv'): ProviderTask[] {
   return [...byId.values()];
 }
 
+const DEAD_LEGACY_PROVIDER_REGEX = /^(mwsrc-|mzsrc-|mwemb-|mzemb-|mw-autoembed|mw-vidsrc-4k|mw-vidsrc-node-)/i;
+
+const FAST_POOL_PROVIDER_IDS = [
+  'vidprime',
+  'vn-flixhq',
+  'twoembed',
+  'vidsrc-ts',
+  'vn-primesrc',
+  'vidzee',
+  'vidrock',
+  'vixsrc',
+  'vn-vidlink',
+  'vn-vidzee',
+  'vn-yflix',
+  'vn-rogflix',
+  'xpass',
+  'vidlink',
+];
+
 function getActiveProviders(type: 'movie' | 'tv', requestedProvider?: string): ProviderTask[] {
-  const ordered = getAllTasks(type);
+  const ordered = getAllTasks(type).filter((p) => !DEAD_LEGACY_PROVIDER_REGEX.test(p.id));
   const filter = (requestedProvider || '').trim().toLowerCase();
   if (filter && filter !== 'auto' && filter !== 'all') {
     const exact = ordered.filter((p) => p.id.toLowerCase() === filter || p.name.toLowerCase() === filter);
     if (exact.length > 0) return exact;
+    const srvMatch = filter.match(/^(?:srv|node|cdn)-(\d+)$/);
+    if (srvMatch) {
+      const idxNum = parseInt(srvMatch[1], 10);
+      const pool = ordered.filter((p) => FAST_POOL_PROVIDER_IDS.includes(p.id));
+      const candidates = pool.length > 0 ? pool : ordered;
+      const primary = candidates[idxNum % candidates.length];
+      const guaranteed = ordered.find((p) => p.id === (idxNum % 2 === 0 ? 'vidprime' : 'vn-flixhq'));
+      if (guaranteed && guaranteed !== primary) {
+        return [primary, guaranteed];
+      }
+      const backup = candidates[(idxNum + 1) % candidates.length];
+      return primary === backup ? [primary] : [primary, backup];
+    }
+    if (filter.startsWith('srv-') || filter.startsWith('mwsrc-') || filter.startsWith('source-')) {
+      return ordered.slice(0, 6);
+    }
   }
   return ordered;
 }
@@ -742,6 +777,7 @@ const CF_GOOD_PROVIDER_IDS = new Set([
   'vixsrc',
   'mw-vixsrc',
   'vidsrc-scraper',
+  'vidsrc-ts',
   'vidsrc',
   'autoembed',
   'vidrock',
@@ -763,11 +799,12 @@ export function listMovieProviders(): Array<{ id: string; name: string; sourcePr
   const edge = isEdgeWorkerRuntime();
   for (const p of getAllTasks('movie')) {
     if (seen.has(p.id)) continue;
+    if (DEAD_LEGACY_PROVIDER_REGEX.test(p.id)) continue;
     if (NON_ENGLISH_NAME_REGEX.test(`${p.id} ${p.name}`)) continue;
     if (edge && !CF_GOOD_PROVIDER_IDS.has(p.id)) continue;
     seen.add(p.id);
     out.push({ id: p.id, name: p.name, sourceProvider: p.id });
-    if (out.length >= 300) break;
+    if (out.length >= 350) break;
   }
   return out;
 }
@@ -785,6 +822,10 @@ function ensureMoviewebRegistered(): Promise<void> {
       try {
         const vs = await import('./vidsrcScraper');
         if (vs.VIDSRC_SCRAPER_PROVIDER) EXTRA_PROVIDERS.set(vs.VIDSRC_SCRAPER_PROVIDER.id, vs.VIDSRC_SCRAPER_PROVIDER);
+      } catch {}
+      try {
+        const vt = await import('./vidsrcTsScraper');
+        if (vt.VIDSRC_TS_PROVIDER) EXTRA_PROVIDERS.set(vt.VIDSRC_TS_PROVIDER.id, vt.VIDSRC_TS_PROVIDER);
       } catch {}
       try {
         const m = await import('./moviewebProviders');
@@ -847,6 +888,7 @@ const FAST_WAVE1_IDS = new Set([
   'vixsrc',
   'mw-vixsrc',
   'vidsrc-scraper',
+  'vidsrc-ts',
   'vidrock',
   'vidzee',
   'vidprime',
@@ -913,7 +955,7 @@ const FAST_WAVE1_IDS = new Set([
   'mwemb-turbovid',
   'mwemb-dropload',
 ]);
-const EDGE_LIGHT_PROVIDER_IDS = new Set(['vidrock', 'vidzee', 'vidsrc-scraper', 'vidsrc', 'vixsrc', 'twoembed', 'xpass', 'vn-flixhq', 'vn-primesrc', 'vn-yflix', 'vn-rogflix']);
+const EDGE_LIGHT_PROVIDER_IDS = new Set(['vidrock', 'vidzee', 'vidsrc-scraper', 'vidsrc-ts', 'vidsrc', 'vixsrc', 'twoembed', 'xpass', 'vn-flixhq', 'vn-primesrc', 'vn-yflix', 'vn-rogflix']);
 
 function sortAndDedupeStreams(list: MovieStream[]): MovieStream[] {
   const seenUrls = new Set<string>();
@@ -1045,9 +1087,14 @@ export async function scrapeMovieStreams(
                 ? rawId.toLowerCase()
                 : cleanId;
             const extracted = await provider.extract(type, providerTargetId, cleanSeason, cleanEpisode);
-            if (options?.signal?.aborted || !Array.isArray(extracted) || !extracted.length) return;
-            emit({ phase, providerId: provider.id, providerName: provider.name, state: 'checking', message: `Verifying ${provider.name} stream...` });
+            if (options?.signal?.aborted) return;
+            if (!Array.isArray(extracted) || !extracted.length) {
+              emit({ phase, providerId: provider.id, providerName: provider.name, state: 'unavailable', message: `${provider.name}: no streams returned` });
+              return;
+            }
+            emit({ phase, providerId: provider.id, providerName: provider.name, state: 'checking', message: `Verifying ${extracted.length} ${provider.name} stream(s)...` });
             let hadLive = false;
+            let deadCount = 0;
             extracted.forEach((stream, si) => {
               if (stream && isValidMediaUrl(stream.url) && !NON_ENGLISH_NAME_REGEX.test(`${stream.providerName} ${stream.url}`)) {
                 fallbackSlots[idx][si] = { ...stream, sourceProvider: stream.provider, sourceProviderName: stream.providerName };
@@ -1082,12 +1129,18 @@ export async function scrapeMovieStreams(
                     onLive(provider);
                   }
                 } else if (verdict === 'dead') {
+                  deadCount += 1;
                   fallbackSlots[idx][si] = undefined;
                 }
               })
             );
+            if (!hadLive) {
+              emit({ phase, providerId: provider.id, providerName: provider.name, state: 'unavailable', message: `${provider.name}: ${deadCount || extracted.length} candidate stream(s) failed verification (dead/blocked)` });
+            }
           })
-          .catch(() => {}),
+          .catch((err: any) => {
+            emit({ phase, providerId: provider.id, providerName: provider.name, state: 'unavailable', message: `${provider.name}: error — ${err?.message || 'request failed'}` });
+          }),
         Math.min(provider.timeout ?? PROVIDER_TIMEOUT, Math.max(5000, waveBudgetMs)),
         undefined
       );
@@ -1130,7 +1183,7 @@ export async function scrapeMovieStreams(
       onHit = () => {
         if (finished) return;
         if (scoped) {
-          if (!graceTimer) graceTimer = setTimeout(finish, Math.min(graceMs, 1500));
+          if (!graceTimer) graceTimer = setTimeout(finish, 350);
           return;
         }
         if (liveIds.size >= earlyDoneLive) return finish();
@@ -1155,11 +1208,13 @@ export async function scrapeMovieStreams(
     id.startsWith('mw-vidsrc-node-') ||
     id.startsWith('mw-autoembed-node-');
 
+  const isSrvAlias = /^srv-\d+$/i.test(cleanProvider);
   const runWaves = async () => {
     const wave1 = scoped ? allProviders : allProviders.filter((p) => isFastWave1(p.id));
     const wave2 = scoped ? [] : allProviders.filter((p) => !isFastWave1(p.id));
     if (wave1.length) {
-      await runBatch(wave1, 'pstream', scoped ? (edge ? 100_000 : 120_000) : Math.round(24_000 * edgeScale), scoped ? 3_000 : 14_000, scoped ? 1 : 90);
+      const scopedDeadline = isSrvAlias ? 9_500 : (edge ? 25_000 : 18_000);
+      await runBatch(wave1, 'pstream', scoped ? scopedDeadline : Math.round(24_000 * edgeScale), scoped ? 350 : 14_000, scoped ? 1 : 90);
     }
     if (!scoped && collectLiveOnly().length < 90 && wave2.length && !options?.signal?.aborted) {
       emit({ phase: 'fallback', providerId: firstTask.id, providerName: firstTask.name, state: 'connecting', message: 'Searching deeper servers...' });
@@ -1176,7 +1231,7 @@ export async function scrapeMovieStreams(
   await runWaves();
   let seedStreams = collectSeeds();
 
-  if (collectLiveOnly().length === 0 && !options?.signal?.aborted && !edge) {
+  if (!isSrvAlias && collectLiveOnly().length === 0 && !options?.signal?.aborted && !edge) {
     const firstAttemptSeeds = seedStreams;
     liveSlots.forEach((a) => (a.length = 0));
     fallbackSlots.forEach((a) => (a.length = 0));

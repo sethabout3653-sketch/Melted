@@ -49,11 +49,22 @@ function handleFirestoreError(error: unknown, operationType: OperationType, path
   throw new Error(JSON.stringify(errInfo));
 }
 
+export interface FrostedAccountPreferences {
+  theme?: 'light' | 'dark';
+  themeConfig?: Record<string, any>;
+  defaultTab?: string;
+  disabledTabs?: string[];
+  setupCompleted?: boolean;
+}
+
 export interface FrostedAccountSession {
   uid: string;
   username: string;
   usernameKey: string;
+  displayName?: string;
+  avatarUrl?: string;
   avatarColor: string;
+  preferences?: FrostedAccountPreferences;
   createdAt: number;
   lastLoginAt: number;
 }
@@ -66,7 +77,7 @@ const AVATAR_COLORS = ['#2563eb', '#0ea5e9', '#6366f1', '#10b981', '#8b5cf6', '#
 // One-time wipe of every locally stored session/account (paired with the
 // server-side account deletion): runs once per browser, then never again,
 // so accounts created afterwards persist normally.
-const ACCOUNTS_WIPED_STORAGE_KEY = 'frosthub_accounts_wiped_v3';
+const ACCOUNTS_WIPED_STORAGE_KEY = 'frosthub_accounts_wiped_v4';
 try {
   if (typeof window !== 'undefined' && localStorage.getItem(ACCOUNTS_WIPED_STORAGE_KEY) !== '1') {
     [
@@ -75,6 +86,8 @@ try {
       'frosthub_chat_user_id',
       'frosthub_chat_username',
       'frosthub_chat_usercolor',
+      'frosthub_chat_avatar_url',
+      'frosthub_startup_configured',
     ].forEach((k) => localStorage.removeItem(k));
     localStorage.setItem(ACCOUNTS_WIPED_STORAGE_KEY, '1');
   }
@@ -224,8 +237,33 @@ function saveLocalAccountSession(session: FrostedAccountSession): void {
     localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
     localStorage.setItem(ONBOARDING_STORAGE_KEY, '1');
     localStorage.setItem('frosthub_chat_user_id', session.uid);
-    localStorage.setItem('frosthub_chat_username', session.username);
+    localStorage.setItem('frosthub_chat_username', session.displayName || session.username);
     localStorage.setItem('frosthub_chat_usercolor', session.avatarColor);
+    if (session.avatarUrl !== undefined) {
+      if (session.avatarUrl) {
+        localStorage.setItem('frosthub_chat_avatar_url', session.avatarUrl);
+      } else {
+        localStorage.removeItem('frosthub_chat_avatar_url');
+      }
+    }
+    const prefs = session.preferences;
+    if (prefs) {
+      if (prefs.theme === 'light' || prefs.theme === 'dark') {
+        localStorage.setItem('frosthub_theme', prefs.theme);
+      }
+      if (prefs.themeConfig && typeof prefs.themeConfig === 'object') {
+        localStorage.setItem('frosted_theme_config', JSON.stringify(prefs.themeConfig));
+      }
+      if (typeof prefs.defaultTab === 'string' && prefs.defaultTab) {
+        localStorage.setItem('frosthub_default_startup_tab', prefs.defaultTab);
+      }
+      if (Array.isArray(prefs.disabledTabs)) {
+        localStorage.setItem('frosthub_disabled_tabs', JSON.stringify(prefs.disabledTabs));
+      }
+      if (prefs.setupCompleted) {
+        localStorage.setItem('frosthub_startup_configured', 'true');
+      }
+    }
   } catch {}
   emitAccountUpdated(session);
 }
@@ -350,11 +388,23 @@ export async function loginFrostedAccount(
     handleFirestoreError(err, OperationType.UPDATE, docPath);
   }
 
+  const rawPrefs = data.preferences && typeof data.preferences === 'object' ? data.preferences : {};
+  const preferences: FrostedAccountPreferences = {
+    theme: rawPrefs.theme === 'light' || rawPrefs.theme === 'dark' ? rawPrefs.theme : undefined,
+    themeConfig: rawPrefs.themeConfig && typeof rawPrefs.themeConfig === 'object' ? rawPrefs.themeConfig : undefined,
+    defaultTab: typeof rawPrefs.defaultTab === 'string' ? rawPrefs.defaultTab : undefined,
+    disabledTabs: Array.isArray(rawPrefs.disabledTabs) ? rawPrefs.disabledTabs.filter((t: any) => typeof t === 'string') : undefined,
+    setupCompleted: Boolean(rawPrefs.setupCompleted),
+  };
+
   const session: FrostedAccountSession = {
     uid: String(data.uid || `fa_${usernameKey}`),
     username: String(data.username || username.trim()),
     usernameKey,
+    displayName: typeof data.displayName === 'string' && data.displayName.trim() ? data.displayName.trim() : undefined,
+    avatarUrl: typeof data.avatarUrl === 'string' && data.avatarUrl.trim() ? data.avatarUrl.trim() : undefined,
     avatarColor: String(data.avatarColor || '#2563eb'),
+    preferences,
     createdAt: Number(data.createdAt) || now,
     lastLoginAt: now,
   };
@@ -451,5 +501,88 @@ export function continueAsGuest(): FrostedAccountSession {
   };
   saveLocalAccountSession(session);
   return session;
+}
+
+export async function updateFrostedAccountProfile(updates: {
+  displayName?: string;
+  avatarUrl?: string;
+  avatarColor?: string;
+}): Promise<FrostedAccountSession | null> {
+  const existing = getStoredFrostedAccount();
+  if (!existing) return null;
+
+  const cleanDisplayName =
+    updates.displayName !== undefined ? updates.displayName.trim().slice(0, 32) : existing.displayName;
+  const cleanAvatarUrl =
+    updates.avatarUrl !== undefined ? updates.avatarUrl.trim() : existing.avatarUrl;
+  const cleanColor = updates.avatarColor || existing.avatarColor;
+
+  const nextSession: FrostedAccountSession = {
+    ...existing,
+    displayName: cleanDisplayName || existing.username,
+    avatarUrl: cleanAvatarUrl ?? '',
+    avatarColor: cleanColor,
+  };
+
+  saveLocalAccountSession(nextSession);
+
+  // Best-effort sync to Firestore for real accounts so profile persists across logins
+  if (!String(existing.uid || '').startsWith('guest_')) {
+    try {
+      const docRef = doc(db, ACCOUNTS_COLLECTION, existing.usernameKey);
+      const payload: Record<string, any> = {
+        displayName: nextSession.displayName,
+        avatarColor: nextSession.avatarColor,
+        updatedAt: Date.now(),
+      };
+      if (updates.avatarUrl !== undefined) {
+        payload.avatarUrl = cleanAvatarUrl || '';
+      }
+      await updateDoc(docRef, payload);
+    } catch (err) {
+      console.warn('[FrostedAuth] Could not sync profile update to Firestore:', err);
+    }
+  }
+
+  return nextSession;
+}
+
+export async function updateFrostedAccountPreferences(
+  updates: Partial<FrostedAccountPreferences>
+): Promise<FrostedAccountSession | null> {
+  const existing = getStoredFrostedAccount();
+  if (!existing) return null;
+
+  const mergedPrefs: FrostedAccountPreferences = {
+    ...(existing.preferences || {}),
+    ...updates,
+  };
+
+  const nextSession: FrostedAccountSession = {
+    ...existing,
+    preferences: mergedPrefs,
+  };
+
+  saveLocalAccountSession(nextSession);
+
+  if (!String(existing.uid || '').startsWith('guest_')) {
+    try {
+      const docRef = doc(db, ACCOUNTS_COLLECTION, existing.usernameKey);
+      const cleanPrefs: Record<string, any> = {};
+      if (mergedPrefs.theme === 'light' || mergedPrefs.theme === 'dark') cleanPrefs.theme = mergedPrefs.theme;
+      if (mergedPrefs.themeConfig && typeof mergedPrefs.themeConfig === 'object') cleanPrefs.themeConfig = mergedPrefs.themeConfig;
+      if (typeof mergedPrefs.defaultTab === 'string') cleanPrefs.defaultTab = mergedPrefs.defaultTab;
+      if (Array.isArray(mergedPrefs.disabledTabs)) cleanPrefs.disabledTabs = mergedPrefs.disabledTabs;
+      if (typeof mergedPrefs.setupCompleted === 'boolean') cleanPrefs.setupCompleted = mergedPrefs.setupCompleted;
+      await updateDoc(docRef, {
+        preferences: cleanPrefs,
+        updatedAt: Date.now(),
+      });
+    } catch (err) {
+      console.warn('[FrostedAuth] Could not sync preferences to Firestore:', err);
+    }
+  }
+
+  return nextSession;
 }
 

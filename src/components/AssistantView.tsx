@@ -5,23 +5,28 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import {
   ArrowUp,
+  AudioLines,
   Check,
   Copy,
   ExternalLink,
-  GitBranch,
+  Globe,
+  MessageCircle,
   PanelLeft,
   Plus,
   RotateCcw,
+  Search,
   Settings2,
-  Sparkles,
   Square,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type { AppTab } from './AppSidebar';
-import { GitHubAssistantPanel } from './GitHubAssistantPanel';
+import { LiveVoiceOverlay } from './LiveVoiceOverlay';
 import { autoFormatCodeBlocks } from '../utils/assistantCodeFormat';
 import {
+  ASSISTANT_VOICE_OPTIONS,
   DEFAULT_ASSISTANT_SETTINGS,
   PERSONALITY_PROFILES,
   generateAssistantReply,
@@ -38,18 +43,20 @@ import {
   type AssistantSettings,
   type AssistantThread,
   type AssistantTone,
+  type AssistantVoiceId,
 } from '../services/localAssistantEngine';
-import { gentleSpring, smoothEase, snappySpring } from '../utils/animations';
+import { StreamingSpeechPlayer } from '../services/voiceStreamService';
+import { gentleSpring, smoothEase } from '../utils/animations';
 
 interface AssistantViewProps {
   onNavigateTab?: (tab: AppTab) => void;
 }
 
 const STARTER_PROMPTS = [
-  'Who is Nikola Tesla?',
-  '25% of 480 + sqrt(144)',
-  'Define serendipity',
-  'Undo last git commit',
+  "What's trending in tech news today?",
+  'Check the latest NBA scores',
+  'Help me pick a good movie tonight',
+  'Help me debug a piece of code',
 ];
 
 const TONE_OPTIONS: { id: AssistantTone; label: string }[] = [
@@ -118,17 +125,22 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
   const [memory, setMemory] = useState<AssistantMemory>(() => loadAssistantMemory());
   const [input, setInput] = useState('');
   const [isThinking, setIsThinking] = useState(false);
+  const [streamingText, setStreamingText] = useState('');
+  const [searchingQueries, setSearchingQueries] = useState<string[] | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState(settings.name);
-  const [activeSubTab, setActiveSubTab] = useState<'chat' | 'github'>('chat');
+  const [liveVoiceOpen, setLiveVoiceOpen] = useState(false);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [ttsError, setTtsError] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const delayTimerRef = useRef<number | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const settingsRef = useRef<HTMLDivElement | null>(null);
+  const msgPlayerRef = useRef<StreamingSpeechPlayer | null>(null);
 
   const activeThread = threads.find((t) => t.id === activeThreadId) ?? null;
   const messages = activeThread?.messages ?? [];
@@ -147,8 +159,8 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
   }, [memory]);
 
   useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, isThinking]);
+    scrollEndRef.current?.scrollIntoView({ behavior: streamingText ? 'auto' : 'smooth', block: 'end' });
+  }, [messages.length, isThinking, streamingText]);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -165,8 +177,76 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
     return () => {
       abortRef.current?.abort();
       if (delayTimerRef.current !== null) window.clearTimeout(delayTimerRef.current);
+      msgPlayerRef.current?.dispose();
+      msgPlayerRef.current = null;
     };
   }, []);
+
+  const stopMessageSpeech = useCallback(() => {
+    if (msgPlayerRef.current) {
+      msgPlayerRef.current.dispose();
+      msgPlayerRef.current = null;
+    }
+    setSpeakingMsgId(null);
+  }, []);
+
+  const handleToggleSpeakMessage = useCallback(
+    (msgId: string, text: string) => {
+      if (speakingMsgId === msgId) {
+        stopMessageSpeech();
+        return;
+      }
+      stopMessageSpeech();
+      setTtsError(null);
+      const player = new StreamingSpeechPlayer({
+        voiceId: settings.voiceId,
+        rate: 6,
+        onSpeakingChange: (speaking) => {
+          if (!speaking && msgPlayerRef.current === player) {
+            setSpeakingMsgId(null);
+          }
+        },
+        onError: (errMsg) => {
+          setTtsError(errMsg);
+          setSpeakingMsgId(null);
+        },
+      });
+      msgPlayerRef.current = player;
+      setSpeakingMsgId(msgId);
+      player.speakNow(text);
+    },
+    [settings.voiceId, speakingMsgId, stopMessageSpeech]
+  );
+
+  const handleSaveVoiceTurn = useCallback(
+    (userText: string, assistantMsg: AssistantMessage) => {
+      const targetId = activeThreadId ?? createId();
+      const userMsg: AssistantMessage = {
+        id: createId(),
+        role: 'user',
+        content: userText,
+        createdAt: Date.now() - 1,
+      };
+      setActiveThreadId(targetId);
+      setThreads((prev) => {
+        const existing = prev.find((t) => t.id === targetId);
+        if (existing) {
+          return prev
+            .map((t) =>
+              t.id === targetId
+                ? { ...t, messages: [...t.messages, userMsg, assistantMsg], updatedAt: Date.now() }
+                : t
+            )
+            .sort((a, b) => b.updatedAt - a.updatedAt);
+        }
+        return [
+          { id: targetId, title: makeTitle(userText), messages: [userMsg, assistantMsg], updatedAt: Date.now() },
+          ...prev,
+        ];
+      });
+    },
+    [activeThreadId]
+  );
 
   const stopGeneration = useCallback(() => {
     abortRef.current?.abort();
@@ -175,8 +255,17 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
       window.clearTimeout(delayTimerRef.current);
       delayTimerRef.current = null;
     }
+    setStreamingText('');
+    setSearchingQueries(null);
     setIsThinking(false);
   }, []);
+
+  const openLiveVoice = useCallback(() => {
+    stopGeneration();
+    stopMessageSpeech();
+    setSettingsOpen(false);
+    setLiveVoiceOpen(true);
+  }, [stopGeneration, stopMessageSpeech]);
 
   const startNewChat = useCallback(() => {
     stopGeneration();
@@ -230,32 +319,26 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
       });
 
       setIsThinking(true);
+      setStreamingText('');
+      setSearchingQueries(null);
       const controller = new AbortController();
       abortRef.current = controller;
 
       try {
-        const result = await generateAssistantReply(text, priorMessages, settings, memory, controller.signal);
-        if (controller.signal.aborted) return;
-
-        // Apply crisp, length-scaled response delay
-        await new Promise<void>((resolve, reject) => {
-          const timer = window.setTimeout(() => {
-            delayTimerRef.current = null;
-            resolve();
-          }, result.delayMs);
-          delayTimerRef.current = timer;
-          controller.signal.addEventListener(
-            'abort',
-            () => {
-              window.clearTimeout(timer);
-              delayTimerRef.current = null;
-              reject(new DOMException('Aborted', 'AbortError'));
-            },
-            { once: true }
-          );
+        const result = await generateAssistantReply(text, priorMessages, settings, memory, controller.signal, {
+          onDelta: (partial) => {
+            if (!controller.signal.aborted) {
+              setStreamingText(partial);
+            }
+          },
+          onSearching: (queries) => {
+            if (!controller.signal.aborted) {
+              setSearchingQueries(queries);
+            }
+          },
         });
-
         if (controller.signal.aborted) return;
+
         if (result.updatedMemory) {
           setMemory(result.updatedMemory);
         }
@@ -266,11 +349,14 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
           content: result.content,
           createdAt: Date.now(),
           sources: result.sources,
+          searchQueries: result.searchQueries,
           followUps: result.followUps,
           action: result.action,
           topic: result.topic,
         };
 
+        setStreamingText('');
+        setSearchingQueries(null);
         setThreads((prev) =>
           prev
             .map((t) => (t.id === targetId ? { ...t, messages: [...nextHistory, botMsg], updatedAt: Date.now() } : t))
@@ -278,18 +364,25 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
         );
       } catch (err: any) {
         if (err?.name !== 'AbortError') {
+          const detail = typeof err?.message === 'string' && err.message.trim() ? err.message.trim() : '';
           const errMsg: AssistantMessage = {
             id: createId(),
             role: 'assistant',
-            content: 'Something interrupted that reply. Try sending it again.',
+            content: detail
+              ? `couldn't get that through right now (${detail}). try sending it again.`
+              : "something cut that off — try sending it again.",
             createdAt: Date.now(),
           };
+          setStreamingText('');
+          setSearchingQueries(null);
           setThreads((prev) =>
             prev.map((t) => (t.id === targetId ? { ...t, messages: [...nextHistory, errMsg], updatedAt: Date.now() } : t))
           );
         }
       } finally {
         if (abortRef.current === controller) abortRef.current = null;
+        setStreamingText('');
+        setSearchingQueries(null);
         setIsThinking(false);
       }
     },
@@ -382,12 +475,10 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
 
   return (
     <div className="flex-1 flex min-h-0 h-full w-full relative overflow-hidden">
-      {/* Desktop Chat History Rail (Chat sub-tab only) */}
-      {activeSubTab === 'chat' && (
-        <aside className="hidden xl:flex flex-col w-[240px] shrink-0 border-r border-slate-200/70 dark:border-white/[0.07] bg-white/55 dark:bg-[#0d0f14]/65 backdrop-blur-xl">
-          {threadListContent}
-        </aside>
-      )}
+      {/* Desktop Chat History Rail */}
+      <aside className="hidden xl:flex flex-col w-[240px] shrink-0 border-r border-slate-200/70 dark:border-white/[0.07] bg-white/55 dark:bg-[#0d0f14]/65 backdrop-blur-xl">
+        {threadListContent}
+      </aside>
 
       {/* Mobile / Compact Drawer */}
       <AnimatePresence>
@@ -418,74 +509,47 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
         {/* Top Bar */}
         <header className="h-14 shrink-0 px-3 sm:px-5 flex items-center justify-between gap-3 border-b border-slate-200/70 dark:border-white/[0.07] bg-white/60 dark:bg-[#0b0d11]/60 backdrop-blur-xl">
           <div className="flex items-center gap-2.5 min-w-0">
-            {activeSubTab === 'chat' && (
-              <button
-                type="button"
-                onClick={() => setSidebarOpen(true)}
-                aria-label="Chat history"
-                className="xl:hidden press w-9 h-9 rounded-xl flex items-center justify-center text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/[0.07] cursor-pointer shrink-0"
-              >
-                <PanelLeft className="w-4 h-4" />
-              </button>
-            )}
-            <div className="w-8 h-8 rounded-xl bg-[var(--brand-blue)]/12 text-[var(--brand-blue)] flex items-center justify-center shrink-0">
-              {activeSubTab === 'github' ? <GitBranch className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Chat history"
+              className="xl:hidden press w-9 h-9 rounded-xl flex items-center justify-center text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/[0.07] cursor-pointer shrink-0"
+            >
+              <PanelLeft className="w-4 h-4" />
+            </button>
+            <div className="w-8 h-8 rounded-xl bg-slate-900/[0.06] dark:bg-white/[0.08] text-slate-800 dark:text-slate-100 flex items-center justify-center shrink-0">
+              <MessageCircle className="w-4 h-4" />
             </div>
-            <div className="min-w-0 hidden sm:block">
+            <div className="min-w-0">
               <h1 className="text-[15px] font-semibold text-slate-900 dark:text-white truncate leading-tight">
-                {activeSubTab === 'github' ? 'GitHub Agent' : settings.name}
+                {settings.name}
               </h1>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight">
-                {activeSubTab === 'github'
-                  ? 'Edit & push straight to main'
-                  : `${PERSONALITY_PROFILES.find((p) => p.id === settings.personality)?.label || 'Chill'} personality`}
+                {`${PERSONALITY_PROFILES.find((p) => p.id === settings.personality)?.label || 'Chill'} · Personal AI`}
               </p>
-            </div>
-
-            {/* Sub-tab Switcher: Chat | GitHub */}
-            <div className="flex items-center p-1 rounded-xl bg-slate-200/60 dark:bg-white/[0.06] shrink-0 ml-1">
-              {([
-                { id: 'chat', label: 'Chat', icon: Sparkles },
-                { id: 'github', label: 'GitHub', icon: GitBranch },
-              ] as const).map(({ id, label, icon: Icon }) => {
-                const active = activeSubTab === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setActiveSubTab(id)}
-                    className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                      active ? 'text-slate-950 dark:text-white' : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white'
-                    }`}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId="assistant-subtab-pill"
-                        transition={snappySpring}
-                        className="absolute inset-0 rounded-lg bg-white dark:bg-white/[0.14] shadow-xs"
-                      />
-                    )}
-                    <Icon className="relative z-10 w-3.5 h-3.5" />
-                    <span className="relative z-10">{label}</span>
-                  </button>
-                );
-              })}
             </div>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0" ref={settingsRef}>
-            {activeSubTab === 'chat' && (
-              <button
-                type="button"
-                onClick={startNewChat}
-                aria-label="New chat"
-                title="New chat"
-                className="xl:hidden press w-9 h-9 rounded-xl flex items-center justify-center text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/[0.07] cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
-            )}
-            <div className={`relative ${activeSubTab === 'github' ? 'hidden' : ''}`}>
+            <button
+              type="button"
+              onClick={openLiveVoice}
+              aria-label="Start live voice chat"
+              className="press h-9 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <AudioLines className="w-3.5 h-3.5" />
+              <span>Live Voice</span>
+            </button>
+            <button
+              type="button"
+              onClick={startNewChat}
+              aria-label="New chat"
+              title="New chat"
+              className="xl:hidden press w-9 h-9 rounded-xl flex items-center justify-center text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/[0.07] cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+            <div className="relative">
               <button
                 type="button"
                 onClick={() => setSettingsOpen((v) => !v)}
@@ -589,6 +653,39 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
 
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                        Speaking voice
+                      </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {ASSISTANT_VOICE_OPTIONS.map((v) => (
+                          <button
+                            key={v.id}
+                            type="button"
+                            onClick={() => {
+                              const newName = v.id === 'cartman' ? 'Eric Cartman' : 'J.A.R.V.I.S.';
+                              setSettings((prev) => ({
+                                ...prev,
+                                voiceId: v.id as AssistantVoiceId,
+                                name: prev.name === 'J.A.R.V.I.S.' || prev.name === 'Eric Cartman' ? newName : prev.name,
+                              }));
+                            }}
+                            title={v.vibe}
+                            className={`p-2.5 rounded-xl text-left transition-all cursor-pointer border ${
+                              settings.voiceId === v.id
+                                ? 'bg-[var(--brand-blue)] text-white border-transparent shadow-sm'
+                                : 'bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 border-slate-200/60 dark:border-white/[0.06] hover:bg-slate-200/70 dark:hover:bg-white/[0.1]'
+                            }`}
+                          >
+                            <div className="text-xs font-semibold">{v.label}</div>
+                            <div className={`text-[10.5px] truncate mt-0.5 ${settings.voiceId === v.id ? 'text-white/80' : 'text-slate-500 dark:text-slate-400'}`}>
+                              {v.vibe}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
                         Response pacing
                       </label>
                       <div className="grid grid-cols-2 gap-1.5">
@@ -630,29 +727,33 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
           </div>
         </header>
 
-        {/* Active Sub-Tab Body */}
-        {activeSubTab === 'github' ? (
-          <GitHubAssistantPanel />
-        ) : (
-        <>
         {/* Messages Area */}
         <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-6">
           <div className="max-w-3xl mx-auto">
+            {ttsError && (
+              <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-600 dark:text-rose-300 flex items-center justify-between gap-3">
+                <span>{ttsError}</span>
+                <button
+                  type="button"
+                  onClick={() => setTtsError(null)}
+                  className="font-semibold hover:underline shrink-0 cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
             {messages.length === 0 ? (
               <motion.div
-                initial={{ opacity: 0, y: 10 }}
+                initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.28, ease: smoothEase }}
+                transition={{ duration: 0.24, ease: smoothEase }}
                 className="min-h-[56vh] flex flex-col items-center justify-center text-center px-2"
               >
-                <div className="w-14 h-14 rounded-2xl bg-[var(--brand-blue)]/12 text-[var(--brand-blue)] flex items-center justify-center mb-4">
-                  <Sparkles className="w-7 h-7" />
-                </div>
-                <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-                  {memory.userName ? `Hey ${memory.userName}, ask anything` : `Ask ${settings.name} anything`}
+                <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white [text-wrap:balance]">
+                  {memory.userName ? `yo ${memory.userName}, what's up?` : `what's on your mind?`}
                 </h2>
-                <p className="mt-2 text-sm text-slate-500 dark:text-slate-400 max-w-md">
-                  Instant math, conversions, definitions, coding snippets, memory, and live facts—running as your own built-in assistant.
+                <p className="mt-2.5 text-sm text-slate-500 dark:text-slate-400 max-w-md leading-relaxed">
+                  Ask {settings.name} anything, search Google live, or just talk.
                 </p>
                 <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full max-w-lg">
                   {STARTER_PROMPTS.map((prompt) => (
@@ -660,7 +761,7 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                       key={prompt}
                       type="button"
                       onClick={() => void sendMessage(prompt)}
-                      className="press text-left px-4 py-3 rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-white/70 dark:bg-white/[0.04] hover:bg-white dark:hover:bg-white/[0.08] text-sm font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                      className="press text-left px-4 py-3 rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-white/[0.03] hover:bg-slate-50 dark:hover:bg-white/[0.07] text-sm font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
                     >
                       {prompt}
                     </button>
@@ -718,19 +819,81 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                             )}
 
                             {msg.sources && msg.sources.length > 0 && (
-                              <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                                {msg.sources.map((src) => (
-                                  <a
-                                    key={src.url}
-                                    href={src.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium text-slate-600 dark:text-slate-300 bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/[0.1] transition-colors"
-                                  >
-                                    <span className="truncate max-w-[180px]">{src.title}</span>
-                                    <ExternalLink className="w-3 h-3 shrink-0 opacity-70" />
-                                  </a>
-                                ))}
+                              <div className="pt-2 space-y-2">
+                                <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <Search className="w-3.5 h-3.5 text-[var(--brand-blue)] shrink-0" />
+                                    <span className="truncate">
+                                      {msg.searchQueries && msg.searchQueries.length > 0
+                                        ? `Google Search · ${msg.searchQueries[0]}`
+                                        : `Google Search results (${msg.sources.length})`}
+                                    </span>
+                                  </div>
+                                  {msg.searchQueries && msg.searchQueries.length > 0 && (
+                                    <a
+                                      href={`https://www.google.com/search?q=${encodeURIComponent(msg.searchQueries[0])}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-[var(--brand-blue)] transition-colors shrink-0"
+                                    >
+                                      <span>Open on Google</span>
+                                      <ExternalLink className="w-3 h-3" />
+                                    </a>
+                                  )}
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  {msg.sources.map((src) => {
+                                    let host = src.domain || '';
+                                    if (!host) {
+                                      try {
+                                        host = new URL(src.url).hostname.replace(/^www\./i, '');
+                                      } catch {
+                                        host = '';
+                                      }
+                                    }
+                                    const showFavicon = host && !host.includes('vertexaisearch.cloud.google.com') && host.includes('.');
+                                    return (
+                                      <a
+                                        key={src.url}
+                                        href={src.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="group/src flex items-start gap-2.5 p-2.5 rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/80 hover:bg-slate-100/90 dark:bg-white/[0.03] dark:hover:bg-white/[0.07] transition-colors"
+                                      >
+                                        <div className="w-6 h-6 rounded-lg bg-white dark:bg-white/[0.08] border border-slate-200/70 dark:border-white/[0.06] flex items-center justify-center shrink-0 mt-0.5 overflow-hidden">
+                                          {showFavicon ? (
+                                            <img
+                                              src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=32`}
+                                              alt=""
+                                              className="w-3.5 h-3.5 object-contain"
+                                              loading="lazy"
+                                            />
+                                          ) : (
+                                            <Globe className="w-3.5 h-3.5 text-slate-400" />
+                                          )}
+                                        </div>
+                                        <div className="min-w-0 flex-1">
+                                          <div className="flex items-center justify-between gap-1.5">
+                                            <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 group-hover/src:text-[var(--brand-blue)] truncate transition-colors">
+                                              {src.title}
+                                            </span>
+                                            <ExternalLink className="w-3 h-3 shrink-0 text-slate-400 opacity-60 group-hover/src:opacity-100" />
+                                          </div>
+                                          {host && host !== src.title && (
+                                            <div className="text-[11px] text-slate-400 dark:text-slate-500 truncate mt-0.5">
+                                              {host}
+                                            </div>
+                                          )}
+                                          {src.snippet && (
+                                            <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 mt-1 leading-snug">
+                                              {src.snippet}
+                                            </p>
+                                          )}
+                                        </div>
+                                      </a>
+                                    );
+                                  })}
+                                </div>
                               </div>
                             )}
 
@@ -750,6 +913,18 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                             )}
 
                             <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleSpeakMessage(msg.id, msg.content)}
+                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
+                                  speakingMsgId === msg.id
+                                    ? 'text-[var(--brand-blue)] bg-[var(--brand-blue)]/10'
+                                    : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-white/[0.06]'
+                                }`}
+                              >
+                                {speakingMsgId === msg.id ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+                                <span>{speakingMsgId === msg.id ? 'Stop' : 'Speak'}</span>
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => handleCopy(msg.id, msg.content)}
@@ -775,22 +950,56 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                 })}
 
                 {isThinking && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.16, ease: smoothEase }}
-                    className="flex items-center gap-1.5 py-2"
-                    aria-label="Thinking"
-                  >
-                    {[0, 1, 2].map((i) => (
-                      <motion.span
-                        key={i}
-                        className="w-2 h-2 rounded-full bg-slate-400 dark:bg-slate-500"
-                        animate={{ opacity: [0.35, 1, 0.35], y: [0, -3, 0] }}
-                        transition={{ duration: 0.9, repeat: Infinity, delay: i * 0.15, ease: 'easeInOut' }}
-                      />
-                    ))}
-                  </motion.div>
+                  <div className="space-y-2 max-w-[88%] sm:max-w-[82%]">
+                    {searchingQueries !== null && (
+                      <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100/90 dark:bg-white/[0.06] text-xs font-medium text-slate-600 dark:text-slate-300">
+                        <Search className="w-3.5 h-3.5 text-[var(--brand-blue)] animate-pulse shrink-0" />
+                        <span className="truncate max-w-[260px] sm:max-w-md">
+                          {searchingQueries.length > 0
+                            ? `Searching Google for "${searchingQueries[0]}"...`
+                            : 'Searching Google...'}
+                        </span>
+                      </div>
+                    )}
+
+                    {streamingText ? (
+                      <div className="text-[14.5px] leading-relaxed text-slate-800 dark:text-slate-100 prose prose-sm sm:prose-base dark:prose-invert max-w-none prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-headings:my-2 prose-a:text-[var(--brand-blue)]">
+                        <ReactMarkdown
+                          remarkPlugins={[remarkMath]}
+                          rehypePlugins={[rehypeKatex]}
+                          components={{
+                            code: ({ className, children }) => (
+                              <CodeBlock className={className}>{children}</CodeBlock>
+                            ),
+                            a: ({ href, children }) => (
+                              <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                                {children}
+                              </a>
+                            ),
+                          }}
+                        >
+                          {autoFormatCodeBlocks(streamingText)}
+                        </ReactMarkdown>
+                      </div>
+                    ) : (
+                      <motion.div
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.14, ease: smoothEase }}
+                        className="flex items-center gap-1.5 py-2"
+                        aria-label="Thinking"
+                      >
+                        {[0, 1, 2].map((i) => (
+                          <motion.span
+                            key={i}
+                            className="w-2 h-2 rounded-full bg-slate-400 dark:bg-slate-500"
+                            animate={{ opacity: [0.35, 1, 0.35], y: [0, -3, 0] }}
+                            transition={{ duration: 0.8, repeat: Infinity, delay: i * 0.12, ease: 'easeInOut' }}
+                          />
+                        ))}
+                      </motion.div>
+                    )}
+                  </div>
                 )}
               </div>
             )}
@@ -830,21 +1039,43 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
               >
                 <Square className="w-3.5 h-3.5 fill-current" />
               </button>
-            ) : (
+            ) : input.trim() ? (
               <button
                 type="submit"
-                disabled={!input.trim()}
                 aria-label="Send message"
-                className="press w-10 h-10 rounded-xl bg-[var(--brand-blue)] disabled:bg-slate-200 dark:disabled:bg-white/[0.08] text-white disabled:text-slate-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:cursor-default"
+                className="press w-10 h-10 rounded-xl bg-[var(--brand-blue)] text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               >
                 <ArrowUp className="w-4 h-4 stroke-[2.5]" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={openLiveVoice}
+                aria-label="Talk live"
+                title="Live Voice"
+                className="press w-10 h-10 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+              >
+                <AudioLines className="w-4 h-4" />
               </button>
             )}
           </form>
         </div>
-        </>
-        )}
       </div>
+
+      {/* Real-Time Live Speaking Overlay */}
+      <AnimatePresence>
+        {liveVoiceOpen && (
+          <LiveVoiceOverlay
+            settings={settings}
+            memory={memory}
+            history={messages}
+            onChangeVoice={(voiceId) => setSettings((prev) => ({ ...prev, voiceId }))}
+            onUpdateMemory={setMemory}
+            onSaveTurn={handleSaveVoiceTurn}
+            onClose={() => setLiveVoiceOpen(false)}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 };

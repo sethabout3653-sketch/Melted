@@ -1,0 +1,1922 @@
+[
+  {
+    "id": "pluto-betdramahits",
+    "name": "BET Drama Hits",
+    "url": "https://jmp2.uk/plu-6ad12962e6621e77d3b88502.m3u8",
+    "category": "Music",
+    "logo": "https://images.pluto.tv/channels/6ad12962e6621e77d3b88502/colorLogoPNG_1793913080406.png",
+    "description": "Drama • Pluto TV"
+  },
+  {
+    "id": "pluto-bloombergtv",
+    "name": "Bloomberg TV+",
+    "url": "https://jmp2.uk/plu-54ff7ba69222cb1c2624c584.m3u8",
+    "category": "News",
+    "logo": "https://images.pluto.tv/channels/54ff7ba69222cb1c2624c584/colorLogoPNG_1756948295813.png",
+    "description": "News + Opinion • Pluto TV"
+  },
+  {
+    "id": "pluto-comedycentralplutotv",
+    "name": "Comedy Central Pluto TV",
+    "url": "https://jmp2.uk/plu-5ca671f215a62078d2ec0abf.m3u8",
+    "category": "Comedy",
+    "logo": "https://images.pluto.tv/channels/5ca671f215a62078d2ec0abf/colorLogoPNG_1785343315719.png",
+    "description": "Comedy • Pluto TV"
+  },
+  {
+    "id": "pluto-fbifiles",
+    "name": "FBI Files",
+    "url": "https://jmp2.uk/plu-6aeb65de887970b5077e2196.m3u8",
+    "category": "Crime",
+    "logo": "https://images.pluto.tv/channels/6aeb65de887970b5077e2196/colorLogoPNG_1796747117286.png",
+    "description": "True Crime • Pluto TV"
+  },
+  {
+    "id": "pluto-flsfreelivesports",
+    "name": "FLS: Free Live Sports",
+    "url": "https://jmp2.uk/plu-6a9741eb6d62a56d3b0df487.m3u8",
+    "category": "Sports",
+    "logo": "https://images.pluto.tv/channels/6a9741eb6d62a56d3b0df487/colorLogoPNG_1790612374502.png",
+    "description": "Sports • Pluto TV"
+  },
+  {
+    "id": "pluto-nickjrplutotv",
+    "name": "Nick Jr. Pluto TV",
+    "url": "https://jmp2.uk/plu-5ca6748a37b88b269472dad9.m3u8",
+    "category": "Kids & Family",
+    "logo": "https://images.pluto.tv/channels/5ca6748a37b88b269472dad9/colorLogoPNG.png",
+    "description": "Kids • Pluto TV"
+  },
+  {
+    "id": "pluto-nickelodeonplutotv",
+    "name": "Nickelodeon Pluto TV",
+    "url": "https://jmp2.uk/plu-5ca673e0d0bd6c2689c94ce3.m3u8",
+    "category": "Kids & Family",
+    "logo": "https://images.pluto.tv/channels/5ca673e0d0bd6c2689c94ce3/colorLogoPNG_1785344578988.png",
+    "description": "Kids • Pluto TV"
+  },
+  {
+    "id": "pluto-pawpatrolholidayfireplace",
+    "name": "Paw Patrol Holiday Fireplace",
+    "url": "https://jmp2.uk/plu-6afb376f5db95e3dacdebad9.m3u8",
+    "category": "Kids & Family",
+    "logo": "https://images.pluto.tv/channels/6afb376f5db95e3dacdebad9/colorLogoPNG_1794848947116.png",
+    "description": "Kids • Pluto TV"
+  },
+  {
+    "id": "pluto-plutotvmysterydrama",
+    "name": "Pluto TV Mystery Drama",
+    "url": "https://jmp2.uk/plu-6b04d1bfbd09e527332ff91c.m3u8",
+    "category": "Crime",
+    "logo": "https://images.pluto.tv/channels/6b04d1bfbd09e527332ff91c/colorLogoPNG_1795549080931.png",
+    "description": "Drama • Pluto TV"
+  },
+  {
+    "id": "pluto-totallyturtles",
+    "name": "TOTALLY TURTLES",
+    "url": "https://jmp2.uk/plu-5d0c16d686454ead733d08f8.m3u8",
+    "category": "Kids & Family",
+    "logo": "https://images.pluto.tv/channels/5d0c16d686454ead733d08f8/colorLogoPNG.png",
+    "description": "Kids • Pluto TV"
+  },
+  {
+    "id": "pluto-teenwolf",
+    "name": "Teen Wolf",
+    "url": "https://jmp2.uk/plu-6a15c9cfee864509203dd2af.m3u8",
+    "category": "Kids & Family",
+    "logo": "https://images.pluto.tv/channels/6a15c9cfee864509203dd2af/colorLogoPNG_1796144990842.png",
+    "description": "Sci-Fi • Pluto TV"
+  },
+  {
+    "id": "pluto-upnsitcomsplutotv",
+    "name": "UPN Sitcoms Pluto TV",
+    "url": "https://jmp2.uk/plu-6a8dd1d49547fd4fecc14d86.m3u8",
+    "category": "Comedy",
+    "logo": "https://images.pluto.tv/channels/6a8dd1d49547fd4fecc14d86/colorLogoPNG_1792077640221.png",
+    "description": "Comedy • Pluto TV"
+  },
+  {
+    "id": "pluto-weedsnursejackie",
+    "name": "Weeds & Nurse Jackie",
+    "url": "https://jmp2.uk/plu-6afc7b4b5db95e3dace4712e.m3u8",
+    "category": "Reality",
+    "logo": "https://images.pluto.tv/channels/6afc7b4b5db95e3dace4712e/colorLogoPNG_1796315885737.png",
+    "description": "Drama • Pluto TV"
+  },
+  {
+    "id": "pluto-y2kidstv",
+    "name": "Y2Kids TV",
+    "url": "https://jmp2.uk/plu-56171fafada51f8004c4b40f.m3u8",
+    "category": "Kids & Family",
+    "logo": "https://images.pluto.tv/channels/56171fafada51f8004c4b40f/colorLogoPNG_1794244162895.png",
+    "description": "Kids • Pluto TV"
+  },
+  {
+    "id": "tubi-accdn",
+    "name": "ACCDN",
+    "url": "https://live-manifest.production-public.tubi.io/live/f1e8b38c-7c04-4630-9d0d-7636d492c6d6/playlist.m3u8",
+    "category": "Sports",
+    "logo": "https://canvas-lb.tubitv.com/opts/kRrxv36KIg9bPw==/8928da85-c7af-4da6-a0a1-9a32e3e5b2e8/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Sports • Tubi Live"
+  },
+  {
+    "id": "tubi-atthemovies",
+    "name": "At the Movies",
+    "url": "https://live-manifest.production-public.tubi.io/live/c24f15d1-f67e-4534-bfde-76b9a1b74360/playlist.m3u8",
+    "category": "Movies",
+    "logo": "https://canvas-lb.tubitv.com/opts/xAQ95D6WQgEvXg==/fa937ce5-3630-46c4-bdd6-e48132ffdd50/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Movies • Tubi Live"
+  },
+  {
+    "id": "tubi-chasingcriminals",
+    "name": "Chasing Criminals",
+    "url": "https://live-manifest.production-public.tubi.io/live/2bbace1f-ef14-4f1d-84f3-4fa07e4cf498/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://canvas-lb.tubitv.com/opts/eRrzABhCqX5_Lw==/9f0a41fe-3e4d-44cf-ab49-e27914cdd8c1/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Entertainment • Tubi Live"
+  },
+  {
+    "id": "tubi-classiccinema",
+    "name": "Classic Cinema",
+    "url": "https://live-manifest.production-public.tubi.io/live/c9a11be6-98bc-4a1b-a8f0-6236bffa7286/playlist.m3u8",
+    "category": "Movies",
+    "logo": "https://canvas-lb.tubitv.com/opts/XVod67K_ugYtJw==/0e4ed995-2f32-48bb-a0f5-c0082c66f37e/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Movies • Tubi Live"
+  },
+  {
+    "id": "tubi-classicdoctorwho",
+    "name": "Classic Doctor Who",
+    "url": "https://live-manifest.production-public.tubi.io/live/2bff0b10-6665-46f2-b205-bb384129c6c1/playlist.m3u8",
+    "category": "Sci-Fi & Horror",
+    "logo": "https://canvas-lb.tubitv.com/opts/xKIf6J3HCq8sfQ==/2d6dbfc0-0fca-4d2c-abcc-bce692499401/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Sci-Fi & Horror • Tubi Live"
+  },
+  {
+    "id": "tubi-cowboysports",
+    "name": "Cowboy+ Sports",
+    "url": "https://live-manifest.production-public.tubi.io/live/b92c560a-132b-4f67-a993-94794a9ab904/playlist.m3u8",
+    "category": "Sports",
+    "logo": "https://canvas-lb.tubitv.com/opts/u4W97Evqtq5RMQ==/3f8686fa-f328-4833-a8f1-c055986fdcdd/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Sports • Tubi Live"
+  },
+  {
+    "id": "tubi-crimecultskillers",
+    "name": "Crime Cults Killers",
+    "url": "https://live-manifest.production-public.tubi.io/live/95965f3d-67fb-47de-90ae-cb8851479963/playlist.m3u8",
+    "category": "Crime",
+    "logo": "https://canvas-lb.tubitv.com/opts/BdCf_2WU9Nzvbw==/12e83781-4ab1-491a-826e-8b968c78ec32/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Crime • Tubi Live"
+  },
+  {
+    "id": "tubi-dealornodealusa",
+    "name": "Deal or No Deal USA",
+    "url": "https://live-manifest.production-public.tubi.io/live/7d2f308c-8fdb-4dc5-8736-3c293bdf5a65/playlist.m3u8",
+    "category": "Gaming",
+    "logo": "https://canvas-lb.tubitv.com/opts/g7byDgzsOUbQNA==/78811e2c-60c2-4e88-ac2b-c083848b67ce/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Gaming • Tubi Live"
+  },
+  {
+    "id": "tubi-estrellagames",
+    "name": "Estrella Games",
+    "url": "https://live-manifest.production-public.tubi.io/live/1d55cb91-9acf-4617-9207-0ce792931cb4/playlist.m3u8",
+    "category": "Gaming",
+    "logo": "https://canvas-lb.tubitv.com/opts/99D3V0iTFxlbbw==/24f67f95-6f5f-4db9-8e06-bd7227bcd1c9/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Gaming • Tubi Live"
+  },
+  {
+    "id": "tubi-estrellanews",
+    "name": "Estrella News",
+    "url": "https://live-manifest.production-public.tubi.io/live/1c67c086-8938-4961-9b14-2546c4b9be0b/playlist.m3u8",
+    "category": "News",
+    "logo": "https://canvas-lb.tubitv.com/opts/7P1PhF9IBvHjcw==/6693c612-32f8-4e02-be56-0029a4576cb2/CHgQeDoFMS4xLjlAAQ==",
+    "description": "News • Tubi Live"
+  },
+  {
+    "id": "tubi-euronews",
+    "name": "Euronews",
+    "url": "https://live-manifest.production-public.tubi.io/live/c841471d-dc14-43fb-9ba5-c266e7edcce4/playlist.m3u8",
+    "category": "News",
+    "logo": "https://canvas-lb.tubitv.com/opts/9sem5esRDztU_g==/bac08913-5ae4-4e98-8a24-18f143bd6e25/CHgQeDoFMS4xLjlAAQ==",
+    "description": "News • Tubi Live"
+  },
+  {
+    "id": "tubi-familyunscripted",
+    "name": "Family Unscripted",
+    "url": "https://live-manifest.production-public.tubi.io/live/f451ef60-2bf2-4f54-8833-5e3495b7ea16/playlist.m3u8",
+    "category": "Kids & Family",
+    "logo": "https://canvas-lb.tubitv.com/opts/g-TnN7dezapq7Q==/6ea6276d-0cdb-4348-a68f-5b6cc575c8cb/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Kids & Family • Tubi Live"
+  },
+  {
+    "id": "tubi-fearfactorusa",
+    "name": "Fear Factor USA",
+    "url": "https://live-manifest.production-public.tubi.io/live/dde54a14-3364-49f8-a1f2-4a56c7e9ebb2/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://canvas-lb.tubitv.com/opts/lnF_d9-y39CI8A==/ae22b756-ab2a-4cb2-bb18-ce281b110449/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Entertainment • Tubi Live"
+  },
+  {
+    "id": "tubi-foxlocalnewyork",
+    "name": "FOX LOCAL New York",
+    "url": "https://live-manifest.production-public.tubi.io/live/7d346182-3c47-4c64-b8d6-cca75b5c8cd7/playlist.m3u8",
+    "category": "News",
+    "logo": "https://canvas-lb.tubitv.com/opts/bKxO2pZFIwBisA==/c6c25ba1-c2fd-4e78-973f-3a220337f694/CHgQeDoFMS4xLjlAAQ==",
+    "description": "News • Tubi Live"
+  },
+  {
+    "id": "tubi-foxlocalseattle",
+    "name": "FOX LOCAL Seattle",
+    "url": "https://live-manifest.production-public.tubi.io/live/fdd0bcb7-3d02-4e58-ba10-27dba410ab83/playlist.m3u8",
+    "category": "News",
+    "logo": "https://canvas-lb.tubitv.com/opts/Zr0DzK4YmPx3rw==/169ebadc-ee9a-4c7e-83a3-9f7af89477de/CHgQeDoFMS4xLjlAAQ==",
+    "description": "News • Tubi Live"
+  },
+  {
+    "id": "tubi-foxlocalwashingtondc",
+    "name": "FOX LOCAL Washington DC",
+    "url": "https://live-manifest.production-public.tubi.io/live/8243cded-cf4c-489a-a5f1-6a2d1b68c3f8/playlist.m3u8",
+    "category": "News",
+    "logo": "https://canvas-lb.tubitv.com/opts/_jvGWcGqFs6DhQ==/8c560c21-a9f7-41c7-82ad-df5674fb9692/CHgQeDoFMS4xLjlAAQ==",
+    "description": "News • Tubi Live"
+  },
+  {
+    "id": "tubi-foxsportsontubi",
+    "name": "FOX Sports on Tubi",
+    "url": "https://live-manifest.production-public.tubi.io/live/6035c7fd-efff-4ec7-93dc-aa0c7a58ba47/playlist.m3u8",
+    "category": "Sports",
+    "logo": "https://canvas-lb.tubitv.com/opts/50bQ3M9R_pEUzg==/69e052e9-4264-45cf-93f6-6218f998abc4/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Sports • Tubi Live"
+  },
+  {
+    "id": "tubi-fubosportsnetwork",
+    "name": "Fubo Sports Network",
+    "url": "https://live-manifest.production-public.tubi.io/live/cfadd98c-b8e5-4150-af1a-aad9487a82ee/playlist.m3u8",
+    "category": "Sports",
+    "logo": "https://canvas-lb.tubitv.com/opts/ADINZ0CxEk4Nzg==/134cd1d6-d194-49e9-a057-076ea9c0947d/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Sports • Tubi Live"
+  },
+  {
+    "id": "tubi-gardenwithmontydon",
+    "name": "Garden with Monty Don",
+    "url": "https://live-manifest.production-public.tubi.io/live/d91152d3-557b-4e9e-a7b9-73e0246f826d/playlist.m3u8",
+    "category": "Lifestyle",
+    "logo": "https://canvas-lb.tubitv.com/opts/pMAu7mxETSJVkA==/65c6d925-e66f-49a2-88fd-2d8e323ccef9/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Lifestyle • Tubi Live"
+  },
+  {
+    "id": "tubi-generationdrama",
+    "name": "Generation Drama",
+    "url": "https://live-manifest.production-public.tubi.io/live/a8250c51-f628-4936-97cb-67a931d2d7d8/playlist.m3u8",
+    "category": "Reality",
+    "logo": "https://canvas-lb.tubitv.com/opts/95HEwdQAa2iY7A==/6e4b7a38-ccc1-4f1f-b4ce-626221c91a06/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Reality • Tubi Live"
+  },
+  {
+    "id": "tubi-ghostsarereal",
+    "name": "Ghosts are Real",
+    "url": "https://live-manifest.production-public.tubi.io/live/0893a942-6252-4604-9e43-147c920a3250/playlist.m3u8",
+    "category": "Sci-Fi & Horror",
+    "logo": "https://canvas-lb.tubitv.com/opts/RkmPNUN41gLzWg==/f0784641-0d22-4eb3-88a2-f2854aa235f9/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Sci-Fi & Horror • Tubi Live"
+  },
+  {
+    "id": "tubi-gordonramsay",
+    "name": "Gordon Ramsay",
+    "url": "https://live-manifest.production-public.tubi.io/live/329f14a6-aa88-4a92-a7ee-6a44b8b1b96c/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://canvas-lb.tubitv.com/opts/zBCOxZ6hwxcgWg==/f7eea1c7-409e-4abc-b6f3-1228bb7135d7/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Entertainment • Tubi Live"
+  },
+  {
+    "id": "tubi-hersphere",
+    "name": "Hersphere",
+    "url": "https://live-manifest.production-public.tubi.io/live/33df563a-88ee-46d9-9cc1-3459f2e90710/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://canvas-lb.tubitv.com/opts/xP0esskgVLQXMA==/2733aed8-2c07-4221-9669-061ef85c0df0/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Entertainment • Tubi Live"
+  },
+  {
+    "id": "tubi-inthegarage",
+    "name": "In the Garage",
+    "url": "https://live-manifest.production-public.tubi.io/live/2fe3d2d3-5dca-4da5-999f-4fcc54f4a34b/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://canvas-lb.tubitv.com/opts/i8bjHzfbFfhq1A==/8ec6200b-cbe1-4e2b-9883-24a37f5f4ab7/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Entertainment • Tubi Live"
+  },
+  {
+    "id": "tubi-jubilee",
+    "name": "Jubilee",
+    "url": "https://live-manifest.production-public.tubi.io/live/8a2841ab-5bd2-41d1-b93f-ce531ebc5e2a/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://canvas-lb.tubitv.com/opts/WXg--EMARkp8-A==/65c250e3-cda5-4181-b7d2-94be0ae1a88f/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Entertainment • Tubi Live"
+  },
+  {
+    "id": "tubi-kgwportland8",
+    "name": "KGW Portland 8",
+    "url": "https://live-manifest.production-public.tubi.io/live/20fd05ab-df7c-442c-8ded-e5bf1819adef/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://canvas-lb.tubitv.com/opts/JD5BWi2TxgSKYA==/5daebc43-cf2c-41d2-b7c4-a39abe0a9cce/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Entertainment • Tubi Live"
+  },
+  {
+    "id": "tubi-kingseattle5",
+    "name": "KING Seattle 5",
+    "url": "https://live-manifest.production-public.tubi.io/live/287ffc3b-2802-483c-b10a-0a0da4cc6800/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://canvas-lb.tubitv.com/opts/5DMV71RDP26ObQ==/b2b6d025-79ac-4b66-a34e-486ba4694c94/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Entertainment • Tubi Live"
+  },
+  {
+    "id": "tubi-lovemarriage",
+    "name": "Love & Marriage",
+    "url": "https://live-manifest.production-public.tubi.io/live/550da437-5c67-44a3-a95e-a897fc7d6612/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://canvas-lb.tubitv.com/opts/QVwlsOJ3Ig8OfA==/7b9a7209-d8b1-4c1e-9132-0407a473ed8f/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Entertainment • Tubi Live"
+  },
+  {
+    "id": "tubi-luchaplus",
+    "name": "Lucha Plus",
+    "url": "https://live-manifest.production-public.tubi.io/live/6436b853-530a-42e3-bd7f-20776e7e2e0b/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://canvas-lb.tubitv.com/opts/9Z1QnAP6tQoUFA==/730f7dae-9bb8-4c17-8144-d47df922b9b9/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Entertainment • Tubi Live"
+  },
+  {
+    "id": "tubi-madtv",
+    "name": "MADtv",
+    "url": "https://live-manifest.production-public.tubi.io/live/d78316c4-6126-4ade-bdba-c4186d5408d1/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://canvas-lb.tubitv.com/opts/t_BHJ9_FGbGkxA==/f20817f7-80df-4d9b-948e-ac642f1c39c3/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Entertainment • Tubi Live"
+  },
+  {
+    "id": "tubi-nhl",
+    "name": "NHL",
+    "url": "https://live-manifest.production-public.tubi.io/live/2cfb4368-6c7e-4075-bc1f-69f7141a8012/playlist.m3u8",
+    "category": "Sports",
+    "logo": "https://canvas-lb.tubitv.com/opts/8h7HYVpDz2amhw==/085bca04-c806-4a7f-bb0c-d38fe352f3e3/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Sports • Tubi Live"
+  },
+  {
+    "id": "tubi-paternitycourtbymgm",
+    "name": "Paternity Court by MGM",
+    "url": "https://live-manifest.production-public.tubi.io/live/83325caf-81ea-40fa-8013-8510dc9a1693/playlist.m3u8",
+    "category": "Crime",
+    "logo": "https://canvas-lb.tubitv.com/opts/Y4bN1fFARdGeEg==/66d0923c-164a-4279-a199-206a054e98d9/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Crime • Tubi Live"
+  },
+  {
+    "id": "tubi-pawsclaws",
+    "name": "Paws & Claws",
+    "url": "https://live-manifest.production-public.tubi.io/live/29c0f72f-e546-4599-a7d5-ad1c2928d531/playlist.m3u8",
+    "category": "Crime",
+    "logo": "https://canvas-lb.tubitv.com/opts/Xy_fFJ2HP2eLiA==/9aa4b3ac-db29-4a50-9c78-973cdeb2bed6/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Crime • Tubi Live"
+  },
+  {
+    "id": "tubi-realmadrid",
+    "name": "Real Madrid",
+    "url": "https://live-manifest.production-public.tubi.io/live/5cfbe5af-a9c2-45cc-ade9-8e13e39fa2d0/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://canvas-lb.tubitv.com/opts/0eZIOEWFj-zM3A==/4bb7bdf1-16ba-4d7c-b077-893f549c4022/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Entertainment • Tubi Live"
+  },
+  {
+    "id": "tubi-reelzfamousinfamous",
+    "name": "REELZ Famous & Infamous",
+    "url": "https://live-manifest.production-public.tubi.io/live/6e2a5ee3-d2ea-44db-bc14-b4d3e85442c2/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://canvas-lb.tubitv.com/opts/ugZA0exwfgSpHA==/942bdeac-9411-4562-a78c-5402d04711a7/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Entertainment • Tubi Live"
+  },
+  {
+    "id": "tubi-retroblacklaughs",
+    "name": "Retro Black Laughs",
+    "url": "https://live-manifest.production-public.tubi.io/live/9715a9aa-9a90-41e9-8d4f-02d96ea2fbd9/playlist.m3u8",
+    "category": "Comedy",
+    "logo": "https://canvas-lb.tubitv.com/opts/TXZQJUmsz0ofdA==/7b0b4956-a26b-4d66-9bce-a640c3f54a3f/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Comedy • Tubi Live"
+  },
+  {
+    "id": "tubi-silentwitnessandnewtricks",
+    "name": "Silent Witness and New Tricks",
+    "url": "https://live-manifest.production-public.tubi.io/live/0dbee090-5f28-4184-8d79-95fe8756904b/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://canvas-lb.tubitv.com/opts/dt0VWOtvi4zTRw==/2601f920-7f1b-4a8f-a583-00b77ede189e/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Entertainment • Tubi Live"
+  },
+  {
+    "id": "tubi-sweetescapes",
+    "name": "Sweet Escapes",
+    "url": "https://live-manifest.production-public.tubi.io/live/7b765297-03ed-4d4a-90d7-3879e776c938/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://canvas-lb.tubitv.com/opts/FZ3_BVJbTDY7uA==/db730c00-68a8-4147-bbab-a07b081c3179/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Entertainment • Tubi Live"
+  },
+  {
+    "id": "tubi-thebiggestloser",
+    "name": "The Biggest Loser",
+    "url": "https://live-manifest.production-public.tubi.io/live/81fb64f1-6881-4ac0-b6d3-f663b4298b94/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://canvas-lb.tubitv.com/opts/-ZIKP2u6RaYLoA==/d15c6bd1-7006-4386-beff-047dfe28d2d2/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Entertainment • Tubi Live"
+  },
+  {
+    "id": "tubi-thebreakfastcluboniheartradio",
+    "name": "The Breakfast Club on iHeartRadio",
+    "url": "https://live-manifest.production-public.tubi.io/live/01eff731-e659-4011-9c28-bc1e7b0d8151/playlist.m3u8",
+    "category": "Music",
+    "logo": "https://canvas-lb.tubitv.com/opts/5MVh3_mmQ1OFyA==/fa2f8c60-0492-4a50-a92d-4a034e9f89f3/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Music • Tubi Live"
+  },
+  {
+    "id": "tubi-thefbifiles",
+    "name": "The FBI Files",
+    "url": "https://live-manifest.production-public.tubi.io/live/8aee9cff-b626-4950-99e5-809fb599100e/playlist.m3u8",
+    "category": "Crime",
+    "logo": "https://canvas-lb.tubitv.com/opts/b_lV2vB1BiPx6A==/56b0a95e-2750-408d-9059-2c4c170e7dca/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Crime • Tubi Live"
+  },
+  {
+    "id": "tubi-thejohnnycarsonshow",
+    "name": "The Johnny Carson Show",
+    "url": "https://live-manifest.production-public.tubi.io/live/196721fd-dabe-4799-8edc-d8e70f63eb31/playlist.m3u8",
+    "category": "Lifestyle",
+    "logo": "https://canvas-lb.tubitv.com/opts/AIgk5Ch_-sbsfQ==/c468221e-d75c-428a-bfaa-cdb5277c4c3b/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Lifestyle • Tubi Live"
+  },
+  {
+    "id": "tubi-traveladventure",
+    "name": "Travel + Adventure",
+    "url": "https://live-manifest.production-public.tubi.io/live/399519f7-b848-4c8e-aaac-884546a1d916/playlist.m3u8",
+    "category": "Lifestyle",
+    "logo": "https://canvas-lb.tubitv.com/opts/dnrWe24DU2G4iw==/d2ad86e1-c1b3-4758-abec-a75aabd439d0/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Lifestyle • Tubi Live"
+  },
+  {
+    "id": "tubi-uefatv",
+    "name": "UEFA.tv",
+    "url": "https://live-manifest.production-public.tubi.io/live/d846008d-b608-4ddf-931c-48e9b60bf6c5/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://canvas-lb.tubitv.com/opts/vYU_W6gGesX41A==/f137edcb-de3c-4b3c-9e41-ef2cc6f8d156/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Entertainment • Tubi Live"
+  },
+  {
+    "id": "tubi-urbantvmoviestvone",
+    "name": "Urban TV + Movies TV One",
+    "url": "https://live-manifest.production-public.tubi.io/live/826e59ea-a6bd-4d13-923e-eee7e8f2f938/playlist.m3u8",
+    "category": "Movies",
+    "logo": "https://canvas-lb.tubitv.com/opts/YHgKVjodeiqL1w==/48b9d932-ac68-4e75-b063-e141b497bc44/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Movies • Tubi Live"
+  },
+  {
+    "id": "tubi-welcomehome",
+    "name": "Welcome Home",
+    "url": "https://live-manifest.production-public.tubi.io/live/edb986fe-9600-4f83-8b6d-8593986f2f3a/playlist.m3u8",
+    "category": "Lifestyle",
+    "logo": "https://canvas-lb.tubitv.com/opts/DuU9Cn6o7BqCBg==/2f1fd1c5-7bdc-475f-841f-9a2a9f3ae75b/CHgQeDoFMS4xLjlAAQ==",
+    "description": "Lifestyle • Tubi Live"
+  },
+  {
+    "id": "plex-123go",
+    "name": "123GO!",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-63eecb32ac23d1ee072087cb/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/59623ed1-b641-4001-b634-b25e307c3c49/123GO_-_Jonathan_Shrank1500x1000.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-24hourfreemovies",
+    "name": "24 Hour Free Movies",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-5fd115bab7ef8d002dcf181d/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Movies",
+    "logo": "https://provider-static.plex.tv/epg/images/ott_channels/logos/24hrfreemovies_logo_dark.png",
+    "description": "Movies • Plex Live TV"
+  },
+  {
+    "id": "plex-365blk",
+    "name": "365BLK",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6745dca72832b870acf53220/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/1/epg/channels/logos/gracenote/15a11cfd0f014785527aa0c87cbf6752.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-80ssitcomflashback",
+    "name": "80's Sitcom Flashback",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-65fca98c60dc164e8f272332/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Comedy",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/847d5d44-3a4a-4870-8bdf-3fa59c270030/80sLogoColor1500RDX.png",
+    "description": "Comedy • Plex Live TV"
+  },
+  {
+    "id": "plex-atouchoffrost",
+    "name": "A Touch of Frost",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6674b595f04cf4bb9233c914/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/43848ac4-62a9-4cdc-ace0-e15661a2e748/FilmRise_TouchOfFrostA_Logo_WhiteRDX.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-aclcornholetv",
+    "name": "ACL Cornhole TV",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-63504925a97bd70eaef54f01/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/d1076185-58d6-411b-ba73-1126837074dd/Plex_cornhole__1500x1000_white_-_Brendan_Canning_white_rdx.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-addictatv",
+    "name": "AddictaTV",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-69d6d88b1790acff6189dea5/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/377dc2cb-53dd-4034-84e1-125be2b086c0/2WHITEaddictaTV_Logo_Transparency-Backgroud-Official-Brand_1500x1000px.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-afrolandtv",
+    "name": "AfroLandTV",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-60e737a4ebef9d002c4d0a0c/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/images/ott_channels/logos/AfroLandTV_logo_dark_v3.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-aliwko",
+    "name": "Aliwko",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-64d4ee537b323f6abbd19e59/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/e20f693c-bf2d-448e-884b-36ec8d382eb7/Aliwko_Plexlogo_1500x1000_-_Ali_Clausen_color.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-alternative",
+    "name": "Alternative",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-62efbb8652f7d73061eec498/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/bf09a995-48fe-45f6-abb3-56b442494c12/Rock_alternatives_Rdx.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-alwayschristmas",
+    "name": "Always Christmas",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6ad29b265374a1e72d134645/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/e10faf1a-d8bc-4f61-aac1-0e27f7c1c838/Always_Christmas_Logo_-_1500x1000WHITERDX.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-amasiantv",
+    "name": "Amasian TV",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6838eb6a38304666c89d4e3d/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/464ba63c-620f-4b2b-8de3-e69c3bc3ee4e/Amasian_TV_logo_dark_-_Jason_Hwang.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-americasfunniesthomevideosholida",
+    "name": "America's Funniest Home Videos: Holiday Edition",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-690549d77a3fc35d95153b9e/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Lifestyle",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/50b23a80-df7b-4181-96f0-58c3a9406fa0/PLEX__LOGO_HOLIDAYEDITION_1500X1000_-_Ariana_Levi.png",
+    "description": "Lifestyle • Plex Live TV"
+  },
+  {
+    "id": "plex-americangladiatorsbymgm",
+    "name": "American Gladiators by MGM",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6876f9be20555588ef322221/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/18f1bacd-6b37-4f59-acbf-f2ec32680589/AmericanGladiators_logo_dark_-_Carl_HoffelderRDX.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-anime247",
+    "name": "Anime 24/7",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-686452b8fbd6d9b449de2be3/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Anime",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/aa882b26-2283-430c-8e7f-8468227ad362/anime247_logo_dark_-_Jason_Hwang.png",
+    "description": "Anime • Plex Live TV"
+  },
+  {
+    "id": "plex-asiandrama",
+    "name": "Asian Drama",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-685f27cca7111a932d28f1ae/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Reality",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/4d7c5e34-9335-479e-8d6a-e7a80565e45b/Asian_Drama_whtLogo.png",
+    "description": "Reality • Plex Live TV"
+  },
+  {
+    "id": "plex-asiancrush",
+    "name": "AsianCrush",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-5eea605474085f0040ddc767/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/e/epg/channels/logos/gracenote/e1e8bf91cc2064e36aaf0a596d6a641d.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-autopistaalcielo",
+    "name": "Autopista al Cielo",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6449369eb3ff17382cae5811/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Lifestyle",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/68950c80-d981-457f-89f9-d51fc2bcab02/Plex_FilmRise_AutopistaAlCielo_Color_Logo.png",
+    "description": "Lifestyle • Plex Live TV"
+  },
+  {
+    "id": "plex-axmenbyhistory",
+    "name": "Ax Men by History",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-63c1ec0e0aa23f984207af82/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Documentary",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/7b641c90-6955-4fcd-9c0d-5ca04dfa18d8/Ax_Men_4Color_Logo_RDX.png",
+    "description": "Documentary • Plex Live TV"
+  },
+  {
+    "id": "plex-bachelornation",
+    "name": "Bachelor Nation",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-69d94094a5c870fb1e88f877/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Reality",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/5f1a1533-033b-4208-a863-df641549dbd7/BachelorNation_Logo_Dark_1500x1000.png",
+    "description": "Reality • Plex Live TV"
+  },
+  {
+    "id": "plex-bbcgameshows",
+    "name": "BBC Game Shows",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-656229e4b7d737841f30a4fb/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Gaming",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/f6b8b55c-c48b-4f01-b357-5c9d62779cd8/BBC_GAME_SHOWS_PLEX_BRAND_CHANNEL_Logo_Light_1500X1000_Caitlin_Schiffer.png",
+    "description": "Gaming • Plex Live TV"
+  },
+  {
+    "id": "plex-bbcnewsnorthamerica",
+    "name": "BBC News (North America)",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-646fab0e43d6d6838db81a6a/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "News",
+    "logo": "https://provider-static.plex.tv/9/epg/channels/logos/gracenote/9ab8e371398307f455d0ca348f835792.png",
+    "description": "News • Plex Live TV"
+  },
+  {
+    "id": "plex-bbcscifi",
+    "name": "BBC Sci-Fi",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-65622ac05dbccec83a87b641/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Sci-Fi & Horror",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/3b627a5e-4c24-4f70-8392-f6d7c5080bee/BBC_SCI-FI_PLEX_BRAND_CHANNEL_Logo_Light_1500X1000_Caitlin_Schiffer.png",
+    "description": "Sci-Fi & Horror • Plex Live TV"
+  },
+  {
+    "id": "plex-beyblade",
+    "name": "Beyblade",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-69a1f84e8d9f2822f6f50639/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/41698267-3ad1-44b3-935c-def90028303a/Beyblade_Logo_1500x1000_LightAndDark.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-beyondbelief",
+    "name": "Beyond Belief",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-64f101b1c4b308f2fe3e7c0c/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/1837808e-79a1-439e-9ae2-ff9c4b200b81/FilmRise_BeyondBelief_Logo_Whiterdx.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-beyondparanormal",
+    "name": "Beyond Paranormal",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-64d2c6acb18b113e0c61012a/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Sci-Fi & Horror",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/896a3833-8bc3-4d75-8562-756070f8c4f0/beyond_paranormal_WHITE_Bryan_Mcdaid.png",
+    "description": "Sci-Fi & Horror • Plex Live TV"
+  },
+  {
+    "id": "plex-bizaar",
+    "name": "Bizaar",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-689e1f0dd84bfb3d54b6756f/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/f40521f6-1074-4664-b673-96a2eab164a0/Bizaar_Logo_For_Dark_Background_-_1500_x_1000_-_Michael_Bromberg.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-bloodlinedetectiveshostedbynancy",
+    "name": "Bloodline Detectives Hosted by Nancy Grace",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-67cbd119cc5136329877e096/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Crime",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/32c4556a-19e2-4482-8ebe-95bce70ea875/Plex_FilmRise_BloodlineDetectives_WHITE_LOGO.png",
+    "description": "Crime • Plex Live TV"
+  },
+  {
+    "id": "plex-bonanzabilliestv",
+    "name": "Bonanza-Billies TV",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-68fb0375004ccee30be51252/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/c453427e-2772-43e8-8025-8df357849a3a/BonanzaBilliesTV_1500x1000_ChannelHeroTitleTreatment_Color_Erica_Frager.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-boot",
+    "name": "BOOT",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-5ef11487d33ab9004048a1d3/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/5e31e123-a40b-41c6-9153-67c983c6d9e6/boot_all-white_1500X1000_PNG_transparent_background.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-buenviaje",
+    "name": "Buen Viaje",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-666e15a3ce73ed6023b55a0f/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/d468b64b-c6a3-427f-a5c0-331bb6478407/channel_logo_1500x1000_light.png.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-campspoopy",
+    "name": "Camp Spoopy",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6164a963766ab4f9f57e81b1/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/images/ott_channels/logos/camp-spoopy-logo_dark.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-caughtinprovidence",
+    "name": "Caught in Providence",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-61ddcdc03c12aa1e5d320aaf/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/b4de0c09-34ab-452f-9dfd-c28dc607af6d/CaughtinProvidence_1500x1000_lightbgd.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-cesarspackleadertv",
+    "name": "Cesar's Pack Leader TV",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-693cbba358076a970420f597/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/e24d3a4c-4948-4155-82c5-b7eec0fa50b8/Cesar_Logo_Transparent_WHTRDX.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-chefvschef",
+    "name": "Chef vs Chef",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-69d93901a5c870fb1e88f86d/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/258cc26e-d0e9-4b90-a3ec-8a8be1aef3c2/ChefVSChef_Logo_Dark_1500x1000.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-chipjofeelslikehome",
+    "name": "Chip & Jo: Feels Like Home",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-69d93f7ca5c870fb1e88f875/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Lifestyle",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/ba9d6646-3406-4684-aaf9-fc3f709ba644/Chip_JoFeelsLikeHome_Logo_Dark_1500x1000.png",
+    "description": "Lifestyle • Plex Live TV"
+  },
+  {
+    "id": "plex-christmasplus",
+    "name": "Christmas Plus",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-634700569d64afa6830d1521/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/4df1424b-31d8-4c1a-b74d-779782667d2a/Christmas_PLus__33__-_1500x1000rdx.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-classiccarauctions",
+    "name": "Classic Car Auctions",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-67c614985908ba2cc8775bf5/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Lifestyle",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/6ec1a14f-5b64-4782-a743-b175c60213f3/Classic_Car_Auctions_By_HISTORY_COLOR_WhtTEXT_RDX.png",
+    "description": "Lifestyle • Plex Live TV"
+  },
+  {
+    "id": "plex-classicrock",
+    "name": "Classic Rock",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-61aaa0cc784a2161d3caf7ff/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Music",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/393a107b-669d-4e64-9b1f-6fc06e5b858b/Classic_ROCK.png",
+    "description": "Music • Plex Live TV"
+  },
+  {
+    "id": "plex-clic",
+    "name": "Clic",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6469502df73356567a64ce8e/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/5524a542-5952-4090-9e2e-780e1a3adc22/clic_logo_light_-_James_Stowe_Color_rdx.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-combatwarchannel",
+    "name": "Combat War Channel",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-65e87f35335524a69e8e0ce1/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Documentary",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/1445e2d7-5d65-433c-8a32-c420b19be511/combat_war72b13823df22f4e6ea012a4b54cc6b02RDX.png",
+    "description": "Documentary • Plex Live TV"
+  },
+  {
+    "id": "plex-combatv",
+    "name": "CombaTV",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-63f0ca427b78030ed9990309/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/2230b4ec-e410-4f49-b5b2-8ac4dfd20c5c/combatv_logo_dark_-_Jordan_Warkol.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-comerciotv",
+    "name": "Comercio TV",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6ae26499c47391f517e43755/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/fd19e64d-ee51-48c3-952d-150a57059957/comercioLight_Logo__1__BLUE.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-continuum",
+    "name": "Continuum",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-66ce3ef09ac0b1441b19ca2b/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/1c8909c9-e161-4bca-afd4-649b7486a01b/Continuum_Channel_Logo_White.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-cornergas",
+    "name": "Corner Gas",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-66ce3cf459062698a13c39df/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/e6696e27-0079-499b-b4c9-b31300a4b511/FilmRise_CornerGas_Logo_FullColor.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-cosmicfrontiers",
+    "name": "Cosmic Frontiers",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-63616d4c9fdbf7808e22baee/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/b578b0d5-c3c8-4c3e-92bc-120c0c92d02f/Plex_CosmicFrontiers__Logo_DarkBackground_.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-courttvlegendarytrials",
+    "name": "Court TV Legendary Trials",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-648095ad190e97d15c3470e9/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Crime",
+    "logo": "https://provider-static.plex.tv/4/epg/channels/logos/gracenote/44b8c938b34238f227a4030123f8dfcf.png",
+    "description": "Crime • Plex Live TV"
+  },
+  {
+    "id": "plex-cricketgold",
+    "name": "Cricket Gold",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-65e0c8c6d899afe817b9d224/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/d041b4b4-65f0-4862-8d26-a0be4c984e2e/Cricket_Gold_Logo_1-1RDX.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-crimescenetv",
+    "name": "Crime Scene TV",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6615360a8423b8d7e61a099c/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Crime",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/15c628ca-8ef6-4074-873c-8f491ed51f55/crime_scene_tv_white.png",
+    "description": "Crime • Plex Live TV"
+  },
+  {
+    "id": "plex-dancemomsbylifetime",
+    "name": "Dance Moms by Lifetime",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-63ec13cb290593c3fc279f48/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/7f9a1355-d846-451c-a178-ac0fbc19bd18/DanceMoms-Channel-Logo-_All-White_-1500x1000px.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-darkmattertv",
+    "name": "Dark Matter TV",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-5eea605674085f0040ddc7a6/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Sci-Fi & Horror",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/42d62b39-7f22-4113-a8c5-7445f69ca756/dark_matter_tv_logo_dark.png",
+    "description": "Sci-Fi & Horror • Plex Live TV"
+  },
+  {
+    "id": "plex-dateline",
+    "name": "Dateline",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-5fc70600598c41002da3dd19/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Crime",
+    "logo": "https://provider-static.plex.tv/4/epg/channels/logos/gracenote/4edb090c44538616547b7a5eba9a264f.png",
+    "description": "Crime • Plex Live TV"
+  },
+  {
+    "id": "plex-daystartelevisionnetwork",
+    "name": "Daystar Television Network",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-5fc705d7598c41002da3d4dc/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/4/epg/channels/logos/gracenote/4dfb4beb2309c25f40e1dfc66a41fde7.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-dealzonepresentedbyhistory",
+    "name": "Deal Zone Presented By History",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-63c9724c5feb7b9655cb1950/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Documentary",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/cfcbbde8-f58b-48d0-bcd4-d5165a737d4b/DealZone_channel_logo_4c_RDEX.png",
+    "description": "Documentary • Plex Live TV"
+  },
+  {
+    "id": "plex-delito",
+    "name": "Delito",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-69a516217c245b3390e8a4d2/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/b2a18d55-c1c1-47d9-8bfc-50f002b4c030/DelitoLight_Logo__4__RED_RDX.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-dickvandyke",
+    "name": "Dick Van Dyke",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6449369eb3ff17382cae5801/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/03fe73df-6585-49b7-bdd5-5ea605c4086f/FilmRise_DickVanDykeShow_Logo_Color.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-dogsbehavingverybadly",
+    "name": "Dogs Behaving Very Badly",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6b05af8966e9de778601dbae/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Lifestyle",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/50bae5f3-8f97-4dd1-97c2-52c639305b36/Dogs_Behaving_Very_Badly_channel_logo_4c_1500x1000.png",
+    "description": "Lifestyle • Plex Live TV"
+  },
+  {
+    "id": "plex-donttellthebride",
+    "name": "Don't Tell The Bride",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-635847d0d3a668f1cafc1f9d/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/dd9af438-b087-47c9-bd15-d7900fffb640/Plex_LogoWhite_-_Simon_Tuquabo.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-drphil",
+    "name": "Dr. Phil",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-66e4cbef38de9754b6b13e90/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Reality",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/4bb7ff60-6011-4afa-aa7f-70e38e6f4dcf/Plex_BODP_logoWHT_BLUE_1500x1000.png",
+    "description": "Reality • Plex Live TV"
+  },
+  {
+    "id": "plex-dreadtv",
+    "name": "DREAD TV",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-64a04b8a261d597ce8b4c9ec/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/eea34042-e7d4-4059-badc-bd8113e1b037/Dread-White-_-Black-1500x1000.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-earthxtra",
+    "name": "EarthXtra",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-65f0cae2046e6131ecc3183f/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Documentary",
+    "logo": "https://provider-static.plex.tv/6/epg/channels/logos/gracenote/6b0966e5d90288e08bae81a080108d96.png",
+    "description": "Documentary • Plex Live TV"
+  },
+  {
+    "id": "plex-eastenders",
+    "name": "Eastenders",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6ae0f2316d548fc748c934b6/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/650a479f-74a1-4712-bd19-1f650759ac04/EastEnders_Logo_WHITE_BLK_BORDERRDX.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-easylistening",
+    "name": "Easy Listening",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-62ee76b5271f393d2d9f709a/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/9300cb7f-9eef-4e0f-b0d3-d7469da72cda/EASY_LISTENING.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-eddieswonderland",
+    "name": "Eddie's Wonderland",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-618ab1f175913b296fbe56db/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/dd9a627d-2210-4c79-95d9-ff2d359d33e6/Eddies-Wonderland_logo_dark.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-entertains",
+    "name": "Entertains",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-69d57d295a891b1ff36c0c5c/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/4d5fc6d1-628c-459a-afd8-061feab68458/ABC-enertains-logo-dark-mode_wht_pink_text.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-estrellatv",
+    "name": "Estrella TV",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-60089d98f682a3002c34829f/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/images/ott_channels/logos/estrellatv_logo_dark.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-eurohits",
+    "name": "Euro Hits",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-62ee74af52f7d73061eec491/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Music",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/97cac846-984e-4fdc-881a-6d4201d3849f/Euro_hits.png",
+    "description": "Music • Plex Live TV"
+  },
+  {
+    "id": "plex-extremejobs",
+    "name": "Extreme Jobs",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-690ce1d0718f73527d832927/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/7e6d1c65-984f-4293-8a4c-9ddd8a425202/Logo_ExtremeJobs_White_1500x1000_-_Kyle_Van_VonderenRDX.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-fisforfamily",
+    "name": "F is for Family",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6b18ea6265d0dd4bd8e349f1/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Kids & Family",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/c8fd04d5-e9a3-49d2-a0a6-5268223ecd3a/Channel_Logo_F_is_for_Family_Gold.png",
+    "description": "Kids & Family • Plex Live TV"
+  },
+  {
+    "id": "plex-f1channel",
+    "name": "F1 Channel",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6896595a58a6658b3d6a501a/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Sports",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/df07efa9-4dbf-470b-86d6-c12a4a43d18c/F1Channel_1500x1000_for_dark_bgd_-_Eddie_Hunter-Higgins.png",
+    "description": "Sports • Plex Live TV"
+  },
+  {
+    "id": "plex-farscape",
+    "name": "Farscape",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-635195e9ccee3e1547a8831a/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/77115f01-d00a-4ef0-bb00-dcb3896e1c09/f5c7ee72e5a980b3ac2a31fd94e112e8.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-fashiontv",
+    "name": "FashionTV",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6490c01f3b3ce9e1aaad95be/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Lifestyle",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/47127441-d5b6-42a3-b641-a7c076d20940/Fashion_PNG_w__transparent_background__All_white_Logo_for_Attribution__-_Yuri_Alexandrov.png",
+    "description": "Lifestyle • Plex Live TV"
+  },
+  {
+    "id": "plex-fevatv",
+    "name": "FEVA TV",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6a023b768c3c8db908ecaee4/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/1c871a52-5087-4b97-b8f7-18c2514d664b/1500X1000_PNG_w__transparent_background__Logo_suitable_for_light_backgrounds_.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-fifthgearuk",
+    "name": "Fifth Gear (UK)",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-64106a1075be345a863fe0d7/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/2355a75e-cc71-4f8c-89bb-69587e8e4fc6/5thcd2457359e3d9e7c617b0296c36feb09OG_RDX_Color.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-filmrisecomedy",
+    "name": "FilmRise Comedy",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-68db6a852be6c4ceb7947b9a/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Comedy",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/91ac7a3c-8224-439f-83e9-f6c37eb186da/FilmRise_Comedy_1500x1000_Dark_Logo.png",
+    "description": "Comedy • Plex Live TV"
+  },
+  {
+    "id": "plex-filmriseconcursosdecocina",
+    "name": "FilmRise Concursos de Cocina",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6449369eb3ff17382cae5802/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Movies",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/95e7d138-970f-4e30-b64f-8ed14b6282da/ConcursosDeCocina_1500x1000_Dark_Logo.png",
+    "description": "Movies • Plex Live TV"
+  },
+  {
+    "id": "plex-filmrisedrama",
+    "name": "FilmRise Drama",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-68db6bc5475aa6420c85f232/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Reality",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/bad201f1-05cd-4d1f-be26-3193c343cca2/FilmRise_Drama_1500x1000_Dark_Logo.png",
+    "description": "Reality • Plex Live TV"
+  },
+  {
+    "id": "plex-filmrisekids",
+    "name": "FilmRise Kids",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6449369eb3ff17382cae57ff/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Kids & Family",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/af1f69a0-3453-437e-afcb-d4403d0ff213/FilmRise_Kids_1500x1000_Dark_Logo.png",
+    "description": "Kids & Family • Plex Live TV"
+  },
+  {
+    "id": "plex-filmrisemusic",
+    "name": "FilmRise Music",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-67cbd3318fe3ca436b8b0496/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Music",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/493ff5ec-3bb1-466b-bc61-8dc7013f8cb0/FilmRise_Music_1500x1000_logo_light.png",
+    "description": "Music • Plex Live TV"
+  },
+  {
+    "id": "plex-filmrisescifi",
+    "name": "FilmRise Sci-Fi",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6449369eb3ff17382cae580d/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Sci-Fi & Horror",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/c7722363-8b90-4f9b-a037-5306a5d194c8/FilmRise_SciFi_1500x1000_Light_Logo.png",
+    "description": "Sci-Fi & Horror • Plex Live TV"
+  },
+  {
+    "id": "plex-flashback70s",
+    "name": "Flashback 70s",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-62f15810a3ffe928ef806c75/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Movies",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/32c9c7ca-8544-4434-92c5-9a5dd9577746/flashback_70srdx.png",
+    "description": "Movies • Plex Live TV"
+  },
+  {
+    "id": "plex-france24",
+    "name": "FRANCE 24",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-678fe7959407a53556d3e8eb/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/d5065d4c-eb84-4fd6-862f-655ff5ca01cd/france24fastenglish_logo_dark_-_David_COURET.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-freemoviesplus",
+    "name": "Free Movies Plus",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-636d46934ea1109a7d205a55/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Movies",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/b927ddc8-1ec7-4e82-896c-77028536e891/Free_Movies_plus_1500x1000rdx.png",
+    "description": "Movies • Plex Live TV"
+  },
+  {
+    "id": "plex-freetvbanda",
+    "name": "FreeTV Banda",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-697282d631b12b32a91db6bb/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/a6106bee-f101-428a-a703-38bd10c7b467/FreeTV_Banda__1_.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-freetvdrama",
+    "name": "FreeTV Drama",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6ac7d3f79bc31041616d22a4/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Reality",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/46ce7754-f528-420b-b905-5a4ce8c8bd33/FreeTVDrama_Circle_1500x1000_-_Ralph_Campillo.png",
+    "description": "Reality • Plex Live TV"
+  },
+  {
+    "id": "plex-freetvhorror",
+    "name": "FreeTV Horror",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-69727a4631b12b32a91db6b3/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Sci-Fi & Horror",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/420ddff5-f7d5-4ac5-8a43-722d3c940ed0/FreeTVHorror_Circle_1500x1000_-_Ralph_Campillo_WHITE_ATTRIBUTIONRDX__1_.png",
+    "description": "Sci-Fi & Horror • Plex Live TV"
+  },
+  {
+    "id": "plex-freetvlive",
+    "name": "FreeTV Live",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-697283d831b12b32a91db6bd/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/c76bfce2-95b6-4ce7-b817-2eb3a3de13bf/FreeTV_Live.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-frightflix",
+    "name": "FrightFlix",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-621674502c2627c068e73ada/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/889dcf7a-99ec-425f-8044-087c84e8eefc/FrightFlix_logo_dark.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-ftfsports",
+    "name": "FTF Sports",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-605a309dc5acdc002c7a20aa/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Sports",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/aa1c5515-a30f-4790-a384-ca23a3ba0740/FTFSportsWHT.png",
+    "description": "Sports • Plex Live TV"
+  },
+  {
+    "id": "plex-gatasalvaje",
+    "name": "Gata Salvaje",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-67db5c68d66f778a752f8203/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/d6690839-646f-43fc-bd75-b508f908d1ee/Plex_GataSalvaje_750x500_ChannelLogo_Light_RDX.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-get",
+    "name": "GET",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6933441e4b745570462f3d34/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/c99cdab5-8847-427e-9a14-251a5229f7ba/Plex_GET_Logo_LIGHT_1500x1000.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-ghosthunterschannel",
+    "name": "Ghost Hunters Channel",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-64e405b42b16ff56feb98444/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Sci-Fi & Horror",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/cbf2927e-170a-4c27-b1f5-b629d1c681c0/GhostHunters_Logo_White_1500x1000_Chris.png",
+    "description": "Sci-Fi & Horror • Plex Live TV"
+  },
+  {
+    "id": "plex-glewedtv",
+    "name": "Glewed TV",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-5eea605474085f0040ddc76d/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/d6025660-0b4a-4851-a805-4c61545642f9/glewed-tv.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-glorykickboxing",
+    "name": "GLORY Kickboxing",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-63f914bffe2c3d32e1a7929f/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Sports",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/24dfa4e0-5cba-4f17-afce-f325404ba01a/GLORY_Logo_Light_Nicholas_Olsen.png",
+    "description": "Sports • Plex Live TV"
+  },
+  {
+    "id": "plex-gowild",
+    "name": "Go Wild",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6615360a8423b8d7e61a099b/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/616ccdb3-bc16-4546-bfda-3102d114be5a/Go_Wild_Tilef0c5e75034912cf50d05c24ee0530aa8RDXFINAL.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-gotraveler",
+    "name": "GoTraveler",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-60a53634126de9002e694bc2/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Lifestyle",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/25fe7ecc-9dce-41e3-baea-bb1d5cf49041/GoTraveler_logo_dark_background.png",
+    "description": "Lifestyle • Plex Live TV"
+  },
+  {
+    "id": "plex-greatestholidayhits",
+    "name": "Greatest Holiday Hits",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-61aa97d4113e1e5137fd5325/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Music",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/9dcf883f-642f-4a03-bc1b-4dfeb845b99e/13895_SM_Plex_Logos_GreatestHolidayHits_1500x1000_Dark-Background.png",
+    "description": "Music • Plex Live TV"
+  },
+  {
+    "id": "plex-greenacres",
+    "name": "Green Acres",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-689fb2c329e3c9f1368c04a3/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/9e7083ff-4606-4660-985a-33f1aef8911f/GreenAcres_logo_light_-_Carl_Hoffelder_PURPLERDX.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-growinguphiphop",
+    "name": "Growing Up Hip Hop",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6a8cb463fc51826f5301a156/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Music",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/c3c8801d-fde8-4b88-93a9-206956d39baf/Wetv_GUHH_Yellow_logo.png",
+    "description": "Music • Plex Live TV"
+  },
+  {
+    "id": "plex-hallmarkmoviesmore",
+    "name": "Hallmark Movies & More",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6244cf3c742b0d58cd4f2514/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Movies",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/29af70d1-d3ba-4a16-bc4d-bd99e7e7def4/hallmark-movies-and-more_color.png",
+    "description": "Movies • Plex Live TV"
+  },
+  {
+    "id": "plex-hardknocks",
+    "name": "Hard Knocks",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-5fd115bdb7ef8d002dcf1820/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/images/ott_channels/logos/hardknocks_logo_dark.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-hasbrolegends",
+    "name": "Hasbro Legends",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-69153a4be449c6fdde65a65d/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/3f7bd94d-a610-44a5-b895-609f409644e9/PLEX_Logo_Light_Mode_WHT_TEXT_-_lucas_arechaga.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-hiphoprb",
+    "name": "Hip-Hop/R&B",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-62ee7ae2271f393d2d9f709e/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/2693c8ce-05be-463b-894e-62e3a1f3b834/hip_hop_r_n_b_rdx.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-historysmysteries",
+    "name": "History's Mysteries",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6ae285042db2c23c6e881097/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Documentary",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/ef5da37c-19ae-4457-b99b-2bff909f2a38/Historys_Mysteries_channel_logo_4c_1500x1000.png",
+    "description": "Documentary • Plex Live TV"
+  },
+  {
+    "id": "plex-hitlist",
+    "name": "Hit List",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-61aaa014784a2161d3caf7fd/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/d6d559f3-6a3d-4ce0-839e-55681e4a7928/Hit_List.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-horrorstories",
+    "name": "Horror Stories",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-66b136d2a9ef8c41ec0841ae/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Sci-Fi & Horror",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/3d71d16f-e5cb-4f46-a91e-bc8a0d37030b/HorrorStories_plex_dark_1500x1000.png",
+    "description": "Sci-Fi & Horror • Plex Live TV"
+  },
+  {
+    "id": "plex-hunter",
+    "name": "Hunter",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-66f6b6baac1a1890ef197a4b/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/2e34b413-32fc-4600-8b29-94562670814c/Hunter_Logo_Dark.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-ishouldntbealive",
+    "name": "I Shouldn't Be Alive",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6a10ad97b05301ef36a6a8e6/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/048549fe-9723-418a-be64-e06a2901d377/IShouldntBeAlive_Logo_White_1500x1000_-_Harry_Marshall.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-icepilotsnwt",
+    "name": "Ice Pilots NWT",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-666e1820ce73ed6023b55a11/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/2c49fafe-3ddd-443d-bdaa-c2ad358146cf/channel_logo_1500x1000_light.png.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-ideasen5minutos",
+    "name": "Ideas En 5 Minutos",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-64a355697d24564fba37bab8/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/dfe80db0-76d2-4437-bae4-470236b57cfb/1500x1000_dark_-_Irina_Larionova.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-ifcfilmspicks",
+    "name": "IFC Films Picks",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-5fc705eb052f6f002ef46057/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Movies",
+    "logo": "https://provider-static.plex.tv/9/epg/channels/logos/gracenote/956bc5f750ddad6a83cc2411a447a984.png",
+    "description": "Movies • Plex Live TV"
+  },
+  {
+    "id": "plex-impossiblequizshow",
+    "name": "Impossible - Quiz Show",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6308fa9c0417b7074a4ad959/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/953d835b-1761-4106-8a1f-b8c18894009a/PLEX_IMPOSSIBLE_Logo_Light_1500X1000.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-intheheatofthenightbymgm",
+    "name": "In The Heat Of The Night by MGM",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6876f8e2e50e77c59c8940c0/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/5124527a-f21e-4f9a-b43a-6275fbf1aae3/ITHOTN_logo_dark_-_Carl_HoffelderRDX.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-jadefever",
+    "name": "Jade Fever",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-666e1a2bce73ed6023b55a13/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/abef57ed-8084-4da0-bf57-cf52edf919f7/channel_logo_1500x1000_light.png.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-journy",
+    "name": "Journy",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-5f5132df62fe160040f26bc2/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/e89f105c-49fc-458b-8fb4-7c9056ffb7f1/US_STVP_JOURNY_Logo_1248x400_Colour_ForDarkBG_Primary_-_Brett_ShawRDX.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-joysauce",
+    "name": "JoySauce",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6a0373bd58b72ffa94d84b6a/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/7/epg/channels/logos/gracenote/7aca1592fc47bf951d6dcbf77109a98d.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-jubao",
+    "name": "Jubao",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-639baa971a12420ff66ae7b1/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Entertainment",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/e14f2078-3820-466e-8b9f-41fb618a7ce6/jubao_logo_dark_-_Ali_Clausenrdx_1500x1000.png",
+    "description": "Entertainment • Plex Live TV"
+  },
+  {
+    "id": "plex-judgefaith",
+    "name": "Judge Faith",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-5f5132da62fe160040f26b5b/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Crime",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/7d32af01-5d94-4992-809c-4dd54b7099ea/judge_faith_White.png",
+    "description": "Crime • Plex Live TV"
+  },
+  {
+    "id": "plex-judgejudy",
+    "name": "Judge Judy",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6a3c23ef776737893b3d488f/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Crime",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/0c434858-9cab-4ba6-a5ff-9347b2f337d6/JUDGEJUDY_LIGHT-LOGO_wht.png",
+    "description": "Crime • Plex Live TV"
+  },
+  {
+    "id": "plex-judyjustice",
+    "name": "Judy Justice",
+    "url": "https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6ae2860173700d3e4f499bf5/?X-Plex-Token=hguvbheMhKcak-s7csnW",
+    "category": "Crime",
+    "logo": "https://provider-static.plex.tv/epg/cms/production/14db474d-dc83-4fd4-b33a-1111e63ec96d/JudyJustice_Plex_Logo_White-_Carl_Hoffelder.png",
+    "description": "Crime • Plex Live TV"
+  },
+  {
+    "id": "uslive-3abnenglish",
+    "name": "3ABN English",
+    "url": "https://3abn.bozztv.com/3abn2/3abn_live/smil:3abn_live.smil/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://i.imgur.com/16DMxP4.png",
+    "description": "Religious • Live TV"
+  },
+  {
+    "id": "uslive-3abnfrench",
+    "name": "3ABN French",
+    "url": "https://3abn.bozztv.com/3abn2/Fre_live/smil:Fre_live.smil/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://i.imgur.com/B5gsM7m.png",
+    "description": "Religious • Live TV"
+  },
+  {
+    "id": "uslive-3abnkids",
+    "name": "3ABN Kids",
+    "url": "https://3abn.bozztv.com/3abn2/Kids_live/smil:Kids_live.smil/playlist.m3u8",
+    "category": "Kids & Family",
+    "logo": "https://i.imgur.com/z3npqO1.png",
+    "description": "Animation;Kids;Religious • Live TV"
+  },
+  {
+    "id": "uslive-3abnpraisehimmusicnetwork",
+    "name": "3ABN Praise Him Music Network",
+    "url": "https://3abn.bozztv.com/3abn1/PraiseHim/smil:PraiseHim.smil/playlist.m3u8",
+    "category": "Music",
+    "logo": "https://i.imgur.com/iBcqT8L.png",
+    "description": "Music;Religious • Live TV"
+  },
+  {
+    "id": "uslive-3abnproclaimnetwork",
+    "name": "3ABN Proclaim! Network",
+    "url": "https://3abn.bozztv.com/3abn2/Pro_live/smil:Pro_live.smil/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://i.imgur.com/zUMUNhe.png",
+    "description": "Religious • Live TV"
+  },
+  {
+    "id": "uslive-30adarcizzleoffshore",
+    "name": "30A Darcizzle Offshore",
+    "url": "https://30a-tv.com/darcizzle.m3u8",
+    "category": "Sports",
+    "logo": "https://i.imgur.com/Q4l2uao.png",
+    "description": "Outdoor • Live TV"
+  },
+  {
+    "id": "uslive-30ageorgiahollywoodreview",
+    "name": "30A Georgia Hollywood Review",
+    "url": "https://30a-tv.com/gh.m3u8",
+    "category": "News",
+    "logo": "https://images.axios.com/JiG3RuYBwpU_WZFeU6HHjt03FAU=/111x0:1191x1080/320x320/2023/11/09/1699558891265.jpg",
+    "description": "Entertainment;News • Live TV"
+  },
+  {
+    "id": "uslive-30agolfkingdom",
+    "name": "30A Golf Kingdom",
+    "url": "https://30a-tv.com/feeds/vidaa/golf.m3u8",
+    "category": "Sports",
+    "logo": "https://i.imgur.com/Lv53nh4.png",
+    "description": "Sports • Live TV"
+  },
+  {
+    "id": "uslive-30ainvestmentpitch",
+    "name": "30A Investment Pitch",
+    "url": "https://30a-tv.com/feeds/xodglobal/30atv.m3u8",
+    "category": "Entertainment",
+    "logo": "https://i.imgur.com/CKCtZo7.png",
+    "description": "Business • Live TV"
+  },
+  {
+    "id": "uslive-30alionelnation",
+    "name": "30A Lionel Nation",
+    "url": "https://30a-tv.com/ln.m3u8",
+    "category": "News",
+    "logo": "https://m.media-amazon.com/images/I/71dgsQwVcNL.png",
+    "description": "News • Live TV"
+  },
+  {
+    "id": "uslive-30aloomeredtv",
+    "name": "30A Loomered TV",
+    "url": "https://30a-tv.com/loomer.m3u8",
+    "category": "News",
+    "logo": "https://cbs12.com/resources/media/0c1ecad8-fb09-4bb2-beaa-fc561dfe624a-small21x9_LoomerStill.jpg?1603419052801",
+    "description": "Documentary;News • Live TV"
+  },
+  {
+    "id": "uslive-30aluxelifediscovered",
+    "name": "30A Luxe Life Discovered",
+    "url": "https://30a-tv.com/feeds/vidaa/luxelife.m3u8",
+    "category": "Lifestyle",
+    "logo": "https://m.media-amazon.com/images/I/51FJ5A0mEyL.jpg",
+    "description": "Lifestyle • Live TV"
+  },
+  {
+    "id": "uslive-30amusic",
+    "name": "30A Music",
+    "url": "https://30a-tv.com/music.m3u8",
+    "category": "Music",
+    "logo": "https://i.imgur.com/gNWg9tl.png",
+    "description": "Music • Live TV"
+  },
+  {
+    "id": "uslive-30aridiculoustv",
+    "name": "30A Ridiculous TV",
+    "url": "https://30a-tv.com/feeds/720p/63.m3u8",
+    "category": "Comedy",
+    "logo": "https://30a.media/wp-content/uploads/2023/08/pzaz-30atv-2-230x366-ridiculous.jpg",
+    "description": "Comedy • Live TV"
+  },
+  {
+    "id": "uslive-30asidewalks",
+    "name": "30A Sidewalks",
+    "url": "https://30a-tv.com/sidewalks.m3u8",
+    "category": "Entertainment",
+    "logo": "https://i.imgur.com/HSdwqZN.png",
+    "description": "Entertainment • Live TV"
+  },
+  {
+    "id": "uslive-30atelevisionchannel",
+    "name": "30A Television Channel",
+    "url": "https://30a-tv.com/feeds/masters/30atv.m3u8",
+    "category": "Entertainment",
+    "logo": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTTHiYfIB01K44LIBG81aEGAmDuIWw8MA0f2w&s",
+    "description": "Entertainment • Live TV"
+  },
+  {
+    "id": "uslive-30athebeachshow",
+    "name": "30A The Beach Show",
+    "url": "https://30a-tv.com/beachy.m3u8",
+    "category": "Entertainment",
+    "logo": "https://i.imgur.com/0j5Aget.png",
+    "description": "Shop • Live TV"
+  },
+  {
+    "id": "uslive-30awelovecars",
+    "name": "30A We Love Cars",
+    "url": "https://30a-tv.com/feeds/vidaa/cars.m3u8",
+    "category": "Lifestyle",
+    "logo": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQxroqfE_hvEApKMQx03sSYXPeEh4ClaF5QSa8XfRwJW_So3vfSN0CjqzxN30H-qEBswqU&usqp=CAU",
+    "description": "Auto • Live TV"
+  },
+  {
+    "id": "uslive-aasthainternational576p",
+    "name": "Aastha International (576p)",
+    "url": "https://aasthaott.akamaized.net/110923/smil:aasthausa.smil/playlist.m3u8",
+    "category": "Entertainment",
+    "logo": "https://upload.wikimedia.org/wikipedia/en/thumb/8/86/Aastha_international.png/960px-Aastha_international.png",
+    "description": "Religious • Live TV"
+  },
+  {
+    "id": "uslive-abckaal",
+    "name": "ABC KAAL",
+    "url": "https://amg01942-amg01942c6-stirr-us-10178.playouts.now.amagi.tv/playlist.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/pvXZ8DX.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abckatc",
+    "name": "ABC KATC",
+    "url": "https://amg01438-amg01438c4-vizio-us-10920.playouts.now.amagi.tv/playlist.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/pvXZ8DX.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abckerotv",
+    "name": "ABC KERO-TV",
+    "url": "https://amg01438-amg01438c13-vizio-us-10921.playouts.now.amagi.tv/playlist.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/pvXZ8DX.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abckgtv",
+    "name": "ABC KGTV",
+    "url": "https://amg01438-amg01438c6-vizio-us-10897.playouts.now.amagi.tv/playlist.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/pvXZ8DX.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abckguntv",
+    "name": "ABC KGUN-TV",
+    "url": "https://amg01438-amg01438c3-vizio-us-10813.playouts.now.amagi.tv/playlist.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/pvXZ8DX.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abckitv",
+    "name": "ABC KITV",
+    "url": "https://fuel-streaming-prod01.fuelmedia.io/v1/sem/c4067ddc-0e67-4928-b7ec-624481f721a6.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/pj0O5nu.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abckivitv",
+    "name": "ABC KIVI-TV",
+    "url": "https://amg01438-amg01438c5-vizio-us-10929.playouts.now.amagi.tv/playlist.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/pvXZ8DX.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abckmghtv",
+    "name": "ABC KMGH-TV",
+    "url": "https://content.uplynk.com/channel/64ca339f04964a5e961c3207a7771bf1.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/pvXZ8DX.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abckrgvtv",
+    "name": "ABC KRGV-TV",
+    "url": "https://d3svnrf3rmq619.cloudfront.net/krgv-live/smil:krgv-live.smil/playlist.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/pvXZ8DX.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abckstptv",
+    "name": "ABC KSTP-TV",
+    "url": "https://amg01942-amg01942c2-stirr-us-10173.playouts.now.amagi.tv/playlist.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/pvXZ8DX.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abcktrktv",
+    "name": "ABC KTRK-TV",
+    "url": "https://amg01438-amg01438c18-vizio-us-10901.playouts.now.amagi.tv/playlist.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/pvXZ8DX.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abckxxv",
+    "name": "ABC KXXV",
+    "url": "https://amg01438-amg01438c28-vizio-us-10893.playouts.now.amagi.tv/playlist.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/pvXZ8DX.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abcwbrztv",
+    "name": "ABC WBRZ-TV",
+    "url": "https://d2a6g6zgxepbwi.cloudfront.net/wbrz-edge/weather.stream_360p/playlist.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/n057TgX.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abcwcpotv",
+    "name": "ABC WCPO-TV",
+    "url": "https://amg01438-amg01438c29-vizio-us-10903.playouts.now.amagi.tv/playlist.m3u8",
+    "category": "News",
+    "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/87/WCPO-TV_logo_2020.png/500px-WCPO-TV_logo_2020.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abcwdiodt",
+    "name": "ABC WDIO-DT",
+    "url": "https://amg01942-amg01942c3-stirr-us-10196.playouts.now.amagi.tv/playlist.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/ZQ5uRhr.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abcwewstv",
+    "name": "ABC WEWS-TV",
+    "url": "https://amg01438-amg01438c1-vizio-us-10865.playouts.now.amagi.tv/playlist.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/sUonBr6.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abcwmartv",
+    "name": "ABC WMAR-TV",
+    "url": "https://amg01438-amg01438c22-vizio-us-10908.playouts.now.amagi.tv/playlist.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/pvXZ8DX.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abcwsoctv",
+    "name": "ABC WSOC-TV",
+    "url": "https://cdn-ue1-prod.tsv2.amagi.tv/linear/amg00327-coxmediagroup-wsocbreaking-ono/playlist.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/pvXZ8DX.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abcwtvqdt",
+    "name": "ABC WTVQ-DT",
+    "url": "https://townnews.g-mana.live/media/14d1fd2c-0548-4803-80ad-6657831a7981/main.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/pvXZ8DX.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abcwtxltv",
+    "name": "ABC WTXL-TV",
+    "url": "https://amg01438-amg01438c38-vizio-us-10917.playouts.now.amagi.tv/playlist.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/pvXZ8DX.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abcwway",
+    "name": "ABC WWAY",
+    "url": "https://townnews.g-mana.live/media/027a05c7-43b6-49eb-ad10-a0c0f10a0754/main.m3u8",
+    "category": "News",
+    "logo": "https://i.imgur.com/pvXZ8DX.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-abcnewslive1",
+    "name": "ABC News Live 1",
+    "url": "https://abcnews-livestreams.akamaized.net/out/v1/42a9b78d0a1f4b6599bbdfb1ae512bc4/abcn-live-01-cmaf-manifest/abcn-live-01-index.m3u8",
+    "category": "News",
+    "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/63/ABC_News_Live_logo_2021.svg/960px-ABC_News_Live_logo_2021.svg.png",
+    "description": "News • Live TV"
+  },
+  {
+    "id": "uslive-abcnewslive2",
+    "name": "ABC News Live 2",
+    "url": "https://abcnews-livestreams.akamaized.net/out/v1/d2152c41f0834ad585e5157619b5887b/abcn-live-02-cmaf-manifest/abcn-live-02-index.m3u8",
+    "category": "News",
+    "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/63/ABC_News_Live_logo_2021.svg/960px-ABC_News_Live_logo_2021.svg.png",
+    "description": "News • Live TV"
+  },
+  {
+    "id": "uslive-abcnewslive4",
+    "name": "ABC News Live 4",
+    "url": "https://abcnews-livestreams.akamaized.net/out/v1/73789642c651477a9dda4ddf9e97cebd/abcn-live-04-cmaf-manifest/abcn-live-04-index.m3u8",
+    "category": "News",
+    "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/63/ABC_News_Live_logo_2021.svg/960px-ABC_News_Live_logo_2021.svg.png",
+    "description": "News • Live TV"
+  },
+  {
+    "id": "uslive-abcnewslive5",
+    "name": "ABC News Live 5",
+    "url": "https://abcnews-livestreams.akamaized.net/out/v1/173a6e46d5c5423d9611bc7fb7899c73/abcn-live-05-cmaf-manifest/abcn-live-05-index.m3u8",
+    "category": "News",
+    "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/63/ABC_News_Live_logo_2021.svg/960px-ABC_News_Live_logo_2021.svg.png",
+    "description": "News • Live TV"
+  },
+  {
+    "id": "uslive-abcnewslive6",
+    "name": "ABC News Live 6",
+    "url": "https://abcnews-livestreams.akamaized.net/out/v1/9a9ee355c85a41139f57059aa69e2dbb/abcn-live-06-cmaf-manifest/abcn-live-06-index.m3u8",
+    "category": "News",
+    "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/63/ABC_News_Live_logo_2021.svg/960px-ABC_News_Live_logo_2021.svg.png",
+    "description": "News • Live TV"
+  },
+  {
+    "id": "uslive-abcnewslive7",
+    "name": "ABC News Live 7",
+    "url": "https://abcnews-livestreams.akamaized.net/out/v1/154d2c2958f641ebaff682b130320ea5/abcn-live-07-cmaf-manifest/abcn-live-07-index.m3u8",
+    "category": "News",
+    "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/63/ABC_News_Live_logo_2021.svg/960px-ABC_News_Live_logo_2021.svg.png",
+    "description": "News • Live TV"
+  },
+  {
+    "id": "uslive-abcnewslive8",
+    "name": "ABC News Live 8",
+    "url": "https://abcnews-livestreams.akamaized.net/out/v1/b95119c72ad7477ca49c4d9dfd1271d5/abcn-live-08-cmaf-manifest/abcn-live-08-index.m3u8",
+    "category": "News",
+    "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/63/ABC_News_Live_logo_2021.svg/960px-ABC_News_Live_logo_2021.svg.png",
+    "description": "News • Live TV"
+  },
+  {
+    "id": "uslive-abcnewslive9",
+    "name": "ABC News Live 9",
+    "url": "https://abcnews-livestreams.akamaized.net/out/v1/4122fc2fd19e4064861b3c6a096286fb/abcn-live-09-cmaf-manifest/abcn-live-09-index.m3u8",
+    "category": "News",
+    "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/63/ABC_News_Live_logo_2021.svg/960px-ABC_News_Live_logo_2021.svg.png",
+    "description": "News • Live TV"
+  },
+  {
+    "id": "uslive-abcnewslive10",
+    "name": "ABC News Live 10",
+    "url": "https://abcnews-livestreams.akamaized.net/out/v1/6a597119dbd5428a82dc11a2f514a1a2/abcn-live-10-cmaf-manifest/abcn-live-10-index.m3u8",
+    "category": "News",
+    "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/63/ABC_News_Live_logo_2021.svg/960px-ABC_News_Live_logo_2021.svg.png",
+    "description": "News • Live TV"
+  },
+  {
+    "id": "uslive-abhptv",
+    "name": "ABHP TV",
+    "url": "https://vietprocast.app/hls/abhp/index.m3u8",
+    "category": "Entertainment",
+    "logo": "https://i.imgur.com/QznvBD7.png",
+    "description": "Religious • Live TV"
+  },
+  {
+    "id": "uslive-abnafghanistan",
+    "name": "ABN Afghanistan",
+    "url": "https://mediaserver.abnvideos.com/streams/abnafghanistan.m3u8",
+    "category": "Entertainment",
+    "logo": "https://i.imgur.com/LI30mAt.png",
+    "description": "Religious • Live TV"
+  },
+  {
+    "id": "uslive-abnafrica",
+    "name": "ABN Africa",
+    "url": "https://mediaserver.abnvideos.com/streams/abnafrica.m3u8",
+    "category": "Entertainment",
+    "logo": "https://i.imgur.com/SLrX8Ef.png",
+    "description": "Religious • Live TV"
+  },
+  {
+    "id": "uslive-abnbiblemovieschannel",
+    "name": "ABN Bible Movies Channel",
+    "url": "https://mediaserver.abnvideos.com/streams/abnbiblemovies.m3u8",
+    "category": "Movies",
+    "logo": "https://i.imgur.com/NCqZdaL.png",
+    "description": "Movies;Religious • Live TV"
+  },
+  {
+    "id": "uslive-abnchina",
+    "name": "ABN China",
+    "url": "https://mediaserver.abnvideos.com/streams/abnchina.m3u8",
+    "category": "Entertainment",
+    "logo": "https://i.imgur.com/zagVLQH.png",
+    "description": "Religious • Live TV"
+  },
+  {
+    "id": "uslive-abntvindia",
+    "name": "ABN TV India",
+    "url": "https://mediaserver.abnvideos.com/streams/abntvindia.m3u8",
+    "category": "Entertainment",
+    "logo": "https://i.imgur.com/VcZn60X.png",
+    "description": "Religious • Live TV"
+  },
+  {
+    "id": "uslive-abnurdu",
+    "name": "ABN Urdu",
+    "url": "https://mediaserver.abnvideos.com/streams/abnurdu.m3u8",
+    "category": "Entertainment",
+    "logo": "https://i.imgur.com/Y9ScPIl.png",
+    "description": "Religious • Live TV"
+  },
+  {
+    "id": "uslive-absoluterealitybywetv",
+    "name": "Absolute Reality by WE TV",
+    "url": "https://amc-absolutereality-1-us.plex.wurl.tv/playlist.m3u8",
+    "category": "Reality",
+    "logo": "https://i.imgur.com/Gtwk8ic.png",
+    "description": "Entertainment • Live TV"
+  },
+  {
+    "id": "uslive-acapulcoshoreus",
+    "name": "Acapulco Shore US",
+    "url": "https://jmp2.uk/plu-64dab1f835425100080e1e7b.m3u8",
+    "category": "Entertainment",
+    "logo": "https://images.pluto.tv/channels/61a52615cbef2500072876e2/colorLogoPNG_1756972226445.png",
+    "description": "Series • Live TV"
+  },
+  {
+    "id": "uslive-access4pac",
+    "name": "Access 4 PAC",
+    "url": "https://reflect-channel18vod-springfield-il-us.cablecast.tv/live-16/live/stream-4/live.m3u8",
+    "category": "Sports",
+    "logo": "https://i.imgur.com/DQu3gES.png",
+    "description": "General • Live TV"
+  },
+  {
+    "id": "uslive-access19",
+    "name": "Access 19",
+    "url": "https://reflect-montgomerycommunitymedia.cablecast.tv/live-8/live/stream-3/live.m3u8",
+    "category": "Sports",
+    "logo": "https://i.imgur.com/7F4LJMT.png",
+    "description": "General • Live TV"
+  }
+]

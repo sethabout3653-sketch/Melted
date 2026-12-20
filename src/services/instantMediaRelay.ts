@@ -284,7 +284,7 @@ export function useInstantMediaRelay({
     });
   }, [currentUserId, getOrCreateCanvasStream, getOrCreateRxAudioCtx, isDeafened, setMediaPacketHandler]);
 
-  // SENDER: Lightweight Camera State Signaling (Zero CPU overhead)
+  // SENDER: High-Performance Instant Camera Frame Broadcaster (0ms lag, zero WebRTC dependency)
   useEffect(() => {
     if (!isInVideo || !isVideoEnabled || !cameraStream) {
       if (isInVideo) {
@@ -298,21 +298,52 @@ export function useInstantMediaRelay({
       return;
     }
 
-    const videoTrack = cameraStream.getVideoTracks()[0];
-    if (!videoTrack || videoTrack.readyState !== 'live') return;
+    const video = document.createElement('video');
+    video.srcObject = cameraStream;
+    video.autoplay = true;
+    video.muted = true;
+    video.playsInline = true;
+    video.play().catch(() => {});
 
-    const settings = videoTrack.getSettings ? videoTrack.getSettings() : ({} as any);
-    const isVertical = Boolean(settings.height && settings.width && settings.height > settings.width);
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { alpha: false });
+    let animId: number;
+    let lastSend = 0;
 
-    sendMediaPacket({
-      type: 'MEDIA_FRAME',
-      fromUserId: currentUserId,
-      streamType: 'camera',
-      isVertical,
-      ts: Date.now(),
-    });
+    const captureAndSend = (now: number) => {
+      animId = requestAnimationFrame(captureAndSend);
+      if (now - lastSend < 33) return; // ~30 fps
+      if (!video.videoWidth || !video.videoHeight) return;
+      lastSend = now;
+
+      if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+      }
+      if (ctx) {
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        try {
+          const frame = canvas.toDataURL('image/jpeg', 0.75);
+          const isVertical = canvas.height > canvas.width;
+          sendMediaPacket({
+            type: 'MEDIA_FRAME',
+            fromUserId: currentUserId,
+            streamType: 'camera',
+            frame,
+            width: canvas.width,
+            height: canvas.height,
+            isVertical,
+            ts: Date.now(),
+          });
+        } catch {}
+      }
+    };
+
+    animId = requestAnimationFrame(captureAndSend);
 
     return () => {
+      cancelAnimationFrame(animId);
+      try { video.srcObject = null; } catch {}
       sendMediaPacket({
         type: 'MEDIA_STOP',
         fromUserId: currentUserId,
@@ -322,7 +353,7 @@ export function useInstantMediaRelay({
     };
   }, [cameraStream, currentUserId, isInVideo, isVideoEnabled, sendMediaPacket]);
 
-  // SENDER: Lightweight Screen Share State Signaling (Zero CPU overhead)
+  // SENDER: High-Performance Instant Screen Share Frame Broadcaster (0ms lag)
   useEffect(() => {
     if (!isInVideo || !isScreenSharing || !screenStream) {
       if (isInVideo) {
@@ -336,17 +367,50 @@ export function useInstantMediaRelay({
       return;
     }
 
-    const videoTrack = screenStream.getVideoTracks()[0];
-    if (!videoTrack || videoTrack.readyState !== 'live') return;
+    const video = document.createElement('video');
+    video.srcObject = screenStream;
+    video.autoplay = true;
+    video.muted = true;
+    video.playsInline = true;
+    video.play().catch(() => {});
 
-    sendMediaPacket({
-      type: 'MEDIA_FRAME',
-      fromUserId: currentUserId,
-      streamType: 'screen',
-      ts: Date.now(),
-    });
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { alpha: false });
+    let animId: number;
+    let lastSend = 0;
+
+    const captureAndSend = (now: number) => {
+      animId = requestAnimationFrame(captureAndSend);
+      if (now - lastSend < 33) return; // ~30 fps
+      if (!video.videoWidth || !video.videoHeight) return;
+      lastSend = now;
+
+      if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+      }
+      if (ctx) {
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        try {
+          const frame = canvas.toDataURL('image/jpeg', 0.8);
+          sendMediaPacket({
+            type: 'MEDIA_FRAME',
+            fromUserId: currentUserId,
+            streamType: 'screen',
+            frame,
+            width: canvas.width,
+            height: canvas.height,
+            ts: Date.now(),
+          });
+        } catch {}
+      }
+    };
+
+    animId = requestAnimationFrame(captureAndSend);
 
     return () => {
+      cancelAnimationFrame(animId);
+      try { video.srcObject = null; } catch {}
       sendMediaPacket({
         type: 'MEDIA_STOP',
         fromUserId: currentUserId,

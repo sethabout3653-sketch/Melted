@@ -1,15 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
-import { X, Play, Star } from 'lucide-react';
-import { tmdbService, TMDBMedia, TMDBEpisode, getBackdropUrl, getPosterUrl } from '../services/tmdbService';
+import { X, Play, Star, ExternalLink } from 'lucide-react';
+import { tmdbService, TMDBMedia, TMDBEpisode, WatchmodeSource, getBackdropUrl, getPosterUrl } from '../services/tmdbService';
 import { watchHistoryService } from '../services/watchHistoryService';
 import { gentleSpring, smoothEase } from '../utils/animations';
 
 interface MediaDetailModalProps {
   media: TMDBMedia;
   onClose: () => void;
-  onPlay: (season: number, episode: number) => void;
+  onPlay: (season: number, episode: number, enrichedMedia?: TMDBMedia) => void;
   onSelectMedia?: (media: TMDBMedia) => void;
 }
 
@@ -18,6 +18,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
   const [cast, setCast] = useState<{ id: number; name: string; character: string; profile_path: string | null }[]>([]);
   const [contentRating, setContentRating] = useState<string | null>(media.content_rating || null);
   const [recommendations, setRecommendations] = useState<TMDBMedia[]>([]);
+  const [watchSources, setWatchSources] = useState<WatchmodeSource[]>(media.sources || []);
   const [seasonEpisodes, setSeasonEpisodes] = useState<TMDBEpisode[]>([]);
   const [selectedSeason, setSelectedSeason] = useState<number>(() => {
     const saved = watchHistoryService.getLatest(media.id, 'tv');
@@ -38,6 +39,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
     setContentRating(media.content_rating || null);
     setCast([]);
     setRecommendations([]);
+    setWatchSources(media.sources || []);
     setSeasonEpisodes([]);
     const saved = watchHistoryService.getLatest(media.id, 'tv');
     setSelectedSeason(saved?.season || 1);
@@ -54,27 +56,31 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
 
   useEffect(() => {
     let cancelled = false;
-    const loadDetails = async () => {
-      setIsLoading(true);
-      const mType: 'movie' | 'tv' =
-        media.media_type === 'tv' || (media.media_type !== 'movie' && (!!media.first_air_date || (!media.title && !!media.name)))
-          ? 'tv'
-          : 'movie';
-      try {
-        const [fullDetails, cList, rating, recs] = await Promise.all([
-          mType === 'tv' ? tmdbService.getTVDetails(media.id) : tmdbService.getMovieDetails(media.id),
-          tmdbService.getCredits(media.id, mType),
-          media.content_rating ? Promise.resolve(media.content_rating) : tmdbService.getContentRating(media.id, mType),
-          tmdbService.getRecommendations(media.id, mType),
-        ]);
+    tmdbService.rememberWatchmodeId(media);
+    const mType: 'movie' | 'tv' =
+      media.media_type === 'tv' || (media.media_type !== 'movie' && (!!media.first_air_date || (!media.title && !!media.name)))
+        ? 'tv'
+        : 'movie';
 
+    setIsLoading(true);
+
+    // 1. Primary details first — update modal immediately without waiting for cast/similar
+    const detailsReq = mType === 'tv' ? tmdbService.getTVDetails(media.id) : tmdbService.getMovieDetails(media.id);
+    detailsReq
+      .then((fullDetails) => {
         if (cancelled) return;
         if (fullDetails) {
-          setDetailedMedia(fullDetails);
+          setDetailedMedia((prev) => ({
+            ...fullDetails,
+            poster_path: prev.poster_path || fullDetails.poster_path,
+            backdrop_path:
+              prev.backdrop_path && prev.backdrop_path !== prev.poster_path
+                ? prev.backdrop_path
+                : fullDetails.backdrop_path || prev.backdrop_path,
+          }));
+          setWatchSources(Array.isArray(fullDetails.sources) ? fullDetails.sources : []);
           if (fullDetails.content_rating) {
             setContentRating(fullDetails.content_rating);
-          } else if (rating) {
-            setContentRating(rating);
           }
           if (mType === 'tv') {
             const validSeasonsList = (fullDetails.seasons || [])
@@ -85,20 +91,36 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
               validSeasonsList.some((s) => s.season_number === prev) ? prev : firstSeason
             );
           }
-        } else if (rating) {
-          setContentRating(rating);
         }
-        setCast(cList);
-        setRecommendations(recs);
-      } catch (e) {
+        if (!fullDetails?.sources?.length) {
+          tmdbService.getTitleSources(media.id, mType).then((srcs) => {
+            if (!cancelled && srcs.length > 0) setWatchSources(srcs);
+          }).catch(() => {});
+        }
+      })
+      .catch((e) => {
         console.warn('Failed to load modal details:', e);
-      } finally {
+      })
+      .finally(() => {
         if (!cancelled) setIsLoading(false);
-      }
-    };
-    void loadDetails();
+      });
+
+    // 2. Cast loads independently
+    tmdbService.getCredits(media.id, mType)
+      .then((cList) => {
+        if (!cancelled) setCast(cList);
+      })
+      .catch(() => {});
+
+    // 3. Recommendations stream in last without blocking the modal
+    tmdbService.getRecommendations(media.id, mType)
+      .then((recs) => {
+        if (!cancelled) setRecommendations(recs);
+      })
+      .catch(() => {});
+
     return () => { cancelled = true; };
-  }, [media.id, media.media_type, media.first_air_date, media.title, media.name, media.content_rating]);
+  }, [media.id, media.watchmode_id, media.media_type, media.first_air_date, media.title, media.name, media.content_rating]);
 
   useEffect(() => {
     if (!isTV) return;
@@ -122,6 +144,24 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
     .sort((a, b) => a.season_number - b.season_number);
   const runtimeMinutes = detailedMedia.runtime || detailedMedia.episode_run_time?.[0] || 0;
   const releaseYear = (detailedMedia.release_date || detailedMedia.first_air_date || '').slice(0, 4);
+  const safeExternalUrl = (raw?: string | null): string | null => {
+    if (!raw) return null;
+    try {
+      const parsed = new URL(raw);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null;
+    } catch {
+      return null;
+    }
+  };
+  const safeTrailerUrl = safeExternalUrl(detailedMedia.trailer);
+  const formatSourceType = (type: string): string => {
+    if (type === 'sub') return 'Stream';
+    if (type === 'free') return 'Free';
+    if (type === 'tve') return 'TV';
+    if (type === 'rent') return 'Rent';
+    if (type === 'buy') return 'Buy';
+    return type || 'Watch';
+  };
 
   const modalContent = (
     <motion.div
@@ -218,16 +258,32 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                 </div>
               </div>
 
-              {/* Play Button */}
+              {/* Play & Trailer Buttons */}
               <div className="flex items-center gap-3 w-full sm:w-auto shrink-0">
                 <button
                   type="button"
-                  onClick={() => onPlay(selectedSeason, selectedEpisode)}
+                  onClick={() =>
+                    onPlay(selectedSeason, selectedEpisode, {
+                      ...detailedMedia,
+                      sources: watchSources.length > 0 ? watchSources : detailedMedia.sources,
+                    })
+                  }
                   className="press inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl bg-white hover:bg-slate-200 text-slate-950 font-semibold text-sm sm:text-[15px] shadow-xl transition-colors cursor-pointer shrink-0 flex-1 sm:flex-initial min-h-[44px]"
                 >
                   <Play className="w-4 h-4 fill-current" />
                   {isTV ? `Play S${selectedSeason} E${selectedEpisode}` : 'Watch now'}
                 </button>
+                {safeTrailerUrl && (
+                  <a
+                    href={safeTrailerUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="press inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-sm border border-white/15 transition-colors cursor-pointer shrink-0 min-h-[44px]"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    Trailer
+                  </a>
+                )}
               </div>
             </div>
           </div>
@@ -247,6 +303,12 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                     {detailedMedia.genres.map((g) => g.name).join(' · ')}
                   </p>
                 )}
+
+                {detailedMedia.will_you_like_this && (
+                  <p className="text-xs text-white/60 leading-relaxed pt-1 border-t border-white/10">
+                    {detailedMedia.will_you_like_this}
+                  </p>
+                )}
               </div>
 
               {/* Meta Details Card */}
@@ -260,11 +322,17 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                 )}
                 {detailedMedia.vote_average > 0 && (
                   <div className="flex items-center justify-between">
-                    <span className="text-white/50">TMDB Score</span>
+                    <span className="text-white/50">User Score</span>
                     <span className="font-bold text-amber-400 flex items-center gap-1 tabular-nums">
                       <Star className="w-3.5 h-3.5 fill-current" />
-                      {detailedMedia.vote_average.toFixed(1)} / 10 ({detailedMedia.vote_count?.toLocaleString() || 0})
+                      {detailedMedia.vote_average.toFixed(1)} / 10
                     </span>
+                  </div>
+                )}
+                {typeof detailedMedia.critic_score === 'number' && detailedMedia.critic_score > 0 && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-white/50">Critic Score</span>
+                    <span className="font-bold text-emerald-400 tabular-nums">{detailedMedia.critic_score}%</span>
                   </div>
                 )}
                 {releaseYear && (
@@ -273,14 +341,78 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                     <span className="font-semibold text-white">{detailedMedia.release_date || detailedMedia.first_air_date}</span>
                   </div>
                 )}
+                {detailedMedia.networks && detailedMedia.networks.length > 0 && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-white/50">Network</span>
+                    <span className="font-semibold text-white truncate">{detailedMedia.networks.join(', ')}</span>
+                  </div>
+                )}
                 {isTV && detailedMedia.number_of_seasons && (
                   <div className="flex items-center justify-between">
                     <span className="text-white/50">Seasons</span>
-                    <span className="font-semibold text-white">{detailedMedia.number_of_seasons} ({detailedMedia.number_of_episodes || 0} episodes)</span>
+                    <span className="font-semibold text-white">
+                      {detailedMedia.number_of_seasons}
+                      {detailedMedia.number_of_episodes ? ` (${detailedMedia.number_of_episodes} episodes)` : ''}
+                    </span>
                   </div>
                 )}
               </div>
             </div>
+
+            {/* Watchmode Streaming Availability */}
+            {watchSources.length > 0 && (
+              <div className="space-y-3">
+                <h3 className="text-xs font-bold text-white/50 uppercase tracking-wider">Where to Watch</h3>
+                <div className="flex flex-wrap gap-2.5">
+                  {watchSources.slice(0, 12).map((src) => {
+                    const href = safeExternalUrl(src.web_url);
+                    const inner = (
+                      <>
+                        {src.logo_100px && (
+                          <img
+                            src={src.logo_100px}
+                            alt={src.name}
+                            className="w-6 h-6 rounded-md object-contain bg-white/10 shrink-0"
+                            loading="lazy"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-white truncate">{src.name}</div>
+                          <div className="text-[10px] text-white/55 flex items-center gap-1.5">
+                            <span>{formatSourceType(src.type)}</span>
+                            {src.format ? <span>· {src.format}</span> : null}
+                            {typeof src.price === 'number' ? <span>· ${src.price.toFixed(2)}</span> : null}
+                          </div>
+                        </div>
+                        {href && <ExternalLink className="w-3 h-3 text-white/40 ml-1 shrink-0" />}
+                      </>
+                    );
+                    const key = `${src.source_id}-${src.type}-${src.region}`;
+                    if (href) {
+                      return (
+                        <a
+                          key={key}
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 hover:border-white/25 transition-colors cursor-pointer"
+                        >
+                          {inner}
+                        </a>
+                      );
+                    }
+                    return (
+                      <div
+                        key={key}
+                        className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/5 border border-white/10"
+                      >
+                        {inner}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Hulu / Disney+ Style Episodes Grid with Thumbnails */}
             {isTV && (
@@ -316,7 +448,10 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                         type="button"
                         onClick={() => {
                           setSelectedEpisode(ep.episode_number);
-                          onPlay(selectedSeason, ep.episode_number);
+                          onPlay(selectedSeason, ep.episode_number, {
+                            ...detailedMedia,
+                            sources: watchSources.length > 0 ? watchSources : detailedMedia.sources,
+                          });
                         }}
                         className={`group text-left rounded-xl overflow-hidden border transition-all cursor-pointer flex flex-col ${
                           isSelected
@@ -346,9 +481,17 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                           </div>
                         </div>
                         <div className="p-3 space-y-1">
-                          <h4 className="text-xs font-bold text-white truncate">
-                            {ep.episode_number}. {ep.name}
-                          </h4>
+                          <div className="flex items-center justify-between gap-2">
+                            <h4 className="text-xs font-bold text-white truncate">
+                              {ep.episode_number}. {ep.name}
+                            </h4>
+                            {ep.runtime ? (
+                              <span className="text-[10px] text-white/45 shrink-0 tabular-nums">{ep.runtime}m</span>
+                            ) : null}
+                          </div>
+                          {ep.air_date && (
+                            <p className="text-[10px] text-white/40 tabular-nums">{ep.air_date}</p>
+                          )}
                           <p className="text-[11px] text-white/60 line-clamp-2 leading-snug">
                             {ep.overview || 'Click to play episode'}
                           </p>

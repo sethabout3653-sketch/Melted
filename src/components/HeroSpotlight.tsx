@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { Play, Zap } from 'lucide-react';
+import { Play } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { GameItem } from '../types/game';
-import { entryVariants, hoverTransition, cardHover } from '../utils/animations';
+import { smoothEase } from '../utils/animations';
 
 interface HeroSpotlightProps {
   featuredGames: GameItem[];
@@ -20,65 +20,77 @@ export const HeroSpotlight: React.FC<HeroSpotlightProps> = React.memo(({
   const activeGame = featuredGames[selectedIndex] || featuredGames[0];
 
   return (
-    <div className="relative mb-20 overflow-hidden rounded-[40px] bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800/80 p-8 lg:p-16 shadow-[0_40px_80px_-20px_rgba(0,0,0,0.05)] dark:shadow-none">
-      {/* Background soft glow */}
-      <div className="absolute top-0 right-0 w-full h-full bg-gradient-to-br from-blue-50/30 dark:from-blue-900/10 via-transparent to-transparent pointer-events-none" />
-
-      <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-16 items-center">
-        
+    <section className="relative mb-12 overflow-hidden rounded-3xl bg-white dark:bg-[#14171f] border border-slate-200/80 dark:border-white/[0.08] p-6 sm:p-8 lg:p-10">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
         {/* Left Column: Content */}
-        <div className="lg:col-span-6 space-y-10">
+        <div className="lg:col-span-6 space-y-5">
           <AnimatePresence mode="wait">
             <motion.div
               key={activeGame.id}
-              variants={entryVariants}
-              initial="hidden"
-              animate="visible"
-              exit={{ opacity: 0, x: -20 }}
-              custom={0}
-              className="space-y-6"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2, ease: smoothEase }}
+              className="space-y-3"
             >
-              <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-900/30 border border-blue-100 dark:border-blue-800 text-cyan-500 dark:text-cyan-300 text-[11px] font-black uppercase tracking-[0.2em]">
-                <Zap className="w-3.5 h-3.5 fill-current" />
-                Featured Experience
-              </div>
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Editor's pick{activeGame.category ? ` · ${activeGame.category}` : ''}
+              </p>
 
-              <h2 className="text-5xl sm:text-6xl lg:text-7xl font-black text-slate-900 dark:text-white tracking-tight font-heading leading-[1.05]">
+              <h2 className="text-3xl sm:text-4xl lg:text-5xl font-semibold text-slate-900 dark:text-white tracking-tight leading-[1.1] [text-wrap:balance]">
                 {activeGame.name}
               </h2>
-              
-              <p className="text-xl text-slate-500 dark:text-slate-400 max-w-xl font-medium leading-relaxed">
-                Interactive educational modules, logic challenges, and study resources designed for student engagement.
+
+              <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 max-w-lg leading-relaxed">
+                Jump right in — loads fast in your browser with full keyboard and controller support.
               </p>
             </motion.div>
           </AnimatePresence>
 
-          {/* Action CTAs */}
-          <div className="flex flex-wrap items-center gap-6">
-            <motion.button
+          <div className="flex flex-wrap items-center gap-4 pt-1">
+            <button
               type="button"
-              whileHover={{ scale: 1.04, y: -2 }}
-              whileTap={{ scale: 0.96 }}
-              transition={hoverTransition}
               onClick={() => onPlay(activeGame)}
-              className="px-10 py-5 bg-cyan-500 hover:bg-blue-700 text-white text-base font-black rounded-2xl shadow-2xl shadow-cyan-500/30 transition-colors duration-150 cursor-pointer font-heading tracking-tight border border-cyan-400 will-change-transform"
+              className="press inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 text-sm font-semibold transition-colors cursor-pointer"
             >
-              Start Playing Now
-            </motion.button>
+              <Play className="w-4 h-4 fill-current" />
+              <span>Play now</span>
+            </button>
+
+            {featuredGames.length > 1 && (
+              <div className="flex items-center gap-2">
+                {featuredGames.slice(0, 5).map((game, idx) => {
+                  const isSelected = selectedIndex === idx;
+                  return (
+                    <button
+                      key={game.id}
+                      type="button"
+                      onClick={() => setSelectedIndex(idx)}
+                      aria-label={`Show ${game.name}`}
+                      className={`h-2 rounded-full transition-all duration-200 cursor-pointer ${
+                        isSelected
+                          ? 'w-7 bg-[var(--brand-blue)]'
+                          : 'w-2 bg-slate-300 dark:bg-white/20 hover:bg-slate-400 dark:hover:bg-white/35'
+                      }`}
+                      title={game.name}
+                    />
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Right Column: Visual */}
+        {/* Right Column: Artwork */}
         <div className="lg:col-span-6">
           <AnimatePresence mode="wait">
-            <motion.div 
+            <motion.div
               key={activeGame.id}
-              initial={{ opacity: 0, scale: 0.8, rotate: -3 }}
-              animate={{ opacity: 1, scale: 1, rotate: 0 }}
-              exit={{ opacity: 0, scale: 1.2, rotate: 3 }}
-              whileHover={cardHover}
-              transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
-              className="relative aspect-square sm:aspect-[4/3] rounded-[48px] overflow-hidden bg-slate-50 dark:bg-slate-950 border-4 border-white dark:border-slate-800 shadow-2xl shadow-slate-200/60 dark:shadow-none group cursor-pointer will-change-transform"
+              initial={{ opacity: 0, scale: 0.98 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.98 }}
+              transition={{ duration: 0.24, ease: smoothEase }}
+              className="relative aspect-[16/10] rounded-2xl overflow-hidden bg-slate-100 dark:bg-[#0d1017] border border-slate-200/70 dark:border-white/[0.08] group cursor-pointer"
               onClick={() => onPlay(activeGame)}
             >
               <img
@@ -96,39 +108,18 @@ export const HeroSpotlight: React.FC<HeroSpotlightProps> = React.memo(({
                     target.src = activeGame.localCover;
                   }
                 }}
-                className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
+                className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03]"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-slate-900/60 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end p-10">
-                <div className="text-white font-heading">
-                  <div className="text-3xl font-black">{activeGame.name}</div>
-                  <div className="text-sm font-bold opacity-80 uppercase tracking-widest mt-1">Ready to stream</div>
+              <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-end p-6">
+                <div className="text-white">
+                  <div className="text-lg font-semibold leading-tight">{activeGame.name}</div>
+                  <div className="text-xs text-white/80 mt-0.5">Click to play</div>
                 </div>
               </div>
             </motion.div>
           </AnimatePresence>
-
-          {/* Quick pickers underneath - GPU safe transform */}
-          <div className="flex items-center gap-3 mt-8 px-4 justify-center lg:justify-start">
-            {featuredGames.slice(0, 5).map((game, idx) => {
-              const isSelected = selectedIndex === idx;
-              return (
-                <button
-                  key={game.id}
-                  type="button"
-                  onClick={() => setSelectedIndex(idx)}
-                  className={`h-3 rounded-full transition-all duration-200 cursor-pointer ${
-                    isSelected ? 'w-10 bg-cyan-500' : 'w-3 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600'
-                  }`}
-                  title={game.name}
-                />
-              );
-            })}
-          </div>
         </div>
-
       </div>
-    </div>
+    </section>
   );
 });
-
-

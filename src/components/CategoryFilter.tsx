@@ -91,7 +91,7 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = React.memo(({
 
       {/* Sort Selector */}
       <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
-        <span className="text-xs font-medium text-slate-400 dark:text-slate-500">Sort</span>
+        <span className="text-xs font-medium text-slate-400 dark:text-slate-500">Order</span>
         <div className="flex items-center gap-1.5">
           <div className="relative">
             <select
@@ -100,10 +100,10 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = React.memo(({
               aria-label="Sort games"
               className="appearance-none bg-slate-100/90 hover:bg-slate-200/60 dark:bg-white/[0.05] dark:hover:bg-white/[0.08] text-slate-800 dark:text-slate-100 font-medium pl-3.5 pr-8 py-1.5 rounded-xl border border-slate-200/80 dark:border-white/[0.08] focus:border-[var(--brand-blue)]/70 focus:outline-none cursor-pointer text-[13px] transition-colors duration-150 min-h-[36px]"
             >
-              <option value="random" className="bg-white dark:bg-[#171a22] text-slate-900 dark:text-white">Random</option>
+              <option value="random" className="bg-white dark:bg-[#171a22] text-slate-900 dark:text-white">Shuffled</option>
               <option value="popular" className="bg-white dark:bg-[#171a22] text-slate-900 dark:text-white">Popular</option>
-              <option value="alpha-asc" className="bg-white dark:bg-[#171a22] text-slate-900 dark:text-white">A – Z</option>
-              <option value="alpha-desc" className="bg-white dark:bg-[#171a22] text-slate-900 dark:text-white">Z – A</option>
+              <option value="alpha-asc" className="bg-white dark:bg-[#171a22] text-slate-900 dark:text-white">A to Z</option>
+              <option value="alpha-desc" className="bg-white dark:bg-[#171a22] text-slate-900 dark:text-white">Z to A</option>
             </select>
             <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
@@ -111,9 +111,9 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = React.memo(({
             <button
               type="button"
               onClick={onReshuffle}
-              title="Shuffle games"
+              title="Shuffle again"
               aria-label="Shuffle game order"
-              className="press flex items-center justify-center w-9 h-9 rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-100/90 hover:bg-slate-200/60 dark:bg-white/[0.05] dark:hover:bg-white/[0.08] text-slate-600 hover:text-[var(--brand-blue)] dark:text-slate-300 dark:hover:text-[var(--brand-accent-tint)] cursor-pointer transition-colors"
+              className="press flex items-center justify-center w-9 h-9 rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-100/90 hover:bg-slate-200/60 dark:bg-white/[0.05] dark:hover:bg-white/[0.08] text-slate-600 hover:text-[var(--brand-blue)] dark:text-slate-300 dark:hover:text-white cursor-pointer transition-colors"
             >
               <Shuffle className="w-3.5 h-3.5" />
             </button>

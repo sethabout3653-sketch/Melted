@@ -12,6 +12,7 @@ import {
   clearLocalAccountSession,
   getStoredFrostedAccount,
   hasCompletedOnboarding,
+  updateFrostedAccountPreferences,
   type FrostedAccountSession,
 } from './services/frostedAuthService';
 import { InAppNotificationToast } from './components/InAppNotificationToast';
@@ -41,9 +42,14 @@ import { MovieView } from './components/MovieView';
 import { MusicView } from './components/MusicView';
 import { LiveTVView } from './components/LiveTVView';
 import { AssistantView } from './components/AssistantView';
+import { ModPanelView } from './components/ModPanelView';
+import { RankStudioView } from './components/RankStudioView';
+import { ModerationOverlay } from './components/ModerationOverlay';
+import { useModerationSystem } from './services/moderationClient';
 import { ThemeSelectorModal } from './components/ThemeSelectorModal';
 import { PersistentVoiceDock } from './components/PersistentVoiceDock';
 import { StartupTabConfigModal } from './components/StartupTabConfigModal';
+import { CustomCursor } from './components/CustomCursor';
 
 const PAGE_SIZE = 72;
 
@@ -244,6 +250,8 @@ export default function App() {
   const [hasOpenedThemeModal, setHasOpenedThemeModal] = useState(false);
   const [frostedAccount, setFrostedAccount] = useState<FrostedAccountSession | null>(() => getStoredFrostedAccount());
   const [showWelcomeOnboarding, setShowWelcomeOnboarding] = useState<boolean>(() => !hasCompletedOnboarding());
+  const [bootComplete, setBootComplete] = useState(false);
+  const [welcomeDelayFromBoot, setWelcomeDelayFromBoot] = useState<boolean>(() => !hasCompletedOnboarding());
 
 
   useEffect(() => {
@@ -259,8 +267,32 @@ export default function App() {
     return () => window.removeEventListener('frosthub:account_updated', onAccountUpdated);
   }, []);
 
-  // Login screen deleted — the sidebar button reopens the welcome overlay.
+  // Keep a signed-in account's theme preferences synced to Firestore (debounced) so other devices get them automatically
+  const lastSyncedThemeKeyRef = useRef<string>('');
+  useEffect(() => {
+    if (showWelcomeOnboarding) {
+      lastSyncedThemeKeyRef.current = JSON.stringify({ theme, themeConfig });
+      return;
+    }
+    if (!frostedAccount || String(frostedAccount.uid || '').startsWith('guest_')) return;
+    const nextKey = JSON.stringify({ theme, themeConfig });
+    if (!lastSyncedThemeKeyRef.current) {
+      lastSyncedThemeKeyRef.current = nextKey;
+      return;
+    }
+    if (nextKey === lastSyncedThemeKeyRef.current) return;
+    const timer = window.setTimeout(() => {
+      lastSyncedThemeKeyRef.current = nextKey;
+      void updateFrostedAccountPreferences({
+        theme,
+        themeConfig,
+      });
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [theme, themeConfig, showWelcomeOnboarding, frostedAccount?.uid]);
+
   const handleOpenAuthModal = useCallback((_mode: 'login' | 'signup' = 'login') => {
+    setWelcomeDelayFromBoot(false);
     setShowWelcomeOnboarding(true);
   }, []);
 
@@ -268,6 +300,7 @@ export default function App() {
     clearLocalAccountSession();
     setFrostedAccount(null);
     // Straight back to the welcome/account screen after signing out.
+    setWelcomeDelayFromBoot(false);
     setShowWelcomeOnboarding(true);
   }, []);
 
@@ -282,6 +315,96 @@ export default function App() {
   const globalChat = useGlobalChat({ 
     isChatTabActive: currentTab === 'chat'
   });
+
+  // Live Admin & Moderator System (Announcements, Silent Notifications, Live Votes, Ranks, Kick/Ban/Mute)
+  const moderation = useModerationSystem({
+    frostedAccount,
+    currentUserId: globalChat.currentUser.id,
+    currentUsername: frostedAccount?.username || globalChat.currentUser.username,
+    onForceRedirectTab: (tab) => {
+      setActiveGame(null);
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+      setCurrentTab(tab);
+    },
+    onForceCloseMedia: () => {
+      setActiveGame(null);
+      setActiveMedia(null);
+      if (globalChat.isInVideo) {
+        globalChat.stopVoiceChannel();
+      }
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+    },
+    onForceVoiceAction: (action) => {
+      if (action === 'disconnect-voice') {
+        if (globalChat.isInVideo) {
+          globalChat.stopVoiceChannel();
+        }
+      } else if (action === 'force-mute') {
+        globalChat.setIsMuted(true);
+      }
+    },
+  });
+
+  // Guard moderator/admin-only tabs so unauthorized users cannot stay on them
+  useEffect(() => {
+    if (currentTab === 'mod' && !moderation.isModerator && !moderation.isAdmin && !moderation.isHeadAdmin) {
+      setCurrentTab('games');
+    }
+    if (currentTab === 'ranks' && !moderation.isAdmin && !moderation.isHeadAdmin) {
+      setCurrentTab('games');
+    }
+  }, [currentTab, moderation.isModerator, moderation.isAdmin, moderation.isHeadAdmin]);
+
+  const effectiveNavDisabledTabs = useMemo<AppTab[]>(
+    () => Array.from(new Set<AppTab>([...disabledTabs, ...moderation.effectiveBlockedTabs])),
+    [disabledTabs, moderation.effectiveBlockedTabs]
+  );
+
+  // If staff locks the tab a non-staff user is currently on, smoothly redirect them to the first open tab
+  useEffect(() => {
+    if (moderation.isModerator || moderation.isAdmin || moderation.isHeadAdmin) return;
+    if (currentTab === 'mod' || currentTab === 'ranks') return;
+    if (moderation.effectiveBlockedTabs.includes(currentTab)) {
+      const candidates: Array<'games' | 'movies' | 'music' | 'tv' | 'chat' | 'assistant'> = [
+        'games',
+        'movies',
+        'music',
+        'tv',
+        'chat',
+        'assistant',
+      ];
+      const fallback =
+        candidates.find((t) => !moderation.effectiveBlockedTabs.includes(t) && !disabledTabs.includes(t)) ||
+        candidates.find((t) => !moderation.effectiveBlockedTabs.includes(t)) ||
+        'games';
+      setActiveGame(null);
+      setActiveMedia(null);
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+      setCurrentTab(fallback);
+      moderation.pushLocalNotice(
+        'Tab temporarily filtered',
+        moderation.modState.tabFilterNote ||
+          `That tab is currently restricted${moderation.userRank === 'peasant' ? ' for your rank' : ' by staff'}.`,
+        'warning'
+      );
+    }
+  }, [
+    currentTab,
+    disabledTabs,
+    moderation.effectiveBlockedTabs,
+    moderation.isAdmin,
+    moderation.isHeadAdmin,
+    moderation.isModerator,
+    moderation.modState.tabFilterNote,
+    moderation.pushLocalNotice,
+    moderation.userRank,
+  ]);
 
   useEffect(() => {
     if (currentTab === 'chat' && globalChat.activeNotification) {
@@ -334,7 +457,11 @@ export default function App() {
             ? `Watching ${activeMedia.title} (Season ${activeMedia.season}, Episode ${activeMedia.episode})`
             : `Watching Movie: ${activeMedia.title}`;
         } else if (currentTab === 'chat') {
-          activityLabel = inVoice ? 'In General Voice Channel' : `Chatting in #${activeChName}`;
+          activityLabel = inVoice
+            ? 'In General Voice'
+            : activeChName.startsWith('dm-')
+              ? 'In Private Chat'
+              : 'In #general';
         } else if (currentTab === 'movies') {
           activityLabel = 'Browsing Movies & Shows Library';
         } else if (currentTab === 'music') {
@@ -343,6 +470,12 @@ export default function App() {
             : 'Browsing Music Library';
         } else if (currentTab === 'tv') {
           activityLabel = 'Watching Live TV Channels';
+        } else if (currentTab === 'assistant') {
+          activityLabel = 'Using Frosted AI Assistant';
+        } else if (currentTab === 'mod') {
+          activityLabel = moderation.isHeadAdmin ? 'In Head Admin Mod Panel' : moderation.isAdmin ? 'In Admin Mod Panel' : 'In Mod Panel';
+        } else if (currentTab === 'ranks') {
+          activityLabel = 'Managing Ranks & Roles';
         } else if (currentTab === 'games') {
           if (searchQuery.trim()) {
             activityLabel = `Searching games for "${searchQuery.trim()}"`;
@@ -616,7 +749,7 @@ export default function App() {
 
   // Sync scrolling and overflow based on active tab or game
   useEffect(() => {
-    if (currentTab === 'chat' || currentTab === 'assistant' || activeGame) {
+    if (currentTab === 'chat' || currentTab === 'assistant' || currentTab === 'mod' || currentTab === 'ranks' || activeGame) {
       document.body.style.overflow = 'hidden';
       document.documentElement.style.overflow = 'hidden';
     } else {
@@ -632,6 +765,20 @@ export default function App() {
   const navProps = {
     currentTab,
     onTabChange: (tab: AppTab) => {
+      if (tab === 'mod' && !moderation.isModerator && !moderation.isAdmin && !moderation.isHeadAdmin) {
+        return;
+      }
+      if (tab === 'ranks' && !moderation.isAdmin && !moderation.isHeadAdmin) {
+        return;
+      }
+      if (moderation.effectiveBlockedTabs.includes(tab as any)) {
+        moderation.pushLocalNotice(
+          'Tab locked',
+          moderation.modState.tabFilterNote || 'That tab is currently filtered by staff.',
+          'warning'
+        );
+        return;
+      }
       if (!disabledTabs.includes(tab)) {
         setCurrentTab(tab);
       }
@@ -645,16 +792,21 @@ export default function App() {
     onToggleTheme: toggleTheme,
     onOpenThemeSelector: handleOpenThemeSelector,
     onOpenStartupConfig: () => setIsStartupConfigOpen(true),
-    disabledTabs,
+    disabledTabs: effectiveNavDisabledTabs,
+    lockedTabs: moderation.modState.lockedTabs || [],
     frostedAccount,
     onOpenAuthModal: handleOpenAuthModal,
     onFrostedSignOut: handleFrostedSignOut,
+    isModerator: moderation.isModerator,
+    isAdmin: moderation.isAdmin,
+    isHeadAdmin: moderation.isHeadAdmin,
+    userRank: moderation.userRank,
   };
 
   return (
     <>
       <StartupTabConfigModal
-        isOpen={isStartupConfigOpen}
+        isOpen={isStartupConfigOpen && !showWelcomeOnboarding}
         initialDefaultTab={currentTab}
         initialDisabledTabs={disabledTabs}
         onComplete={(newDefault, newDisabled) => {
@@ -669,11 +821,39 @@ export default function App() {
           }
           setCurrentTab(newDefault);
           setIsStartupConfigOpen(false);
+          if (frostedAccount && !String(frostedAccount.uid || '').startsWith('guest_')) {
+            void updateFrostedAccountPreferences({
+              defaultTab: newDefault,
+              disabledTabs: newDisabled,
+              setupCompleted: true,
+            });
+          }
         }}
       />
-      <FrostHubLoadingScreen />
+      <FrostHubLoadingScreen
+        holdBlackOnComplete={showWelcomeOnboarding}
+        onComplete={() => setBootComplete(true)}
+      />
       <FrostedWelcomeOverlay
         visible={showWelcomeOnboarding}
+        waitForBoot={!bootComplete && welcomeDelayFromBoot}
+        delayBeforeWelcome={welcomeDelayFromBoot}
+        theme={theme}
+        onThemeChange={setTheme}
+        themeConfig={themeConfig}
+        onUpdateThemeConfig={updateThemeConfig}
+        initialDefaultTab={currentTab}
+        initialDisabledTabs={disabledTabs}
+        onSaveTabs={(newDefault, newDisabled) => {
+          setDisabledTabs(newDisabled);
+          try {
+            localStorage.setItem('frosthub_startup_configured', 'true');
+            localStorage.setItem('frosthub_default_startup_tab', newDefault);
+            localStorage.setItem('frosthub_disabled_tabs', JSON.stringify(newDisabled));
+          } catch {}
+          setCurrentTab(newDisabled.includes(newDefault) ? 'games' : newDefault);
+          setIsStartupConfigOpen(false);
+        }}
         onComplete={(session) => {
           if (session) setFrostedAccount(session);
           setShowWelcomeOnboarding(false);
@@ -706,13 +886,18 @@ export default function App() {
         <div className="flex-1 min-w-0 min-h-0 flex flex-col">
         <Navbar
           currentTab={currentTab}
-          onTabChange={setCurrentTab}
+          onTabChange={navProps.onTabChange}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           selectedLibrary={selectedLibrary}
           onSelectLibrary={handleSelectLibrary}
           onGoHome={handleGoHome}
           onOpenMenu={() => setIsMenuOpen(true)}
+          isModerator={moderation.isModerator}
+          isAdmin={moderation.isAdmin}
+          isHeadAdmin={moderation.isHeadAdmin}
+          disabledTabs={effectiveNavDisabledTabs}
+          lockedTabs={moderation.modState.lockedTabs || []}
         />
 
       {/* Main Content Scrollable Area with Smooth Transitions */}
@@ -739,6 +924,64 @@ export default function App() {
           >
             <AssistantView onNavigateTab={(tab) => setCurrentTab(tab)} />
           </motion.div>
+        ) : currentTab === 'mod' && (moderation.isModerator || moderation.isAdmin || moderation.isHeadAdmin) ? (
+          <motion.div
+            key="mod-tab-view"
+            variants={tabTransition}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            className="flex-1 flex flex-col min-h-0 h-full w-full overflow-hidden"
+          >
+            <ModPanelView
+              isHeadAdmin={moderation.isHeadAdmin}
+              isAdmin={moderation.isAdmin}
+              currentUserId={globalChat.currentUser.id}
+              currentUsername={frostedAccount?.username || globalChat.currentUser.username}
+              userRank={moderation.userRank}
+              privileges={moderation.privileges}
+              modState={moderation.modState}
+              onlineUsers={globalChat.users}
+              onOpenRanksTab={() => setCurrentTab('ranks')}
+              onRefresh={moderation.refreshModState}
+              onSendAnnouncement={moderation.sendAnnouncement}
+              onClearPinnedAnnouncement={moderation.clearPinnedAnnouncement}
+              onStartVote={moderation.startVote}
+              onEndVote={moderation.endVote}
+              onKickUser={moderation.kickUser}
+              onBanUser={moderation.banUser}
+              onUnbanUser={moderation.unbanUser}
+              onMuteUser={moderation.muteUser}
+              onUnmuteUser={moderation.unmuteUser}
+              onVoiceAction={moderation.voiceAction}
+              onRedirectUsers={moderation.redirectUsers}
+              onUpdateChatControls={moderation.updateChatControls}
+              onUpdateTabFilters={moderation.updateTabFilters}
+              onManageModerator={moderation.manageModerator}
+              onUpdatePrivileges={moderation.updateModeratorPrivileges}
+              onAdminAction={moderation.runAdminAction}
+            />
+          </motion.div>
+        ) : currentTab === 'ranks' && (moderation.isAdmin || moderation.isHeadAdmin) ? (
+          <motion.div
+            key="ranks-tab-view"
+            variants={tabTransition}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            className="flex-1 flex flex-col min-h-0 h-full w-full overflow-hidden"
+          >
+            <RankStudioView
+              isHeadAdmin={moderation.isHeadAdmin}
+              isAdmin={moderation.isAdmin}
+              currentUserId={globalChat.currentUser.id}
+              currentUsername={frostedAccount?.username || globalChat.currentUser.username}
+              modState={moderation.modState}
+              onlineUsers={globalChat.users}
+              onRefresh={moderation.refreshModState}
+              onSetUserRank={moderation.setUserRank}
+            />
+          </motion.div>
         ) : currentTab === 'movies' ? (
           <motion.div
             key="movies-tab-view"
@@ -748,7 +991,10 @@ export default function App() {
             exit="exit"
             className="flex-1 flex flex-col min-h-0 w-full overflow-hidden"
           >
-            <MovieView onActiveMediaChange={setActiveMedia} />
+            <MovieView
+              onActiveMediaChange={setActiveMedia}
+              prerollsEnabled={moderation.modState.prerollsEnabled !== false}
+            />
           </motion.div>
         ) : currentTab === 'tv' ? (
           <motion.div
@@ -787,9 +1033,34 @@ export default function App() {
             exit="exit"
             className="flex-1 w-full overflow-y-auto"
           >
-            <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pb-24 lg:pb-16 sm:pt-6">
+            <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pb-24 lg:pb-16 pt-5 sm:pt-7">
+            {/* Editorial Games Header */}
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-5">
+              <div>
+                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+                  Games
+                </h1>
+                <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                  {filteredGames.length.toLocaleString()} {filteredGames.length === 1 ? 'title' : 'titles'} ready to play right here
+                </p>
+              </div>
+              {filteredGames.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pick = filteredGames[Math.floor(Math.random() * filteredGames.length)];
+                    if (pick) handlePlayGame(pick);
+                  }}
+                  className="press self-start sm:self-auto inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 text-xs sm:text-sm font-semibold transition-colors cursor-pointer shrink-0"
+                >
+                  <Gamepad2 className="w-4 h-4" />
+                  <span>Play something random</span>
+                </button>
+              )}
+            </div>
+
             {/* Categories & Sorting */}
-            <div className="mb-4 sm:mb-6">
+            <div className="mb-5 sm:mb-7">
               <CategoryFilter
                 selectedCategory={selectedCategory}
                 onSelectCategory={handleSelectCategory}
@@ -986,6 +1257,27 @@ export default function App() {
       )}
 
       </motion.div>
+      <ModerationOverlay
+        isModerator={moderation.isModerator || moderation.isAdmin}
+        announcements={moderation.activeAnnouncements}
+        silentNotifications={moderation.silentNotifications}
+        activeVote={moderation.activeVote}
+        rawActiveVote={moderation.rawActiveVote}
+        isVoteMinimized={moderation.isVoteMinimized}
+        voteResultOverlay={moderation.voteResultOverlay}
+        myVoteOptionId={moderation.myVoteOptionId}
+        maintenance={moderation.maintenanceState}
+        activeBan={moderation.activeBan}
+        activeKick={moderation.activeKick}
+        onDismissAnnouncement={moderation.dismissAnnouncement}
+        onDismissSilent={moderation.dismissSilentNotification}
+        onCastVote={moderation.castVote}
+        onDismissVotePopup={moderation.dismissVotePopup}
+        onReopenVotePopup={moderation.reopenVotePopup}
+        onDismissVoteResult={moderation.dismissVoteResult}
+        onDismissKick={moderation.dismissKick}
+      />
+      <CustomCursor />
     </>
   );
 }

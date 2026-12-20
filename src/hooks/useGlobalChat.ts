@@ -160,8 +160,9 @@ export function useGlobalChat({
         setCurrentUser((prev) => ({
           ...prev,
           id: session.uid,
-          username: session.username,
+          username: session.displayName || session.username,
           avatar_color: session.avatarColor || prev.avatar_color,
+          avatar_url: session.avatarUrl !== undefined ? session.avatarUrl : prev.avatar_url,
         }));
       } else {
         const fallbackId = (() => {

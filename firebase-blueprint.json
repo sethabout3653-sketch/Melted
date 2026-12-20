@@ -70,6 +70,28 @@
         "lastLoginAt": { "type": "number" }
       },
       "required": ["uid", "username", "usernameKey", "passwordSalt", "passwordHash", "createdAt", "updatedAt"]
+    },
+    "ModerationConfig": {
+      "title": "ModerationConfig",
+      "description": "Persisted rank hierarchy (headAdmins, admins, moderators, members, peasants), privileges, active bans, mutes, chat controls, global tab filters, and studio preroll toggle",
+      "type": "object",
+      "properties": {
+        "headAdmins": { "type": "array" },
+        "admins": { "type": "array" },
+        "moderators": { "type": "array" },
+        "moderatorPrivileges": { "type": "object" },
+        "members": { "type": "array" },
+        "peasants": { "type": "array" },
+        "bans": { "type": "array" },
+        "mutes": { "type": "array" },
+        "chatLocked": { "type": "boolean" },
+        "slowmodeSeconds": { "type": "number" },
+        "lockedTabs": { "type": "array" },
+        "peasantBlockedTabs": { "type": "array" },
+        "tabFilterNote": { "type": "string", "maxLength": 200 },
+        "prerollsEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "number" }
+      }
     }
   },
   "firestore": {
@@ -92,6 +114,10 @@
     "/frosted_accounts/{usernameKey}": {
       "schema": { "$ref": "#/entities/FrostedAccount" },
       "description": "Frosted username and salted-hash password accounts saved in Firebase"
+    },
+    "/moderation_state/{docId}": {
+      "schema": { "$ref": "#/entities/ModerationConfig" },
+      "description": "Moderator roster, bans, chat mutes, and chat safety settings"
     }
   }
 }

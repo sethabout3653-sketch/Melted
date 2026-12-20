@@ -6,6 +6,18 @@
 export type AssistantTone = 'balanced' | 'direct' | 'casual' | 'concise';
 export type AssistantPacing = 'natural' | 'instant';
 export type AssistantPersonality = 'friendly' | 'chill' | 'witty' | 'mentor' | 'nerd' | 'custom';
+export type AssistantVoiceId = 'jarvis' | 'cartman';
+
+export interface AssistantVoiceOption {
+  id: AssistantVoiceId;
+  label: string;
+  vibe: string;
+}
+
+export const ASSISTANT_VOICE_OPTIONS: AssistantVoiceOption[] = [
+  { id: 'jarvis', label: 'J.A.R.V.I.S. (Iron Man 3)', vibe: 'Authentic Paul Bettany Mark 42 holographic AI' },
+  { id: 'cartman', label: 'Eric Cartman', vibe: 'South Park authentic Trey Parker voice' },
+];
 
 export interface PersonalityProfile {
   id: AssistantPersonality;
@@ -14,17 +26,19 @@ export interface PersonalityProfile {
 }
 
 export const PERSONALITY_PROFILES: PersonalityProfile[] = [
-  { id: 'friendly', label: 'Friendly', tagline: 'Warm and upbeat' },
-  { id: 'chill', label: 'Chill', tagline: 'Relaxed and easygoing' },
-  { id: 'witty', label: 'Witty', tagline: 'Dry humor and sharp' },
-  { id: 'mentor', label: 'Mentor', tagline: 'Calm and encouraging' },
-  { id: 'nerd', label: 'Nerd', tagline: 'Curious and detail-loving' },
+  { id: 'friendly', label: 'Friendly', tagline: 'Warm, loyal & real' },
+  { id: 'chill', label: 'Chill', tagline: 'Real, laid-back & unfiltered' },
+  { id: 'witty', label: 'Witty', tagline: 'Sharp, sarcastic & unfiltered' },
+  { id: 'mentor', label: 'Mentor', tagline: 'Honest, grounded & real' },
+  { id: 'nerd', label: 'Nerd', tagline: 'Hyped on tech, anime & games' },
   { id: 'custom', label: 'Custom', tagline: 'Your own vibe' },
 ];
 
 export interface AssistantSource {
   title: string;
   url: string;
+  domain?: string;
+  snippet?: string;
 }
 
 export interface AssistantAction {
@@ -38,6 +52,7 @@ export interface AssistantMessage {
   content: string;
   createdAt: number;
   sources?: AssistantSource[];
+  searchQueries?: string[];
   followUps?: string[];
   action?: AssistantAction;
   topic?: string;
@@ -56,6 +71,7 @@ export interface AssistantSettings {
   pacing: AssistantPacing;
   personality: AssistantPersonality;
   customPersonality: string;
+  voiceId: AssistantVoiceId;
 }
 
 export interface AssistantMemory {
@@ -64,11 +80,12 @@ export interface AssistantMemory {
 }
 
 export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
-  name: 'Nova',
+  name: 'J.A.R.V.I.S.',
   tone: 'balanced',
-  pacing: 'natural',
+  pacing: 'instant',
   personality: 'chill',
   customPersonality: '',
+  voiceId: 'jarvis',
 };
 
 const STORAGE_THREADS = 'frosted_assistant_threads_v1';
@@ -100,11 +117,12 @@ export function loadAssistantSettings(): AssistantSettings {
     return {
       name: typeof parsed?.name === 'string' && parsed.name.trim() ? parsed.name.trim().slice(0, 32) : DEFAULT_ASSISTANT_SETTINGS.name,
       tone: ['balanced', 'direct', 'casual', 'concise'].includes(parsed?.tone) ? parsed.tone : 'balanced',
-      pacing: parsed?.pacing === 'instant' ? 'instant' : 'natural',
+      pacing: 'instant',
       personality: ['friendly', 'chill', 'witty', 'mentor', 'nerd', 'custom'].includes(parsed?.personality)
         ? parsed.personality
         : DEFAULT_ASSISTANT_SETTINGS.personality,
       customPersonality: typeof parsed?.customPersonality === 'string' ? parsed.customPersonality.slice(0, 120) : '',
+      voiceId: parsed?.voiceId === 'cartman' ? 'cartman' : 'jarvis',
     };
   } catch {
     return DEFAULT_ASSISTANT_SETTINGS;
@@ -650,6 +668,7 @@ function addPersonalityAccent(text: string, settings: AssistantSettings, isKnowl
 export interface GenerateReplyResult {
   content: string;
   sources?: AssistantSource[];
+  searchQueries?: string[];
   followUps?: string[];
   action?: AssistantAction;
   topic?: string;
@@ -657,175 +676,190 @@ export interface GenerateReplyResult {
   delayMs: number;
 }
 
+export interface StreamCallbacks {
+  onDelta?: (fullTextSoFar: string) => void;
+  onSearching?: (queries: string[]) => void;
+  voiceMode?: boolean;
+}
+
 export async function generateAssistantReply(
   rawInput: string,
   history: AssistantMessage[],
   settings: AssistantSettings,
   memory: AssistantMemory,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  callbacks?: StreamCallbacks
 ): Promise<GenerateReplyResult> {
   const input = rawInput.trim();
   const lower = input.toLowerCase();
-  const wrap = (
-    content: string,
-    extra: Partial<Omit<GenerateReplyResult, 'content' | 'delayMs'>> = {}
-  ): GenerateReplyResult => {
-    const finalContent = formatTone(content, settings.tone);
-    return {
-      content: finalContent,
-      ...extra,
-      delayMs: computeResponseDelayMs(finalContent, settings.pacing),
-    };
-  };
 
-  // 1. Minimal neutral safety boundary for severe harm
+  // 1. Minimal safety boundary for severe harm
   if (HARMFUL_INTENT_RE.test(input)) {
-    return wrap("I can't help with that request, since it could cause real-world harm. If you have a safe related question, I'm happy to help with that.");
+    return {
+      content: "nah i can't help with that.",
+      delayMs: 0,
+    };
   }
 
-  // 2. Local memory commands (instant persistence across chats)
+  // 2. Persist explicit memory commands seamlessly while letting the AI answer naturally
+  let updatedMemory: AssistantMemory | undefined;
+  let effectiveMemory = memory;
+
   const nameMatch = input.match(/^(?:call me|my name is)\s+([A-Za-z][A-Za-z0-9' -]{0,24})[.!]*$/i);
   if (nameMatch) {
     const newName = nameMatch[1].trim();
-    const updatedMemory: AssistantMemory = { ...memory, userName: newName };
-    return wrap(
-      settings.personality === 'witty'
-        ? `Got it, **${newName}**. Locked in — no forgetting this time.`
-        : `Got it, I'll call you **${newName}** from now on.`,
-      { updatedMemory }
-    );
+    updatedMemory = { ...memory, userName: newName };
+    effectiveMemory = updatedMemory;
   }
 
   const rememberMatch = input.match(/^remember\s+(?:that\s+)?(.{2,180})$/i);
   if (rememberMatch) {
     const note = rememberMatch[1].trim().replace(/[.]+$/, '');
     const notes = [note, ...memory.notes.filter((n) => n.toLowerCase() !== note.toLowerCase())].slice(0, 30);
-    return wrap(`Saved to memory: *"${note}"*`, { updatedMemory: { ...memory, notes } });
-  }
-
-  if (/^(what do you remember|show (my )?memory|my notes)\??$/i.test(lower)) {
-    if (!memory.userName && memory.notes.length === 0) {
-      return wrap('Nothing saved yet. Say something like `call me Sam` or `remember that I like retro games`.');
-    }
-    const lines: string[] = [];
-    if (memory.userName) lines.push(`- Your name: **${memory.userName}**`);
-    for (const n of memory.notes) lines.push(`- ${n}`);
-    return wrap(`Here's what I have saved:\n\n${lines.join('\n')}`);
+    updatedMemory = { ...effectiveMemory, notes };
+    effectiveMemory = updatedMemory;
   }
 
   if (/^(forget everything|clear memory)[!.?]*$/i.test(lower)) {
-    return wrap('Done — I cleared everything I had saved in memory.', { updatedMemory: { notes: [] } });
+    return {
+      content: 'bet, cleared everything i had saved.',
+      updatedMemory: { notes: [] },
+      delayMs: 0,
+    };
   }
 
-  // 3. Deterministic exact tools (never wrong): JSON format, password generator, exact math & unit conversions
-  const jsonMatch = input.match(/^(?:format|prettify|validate)\s+json\s*[:\-]?\s*([\s\S]+)$/i);
-  if (jsonMatch) {
+  const computeAction = (): AssistantAction | undefined => {
+    if (/\b(suggest|recommend|find|open)\b.*\b(game|play)\b/i.test(lower)) {
+      return { label: 'Open Games', tab: 'games' };
+    }
+    if (/\b(suggest|recommend|find|open)\b.*\b(movie|film|show|series|watch)\b/i.test(lower)) {
+      return { label: 'Open Movies', tab: 'movies' };
+    }
+    if (/\b(suggest|recommend|find|open)\b.*\b(music|song|playlist|listen)\b/i.test(lower)) {
+      return { label: 'Open Music', tab: 'music' };
+    }
+    return undefined;
+  };
+
+  // 3. Stream directly from the native server-side AI endpoint (/api/assistant/chat) with Google Search grounding
+  const chatRes = await fetch('/api/assistant/chat', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    },
+    signal,
+    body: JSON.stringify({
+      message: input,
+      history: history.slice(-14).map((m) => ({ role: m.role, content: m.content })),
+      name: settings.name,
+      personality: settings.personality,
+      customPersonality: settings.customPersonality,
+      tone: settings.tone,
+      voiceId: settings.voiceId,
+      memory: effectiveMemory,
+      stream: true,
+      voiceMode: Boolean(callbacks?.voiceMode),
+    }),
+  });
+
+  if (!chatRes.ok) {
+    let errText = `Server error (${chatRes.status})`;
     try {
-      const parsed = JSON.parse(jsonMatch[1].trim());
-      return wrap(`Valid JSON:\n\n\`\`\`json\n${JSON.stringify(parsed, null, 2)}\n\`\`\``);
-    } catch (e: any) {
-      return wrap(`Invalid JSON: ${e?.message || 'syntax error'}`);
-    }
+      const errJson = await chatRes.json();
+      if (typeof errJson?.error === 'string' && errJson.error.trim()) {
+        errText = errJson.error.trim();
+      }
+    } catch {}
+    throw new Error(errText);
   }
 
-  const pwMatch = lower.match(/^(?:generate\s+(?:a\s+)?)?password(?:\s+(\d+))?$/i);
-  if (pwMatch) {
-    const len = pwMatch[1] ? Number(pwMatch[1]) : 16;
-    return wrap(`Here's a strong password:\n\n\`${generatePassword(len)}\``);
-  }
+  const contentType = chatRes.headers.get('content-type') || '';
+  if (contentType.includes('text/event-stream') && chatRes.body) {
+    const reader = chatRes.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let accumulated = '';
+    let sources: AssistantSource[] = [];
+    let searchQueries: string[] = [];
 
-  const unitReply = tryUnitConversion(input);
-  if (unitReply) return wrap(unitReply);
-
-  const mathCandidate = input
-    .replace(/^(what is|what's|whats|calculate|compute|solve|eval|evaluate)\s+/i, '')
-    .replace(/\s*=\s*\??$/, '')
-    .replace(/\?+$/, '')
-    .trim();
-  const looksLikePureMath =
-    /^[\d\s+\-*/^%().,×÷−!a-zA-Z]+$/.test(mathCandidate) &&
-    /[\d)]/.test(mathCandidate) &&
-    (/[+\-*/^%×÷−!]/.test(mathCandidate) || /\b(sqrt|sin|cos|tan|log|ln|abs|floor|ceil|round|pow|of)\b/i.test(mathCandidate));
-  if (looksLikePureMath) {
-    const res = safeEvalMath(mathCandidate);
-    if (res !== null) {
-      return wrap(`**${formatNumber(res)}**`);
-    }
-  }
-
-  // 4. Real conversational ChatGPT-style AI backend (multi-turn, personality, banter, coding, writing, anything!)
-  try {
-    const chatRes = await fetch('/api/assistant/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal,
-      body: JSON.stringify({
-        message: input,
-        history: history.slice(-18).map((m) => ({ role: m.role, content: m.content })),
-        name: settings.name,
-        personality: settings.personality,
-        customPersonality: settings.customPersonality,
-        tone: settings.tone,
-        memory,
-      }),
-    });
-
-    if (chatRes.ok) {
-      const data = await chatRes.json();
-      if (typeof data?.reply === 'string' && data.reply.trim()) {
-        const reply = data.reply.trim();
-        let action: AssistantAction | undefined;
-        if (/\b(suggest|recommend|find|open)\b.*\b(game|play)\b/i.test(lower)) {
-          action = { label: 'Open Games', tab: 'games' };
-        } else if (/\b(suggest|recommend|find|open)\b.*\b(movie|film|show|series|watch)\b/i.test(lower)) {
-          action = { label: 'Open Movies', tab: 'movies' };
-        } else if (/\b(suggest|recommend|find|open)\b.*\b(music|song|playlist|listen)\b/i.test(lower)) {
-          action = { label: 'Open Music', tab: 'music' };
+    const handleFrame = (frame: string) => {
+      const lines = frame.split(/\r?\n/);
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const payloadStr = line.slice(5).trim();
+        if (!payloadStr) continue;
+        let evt: any;
+        try {
+          evt = JSON.parse(payloadStr);
+        } catch {
+          continue;
         }
-        return {
-          content: reply,
-          action,
-          delayMs: computeResponseDelayMs(reply, settings.pacing),
-        };
+        if (evt.type === 'status' && evt.phase === 'searching') {
+          const qs = Array.isArray(evt.queries) ? evt.queries.filter((q: any) => typeof q === 'string' && q.trim()) : [];
+          if (qs.length > 0) searchQueries = qs;
+          callbacks?.onSearching?.(qs);
+        } else if (evt.type === 'delta' && typeof evt.text === 'string' && evt.text) {
+          accumulated += evt.text;
+          callbacks?.onDelta?.(accumulated);
+        } else if (evt.type === 'done') {
+          if (typeof evt.reply === 'string' && evt.reply.trim() && !accumulated.trim()) {
+            accumulated = evt.reply.trim();
+            callbacks?.onDelta?.(accumulated);
+          }
+          if (Array.isArray(evt.sources)) {
+            sources = evt.sources;
+          }
+          if (Array.isArray(evt.searchQueries) && evt.searchQueries.length > 0) {
+            searchQueries = evt.searchQueries;
+          }
+        } else if (evt.type === 'error') {
+          throw new Error(evt.error || 'Assistant failed to respond.');
+        }
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const frames = buffer.split('\n\n');
+      buffer = frames.pop() ?? '';
+      for (const frame of frames) {
+        handleFrame(frame);
       }
     }
-  } catch (err: any) {
-    if (err?.name === 'AbortError') throw err;
+    if (buffer.trim()) {
+      handleFrame(buffer);
+    }
+
+    const finalReply = accumulated.trim();
+    if (!finalReply) {
+      throw new Error('No response came back. Try again in a second.');
+    }
+
+    return {
+      content: finalReply,
+      sources: sources.length > 0 ? sources : undefined,
+      searchQueries: searchQueries.length > 0 ? searchQueries : undefined,
+      action: computeAction(),
+      updatedMemory,
+      delayMs: 0,
+    };
   }
 
-  // 5. Offline / fallback handlers only if /api/assistant/chat is temporarily unreachable
-  const who = memory.userName || '';
-  if (/^(hi|hey|hello|yo|sup|hiya|howdy|good (morning|afternoon|evening)|what'?s up)[!.?\s]*$/i.test(lower)) {
-    return wrap(getPersonalityLine(settings.personality, 'greet', who, settings.customPersonality));
-  }
-  if (/^(ok|okay|k|kk|alright|aight|cool|nice|sweet|bet|word|got it|gotcha|sounds good|fair|true|real|sure|yep|yeah|yup|nah|nope|idk|whatever|hm+|hmm+)[!.?\s]*$/i.test(lower)) {
-    return wrap(getPersonalityLine(settings.personality, 'ack', who, settings.customPersonality));
-  }
-  if (/^(lol|lmao|haha+|hehe+|xd|funny|that's funny|thats funny)[!.?\s]*$/i.test(lower)) {
-    return wrap(getPersonalityLine(settings.personality, 'laugh', who, settings.customPersonality));
-  }
-  if (/^(thanks|thank you|thx|ty|appreciate it)[!.?\s]*$/i.test(lower)) {
-    return wrap(getPersonalityLine(settings.personality, 'thanks', who, settings.customPersonality));
-  }
-  if (/\b(tell (me )?a joke|make me laugh|joke)\b/i.test(lower) && lower.length < 40) {
-    return wrap(pick(JOKES));
-  }
-  if (/\b(fun fact|random fact|did you know)\b/i.test(lower) && lower.length < 40) {
-    return wrap(pick(FUN_FACTS));
-  }
-  if (/\b(flip a coin|coin flip|heads or tails)\b/i.test(lower)) {
-    return wrap(`**${Math.random() < 0.5 ? 'Heads' : 'Tails'}**`);
-  }
-  if (/\broll (a )?dice?\b/i.test(lower)) {
-    return wrap(`Rolled a **d6**: **${1 + Math.floor(Math.random() * 6)}**`);
-  }
-  const httpMatch = lower.match(/\b(?:http|status(?:\s+code)?|error)\s*(\d{3})\b/i);
-  if (httpMatch && HTTP_STATUS_MAP[httpMatch[1]]) {
-    return wrap(HTTP_STATUS_MAP[httpMatch[1]]);
-  }
-  for (const t of CODE_TOPICS) {
-    if (t.test.test(input)) return wrap(t.reply);
+  // Standard JSON fallback if proxy buffered response
+  const data = await chatRes.json();
+  if (typeof data?.reply === 'string' && data.reply.trim()) {
+    return {
+      content: data.reply.trim(),
+      sources: Array.isArray(data.sources) && data.sources.length > 0 ? data.sources : undefined,
+      searchQueries: Array.isArray(data.searchQueries) && data.searchQueries.length > 0 ? data.searchQueries : undefined,
+      action: computeAction(),
+      updatedMemory,
+      delayMs: 0,
+    };
   }
 
-  return wrap(getPersonalityLine(settings.personality, 'miss', who, settings.customPersonality));
+  throw new Error(data?.error || 'Assistant did not return a reply.');
 }

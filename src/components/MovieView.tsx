@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, Play, X, Info, Trash2, ChevronLeft, ChevronRight, ArrowUp } from 'lucide-react';
-import { tmdbService, TMDBMedia, getPosterUrl, getBackdropUrl, preloadImages } from '../services/tmdbService';
+import { tmdbService, TMDBMedia, WatchmodeNotConfiguredError, getPosterUrl, getBackdropUrl, preloadImages } from '../services/tmdbService';
 import { watchHistoryService, WatchProgressItem } from '../services/watchHistoryService';
 import { CustomMoviePlayer } from './CustomMoviePlayer';
 import { MediaDetailModal } from './MediaDetailModal';
@@ -10,19 +10,21 @@ interface MovieViewProps {
   onActiveMediaChange?: (info: { title: string; mediaType: 'movie' | 'tv'; season?: number; episode?: number } | null) => void;
   searchQuery?: string;
   onSearchChange?: (query: string) => void;
+  prerollsEnabled?: boolean;
 }
 
 type CatalogTab = 'all' | 'movies' | 'tv' | 'top_rated';
 
+// Watchmode Genre IDs (https://api.watchmode.com/v1/genres/)
 const GENRES = [
-  { id: 28, name: 'Action' },
-  { id: 35, name: 'Comedy' },
-  { id: 18, name: 'Drama' },
-  { id: 878, name: 'Sci-Fi' },
-  { id: 27, name: 'Horror' },
-  { id: 16, name: 'Animation' },
-  { id: 53, name: 'Thriller' },
-  { id: 12, name: 'Adventure' },
+  { id: 1, name: 'Action' },
+  { id: 4, name: 'Comedy' },
+  { id: 7, name: 'Drama' },
+  { id: 15, name: 'Sci-Fi' },
+  { id: 11, name: 'Horror' },
+  { id: 3, name: 'Animation' },
+  { id: 17, name: 'Thriller' },
+  { id: 2, name: 'Adventure' },
 ];
 
 interface StreamingProviderSpec {
@@ -36,9 +38,10 @@ interface StreamingProviderSpec {
   accentColor: string;
 }
 
+// Watchmode Source IDs (https://api.watchmode.com/v1/sources/?regions=US)
 const STREAMING_PROVIDERS: StreamingProviderSpec[] = [
   {
-    id: '337',
+    id: '372',
     name: 'Disney+',
     lightLogo: '/providers/disney-plus.svg',
     darkLogo: '/providers/disney-plus-dark.svg',
@@ -46,7 +49,7 @@ const STREAMING_PROVIDERS: StreamingProviderSpec[] = [
     accentColor: '#1cc8ff',
   },
   {
-    id: '15',
+    id: '157',
     name: 'Hulu',
     lightLogo: '/providers/hulu.svg',
     darkLogo: '/providers/hulu.svg',
@@ -54,7 +57,7 @@ const STREAMING_PROVIDERS: StreamingProviderSpec[] = [
     accentColor: '#1ce783',
   },
   {
-    id: '386|387',
+    id: '388,389',
     name: 'Peacock',
     lightLogo: '/assets/aistudio/image_838f3588.png',
     darkLogo: '/assets/aistudio/image_838f3588.png',
@@ -63,7 +66,7 @@ const STREAMING_PROVIDERS: StreamingProviderSpec[] = [
     accentColor: '#ffdc23',
   },
   {
-    id: '283',
+    id: '79,80',
     name: 'Crunchyroll',
     lightLogo: '/providers/crunchyroll.svg',
     darkLogo: '/providers/crunchyroll.svg',
@@ -71,7 +74,7 @@ const STREAMING_PROVIDERS: StreamingProviderSpec[] = [
     accentColor: '#ff5e00',
   },
   {
-    id: '8',
+    id: '203',
     name: 'Netflix',
     lightLogo: '/providers/netflix.svg',
     darkLogo: '/providers/netflix.svg',
@@ -79,7 +82,7 @@ const STREAMING_PROVIDERS: StreamingProviderSpec[] = [
     accentColor: '#e50914',
   },
   {
-    id: '9',
+    id: '26',
     name: 'Prime Video',
     lightLogo: '/providers/prime-video.svg',
     darkLogo: '/providers/prime-video-dark.svg',
@@ -87,7 +90,7 @@ const STREAMING_PROVIDERS: StreamingProviderSpec[] = [
     accentColor: '#00a8e1',
   },
   {
-    id: '1899',
+    id: '387',
     name: 'Max',
     lightLogo: '/providers/max.svg',
     darkLogo: '/providers/max-dark.svg',
@@ -95,7 +98,7 @@ const STREAMING_PROVIDERS: StreamingProviderSpec[] = [
     accentColor: '#3b82f6',
   },
   {
-    id: '350',
+    id: '522',
     name: 'Apple TV+',
     lightLogo: '/providers/apple-tv.svg',
     darkLogo: '/providers/apple-tv.svg',
@@ -104,7 +107,7 @@ const STREAMING_PROVIDERS: StreamingProviderSpec[] = [
     accentColor: '#a1a1aa',
   },
   {
-    id: '2303|2616|582',
+    id: '444,455',
     name: 'Paramount+',
     lightLogo: '/providers/paramount-plus.svg',
     darkLogo: '/providers/paramount-plus.svg',
@@ -162,7 +165,7 @@ const HeroSection = React.memo(function HeroSection({
 
   return (
     <section
-      className="relative w-full min-h-[340px] sm:min-h-[460px] lg:min-h-[520px] rounded-3xl overflow-hidden bg-slate-950 shadow-[0_32px_80px_-30px_rgba(0,0,0,0.7)] cursor-pointer group ring-2 ring-black/5 dark:ring-white/10 hover:shadow-2xl transition-shadow"
+      className="relative w-full min-h-[340px] sm:min-h-[430px] lg:min-h-[480px] rounded-3xl overflow-hidden bg-slate-950 cursor-pointer group ring-1 ring-black/10 dark:ring-white/10"
       onClick={() => onOpenDetails(featuredItem)}
       onMouseEnter={() => tmdbService.prefetchDetails(featuredItem.id, isTV ? 'tv' : 'movie')}
       onFocus={() => tmdbService.prefetchDetails(featuredItem.id, isTV ? 'tv' : 'movie')}
@@ -174,58 +177,57 @@ const HeroSection = React.memo(function HeroSection({
           loading="eager"
           decoding="async"
           fetchPriority="high"
-          className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-1500 ease-out hover:scale-[1.04] transition-all"
+          className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-700 ease-out group-hover:scale-[1.03]"
           onError={(e) => { (e.target as HTMLImageElement).src = '/placeholder-poster.svg'; }}
         />
       )}
 
-      {/* Sophisticated cinema lighting with layered gradients for depth */}
-      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-950/50 to-slate-950/30" />
-      <div className="absolute inset-0 bg-gradient-to-r from-slate-950/80 via-slate-950/40 to-transparent" />
-      <div className="absolute inset-x-0 bottom-0 h-1/4 bg-gradient-to-t from-slate-950/40 to-transparent" />
+      {/* Measured cinematic scrims for crisp readability */}
+      <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/45 to-black/15" />
+      <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/35 to-transparent" />
 
-      <div className="relative z-10 h-full min-h-[340px] sm:min-h-[460px] lg:min-h-[520px] flex flex-col justify-end p-6 sm:p-8 lg:p-10">
+      <div className="relative z-10 h-full min-h-[340px] sm:min-h-[430px] lg:min-h-[480px] flex flex-col justify-end p-6 sm:p-8 lg:p-10">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-8">
-          <div className="max-w-2xl space-y-4">
-            <div className="flex flex-wrap items-center gap-2.5 text-xs sm:text-[13px] font-medium text-slate/60 tabular-nums">
-              <span className="font-semibold text-[var(--brand-blue)]">Picked for you</span>
+          <div className="max-w-xl space-y-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs sm:text-[13px] font-medium text-white/75 tabular-nums">
+              <span className="font-semibold text-white">Spotlight</span>
               {date ? (
                 <>
-                  <span aria-hidden="true" className="text-slate/40">·</span>
-                  <span className="text-slate/50 capitalize">{date.slice(0, 4)}</span>
+                  <span aria-hidden="true" className="text-white/40">·</span>
+                  <span>{date.slice(0, 4)}</span>
                 </>
               ) : null}
               {featuredItem.vote_average ? (
                 <>
-                  <span aria-hidden="true" className="text-slate/40">·</span>
-                  <span className="text-amber-400 font-semibold tracking-tighter">★ {featuredItem.vote_average.toFixed(1)}</span>
+                  <span aria-hidden="true" className="text-white/40">·</span>
+                  <span className="text-amber-300 font-semibold">★ {featuredItem.vote_average.toFixed(1)}</span>
                 </>
               ) : null}
-              <span aria-hidden="true" className="text-slate/40">·</span>
-              <span className="font-medium text-slate/50">{isTV ? 'Series' : 'Movie'}</span>
+              <span aria-hidden="true" className="text-white/40">·</span>
+              <span>{isTV ? 'Series' : 'Movie'}</span>
             </div>
 
-            <h1
-              className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tighter text-white balance leading-[1.1]">
+            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-white [text-wrap:balance] leading-[1.1]">
               {title}
             </h1>
 
             {featuredItem.overview && (
-              <p className="mt-2 text-sm sm:text-base lg:text-lg text-slate/60 leading-relaxed max-w-xl">
+              <p className="text-sm sm:text-[15px] text-white/75 leading-relaxed line-clamp-3">
                 {featuredItem.overview}
               </p>
             )}
 
-            <div className="mt-4 flex flex-wrap items-center gap-3">
+            <div className="pt-2 flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onWatchNow(featuredItem);
                 }}
-                className="inline-flex items-center gap-3 bg-white/90 backdrop-blur-sm px-7 py-3 rounded-full text-sm font-medium text-slate-950 hover:bg-white transition-all duration-200 cursor-pointer shadow-sm shadow-black/10"
+                className="press inline-flex items-center gap-2 bg-white hover:bg-white/90 px-6 py-2.5 rounded-xl text-sm font-semibold text-slate-950 transition-colors cursor-pointer"
               >
-                <Play className="w-4 h-4 fill-current" /> Watch now
+                <Play className="w-4 h-4 fill-current" />
+                <span>Watch now</span>
               </button>
               <button
                 type="button"
@@ -233,9 +235,10 @@ const HeroSection = React.memo(function HeroSection({
                   e.stopPropagation();
                   onOpenDetails(featuredItem);
                 }}
-                className="inline-flex items-center gap-2.5 bg-white/80 backdrop-blur-sm border border-white/10 rounded-full px-5 py-2.5 text-sm font-medium text-slate-400 hover:text-slate-800 transition-all duration-200 cursor-pointer whitespace-nowrap"
+                className="press inline-flex items-center gap-2 bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/20 rounded-xl px-5 py-2.5 text-sm font-medium text-white transition-colors cursor-pointer whitespace-nowrap"
               >
-                <Info className="w-3.5 h-3.5" /> Take a look
+                <Info className="w-4 h-4" />
+                <span>Details</span>
               </button>
             </div>
           </div>
@@ -296,14 +299,13 @@ const MovieCard = React.memo(function MovieCard({
   const name = isTV ? (item.name || item.title || 'Untitled') : (item.title || item.name || 'Untitled');
 
   return (
-    <div
-      className="group cursor-pointer flex flex-col hover:translate-y--[-2] transition-transform duration-200"
+    <article
+      className="group cursor-pointer flex flex-col"
       onClick={() => onSelect(item)}
       onMouseEnter={() => tmdbService.prefetchDetails(item.id, isTV ? 'tv' : 'movie')}
-      onMouseLeave={() => {}}
     >
       <div
-        className="relative aspect-[2/3] w-full rounded-2xl overflow-hidden bg-slate-200 dark:bg-slate-900 shadow-sm ring-1 ring-black/5 dark:ring-white/[0.06] group-hover:shadow-lg group-hover:shadow-black/15 transition-all duration-300"
+        className="relative aspect-[2/3] w-full rounded-2xl overflow-hidden bg-slate-200 dark:bg-[#141720] ring-1 ring-black/[0.06] dark:ring-white/[0.07] group-hover:ring-slate-300 dark:group-hover:ring-white/20 group-hover:shadow-lg group-hover:shadow-black/15 transition-all duration-200"
       >
         {posterUrl ? (
           <img
@@ -312,7 +314,7 @@ const MovieCard = React.memo(function MovieCard({
             loading="eager"
             decoding={index < 15 ? 'sync' : 'async'}
             fetchPriority={index < 15 ? 'high' : 'auto'}
-            className="w-full h-full object-cover transition-transform ease-out transition-all duration-500 hover:scale-[105%] transition-shadow"
+            className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]"
             onError={(e) => { (e.target as HTMLImageElement).src = '/placeholder-poster.svg'; }}
           />
         ) : (
@@ -322,49 +324,48 @@ const MovieCard = React.memo(function MovieCard({
         )}
 
         <div
-          className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center justify-center"
+          className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center justify-center"
         >
           <div
-            className="w-12 h-12 rounded-full bg-white/95 text-slate-950 flex items-center justify-center shadow-md transition-transform duration-200 scale-90 group-hover:scale-100"
+            className="w-11 h-11 rounded-full bg-white text-slate-950 flex items-center justify-center shadow-lg transition-transform duration-200 scale-90 group-hover:scale-100"
           >
-            <Play className="w-5 h-5 fill-current translate-x-0.5" />
+            <Play className="w-4 h-4 fill-current translate-x-0.5" />
           </div>
         </div>
 
         {typeof rank === 'number' && (
           <span
-            className="absolute bottom-2 left-2.5 text-lg sm:text-xl font-black tracking-tighter text-white/95 drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] tabular-nums select-none"
+            className="absolute bottom-2 left-2.5 text-lg sm:text-xl font-bold tracking-tight text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] tabular-nums select-none"
           >
             {rank}
           </span>
         )}
-
-        {item.vote_average ? (
-          <span
-            className="absolute top-2 right-2 px-2 py-1 rounded-lg bg-black/70 backdrop-blur-sm text-[12px] font-semibold text-amber-400 tabular-nums"
-          >
-            ★ {item.vote_average.toFixed(1)}
-          </span>
-        ) : null}
       </div>
 
-      <div className="pt-3 px-0.5 space-y-1">
-        <h4
-          className="text-xs sm:text-sm font-medium text-slate-900 dark:text-white/95 line-clamp-1 group-hover:text-[var(--brand-blue)] transition-colors"
-        >
+      <div className="pt-2.5 px-0.5 space-y-0.5">
+        <h4 className="text-[13.5px] font-semibold text-slate-900 dark:text-slate-100 line-clamp-1 group-hover:text-[var(--brand-blue)] transition-colors leading-snug">
           {name}
         </h4>
-        <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-white/55 tabular-nums">
+        <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums truncate">
           {date ? <span>{date.slice(0, 4)}</span> : null}
-          {date ? <span aria-hidden="true">·</span> : null}
+          {date && item.vote_average ? <span aria-hidden="true">·</span> : null}
+          {item.vote_average ? (
+            <span className="text-amber-600 dark:text-amber-400 font-medium">★ {item.vote_average.toFixed(1)}</span>
+          ) : null}
+          {(date || item.vote_average) ? <span aria-hidden="true">·</span> : null}
           <span>{isTV ? 'Series' : 'Movie'}</span>
         </div>
       </div>
-    </div>
+    </article>
   );
 });
 
-export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searchQuery, onSearchChange }) => {
+export const MovieView: React.FC<MovieViewProps> = ({
+  onActiveMediaChange,
+  searchQuery,
+  onSearchChange,
+  prerollsEnabled = true,
+}) => {
   const [activeTab, setActiveTab] = useState<CatalogTab>('all');
   const [selectedGenreId, setSelectedGenreId] = useState<number | null>(null);
   const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null);
@@ -385,10 +386,12 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
   const filterKey = `${activeTab}|${selectedGenreId ?? 'all'}|${selectedProviderId ?? 'all'}|${query.trim()}`;
   const [currentPage, setCurrentPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
 
   const [continueWatchingList, setContinueWatchingList] = useState<WatchProgressItem[]>(() => watchHistoryService.getAll());
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
   const providerScrollRef = useRef<HTMLDivElement>(null);
   const spotlightScrollRef = useRef<HTMLDivElement>(null);
   const providerDragRef = useRef({ active: false, startX: 0, startScrollLeft: 0, dragged: false });
@@ -457,6 +460,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
   const fetchCatalogForPage = async (targetPage: number, reset: boolean, hasInstantSnap = false) => {
     const seq = ++requestSeqRef.current;
     if (reset) {
+      setCatalogError(null);
       if (!hasInstantSnap) setIsLoading(true);
     } else {
       setIsMoreLoading(true);
@@ -526,14 +530,20 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
         setCurrentPage(targetPage);
       }
 
-      if (!moreAvailable || (results.length === 0 && targetPage > 1)) {
+      if (!moreAvailable || results.length === 0) {
         setHasMore(false);
       } else {
         setHasMore(true);
       }
-    } catch (error) {
+      setCatalogError(null);
+    } catch (error: any) {
       if (seq !== requestSeqRef.current) return;
       console.error('Failed to load catalog:', error);
+      const message =
+        error instanceof WatchmodeNotConfiguredError
+          ? 'Watchmode is not connected yet. Add WATCHMODE_API_KEY in Settings -> Secrets to load the catalog.'
+          : error?.message || 'Unable to load titles from Watchmode right now.';
+      setCatalogError(message);
       if (reset && !hasInstantSnap) {
         setItems([]);
         setFeaturedItem(null);
@@ -558,7 +568,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
       setCurrentPage(1);
       setIsLoading(false);
     }
-    const delay = trimmed ? 180 : 0;
+    const delay = trimmed ? 250 : 0;
     const timer = window.setTimeout(() => {
       void fetchCatalogForPage(1, true, Boolean(snap && snap.length > 0));
     }, delay);
@@ -576,6 +586,26 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
     if (isMoreLoading || isLoading || !hasMore) return;
     void fetchCatalogForPage(currentPage + 1, false);
   };
+
+  const handleLoadMoreRef = useRef(handleLoadMore);
+  handleLoadMoreRef.current = handleLoadMore;
+
+  useEffect(() => {
+    const root = scrollContainerRef.current;
+    const sentinel = loadMoreSentinelRef.current;
+    if (!hasMore || isLoading || isMoreLoading || items.length === 0 || !sentinel) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          handleLoadMoreRef.current();
+        }
+      },
+      { root: root || null, rootMargin: '800px 0px', threshold: 0 }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, isLoading, isMoreLoading, items.length, currentPage, filterKey]);
 
   const activeProvider = STREAMING_PROVIDERS.find((p) => p.id === selectedProviderId) || null;
   const activeGenre = GENRES.find((g) => g.id === selectedGenreId) || null;
@@ -609,8 +639,11 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
     <div
       ref={scrollContainerRef}
       onScroll={() => {
-        if (scrollContainerRef.current) {
-          setShowScrollTop(scrollContainerRef.current.scrollTop > 400);
+        const el = scrollContainerRef.current;
+        if (!el) return;
+        setShowScrollTop(el.scrollTop > 400);
+        if (el.scrollHeight - el.scrollTop - el.clientHeight < 900) {
+          handleLoadMoreRef.current();
         }
       }}
       className="flex-1 min-h-0 w-full overflow-y-auto [overflow-anchor:none] bg-[#f7f8fc] dark:bg-[#08090d] text-slate-900 dark:text-white font-sans pb-20 relative selection:bg-[var(--brand-blue)]/20"
@@ -816,14 +849,14 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
 
         {/* Genre filters */}
         {!query && (
-          <div className="flex items-center gap-2 overflow-x-auto scrollbar-none pb-1">
+          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-1">
             <button
               type="button"
               onClick={() => setSelectedGenreId(null)}
-              className={`px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+              className={`press px-3.5 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 selectedGenreId === null
-                  ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-950 dark:border-white'
-                  : 'bg-white dark:bg-white/[0.04] text-slate-600 dark:text-white/65 border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/25'
+                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 font-semibold'
+                  : 'bg-slate-200/60 hover:bg-slate-200 dark:bg-white/[0.05] dark:hover:bg-white/[0.09] text-slate-600 dark:text-slate-300'
               }`}
             >
               All genres
@@ -835,10 +868,10 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
                   key={g.id}
                   type="button"
                   onClick={() => setSelectedGenreId((prev) => (prev === g.id ? null : g.id))}
-                  className={`px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                  className={`press px-3.5 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[var(--brand-blue)] text-white border-[var(--brand-blue)]'
-                      : 'bg-white dark:bg-white/[0.04] text-slate-600 dark:text-white/65 border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/25'
+                      ? 'bg-[var(--brand-blue)] text-white font-semibold'
+                      : 'bg-slate-200/60 hover:bg-slate-200 dark:bg-white/[0.05] dark:hover:bg-white/[0.09] text-slate-600 dark:text-slate-300'
                   }`}
                 >
                   {g.name}
@@ -1066,24 +1099,32 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
               <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-slate-100 dark:bg-white/[0.06] flex items-center justify-center">
                 <Search className="w-5 h-5 text-slate-400 dark:text-white/40" />
               </div>
-              <p className="text-sm font-semibold text-slate-800 dark:text-white/85">Nothing came up</p>
-              <p className="text-xs text-slate-500 dark:text-white/50 mt-1">Try a different title, genre or streaming service.</p>
-              {(selectedProviderId !== null || selectedGenreId !== null || query) && (
+              <p className="text-sm font-semibold text-slate-800 dark:text-white/85">
+                {catalogError ? 'Unable to load titles right now' : 'Nothing matched that'}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-white/50 mt-1 max-w-md mx-auto">
+                {catalogError || 'Try a different title, genre, or streaming service.'}
+              </p>
+              {(selectedProviderId !== null || selectedGenreId !== null || query || catalogError) && (
                 <button
                   type="button"
                   onClick={() => {
-                    setQuery('');
-                    setSelectedProviderId(null);
-                    setSelectedGenreId(null);
+                    if (catalogError) {
+                      void fetchCatalogForPage(1, true, false);
+                    } else {
+                      setQuery('');
+                      setSelectedProviderId(null);
+                      setSelectedGenreId(null);
+                    }
                   }}
-                  className="mt-4 px-4 py-2 rounded-full bg-slate-900 text-white dark:bg-white dark:text-slate-950 text-xs font-semibold hover:opacity-85 transition-opacity cursor-pointer"
+                  className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-slate-950 text-xs font-semibold hover:opacity-85 transition-opacity cursor-pointer"
                 >
-                  Start fresh
+                  {catalogError ? 'Try again' : 'Reset filters'}
                 </button>
               )}
             </div>
           ) : (
-            <div className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-6 sm:gap-8 transition-opacity duration-150 ${isLoading ? 'opacity-65' : 'opacity-100'}`}>
+            <div className={`grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-4 sm:gap-6 transition-opacity duration-150 ${isLoading ? 'opacity-65' : 'opacity-100'}`}>
               {gridItems.map((item, index) => {
                 const mType = item.media_type || (item.first_air_date && !item.title ? 'tv' : 'movie');
                 return (
@@ -1098,21 +1139,13 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
             </div>
           )}
 
-          {hasMore && !isMoreLoading && items.length > 0 && (
-            <div className="pt-4 flex justify-center">
-              <button
-                type="button"
-                onClick={handleLoadMore}
-                className="px-8 py-3 rounded-xl text-sm font-semibold bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-slate-950 dark:hover:bg-slate-200 shadow-sm hover:shadow-md transition-all hover:-translate-y-0.5 cursor-pointer"
-              >
-                Show me more
-              </button>
-            </div>
+          {hasMore && items.length > 0 && (
+            <div ref={loadMoreSentinelRef} className="h-4 w-full" aria-hidden="true" />
           )}
           {isMoreLoading && (
             <div className="pt-4 flex items-center justify-center gap-2 text-sm text-slate-500 dark:text-white/55 font-medium">
               <span className="w-4 h-4 rounded-full border-2 border-current border-t-transparent animate-spin" />
-              <span>Finding a few more...</span>
+              <span>Loading more...</span>
             </div>
           )}
         </section>
@@ -1122,8 +1155,8 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
         <MediaDetailModal
           media={selectedMedia}
           onClose={() => setSelectedMedia(null)}
-          onPlay={(s, e) => {
-            setPlayingInfo({ media: selectedMedia, season: s, episode: e });
+          onPlay={(s, e, enriched) => {
+            setPlayingInfo({ media: enriched || selectedMedia, season: s, episode: e });
             setSelectedMedia(null);
           }}
           onSelectMedia={(media) => setSelectedMedia(media)}
@@ -1135,6 +1168,7 @@ export const MovieView: React.FC<MovieViewProps> = ({ onActiveMediaChange, searc
           <CustomMoviePlayer
             media={playingInfo.media}
             providerHint={STREAMING_PROVIDERS.find((p) => p.id === selectedProviderId)?.name || selectedProviderId || undefined}
+            prerollsEnabled={prerollsEnabled}
             isTV={
               playingInfo.media.media_type === 'tv' ||
               (playingInfo.media.media_type !== 'movie' &&

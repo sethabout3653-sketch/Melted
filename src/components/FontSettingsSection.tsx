@@ -4,7 +4,6 @@ import {
   Upload, 
   Check, 
   RotateCcw, 
-  Sparkles, 
   AlertCircle, 
   FileText,
   Calculator
@@ -59,9 +58,9 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
       {/* Section Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <Type className="w-4 h-4 text-cyan-500 dark:text-cyan-300" />
-          <h4 className="text-xs font-black uppercase tracking-widest text-slate-700 dark:text-slate-200">
-            App Typography & Font
+          <Type className="w-4 h-4 text-[var(--brand-blue)]" />
+          <h4 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+            Fonts &amp; typography
           </h4>
         </div>
         {fontConfig.preset !== 'default' && (
@@ -117,13 +116,12 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
             </div>
           )}
           <div>
-            <div className="text-xs font-black tracking-tight flex items-center gap-1">
-              <span>Modern & Clean</span>
-              <Sparkles className="w-3 h-3 text-amber-500" />
+            <div className="text-xs font-bold tracking-tight">
+              Modern &amp; Clean
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Outfit & DM / Inter</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Outfit &amp; DM / Inter</div>
           </div>
-          <div className="mt-2 text-[10px] font-medium text-cyan-500 dark:text-cyan-300">Bold / Black Weight</div>
+          <div className="mt-2 text-[10px] font-medium text-[var(--brand-blue)]">Bold headings</div>
         </button>
 
         {/* Preset 3: Custom Font File (.ttf / .otf) */}
@@ -286,10 +284,10 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
       )}
 
       {/* Live Font & Math Preview Box */}
-      <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-2">
-        <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500">
-          <span>Live Typography Preview</span>
-          <span className="text-cyan-500 dark:text-cyan-300 font-bold">
+      <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
+        <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+          <span>Preview</span>
+          <span className="text-[var(--brand-blue)] font-semibold">
             {fontConfig.preset === 'custom'
               ? (fontConfig.customFontName || 'Custom Font')
               : fontConfig.preset === 'modern-clean'
@@ -306,7 +304,7 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
             fontWeight: 'var(--app-font-heading-weight)',
           }}
         >
-          Frosted Gaming & Community Hub
+          Frosted Games, Movies &amp; Live TV
         </div>
 
         {/* Body Text Preview */}
@@ -321,7 +319,7 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
         <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px]">
           <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
             <Calculator className="w-3.5 h-3.5 text-amber-500" />
-            <span>AI Assistant Math:</span>
+            <span>Math preview:</span>
           </div>
           <div className="katex text-xs text-slate-800 dark:text-slate-200">
             <span>x = </span>

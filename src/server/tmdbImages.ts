@@ -2,6 +2,9 @@
 // Prefers TMDB English (iso_639_1 === 'en') key-art posters that feature the clean official title
 // while rejecting promotional/cinema text overlays ("Only in Cinemas", "Coming Soon", etc.).
 
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import type { ImdbTitleCard } from './imdbScraperService';
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
@@ -22,9 +25,44 @@ export interface TmdbImagePair {
   backdrop: string | null;
 }
 
-const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+const DISK_CACHE_FILE = path.join(os.tmpdir(), 'frosthub-tmdb-img-cache.json');
 const imageCache = new Map<string, { at: number; value: TmdbImagePair }>();
 const inflight = new Map<string, Promise<TmdbImagePair>>();
+
+let diskCacheLoaded = false;
+let diskSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function ensureDiskCacheLoaded(): void {
+  if (diskCacheLoaded) return;
+  diskCacheLoaded = true;
+  try {
+    if (!fs.existsSync(DISK_CACHE_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(DISK_CACHE_FILE, 'utf8')) as Record<string, { at: number; value: TmdbImagePair }>;
+    const now = Date.now();
+    for (const [k, v] of Object.entries(raw || {})) {
+      if (v && typeof v.at === 'number' && v.value && now - v.at < CACHE_TTL_MS) {
+        imageCache.set(k, v);
+      }
+    }
+  } catch {}
+}
+
+function scheduleDiskSave(): void {
+  if (diskSaveTimer) return;
+  diskSaveTimer = setTimeout(() => {
+    diskSaveTimer = null;
+    try {
+      const entries = Array.from(imageCache.entries()).slice(-2000);
+      const obj: Record<string, { at: number; value: TmdbImagePair }> = {};
+      for (const [k, v] of entries) obj[k] = v;
+      fs.writeFile(DISK_CACHE_FILE, JSON.stringify(obj), () => {});
+    } catch {}
+  }, 1500);
+  if (typeof (diskSaveTimer as any).unref === 'function') {
+    (diskSaveTimer as any).unref();
+  }
+}
 
 interface TmdbImgItem {
   file_path?: string | null;
@@ -63,7 +101,20 @@ function pickCleanBackdrop(list: TmdbImgItem[] | undefined, fallback: string | n
   return list[0]?.file_path || fallback;
 }
 
-export async function lookupTmdbImagesForImdbId(imdbId: string): Promise<TmdbImagePair> {
+export function getCachedTmdbImagesForImdbId(imdbId?: string | null): TmdbImagePair | null {
+  if (!imdbId) return null;
+  ensureDiskCacheLoaded();
+  const clean = String(imdbId).trim().toLowerCase();
+  if (!/^tt\d{4,10}$/i.test(clean)) return null;
+  const cached = imageCache.get(clean);
+  if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
+    return cached.value;
+  }
+  return null;
+}
+
+export async function lookupTmdbImagesForImdbId(imdbId: string, fastOnly = false): Promise<TmdbImagePair> {
+  ensureDiskCacheLoaded();
   const clean = String(imdbId || '').trim().toLowerCase();
   if (!/^tt\d{4,10}$/i.test(clean)) return { poster: null, backdrop: null };
 
@@ -72,7 +123,8 @@ export async function lookupTmdbImagesForImdbId(imdbId: string): Promise<TmdbIma
     return cached.value;
   }
 
-  const existing = inflight.get(clean);
+  const inflightKey = fastOnly ? `fast:${clean}` : clean;
+  const existing = inflight.get(inflightKey) || inflight.get(clean);
   if (existing) return existing;
 
   const p = (async (): Promise<TmdbImagePair> => {
@@ -81,7 +133,7 @@ export async function lookupTmdbImagesForImdbId(imdbId: string): Promise<TmdbIma
       const findUrl = `${TMDB_BASE}/find/${encodeURIComponent(clean)}?api_key=${encodeURIComponent(apiKey)}&external_source=imdb_id`;
       const resp = await fetch(findUrl, {
         headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(2500),
+        signal: AbortSignal.timeout(fastOnly ? 1800 : 2500),
       });
       if (!resp.ok) {
         return { poster: null, backdrop: null };
@@ -98,7 +150,8 @@ export async function lookupTmdbImagesForImdbId(imdbId: string): Promise<TmdbIma
       let poster = match?.poster_path || null;
       let backdrop = match?.backdrop_path || null;
 
-      if (match?.id && mediaType) {
+      const needsSecondCall = match?.id && mediaType && (!fastOnly || (!poster && !backdrop));
+      if (needsSecondCall && match?.id && mediaType) {
         try {
           const imgUrl = `${TMDB_BASE}/${mediaType}/${match.id}/images?api_key=${encodeURIComponent(apiKey)}&include_image_language=en,null`;
           const imgResp = await fetch(imgUrl, {
@@ -117,20 +170,23 @@ export async function lookupTmdbImagesForImdbId(imdbId: string): Promise<TmdbIma
       }
 
       const value: TmdbImagePair = { poster, backdrop };
-      imageCache.set(clean, { at: Date.now(), value });
-      if (imageCache.size > 2500) {
-        const oldest = imageCache.keys().next().value;
-        if (oldest) imageCache.delete(oldest);
+      if (poster || backdrop) {
+        imageCache.set(clean, { at: Date.now(), value });
+        if (imageCache.size > 2500) {
+          const oldest = imageCache.keys().next().value;
+          if (oldest) imageCache.delete(oldest);
+        }
+        scheduleDiskSave();
       }
       return value;
     } catch {
       return { poster: null, backdrop: null };
     } finally {
-      inflight.delete(clean);
+      inflight.delete(inflightKey);
     }
   })();
 
-  inflight.set(clean, p);
+  inflight.set(inflightKey, p);
   return p;
 }
 

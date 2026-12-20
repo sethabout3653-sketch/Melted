@@ -128,7 +128,7 @@ const AudioAttachmentPlayer: React.FC<{
     <div className="p-3 bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl max-w-md w-full shadow-lg space-y-2">
       <audio
         ref={audioRef}
-        src={url}
+        src={url || undefined}
         crossOrigin="anonymous"
         preload="metadata"
         onPlay={() => setIsPlaying(true)}
@@ -1158,6 +1158,12 @@ const FullscreenStageOverlay: React.FC<{
   );
 };
 
+function formatChatChannelActivity(channel?: string, isInVoice?: boolean): string {
+  if (isInVoice || channel === 'video-general' || channel === 'voice-general') return 'In General Voice';
+  if (channel && channel.startsWith('dm-')) return 'In Private Chat';
+  return 'In #general';
+}
+
 interface ChatInputFormProps {
   onSendMessage: (text: string) => void;
   pendingFile: any;
@@ -1165,6 +1171,7 @@ interface ChatInputFormProps {
   isGiphyOpen: boolean;
   onToggleGiphy: () => void;
   activeChannel: string;
+  idleActivity: string;
   updateUser: (data: any) => void;
 }
 
@@ -1175,17 +1182,24 @@ const ChatInputForm: React.FC<ChatInputFormProps> = React.memo(({
   isGiphyOpen,
   onToggleGiphy,
   activeChannel,
+  idleActivity,
   updateUser,
 }) => {
   const [localText, setLocalText] = useState('');
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTypingSentRef = useRef(0);
 
+  useEffect(() => {
+    return () => {
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    };
+  }, []);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
     lastTypingSentRef.current = 0;
-    updateUser({ activity: 'Online', typing_channel: undefined, typing_at: 0 });
+    updateUser({ activity: idleActivity, typing_channel: undefined, typing_at: 0 });
     if (!localText.trim() && !pendingFile) return;
     onSendMessage(localText);
     setLocalText('');
@@ -1213,7 +1227,7 @@ const ChatInputForm: React.FC<ChatInputFormProps> = React.memo(({
         updateUser({
           typing_channel: undefined,
           typing_at: 0,
-          activity: 'Online'
+          activity: idleActivity
         });
       }, 2200);
     } else {
@@ -1221,7 +1235,7 @@ const ChatInputForm: React.FC<ChatInputFormProps> = React.memo(({
       updateUser({ 
         typing_channel: undefined, 
         typing_at: 0, 
-        activity: 'Online' 
+        activity: idleActivity 
       });
     }
   };
@@ -1229,57 +1243,52 @@ const ChatInputForm: React.FC<ChatInputFormProps> = React.memo(({
   const canSubmit = Boolean(localText.trim() || pendingFile);
 
   return (
-    <form onSubmit={handleSubmit} className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 focus-within:border-cyan-400 dark:focus-within:border-cyan-400 rounded-2xl px-2.5 sm:px-4 py-2 sm:py-3 flex items-center gap-1.5 sm:gap-3 transition-colors shadow-lg">
+    <form onSubmit={handleSubmit} className="bg-white dark:bg-[#141720] border border-slate-200/90 dark:border-white/[0.1] focus-within:border-[var(--brand-blue)]/70 rounded-2xl px-2.5 sm:px-3.5 py-2 sm:py-2.5 flex items-center gap-1.5 sm:gap-2.5 transition-colors shadow-[0_2px_12px_rgba(0,0,0,0.04)] dark:shadow-none">
       <input
         type="text"
         value={localText}
         onChange={handleInputChange}
-        placeholder={activeChannel.startsWith('dm-') ? 'Message private chat...' : 'Message #general...'}
-        className="flex-1 min-w-0 bg-transparent text-base md:text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none py-1.5 sm:py-2"
+        placeholder={activeChannel.startsWith('dm-') ? 'Write a private message...' : 'Message #general...'}
+        className="flex-1 min-w-0 bg-transparent text-base md:text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none py-1.5"
       />
 
       {/* File Attachment Button */}
-      <motion.button
-        whileHover={{ scale: 1.1 }}
-        whileTap={{ scale: 0.9 }}
+      <button
         type="button"
         onClick={onOpenFileUpload}
-        className="w-9 h-9 sm:w-8 sm:h-8 shrink-0 rounded-xl text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer border border-transparent will-change-transform"
-        title="Upload File or Media"
+        className="press w-9 h-9 sm:w-8 sm:h-8 shrink-0 rounded-xl text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] flex items-center justify-center transition-colors cursor-pointer"
+        title="Upload file or media"
       >
         <PlusCircle className="w-5 h-5" />
-      </motion.button>
+      </button>
 
       {/* GIF Button */}
-      <motion.button
-        whileHover={{ scale: 1.05 }}
-        whileTap={{ scale: 0.95 }}
+      <button
         type="button"
         onClick={onToggleGiphy}
-        className={`shrink-0 min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-bold transition-colors duration-150 cursor-pointer flex items-center justify-center border will-change-transform ${
+        className={`press shrink-0 h-8 px-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center ${
           isGiphyOpen 
-            ? 'bg-cyan-500 text-white shadow-sm border-cyan-300' 
-            : 'bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+            ? 'bg-[var(--brand-blue)] text-white' 
+            : 'bg-slate-100 dark:bg-white/[0.06] hover:bg-slate-200/80 dark:hover:bg-white/[0.1] text-slate-600 dark:text-slate-300'
         }`}
         title="GIFs"
       >
         GIF
-      </motion.button>
+      </button>
 
       {/* Send Button */}
-      <motion.button
-        whileHover={canSubmit ? { scale: 1.05 } : {}}
-        whileTap={canSubmit ? { scale: 0.95 } : {}}
+      <button
         type="submit"
         disabled={!canSubmit}
-        className={`shrink-0 min-w-[38px] min-h-[38px] px-3 sm:px-3.5 py-2 rounded-xl flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer border will-change-transform ${
+        className={`press shrink-0 w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
           canSubmit
-            ? 'bg-cyan-500 text-white shadow-md shadow-cyan-500/30 border-cyan-300' 
-            : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-600 opacity-50 cursor-not-allowed border-transparent'
+            ? 'bg-[var(--brand-blue)] hover:opacity-90 text-white' 
+            : 'bg-slate-100 dark:bg-white/[0.06] text-slate-400 dark:text-slate-600 cursor-not-allowed'
         }`}
+        title="Send message"
       >
-        <Send className="w-4 h-4 fill-current" />
-      </motion.button>
+        <Send className="w-4 h-4" />
+      </button>
     </form>
   );
 });
@@ -1344,24 +1353,52 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
   const renderUserActivity = useCallback((u: any) => {
     if (!u) return <span className="text-[11px] text-slate-400 dark:text-slate-500 font-medium truncate block">In #general</span>;
     if (typeof u === 'string') {
-      return <span className="text-[11px] text-slate-400 dark:text-slate-500 font-medium truncate block">{u}</span>;
+      const trimmed = u.trim();
+      const normalized =
+        !trimmed ||
+        trimmed === 'Online' ||
+        trimmed === 'Browsing Games' ||
+        trimmed === 'Browsing Frosted' ||
+        trimmed === 'Chatting in #text-general'
+          ? 'In #general'
+          : trimmed === 'In General Voice Channel' || trimmed === 'Chatting in #video-general'
+            ? 'In General Voice'
+            : trimmed.startsWith('Chatting in #dm-')
+              ? 'In Private Chat'
+              : trimmed;
+      return <span className="text-[11px] text-slate-400 dark:text-slate-500 font-medium truncate block">{normalized}</span>;
     }
+    const isTypingNow =
+      u.activity === 'Typing...' ||
+      Boolean(u.typing_channel && u.typing_at && Date.now() - u.typing_at < 4000);
+    const rawActivity = typeof u.activity === 'string' ? u.activity.trim() : '';
+    const isGenericActivity =
+      !rawActivity ||
+      rawActivity === 'Online' ||
+      rawActivity === 'Browsing Games' ||
+      rawActivity === 'Browsing Frosted' ||
+      rawActivity === 'In #general' ||
+      rawActivity === 'Chatting in #text-general' ||
+      rawActivity === 'Chatting in #video-general' ||
+      rawActivity === 'In General Voice Channel' ||
+      rawActivity.startsWith('Chatting in #dm-');
+
     let text = 'In #general';
     let textColor = 'text-slate-400 dark:text-slate-500';
     if (u.is_hand_raised) {
       text = '✋ Hand Raised';
       textColor = 'text-amber-500 font-bold';
+    } else if (isTypingNow) {
+      text = 'Typing...';
+      textColor = 'text-cyan-500 dark:text-cyan-400 font-semibold animate-pulse';
     } else if (u.current_channel === 'video-general' || u.current_channel === 'voice-general') {
       text = 'In General Voice';
       textColor = 'text-cyan-500 dark:text-cyan-400 font-semibold';
     } else if (u.current_channel && u.current_channel.startsWith('dm-')) {
       text = 'In Private Chat';
       textColor = 'text-emerald-500 font-semibold';
-    } else if (u.activity === 'Typing...') {
-      text = 'Typing...';
-      textColor = 'text-cyan-500 dark:text-cyan-400 font-semibold animate-pulse';
-    } else if (u.activity && u.activity !== 'Online' && u.activity !== 'Browsing Games' && u.activity !== 'In #general') {
-      text = u.activity;
+    } else if (!isGenericActivity) {
+      text = rawActivity;
       textColor = 'text-purple-500 font-semibold';
     } else {
       text = 'In #general';
@@ -1964,10 +2001,15 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
     setPendingFile(null);
   };
 
+  const idleChatActivity = useMemo(
+    () => formatChatChannelActivity(activeChannel, isInVideo),
+    [activeChannel, isInVideo]
+  );
+
   // Submit Message immediately (0ms optimistic render; completes upload in background if still uploading)
   const handleSendMessage = useCallback(
     (textToSend: string) => {
-      updateUser({ activity: 'Online', typing_channel: undefined, typing_at: 0 });
+      updateUser({ activity: idleChatActivity, typing_channel: undefined, typing_at: 0 });
       if (!textToSend.trim() && !pendingFile) return;
 
       if (pendingFile) {
@@ -1999,7 +2041,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
       void insertMessage(textToSend, activeChannel);
     },
-    [pendingFile, activeChannel, insertMessage, updateUser]
+    [pendingFile, activeChannel, idleChatActivity, insertMessage, updateUser]
   );
 
   // Helper to reliably download image, video, audio, or any file attachment
@@ -2162,8 +2204,8 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                 <div className="font-semibold text-slate-900 dark:text-white text-[13px] truncate leading-tight">
                   {currentUser.username}
                 </div>
-                <div className="text-[11px] text-slate-400 dark:text-slate-500 truncate leading-tight mt-0.5">
-                  Online
+                <div className="mt-0.5 leading-tight">
+                  {renderUserActivity(currentUser)}
                 </div>
               </div>
             </div>
@@ -2187,7 +2229,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
       </aside>
 
       {/* MAIN CONTENT AREA */}
-      <main className="flex-1 flex flex-col bg-white dark:bg-slate-950 min-w-0 min-h-0 relative overflow-hidden">
+      <main className="flex-1 flex flex-col bg-white dark:bg-[#0b0d11] min-w-0 min-h-0 relative overflow-hidden">
         
         {/* TEXT CHANNEL & PRIVATE CHAT VIEW */}
         {(activeChannel === 'text-general' || activeChannel.startsWith('dm-')) && (
@@ -2197,13 +2239,13 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
             <div className="flex-1 min-h-0 flex flex-col min-w-0 relative overflow-hidden">
               
               {/* Top Header */}
-              <header className="h-14 sm:h-16 md:h-20 px-3 sm:px-6 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-white/95 dark:bg-slate-950/95 shrink-0 gap-2 sm:gap-4">
+              <header className="h-14 px-3 sm:px-6 border-b border-slate-200/70 dark:border-white/[0.07] flex items-center justify-between bg-white/95 dark:bg-[#0b0d11]/95 shrink-0 gap-2 sm:gap-4">
                 <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                   {/* Mobile Channels button */}
                   <button
                     type="button"
                     onClick={() => setIsMobileChannelsOpen(true)}
-                    className="md:hidden min-w-[38px] min-h-[38px] flex items-center justify-center p-2 rounded-xl text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+                    className="md:hidden min-w-[36px] min-h-[36px] flex items-center justify-center p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0"
                     title="Open Channels"
                   >
                     <Menu className="w-5 h-5" />
@@ -2211,22 +2253,22 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
                   {activeChannel.startsWith('dm-') ? (
                     <>
-                      <MessageCircle className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-500 shrink-0" />
-                      <span className="font-extrabold text-slate-900 dark:text-white text-sm sm:text-base truncate">Private Chat</span>
+                      <MessageCircle className="w-4 h-4 text-emerald-500 shrink-0" />
+                      <span className="font-semibold text-slate-900 dark:text-white text-sm sm:text-[15px] truncate">Private chat</span>
                     </>
                   ) : (
                     <>
-                      <Hash className="w-4 h-4 sm:w-5 sm:h-5 text-slate-900 dark:text-white shrink-0" />
-                      <span className="font-extrabold text-slate-900 dark:text-white text-sm sm:text-base truncate">general</span>
+                      <Hash className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0" />
+                      <span className="font-semibold text-slate-900 dark:text-white text-sm sm:text-[15px] truncate">general</span>
                     </>
                   )}
                   <button
                     type="button"
                     onClick={() => setIsMobileMembersOpen(true)}
-                    className="px-2 sm:px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold bg-blue-50 dark:bg-blue-900/40 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-cyan-500 dark:text-cyan-300 border border-blue-100 dark:border-blue-800 flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
-                    title="View Online Members"
+                    className="px-2 py-1 rounded-lg text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer tabular-nums"
+                    title="View online members"
                   >
-                    <span className="w-1.5 h-1.5 rounded-sm bg-cyan-400" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                     <span>{users.length} online</span>
                   </button>
                 </div>
@@ -2236,31 +2278,31 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                   <button
                     type="button"
                     onClick={() => setIsMobileSearchOpen((prev) => !prev)}
-                    className={`sm:hidden min-w-[38px] min-h-[38px] flex items-center justify-center p-2 rounded-xl transition-colors cursor-pointer ${
+                    className={`sm:hidden min-w-[36px] min-h-[36px] flex items-center justify-center p-2 rounded-xl transition-colors cursor-pointer ${
                       isMobileSearchOpen || messageSearch
-                        ? 'text-cyan-500 bg-cyan-50 dark:bg-cyan-500/10'
-                        : 'text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
+                        ? 'text-[var(--brand-blue)] bg-[var(--brand-blue)]/10'
+                        : 'text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06]'
                     }`}
-                    title="Search Messages"
+                    title="Search messages"
                   >
                     <Search className="w-4 h-4" />
                   </button>
 
                   {/* Desktop/Tablet Search Input */}
                   <div className="relative hidden sm:block">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input 
                       type="text"
                       value={messageSearch}
                       onChange={(e) => setMessageSearch(e.target.value)}
                       placeholder="Search messages"
-                      className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-base md:text-xs text-slate-900 dark:text-white placeholder-slate-400 rounded-xl pl-9 pr-7 py-2 w-36 md:w-44 lg:w-52 focus:outline-none focus:border-cyan-400 transition-all"
+                      className="bg-slate-100/80 dark:bg-white/[0.05] border border-transparent focus:border-[var(--brand-blue)]/60 focus:bg-white dark:focus:bg-[#13161e] text-base md:text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 rounded-xl pl-8 pr-7 py-1.5 w-36 md:w-44 lg:w-52 focus:outline-none transition-all"
                     />
                     {messageSearch && (
                       <button
                         type="button"
                         onClick={() => setMessageSearch('')}
-                        className="absolute right-2 top-2 p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
                         title="Clear search"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -2272,33 +2314,33 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                   <button
                     type="button"
                     onClick={() => setIsMobileMembersOpen(true)}
-                    className="lg:hidden min-w-[38px] min-h-[38px] flex items-center justify-center p-2 rounded-xl text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer gap-1 text-xs font-bold"
-                    title="View Members"
+                    className="lg:hidden min-w-[36px] min-h-[36px] flex items-center justify-center p-2 rounded-xl text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer gap-1 text-xs font-medium"
+                    title="View members"
                   >
                     <Users className="w-4 h-4" />
-                    <span className="hidden sm:inline text-[11px] text-slate-400">{users.length}</span>
+                    <span className="hidden sm:inline text-xs text-slate-400 tabular-nums">{users.length}</span>
                   </button>
                 </div>
               </header>
 
               {/* Mobile Expandable Search Bar */}
               {isMobileSearchOpen && (
-                <div className="sm:hidden px-3 py-2 border-b border-slate-100 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/90 shrink-0">
+                <div className="sm:hidden px-3 py-2 border-b border-slate-200/70 dark:border-white/[0.07] bg-slate-50/90 dark:bg-[#0e1015] shrink-0">
                   <div className="relative">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
                       value={messageSearch}
                       onChange={(e) => setMessageSearch(e.target.value)}
                       placeholder="Search messages..."
                       autoFocus
-                      className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base text-slate-900 dark:text-white placeholder-slate-400 rounded-xl pl-9 pr-8 py-2 focus:outline-none focus:border-cyan-400"
+                      className="w-full bg-white dark:bg-[#141720] border border-slate-200 dark:border-white/[0.1] text-base text-slate-900 dark:text-white placeholder-slate-400 rounded-xl pl-9 pr-8 py-2 focus:outline-none focus:border-[var(--brand-blue)]/60"
                     />
                     {messageSearch && (
                       <button
                         type="button"
                         onClick={() => setMessageSearch('')}
-                        className="absolute right-2.5 top-2.5 p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -2313,14 +2355,14 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                 className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-5 md:p-6 space-y-4 sm:space-y-6"
               >
                 {messageSearch.trim() && (
-                  <div className="sticky top-0 z-10 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-cyan-50/98 dark:bg-slate-900/98 border border-cyan-200 dark:border-cyan-500/30 shadow-sm text-xs">
-                    <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                  <div className="sticky top-0 z-10 flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-slate-100/95 dark:bg-[#141720]/95 backdrop-blur border border-slate-200/80 dark:border-white/[0.08] text-xs">
+                    <span className="font-medium text-slate-700 dark:text-slate-200 truncate">
                       {activeChannelMessages.length} {activeChannelMessages.length === 1 ? 'match' : 'matches'} for &ldquo;{messageSearch}&rdquo;
                     </span>
                     <button
                       type="button"
                       onClick={() => setMessageSearch('')}
-                      className="text-[11px] font-bold text-cyan-600 dark:text-cyan-400 hover:underline shrink-0 cursor-pointer"
+                      className="text-xs font-semibold text-[var(--brand-blue)] hover:underline shrink-0 cursor-pointer"
                     >
                       Clear
                     </button>
@@ -2349,17 +2391,17 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -4 }}
                           transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                          className="flex items-start gap-2.5 sm:gap-3.5 group hover:bg-slate-50 dark:hover:bg-slate-900/40 -mx-2 sm:-mx-4 px-2 sm:px-4 py-1.5 rounded-xl transition-colors"
+                          className="flex items-start gap-2.5 sm:gap-3.5 group hover:bg-slate-50/80 dark:hover:bg-white/[0.03] -mx-2 sm:-mx-4 px-2 sm:px-4 py-2 rounded-xl transition-colors"
                         >
                           <div className="shrink-0">
-                            {renderAvatar({ username: displayUsername, avatar_color: displayAvatarColor, avatar_url: displayAvatarUrl }, 'w-8 h-8 sm:w-10 sm:h-10 text-xs')}
+                            {renderAvatar({ username: displayUsername, avatar_color: displayAvatarColor, avatar_url: displayAvatarUrl }, 'w-8 h-8 sm:w-9 sm:h-9 text-xs')}
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                              <span className="font-extrabold text-slate-900 dark:text-white text-sm hover:underline cursor-pointer truncate max-w-full">
+                              <span className="font-semibold text-slate-900 dark:text-white text-sm hover:underline cursor-pointer truncate max-w-full">
                                 {displayUsername}
                               </span>
-                              <span className="text-[10px] text-slate-400 dark:text-slate-500 shrink-0">
+                              <span className="text-[11px] text-slate-400 dark:text-slate-500 shrink-0">
                                 {msg.timestamp}
                               </span>
                             </div>
@@ -2447,7 +2489,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                             }
 
                             return (
-                              <div className="mt-2 p-2.5 sm:p-3 bg-slate-100 dark:bg-[#121218] border border-slate-200 dark:border-[#22222e] rounded-xl w-full max-w-full sm:max-w-sm flex items-center justify-between gap-3">
+                              <div className="mt-2 p-2.5 sm:p-3 bg-slate-100/90 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/[0.08] rounded-xl w-full max-w-full sm:max-w-sm flex items-center justify-between gap-3">
                                 <span className="text-xs font-semibold text-slate-900 dark:text-white truncate min-w-0 flex-1">
                                   {msg.attachment_name || 'Attachment'}
                                 </span>
@@ -2455,7 +2497,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                                   <button
                                     type="button"
                                     onClick={() => downloadAttachment(msg.attachment_url, msg.attachment_name || 'attachment')}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-cyan-500 hover:bg-cyan-400 text-white text-xs font-semibold rounded-lg transition-colors shrink-0 cursor-pointer"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[var(--brand-blue)] hover:opacity-90 text-white text-xs font-semibold rounded-lg transition-opacity shrink-0 cursor-pointer"
                                   >
                                     <Download className="w-3.5 h-3.5" />
                                     <span>Download</span>
@@ -2467,13 +2509,13 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
                           {msg.is_uploading && (
                             <div className="mt-2 max-w-xs space-y-1">
-                              <div className="flex items-center justify-between text-[11px] font-semibold text-cyan-600 dark:text-cyan-400">
+                              <div className="flex items-center justify-between text-[11px] font-medium text-slate-600 dark:text-slate-300 tabular-nums">
                                 <span>Sending attachment...</span>
                                 <span>{msg.upload_progress ?? 0}%</span>
                               </div>
-                              <div className="h-1.5 w-full bg-slate-200 dark:bg-slate-800 rounded-sm overflow-hidden">
+                              <div className="h-1 w-full bg-slate-200 dark:bg-white/[0.08] rounded-full overflow-hidden">
                                 <div
-                                  className="h-full bg-cyan-500 transition-all duration-150 rounded-sm"
+                                  className="h-full bg-[var(--brand-blue)] transition-all duration-150 rounded-full"
                                   style={{ width: `${msg.upload_progress ?? 0}%` }}
                                 />
                               </div>
@@ -2546,8 +2588,8 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
                     {/* If File/Other: Clean file info */}
                     {pendingFile.type === 'file' && (
-                      <div className="flex-1 min-w-0 flex items-center gap-2.5 p-2.5 bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
-                        <FileText className="w-6 h-6 text-cyan-500 dark:text-cyan-400 shrink-0" />
+                      <div className="flex-1 min-w-0 flex items-center gap-2.5 p-2.5 bg-slate-100 dark:bg-white/[0.05] rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
+                        <FileText className="w-5 h-5 text-[var(--brand-blue)] shrink-0" />
                         <div className="min-w-0 flex-1">
                           <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">{pendingFile.filename}</p>
                           <p className="text-[11px] text-slate-500 dark:text-slate-400">{
@@ -2567,13 +2609,13 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                     {pendingFile.isUploading && (
                       <div className="flex-1 min-w-[140px] self-center">
                         <div className="space-y-1.5">
-                          <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
-                            <span>Uploading... (you can send now)</span>
+                          <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                            <span>Uploading (ready to send)</span>
                             <span>{pendingFile.uploadProgress}%</span>
                           </div>
-                          <div className="h-1.5 w-full bg-slate-200 dark:bg-slate-800 rounded-sm overflow-hidden">
+                          <div className="h-1 w-full bg-slate-200 dark:bg-white/[0.08] rounded-full overflow-hidden">
                             <div 
-                              className="h-full bg-cyan-400 transition-all duration-150 rounded-sm" 
+                              className="h-full bg-[var(--brand-blue)] transition-all duration-150 rounded-full" 
                               style={{ width: `${pendingFile.uploadProgress}%` }} 
                             />
                           </div>
@@ -2602,14 +2644,14 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
               {/* GIPHY POPOVER MODAL */}
               {isGiphyOpen && (
-                <div className="absolute bottom-16 sm:bottom-20 left-2 right-2 sm:left-4 sm:right-4 z-50 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-3 sm:p-4 max-w-xl mx-auto max-h-[min(60dvh,26rem)] flex flex-col space-y-2.5 sm:space-y-3">
+                <div className="absolute bottom-16 sm:bottom-20 left-2 right-2 sm:left-4 sm:right-4 z-50 bg-white dark:bg-[#13161e] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl shadow-2xl p-3 sm:p-4 max-w-xl mx-auto max-h-[min(60dvh,26rem)] flex flex-col space-y-2.5 sm:space-y-3">
                   
                   {/* Modal Header */}
-                  <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800 shrink-0">
-                    <span className="text-sm font-bold text-slate-900 dark:text-white">GIFs</span>
+                  <div className="flex items-center justify-between pb-2 border-b border-slate-200/70 dark:border-white/[0.07] shrink-0">
+                    <span className="text-sm font-semibold text-slate-900 dark:text-white">GIFs</span>
                     <button 
                       onClick={() => setIsGiphyOpen(false)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -2617,7 +2659,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
                   {/* Search Bar Input */}
                   <div className="relative shrink-0">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input 
                       type="text" 
                       value={giphySearch}
@@ -2626,7 +2668,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                         setActiveCategoryLabel('');
                       }}
                       placeholder="Search GIFs..."
-                      className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base md:text-xs text-slate-900 dark:text-white placeholder-slate-400 rounded-xl pl-10 pr-9 py-2.5 focus:outline-none focus:border-cyan-400 transition-all"
+                      className="w-full bg-slate-100/80 dark:bg-white/[0.05] border border-transparent focus:border-[var(--brand-blue)]/60 text-base md:text-xs text-slate-900 dark:text-white placeholder-slate-400 rounded-xl pl-10 pr-9 py-2.5 focus:outline-none transition-all"
                       autoFocus
                     />
                     {giphySearch && (
@@ -2635,25 +2677,25 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                           setGiphySearch('');
                           setActiveCategoryLabel('🔥 Trending');
                         }}
-                        className="absolute right-3 top-2.5 p-1 text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
                     )}
                   </div>
 
-                  {/* Category Pills Bar */}
-                  <div className="flex items-center gap-2 overflow-x-auto pb-1.5 scrollbar-none shrink-0">
+                  {/* Category Bar */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none shrink-0">
                     {GIPHY_CATEGORIES.map((cat) => {
                       const isActive = activeCategoryLabel === cat.label || (cat.query && giphySearch.toLowerCase() === cat.query.toLowerCase());
                       return (
                         <button
                           key={cat.label}
                           onClick={() => handleCategorySelect(cat)}
-                          className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold transition-all cursor-pointer shrink-0 border ${
+                          className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer shrink-0 ${
                             isActive
-                              ? 'bg-cyan-500 border-cyan-400 text-white shadow-md shadow-cyan-500/30'
-                              : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                              ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-950'
+                              : 'bg-slate-100 dark:bg-white/[0.06] hover:bg-slate-200/80 dark:hover:bg-white/[0.1] text-slate-600 dark:text-slate-300'
                           }`}
                         >
                           {cat.label}
@@ -2663,22 +2705,24 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                   </div>
 
                   {/* Native GIF Grid */}
-                  <div className="flex-1 min-h-0 overflow-y-auto pr-1 bg-slate-50 dark:bg-slate-950 p-2 rounded-xl border border-slate-100 dark:border-slate-800">
+                  <div className="flex-1 min-h-0 overflow-y-auto pr-1 bg-slate-50/80 dark:bg-[#0b0d11] p-2 rounded-xl border border-slate-200/60 dark:border-white/[0.06]">
                     {isGifsLoading ? (
                       <div className="py-12 flex items-center justify-center text-xs text-slate-400">
                         Loading GIFs...
                       </div>
                     ) : gifs.length > 0 ? (
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                        {gifs.map((gif) => (
+                        {gifs
+                          .filter((gif) => Boolean(gif.images?.fixed_width?.url?.trim()))
+                          .map((gif) => (
                           <button
                             key={gif.id}
                             type="button"
                             onClick={() => selectGiphyGif(gif)}
-                            className="relative aspect-video rounded-xl overflow-hidden bg-slate-200 dark:bg-slate-800 hover:opacity-90 hover:scale-[1.02] transition-all cursor-pointer group border border-slate-200 dark:border-slate-700"
+                            className="relative aspect-video rounded-xl overflow-hidden bg-slate-200 dark:bg-white/[0.05] hover:opacity-90 transition-opacity cursor-pointer group"
                           >
                             <img
-                              src={gif.images?.fixed_width?.url}
+                              src={gif.images.fixed_width.url}
                               alt={gif.title || 'GIF'}
                               loading="lazy"
                               className="w-full h-full object-cover"
@@ -2708,22 +2752,22 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                       className="px-2 pb-2 flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400 overflow-hidden select-none"
                     >
                       {/* Animated Bouncing Dots */}
-                      <span className="flex items-center gap-1 shrink-0 px-1.5 py-1 rounded-full bg-cyan-500/10 dark:bg-cyan-500/20">
-                        <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 dark:text-cyan-400 animate-bounce" style={{ animationDelay: '0ms' }} />
-                        <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 dark:text-cyan-400 animate-bounce" style={{ animationDelay: '150ms' }} />
-                        <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 dark:text-cyan-400 animate-bounce" style={{ animationDelay: '300ms' }} />
+                      <span className="flex items-center gap-1 shrink-0">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--brand-blue)] animate-bounce" style={{ animationDelay: '0ms' }} />
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--brand-blue)] animate-bounce" style={{ animationDelay: '150ms' }} />
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--brand-blue)] animate-bounce" style={{ animationDelay: '300ms' }} />
                       </span>
 
-                      {/* Formatted Typing String - Shows names and count for clarity */}
+                      {/* Formatted Typing String */}
                       <span className="truncate">
                         {typingUsers.length === 1 && (
                           <span>
-                            <strong className="text-slate-900 dark:text-white font-bold">{typingUsers[0].username}</strong> is typing...
+                            <strong className="text-slate-900 dark:text-white font-semibold">{typingUsers[0].username}</strong> is typing...
                           </span>
                         )}
                         {typingUsers.length > 1 && (
                           <span>
-                            <strong className="text-slate-900 dark:text-white font-bold">{typingUsers.length} people</strong> are typing: {typingUsers.map((u: any) => u.username).join(', ')}
+                            <strong className="text-slate-900 dark:text-white font-semibold">{typingUsers.length} people</strong> are typing: {typingUsers.map((u: any) => u.username).join(', ')}
                           </span>
                         )}
                       </span>
@@ -2738,6 +2782,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                   isGiphyOpen={isGiphyOpen}
                   onToggleGiphy={() => setIsGiphyOpen(!isGiphyOpen)}
                   activeChannel={activeChannel}
+                  idleActivity={idleChatActivity}
                   updateUser={updateUser}
                 />
               </div>
@@ -2746,47 +2791,41 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
             </div>
 
             {/* Right Sidebar: Member List - Desktop */}
-            <aside className="hidden lg:flex w-64 bg-slate-50 dark:bg-slate-900 border-l border-slate-100 dark:border-slate-800 p-4 flex-col shrink-0 overflow-hidden">
+            <aside className="hidden lg:flex w-60 bg-slate-50/80 dark:bg-[#0e1015] border-l border-slate-200/70 dark:border-white/[0.07] p-4 flex-col shrink-0 overflow-hidden">
               
-              {/* ONLINE MEMBERS HEADER */}
-              <div className="shrink-0 pb-3 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
-                <div className="text-xs font-bold text-slate-400 dark:text-slate-500 tracking-wider">
-                  <span>ONLINE — {users.length}</span>
-                </div>
+              {/* Online Members Header */}
+              <div className="shrink-0 pb-3 flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.07]">
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                  Online · {users.length}
+                </span>
               </div>
 
-              {/* ONLY ONLINE LIST IS SCROLLABLE */}
-              <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pt-3 pr-1">
+              {/* Scrollable Member List */}
+              <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pt-3 pr-1">
                 {users.map((u: any) => (
-                  <div key={u.id} className="group flex items-center gap-2.5 p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/50 transition-colors">
+                  <div key={u.id} className="group flex items-center gap-2.5 p-2 rounded-xl hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors">
                     <div className="relative shrink-0">
-                      {renderAvatar(u, 'w-9 h-9 text-xs')}
-                      <div className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-sm bg-cyan-400 border-2 border-white dark:border-slate-900" />
+                      {renderAvatar(u, 'w-8 h-8 text-xs')}
+                      <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-slate-50 dark:ring-[#0e1015]" />
                     </div>
 
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span className="font-extrabold text-slate-900 dark:text-white text-xs truncate">
+                        <span className="font-semibold text-slate-900 dark:text-white text-[13px] truncate">
                           {u.username}
                         </span>
                         {u.is_hand_raised && <Hand className="w-3 h-3 text-amber-500 shrink-0" />}
                         {u.id === currentUser.id && (
-                          <span className="text-[10px] text-slate-400 dark:text-slate-500 font-medium shrink-0">
-                            (you)
+                          <span className="text-[11px] text-slate-400 dark:text-slate-500 font-normal shrink-0">
+                            you
                           </span>
                         )}
                       </div>
-                      {/* Live User Presence Activity */}
-                      {renderUserActivity(u.activity || (u.current_channel === 'video-general' ? 'In General Voice' : 'In #general'))}
+                      {renderUserActivity(u)}
                     </div>
-
-
                   </div>
                 ))}
               </div>
-
-
-
             </aside>
 
             {/* Mobile / Tablet Members Drawer Overlay */}
@@ -2796,41 +2835,41 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                   className="fixed inset-0 bg-black/60 backdrop-blur-sm"
                   onClick={() => setIsMobileMembersOpen(false)}
                 />
-                <aside className="relative w-72 max-w-[85vw] h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 p-4 flex flex-col z-10 shadow-2xl animate-in slide-in-from-right duration-200">
-                  <div className="shrink-0 pb-3 flex items-center justify-between border-b border-slate-100 dark:border-slate-800">
-                    <div className="text-xs font-bold text-slate-400 dark:text-slate-500 tracking-wider">
-                      <span>ONLINE — {users.length}</span>
-                    </div>
+                <aside className="relative w-72 max-w-[85vw] h-full bg-white dark:bg-[#0e1015] border-l border-slate-200/80 dark:border-white/[0.08] p-4 flex flex-col z-10 shadow-2xl animate-in slide-in-from-right duration-200">
+                  <div className="shrink-0 pb-3 flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.07]">
+                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                      Online · {users.length}
+                    </span>
                     <button
                       type="button"
                       onClick={() => setIsMobileMembersOpen(false)}
-                      className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                      className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
                     >
                       <X className="w-4 h-4" />
                     </button>
                   </div>
 
-                  <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pt-3 pr-1">
+                  <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pt-3 pr-1">
                     {users.map((u: any) => (
-                      <div key={u.id} className="flex items-center gap-2.5 p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/50 transition-colors">
+                      <div key={u.id} className="flex items-center gap-2.5 p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-white/[0.05] transition-colors">
                         <div className="relative shrink-0">
-                          {renderAvatar(u, 'w-9 h-9 text-xs')}
-                          <div className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-sm bg-cyan-400 border-2 border-white dark:border-slate-900" />
+                          {renderAvatar(u, 'w-8 h-8 text-xs')}
+                          <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#0e1015]" />
                         </div>
 
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className="font-extrabold text-slate-900 dark:text-white text-xs truncate">
+                            <span className="font-semibold text-slate-900 dark:text-white text-[13px] truncate">
                               {u.username}
                             </span>
                             {u.is_hand_raised && <Hand className="w-3 h-3 text-amber-500 shrink-0" />}
                             {u.id === currentUser.id && (
-                              <span className="text-[10px] text-slate-400 dark:text-slate-500 font-medium shrink-0">
-                                (you)
+                              <span className="text-[11px] text-slate-400 dark:text-slate-500 font-normal shrink-0">
+                                you
                               </span>
                             )}
                           </div>
-                          {renderUserActivity(u.activity || (u.current_channel === 'video-general' ? 'In General Voice' : 'In #general'))}
+                          {renderUserActivity(u)}
                         </div>
                       </div>
                     ))}
@@ -2847,29 +2886,27 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
           <div className="flex-1 min-h-0 flex overflow-hidden">
             
             {/* Main Stage Area */}
-            <div className="flex-1 min-h-0 flex flex-col bg-slate-50 dark:bg-slate-950 relative overflow-hidden transition-colors">
+            <div className="flex-1 min-h-0 flex flex-col bg-slate-50 dark:bg-[#0b0d11] relative overflow-hidden transition-colors">
               
               {/* Top Header */}
-              <div className="px-3 sm:px-6 py-2.5 sm:py-3.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between shrink-0 gap-2 transition-colors">
-                <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+              <div className="h-14 px-3 sm:px-6 border-b border-slate-200/70 dark:border-white/[0.07] bg-white/95 dark:bg-[#0b0d11]/95 flex items-center justify-between shrink-0 gap-2 transition-colors">
+                <div className="flex items-center gap-2.5 min-w-0">
                   {/* Mobile Channels button */}
                   <button
                     type="button"
                     onClick={() => setIsMobileChannelsOpen(true)}
-                    className="md:hidden p-2 rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+                    className="md:hidden p-2 rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0"
                     title="Open Channels"
                   >
                     <Menu className="w-5 h-5" />
                   </button>
 
-                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center text-cyan-500 dark:text-cyan-300 shrink-0">
-                    <Mic className="w-4 h-4 sm:w-5 sm:h-5" />
+                  <div className="w-8 h-8 rounded-xl bg-[var(--brand-blue)]/10 flex items-center justify-center text-[var(--brand-blue)] shrink-0">
+                    <Mic className="w-4 h-4" />
                   </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-extrabold text-slate-900 dark:text-white text-sm sm:text-base truncate font-heading">General Voice</span>
-                    </div>
-                    <span className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 font-medium truncate block">
+                  <div className="min-w-0 flex items-baseline gap-2">
+                    <span className="font-semibold text-slate-900 dark:text-white text-sm sm:text-[15px] truncate">General Voice</span>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
                       {voiceUsers.length + (isInVideo ? 1 : 0)} connected
                     </span>
                   </div>
@@ -2878,23 +2915,25 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                 <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                   <button
                     onClick={toggleScreenShare}
-                    className={`px-2.5 sm:px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 sm:gap-2 border transition-all cursor-pointer ${
-                      isScreenSharing ? 'bg-cyan-500 border-cyan-500 text-white shadow-md shadow-cyan-500/30' : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    className={`press px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      isScreenSharing
+                        ? 'bg-[var(--brand-blue)] text-white'
+                        : 'bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-white/[0.1]'
                     }`}
                   >
                     <Monitor className="w-4 h-4" />
-                    <span className="hidden sm:inline">{isScreenSharing ? 'Stop Screen' : 'Share Screen'}</span>
+                    <span className="hidden sm:inline">{isScreenSharing ? 'Stop sharing' : 'Share screen'}</span>
                   </button>
 
                   {/* Mobile / Tablet Members drawer toggle button */}
                   <button
                     type="button"
                     onClick={() => setIsMobileMembersOpen(true)}
-                    className="lg:hidden p-2 rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer flex items-center gap-1 text-xs font-bold"
-                    title="View Members"
+                    className="lg:hidden p-2 rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer flex items-center gap-1 text-xs font-medium tabular-nums"
+                    title="View members"
                   >
                     <Users className="w-4 h-4" />
-                    <span className="hidden sm:inline text-[11px] text-slate-500 dark:text-slate-400">{voiceUsers.length + (isInVideo ? 1 : 0)}</span>
+                    <span className="hidden sm:inline">{voiceUsers.length + (isInVideo ? 1 : 0)}</span>
                   </button>
                 </div>
               </div>
@@ -3026,31 +3065,30 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                       );
                     })()}
 
-                    {/* Local Screen Share Tile - Shows you are sharing (no video preview for self) */}
+                    {/* Local Screen Share Tile */}
                     {isScreenSharing && (
-                      <div className="relative rounded-3xl overflow-hidden bg-white dark:bg-slate-900 border border-cyan-400/40 transition-all duration-300 flex flex-col items-center justify-center shadow-xl aspect-video w-full max-w-[500px]">
-                        <div className="flex flex-col items-center justify-center gap-4 text-cyan-500 dark:text-cyan-300">
-                          <div className="w-16 h-16 rounded-2xl bg-blue-50 dark:bg-blue-900/30 border border-blue-100 dark:border-blue-800 flex items-center justify-center shadow-lg shadow-cyan-400/10">
-                            <Monitor className="w-8 h-8 text-cyan-500 dark:text-cyan-300" />
+                      <div className="relative rounded-3xl overflow-hidden bg-white dark:bg-[#13161e] border border-[var(--brand-blue)]/40 transition-all duration-300 flex flex-col items-center justify-center shadow-lg aspect-video w-full max-w-[500px]">
+                        <div className="flex flex-col items-center justify-center gap-3.5 text-[var(--brand-blue)]">
+                          <div className="w-14 h-14 rounded-2xl bg-[var(--brand-blue)]/10 flex items-center justify-center">
+                            <Monitor className="w-7 h-7" />
                           </div>
                           <div className="text-center px-4">
-                            <span className="text-base font-bold text-slate-900 dark:text-white block font-heading">You are sharing your screen</span>
-                            <span className="text-xs text-slate-500 dark:text-slate-400 mt-1 block font-medium">Live stream is visible to other participants</span>
+                            <span className="text-base font-semibold text-slate-900 dark:text-white block">Sharing your screen</span>
+                            <span className="text-xs text-slate-500 dark:text-slate-400 mt-1 block">Visible to everyone in the room</span>
                           </div>
                         </div>
 
-                        {/* Bottom-Left Overlay */}
-                        <div className="absolute inset-x-0 bottom-0 p-4 bg-gradient-to-t from-slate-950/90 via-slate-950/40 to-transparent flex items-end justify-between z-20 pointer-events-auto">
-                          <div className="text-sm font-extrabold text-white flex items-center gap-2">
-                            <Monitor className="w-4 h-4 text-cyan-300" />
-                            <span>Your Screen (Sharing)</span>
+                        <div className="absolute inset-x-0 bottom-0 p-4 bg-gradient-to-t from-black/80 via-black/35 to-transparent flex items-end justify-between z-20 pointer-events-auto">
+                          <div className="text-sm font-semibold text-white flex items-center gap-2">
+                            <Monitor className="w-4 h-4 text-white/80" />
+                            <span>Your screen</span>
                           </div>
                           <button
                             type="button"
                             onClick={toggleScreenShare}
-                            className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-md shadow-red-600/30 transition-all cursor-pointer"
+                            className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-semibold text-xs transition-colors cursor-pointer"
                           >
-                            Stop Sharing
+                            Stop sharing
                           </button>
                         </div>
                       </div>
@@ -3191,78 +3229,78 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                   </div>
                 ) : (
                   /* Connecting State while auto-joining */
-                  <div className="my-auto text-center space-y-4 max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 mx-2 rounded-3xl shadow-xl">
-                    <div className="w-16 h-16 rounded-2xl bg-blue-50 dark:bg-blue-900/30 border border-blue-100 dark:border-blue-800 text-cyan-500 dark:text-cyan-300 flex items-center justify-center mx-auto shadow-sm">
-                      <Mic className="w-8 h-8" />
+                  <div className="my-auto text-center space-y-3.5 max-w-sm bg-white dark:bg-[#13161e] border border-slate-200/80 dark:border-white/[0.08] p-6 sm:p-8 mx-2 rounded-3xl shadow-sm">
+                    <div className="w-14 h-14 rounded-2xl bg-[var(--brand-blue)]/10 text-[var(--brand-blue)] flex items-center justify-center mx-auto">
+                      <Mic className="w-7 h-7" />
                     </div>
-                    <h3 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white font-heading">Connecting to General Voice...</h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Please allow microphone access when prompted.</p>
+                    <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Joining General Voice...</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">Allow microphone access when prompted to start talking.</p>
                   </div>
                 )}
 
               </div>
 
-              {/* Floating Bottom In-Call Control Bar - Adapts to Mobile, Console, and Desktop */}
+              {/* Floating Bottom In-Call Control Bar */}
               {isInVideo && (
                 <div className="absolute bottom-3 sm:bottom-6 inset-x-0 flex items-center justify-center z-30 px-2 sm:px-3 pointer-events-auto">
-                  <div className="flex items-center gap-1.5 sm:gap-4 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md p-2 sm:p-2.5 rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl transition-colors max-w-[calc(100vw-1rem)]">
+                  <div className="flex items-center gap-2 sm:gap-3 bg-white/95 dark:bg-[#13161e]/95 backdrop-blur-md p-2 rounded-2xl border border-slate-200/80 dark:border-white/[0.1] shadow-xl transition-colors max-w-[calc(100vw-1rem)]">
                     {/* Mic Button */}
                     <button 
                       onClick={toggleMute}
-                      className={`w-10 h-10 sm:w-14 sm:h-14 rounded-xl sm:rounded-2xl flex items-center justify-center transition-all shadow-lg cursor-pointer shrink-0 ${
-                        isMuted ? 'bg-red-600 text-white shadow-red-600/30' : 'bg-cyan-500 text-white shadow-cyan-500/30'
+                      className={`press w-11 h-11 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                        isMuted ? 'bg-red-600 text-white' : 'bg-slate-900 dark:bg-white text-white dark:text-slate-950'
                       }`}
-                      title={isMuted ? 'Unmute Mic' : 'Mute Mic'}
+                      title={isMuted ? 'Unmute mic' : 'Mute mic'}
                     >
-                      {isMuted ? <MicOff className="w-5 h-5 sm:w-6 sm:h-6" /> : <Mic className="w-5 h-5 sm:w-6 sm:h-6" />}
+                      {isMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
                     </button>
 
                     {/* Camera Toggle Button */}
                     <button 
                       onClick={() => toggleCamera()}
-                      className={`w-10 h-10 sm:w-14 sm:h-14 rounded-xl sm:rounded-2xl flex items-center justify-center transition-all shadow-lg cursor-pointer shrink-0 ${
+                      className={`press w-11 h-11 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                         isVideoEnabled 
-                          ? 'bg-cyan-500 text-white shadow-cyan-500/30 hover:bg-cyan-400' 
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-cyan-500 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700'
+                          ? 'bg-[var(--brand-blue)] text-white' 
+                          : 'bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-white/[0.12]'
                       }`}
-                      title={isVideoEnabled ? 'Turn Off Camera' : 'Turn On Camera'}
+                      title={isVideoEnabled ? 'Turn off camera' : 'Turn on camera'}
                     >
-                      {isVideoEnabled ? <Video className="w-5 h-5 sm:w-6 sm:h-6" /> : <VideoOff className="w-5 h-5 sm:w-6 sm:h-6" />}
+                      {isVideoEnabled ? <Video className="w-5 h-5" /> : <VideoOff className="w-5 h-5" />}
                     </button>
 
                     {/* Screen Share Button */}
                     <button 
                       onClick={toggleScreenShare}
-                      className={`w-10 h-10 sm:w-14 sm:h-14 rounded-xl sm:rounded-2xl flex items-center justify-center transition-all shadow-lg cursor-pointer shrink-0 ${
+                      className={`press w-11 h-11 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                         isScreenSharing 
-                          ? 'bg-cyan-500 text-white shadow-cyan-500/30 hover:bg-cyan-400' 
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-cyan-500 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700'
+                          ? 'bg-[var(--brand-blue)] text-white' 
+                          : 'bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-white/[0.12]'
                       }`}
-                      title={isScreenSharing ? 'Stop Screen Share' : 'Share Screen'}
+                      title={isScreenSharing ? 'Stop screen share' : 'Share screen'}
                     >
-                      <Monitor className="w-5 h-5 sm:w-6 sm:h-6" />
+                      <Monitor className="w-5 h-5" />
                     </button>
 
                     {/* Raise Hand Button */}
                     <button 
                       onClick={toggleHandRaise}
-                      className={`w-10 h-10 sm:w-14 sm:h-14 rounded-xl sm:rounded-2xl flex items-center justify-center transition-all shadow-lg cursor-pointer shrink-0 ${
+                      className={`press w-11 h-11 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                         currentUser.is_hand_raised 
-                          ? 'bg-amber-500 text-white shadow-amber-600/30 hover:bg-amber-400' 
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-amber-500 dark:hover:text-amber-400 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700'
+                          ? 'bg-amber-500 text-white' 
+                          : 'bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-white/[0.12]'
                       }`}
-                      title={currentUser.is_hand_raised ? 'Lower Hand' : 'Raise Hand'}
+                      title={currentUser.is_hand_raised ? 'Lower hand' : 'Raise hand'}
                     >
-                      <Hand className={`w-5 h-5 sm:w-6 sm:h-6 ${currentUser.is_hand_raised ? 'animate-bounce' : ''}`} />
+                      <Hand className={`w-5 h-5 ${currentUser.is_hand_raised ? 'animate-bounce' : ''}`} />
                     </button>
 
                     {/* Disconnect Button */}
                     <button 
                       onClick={handleStopVoice}
-                      className="w-10 h-10 sm:w-14 sm:h-14 rounded-xl sm:rounded-2xl bg-red-600 text-white flex items-center justify-center shadow-lg shadow-red-600/30 hover:bg-red-700 transition-all cursor-pointer shrink-0"
-                      title="Disconnect"
+                      className="press w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-red-600 text-white flex items-center justify-center hover:bg-red-700 transition-colors cursor-pointer shrink-0"
+                      title="Leave call"
                     >
-                      <PhoneOff className="w-5 h-5 sm:w-6 sm:h-6" />
+                      <PhoneOff className="w-5 h-5" />
                     </button>
                   </div>
                 </div>
@@ -3271,72 +3309,70 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
             </div>
 
             {/* Right Sidebar in Voice Channel - Desktop */}
-            <aside className="hidden lg:flex w-64 bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 p-4 flex-col shrink-0 overflow-hidden">
+            <aside className="hidden lg:flex w-60 bg-slate-50/80 dark:bg-[#0e1015] border-l border-slate-200/70 dark:border-white/[0.07] p-4 flex-col shrink-0 overflow-hidden">
               
-              {/* VOICE USERS LIST */}
-              <div className="shrink-0 pb-3 border-b border-slate-100 dark:border-slate-800">
-                <div className="flex items-center gap-2 text-xs font-bold text-cyan-500 dark:text-cyan-300 tracking-wider uppercase">
-                  <Mic className="w-4 h-4" />
-                  <span>VOICE — {voiceUsers.length + (isInVideo ? 1 : 0)}</span>
+              {/* Voice Users Header */}
+              <div className="shrink-0 pb-3 border-b border-slate-200/70 dark:border-white/[0.07]">
+                <div className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 tabular-nums">
+                  <Mic className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
+                  <span>In voice · {voiceUsers.length + (isInVideo ? 1 : 0)}</span>
                 </div>
               </div>
 
-              {/* SCROLLABLE ONLINE & VOICE MEMBERS */}
+              {/* Scrollable Online & Voice Members */}
               <div className="flex-1 min-h-0 overflow-y-auto space-y-4 pt-3 pr-1">
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   {isInVideo && (
-                    <div className="p-2.5 rounded-2xl bg-blue-50 dark:bg-cyan-500/10 border border-blue-200 dark:border-cyan-400/30 flex items-center justify-between">
+                    <div className="p-2 rounded-xl bg-white dark:bg-white/[0.05] border border-slate-200/70 dark:border-white/[0.07] flex items-center justify-between">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="relative shrink-0">
                           {renderAvatar(currentUser, 'w-8 h-8 text-xs')}
-                          <div className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-sm bg-cyan-400 border-2 border-white dark:border-slate-900" />
+                          <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#141720]" />
                         </div>
                         <div className="min-w-0 leading-tight">
                           <div className="flex items-center gap-1">
-                            <span className="font-extrabold text-slate-900 dark:text-white text-xs truncate">{currentUser.username}</span>
-                            <span className="text-[10px] text-slate-500 dark:text-slate-400">(you)</span>
+                            <span className="font-semibold text-slate-900 dark:text-white text-[13px] truncate">{currentUser.username}</span>
+                            <span className="text-[11px] text-slate-400 dark:text-slate-500">you</span>
                           </div>
-                          {renderUserActivity('In General Voice')}
+                          {renderUserActivity(currentUser)}
                         </div>
                       </div>
-                      <Mic className="w-4 h-4 text-cyan-500 dark:text-cyan-300 shrink-0" />
+                      <Mic className="w-3.5 h-3.5 text-[var(--brand-blue)] shrink-0" />
                     </div>
                   )}
 
                   {voiceUsers.map((u: any) => (
-                    <div key={u.id} className="p-2.5 rounded-2xl bg-blue-50 dark:bg-cyan-500/10 border border-blue-200 dark:border-cyan-400/30 flex items-center justify-between">
+                    <div key={u.id} className="p-2 rounded-xl bg-white dark:bg-white/[0.05] border border-slate-200/70 dark:border-white/[0.07] flex items-center justify-between">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="relative shrink-0">
                           {renderAvatar(u, 'w-8 h-8 text-xs')}
-                          <div className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-sm bg-cyan-400 border-2 border-white dark:border-slate-900" />
+                          <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#141720]" />
                         </div>
                         <div className="min-w-0 leading-tight">
-                          <span className="font-extrabold text-slate-900 dark:text-white text-xs truncate block">{u.username}</span>
-                          {renderUserActivity(u.activity || 'In General Voice')}
+                          <span className="font-semibold text-slate-900 dark:text-white text-[13px] truncate block">{u.username}</span>
+                          {renderUserActivity(u)}
                         </div>
                       </div>
-                      <Mic className="w-4 h-4 text-cyan-500 dark:text-cyan-300 shrink-0" />
+                      <Mic className="w-3.5 h-3.5 text-[var(--brand-blue)] shrink-0" />
                     </div>
                   ))}
                 </div>
 
-                {/* ONLINE MEMBERS IN VOICE */}
-                <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  <div className="text-xs font-bold text-slate-500 dark:text-slate-400 tracking-wider">
-                    <span>ONLINE — {Math.max(0, users.length - (voiceUsers.length + (isInVideo ? 1 : 0)))}</span>
+                {/* Other Online Members */}
+                <div className="space-y-1.5 pt-3 border-t border-slate-200/70 dark:border-white/[0.07]">
+                  <div className="text-xs font-medium text-slate-400 dark:text-slate-500 tabular-nums">
+                    Online · {Math.max(0, users.length - (voiceUsers.length + (isInVideo ? 1 : 0)))}
                   </div>
                   {users.filter((u: any) => u.id !== currentUser.id && !voiceUsers.some((vu: any) => vu.id === u.id)).map((u: any) => (
-                    <div key={u.id} className="flex items-center gap-2.5 p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/50 transition-colors group">
+                    <div key={u.id} className="flex items-center gap-2.5 p-1.5 rounded-xl hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors group">
                       <div className="relative shrink-0">
                         {renderAvatar(u, 'w-7 h-7 text-[10px]')}
-                        <div className="absolute bottom-0 right-0 w-2 h-2 rounded-sm bg-cyan-400 border-2 border-white dark:border-slate-900" />
+                        <div className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-slate-50 dark:ring-[#0e1015]" />
                       </div>
                       <div className="min-w-0 flex-1 leading-tight">
-                        <span className="font-bold text-slate-700 dark:text-slate-200 text-xs truncate block">{u.username}</span>
-                        {renderUserActivity(u.activity || 'In #general')}
+                        <span className="font-medium text-slate-700 dark:text-slate-200 text-xs truncate block">{u.username}</span>
+                        {renderUserActivity(u)}
                       </div>
-                      
-
                     </div>
                   ))}
                 </div>
@@ -3351,75 +3387,73 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                   className="fixed inset-0 bg-black/60 backdrop-blur-sm"
                   onClick={() => setIsMobileMembersOpen(false)}
                 />
-                <aside className="relative w-72 max-w-[85vw] h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 p-4 flex flex-col z-10 shadow-2xl animate-in slide-in-from-right duration-200">
-                  <div className="shrink-0 pb-3 flex items-center justify-between border-b border-slate-100 dark:border-slate-800">
-                    <div className="flex items-center gap-2 text-xs font-bold text-cyan-500 dark:text-cyan-300 tracking-wider uppercase">
-                      <Mic className="w-4 h-4" />
-                      <span>VOICE — {voiceUsers.length + (isInVideo ? 1 : 0)}</span>
+                <aside className="relative w-72 max-w-[85vw] h-full bg-white dark:bg-[#0e1015] border-l border-slate-200/80 dark:border-white/[0.08] p-4 flex flex-col z-10 shadow-2xl animate-in slide-in-from-right duration-200">
+                  <div className="shrink-0 pb-3 flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.07]">
+                    <div className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 tabular-nums">
+                      <Mic className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
+                      <span>In voice · {voiceUsers.length + (isInVideo ? 1 : 0)}</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => setIsMobileMembersOpen(false)}
-                      className="p-1 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                      className="p-1 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
                     >
                       <X className="w-4 h-4" />
                     </button>
                   </div>
 
                   <div className="flex-1 min-h-0 overflow-y-auto space-y-4 pt-3 pr-1">
-                    <div className="space-y-2">
+                    <div className="space-y-1.5">
                       {isInVideo && (
-                        <div className="p-2.5 rounded-2xl bg-blue-50 dark:bg-cyan-500/10 border border-blue-200 dark:border-cyan-400/30 flex items-center justify-between">
+                        <div className="p-2 rounded-xl bg-slate-50 dark:bg-white/[0.05] border border-slate-200/70 dark:border-white/[0.07] flex items-center justify-between">
                           <div className="flex items-center gap-2.5 min-w-0">
                             <div className="relative shrink-0">
                               {renderAvatar(currentUser, 'w-8 h-8 text-xs')}
-                              <div className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-sm bg-cyan-400 border-2 border-white dark:border-slate-900" />
+                              <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#0e1015]" />
                             </div>
                             <div className="min-w-0 leading-tight">
                               <div className="flex items-center gap-1">
-                                <span className="font-extrabold text-slate-900 dark:text-white text-xs truncate">{currentUser.username}</span>
-                                <span className="text-[10px] text-slate-500 dark:text-slate-400">(you)</span>
+                                <span className="font-semibold text-slate-900 dark:text-white text-[13px] truncate">{currentUser.username}</span>
+                                <span className="text-[11px] text-slate-400 dark:text-slate-500">you</span>
                               </div>
-                              {renderUserActivity('In General Voice')}
+                              {renderUserActivity(currentUser)}
                             </div>
                           </div>
-                          <Mic className="w-4 h-4 text-cyan-500 dark:text-cyan-300 shrink-0" />
+                          <Mic className="w-3.5 h-3.5 text-[var(--brand-blue)] shrink-0" />
                         </div>
                       )}
 
                       {voiceUsers.map((u: any) => (
-                        <div key={u.id} className="p-2.5 rounded-2xl bg-blue-50 dark:bg-cyan-500/10 border border-blue-200 dark:border-cyan-400/30 flex items-center justify-between">
+                        <div key={u.id} className="p-2 rounded-xl bg-slate-50 dark:bg-white/[0.05] border border-slate-200/70 dark:border-white/[0.07] flex items-center justify-between">
                           <div className="flex items-center gap-2.5 min-w-0">
                             <div className="relative shrink-0">
                               {renderAvatar(u, 'w-8 h-8 text-xs')}
-                              <div className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-sm bg-cyan-400 border-2 border-white dark:border-slate-900" />
+                              <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#0e1015]" />
                             </div>
                             <div className="min-w-0 leading-tight">
-                              <span className="font-extrabold text-slate-900 dark:text-white text-xs truncate block">{u.username}</span>
-                              {renderUserActivity(u.activity || 'In General Voice')}
+                              <span className="font-semibold text-slate-900 dark:text-white text-[13px] truncate block">{u.username}</span>
+                              {renderUserActivity(u)}
                             </div>
                           </div>
-                          <Mic className="w-4 h-4 text-cyan-500 dark:text-cyan-300 shrink-0" />
+                          <Mic className="w-3.5 h-3.5 text-[var(--brand-blue)] shrink-0" />
                         </div>
                       ))}
                     </div>
 
-                    <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                      <div className="text-xs font-bold text-slate-500 dark:text-slate-400 tracking-wider">
-                        <span>ONLINE — {Math.max(0, users.length - (voiceUsers.length + (isInVideo ? 1 : 0)))}</span>
+                    <div className="space-y-1.5 pt-3 border-t border-slate-200/70 dark:border-white/[0.07]">
+                      <div className="text-xs font-medium text-slate-400 dark:text-slate-500 tabular-nums">
+                        Online · {Math.max(0, users.length - (voiceUsers.length + (isInVideo ? 1 : 0)))}
                       </div>
                       {users.filter((u: any) => u.id !== currentUser.id && !voiceUsers.some((vu: any) => vu.id === u.id)).map((u: any) => (
-                        <div key={u.id} className="flex items-center gap-2.5 p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/50 transition-colors group">
+                        <div key={u.id} className="flex items-center gap-2.5 p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-white/[0.05] transition-colors group">
                           <div className="relative shrink-0">
                             {renderAvatar(u, 'w-7 h-7 text-[10px]')}
-                            <div className="absolute bottom-0 right-0 w-2 h-2 rounded-sm bg-cyan-400 border-2 border-white dark:border-slate-900" />
+                            <div className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#0e1015]" />
                           </div>
                           <div className="min-w-0 flex-1 leading-tight">
-                            <span className="font-bold text-slate-700 dark:text-slate-200 text-xs truncate block">{u.username}</span>
-                            {renderUserActivity(u.activity || 'In #general')}
+                            <span className="font-medium text-slate-700 dark:text-slate-200 text-xs truncate block">{u.username}</span>
+                            {renderUserActivity(u)}
                           </div>
-
-
                         </div>
                       ))}
                     </div>
@@ -3450,77 +3484,66 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
               transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
-              className="relative w-72 max-w-[85vw] h-full bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 p-6 flex flex-col z-10 shadow-2xl overflow-hidden"
+              className="relative w-72 max-w-[85vw] h-full bg-slate-50 dark:bg-[#0e1015] border-r border-slate-200/80 dark:border-white/[0.08] p-5 flex flex-col z-10 shadow-2xl overflow-hidden"
             >
-              <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
-                <div className="flex items-center">
-                  <motion.div 
-                    whileHover={{ scale: 1.05 }}
-                    transition={{ type: "spring", stiffness: 180, damping: 18 }}
-                    className="cursor-pointer"
-                  >
-                    <FrostHubLogo variant="community" size="md" />
-                  </motion.div>
-                </div>
+              <div className="flex items-center justify-between pb-4 border-b border-slate-200/70 dark:border-white/[0.07] shrink-0">
+                <FrostHubLogo variant="community" size="md" />
                 <button
                   type="button"
                   onClick={() => setIsMobileChannelsOpen(false)}
-                  className="p-1 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+                  className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
-              <div className="mt-6 space-y-6 flex-1 min-h-0 overflow-y-auto pr-1">
+              <div className="mt-5 space-y-5 flex-1 min-h-0 overflow-y-auto pr-1">
                 {/* Text Channels Section */}
-                <div className="space-y-2">
-                  <div className="px-2 text-[10px] font-black text-slate-400 dark:text-slate-500 tracking-[0.2em] uppercase">
-                    Text Channels
+                <div className="space-y-1">
+                  <div className="px-3 text-xs font-medium text-slate-400 dark:text-slate-500">
+                    Text
                   </div>
                   
-                  {/* General channel */}
-                  <motion.button
-                    whileTap={{ scale: 0.98 }}
+                  <button
+                    type="button"
                     onClick={() => handleChannelSelect('text-general')}
-                    className={`w-full px-4 py-3 rounded-2xl flex items-center justify-between transition-all cursor-pointer border ${
+                    className={`press w-full px-3 py-2.5 rounded-xl flex items-center justify-between transition-colors cursor-pointer ${
                       activeChannel === 'text-general'
-                        ? 'bg-cyan-500 text-white font-black shadow-lg shadow-cyan-500/20 border-cyan-400'
-                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80 border-transparent'
+                        ? 'bg-slate-900/[0.08] dark:bg-white/[0.1] text-slate-950 dark:text-white font-semibold'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.05]'
                     }`}
                   >
-                    <div className="flex items-center gap-3">
-                      <Hash className="w-4 h-4 opacity-70" />
-                      <span className="text-sm font-bold">general</span>
+                    <div className="flex items-center gap-2.5">
+                      <Hash className={`w-4 h-4 ${activeChannel === 'text-general' ? 'text-[var(--brand-blue)]' : 'opacity-60'}`} />
+                      <span className="text-sm">general</span>
                     </div>
-                  </motion.button>
+                  </button>
                 </div>
 
                 {/* Voice Channels Section */}
-                <div className="space-y-2">
-                  <div className="px-2 text-[10px] font-black text-slate-400 dark:text-slate-500 tracking-[0.2em] uppercase">
-                    Voice Channels
+                <div className="space-y-1">
+                  <div className="px-3 text-xs font-medium text-slate-400 dark:text-slate-500">
+                    Voice
                   </div>
-                  <motion.button
-                    whileTap={{ scale: 0.98 }}
+                  <button
+                    type="button"
                     onClick={() => handleChannelSelect('video-general')}
-                    className={`w-full px-4 py-3 rounded-2xl flex items-center justify-between transition-all cursor-pointer border ${
+                    className={`press w-full px-3 py-2.5 rounded-xl flex items-center justify-between transition-colors cursor-pointer ${
                       activeChannel === 'video-general'
-                        ? 'bg-cyan-500 text-white font-black shadow-lg shadow-cyan-500/20 border-cyan-400'
-                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80 border-transparent'
+                        ? 'bg-slate-900/[0.08] dark:bg-white/[0.1] text-slate-950 dark:text-white font-semibold'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.05]'
                     }`}
                   >
-                    <div className="flex items-center gap-3">
-                      <Mic className={`w-4 h-4 ${activeChannel === 'video-general' ? 'text-white' : 'text-cyan-500 dark:text-cyan-400'}`} />
-                      <span className="text-sm font-bold">General Voice</span>
+                    <div className="flex items-center gap-2.5">
+                      <Mic className={`w-4 h-4 ${activeChannel === 'video-general' ? 'text-[var(--brand-blue)]' : 'opacity-60'}`} />
+                      <span className="text-sm">General Voice</span>
                     </div>
-                  </motion.button>
+                  </button>
                 </div>
-
-
               </div>
 
               {/* Mobile User Footer */}
-              <div className="mt-auto pt-4 border-t border-slate-200 dark:border-slate-800 shrink-0">
+              <div className="mt-auto pt-3 border-t border-slate-200/70 dark:border-white/[0.07] shrink-0">
                 <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
@@ -3528,20 +3551,20 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                       setIsMobileChannelsOpen(false);
                       setIsProfileModalOpen(true);
                     }}
-                    className="flex items-center gap-3 min-w-0 flex-1 text-left p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                    className="flex items-center gap-2.5 min-w-0 flex-1 text-left p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-white/[0.05] transition-colors cursor-pointer"
                   >
                     {renderAvatar(currentUser, 'w-9 h-9 text-xs')}
                     <div className="min-w-0">
-                      <div className="font-black text-slate-900 dark:text-white text-xs truncate">{currentUser.username}</div>
-                      <div className="text-[9px] text-slate-400 dark:text-slate-500 font-bold truncate">
-                        EDIT PROFILE
+                      <div className="font-semibold text-slate-900 dark:text-white text-[13px] truncate">{currentUser.username}</div>
+                      <div className="text-[11px] text-slate-400 dark:text-slate-500 truncate">
+                        Edit profile
                       </div>
                     </div>
                   </button>
                   <button
                     type="button"
                     onClick={toggleMute}
-                    className={`p-2 rounded-xl border shrink-0 cursor-pointer ${isMuted ? 'bg-red-500/10 text-red-500 border-red-500/20' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-transparent'}`}
+                    className={`p-2 rounded-xl shrink-0 cursor-pointer ${isMuted ? 'bg-red-500/10 text-red-500' : 'bg-slate-100 dark:bg-white/[0.06] text-slate-500'}`}
                   >
                     {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
                   </button>
@@ -3554,16 +3577,16 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
       {/* PROFILE EDIT MODAL */}
       {isProfileModalOpen && (
-        <div className="fixed inset-0 z-[260] flex items-center justify-center bg-black/75 backdrop-blur-md p-4 animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-7 rounded-3xl w-full max-w-lg max-h-[90dvh] overflow-y-auto custom-scrollbar shadow-2xl space-y-6">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
-              <h3 className="text-lg font-black text-slate-900 dark:text-white font-heading">
-                User Profile Settings
+        <div className="fixed inset-0 z-[260] flex items-center justify-center bg-black/70 backdrop-blur-md p-4 animate-in fade-in duration-150">
+          <div className="bg-white dark:bg-[#13161e] border border-slate-200/80 dark:border-white/[0.08] p-5 sm:p-6 rounded-3xl w-full max-w-lg max-h-[90dvh] overflow-y-auto custom-scrollbar shadow-2xl space-y-5">
+            <div className="flex items-center justify-between pb-3.5 border-b border-slate-200/70 dark:border-white/[0.07]">
+              <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                Profile settings
               </h3>
               <button
                 type="button"
                 onClick={() => setIsProfileModalOpen(false)}
-                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -3584,7 +3607,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                 title="Click to upload custom avatar image"
               >
                 {renderAvatar({ username: editName || 'P', avatar_color: editColor, avatar_url: editAvatarUrl }, 'w-20 h-20 text-xl')}
-                <div className="absolute inset-0 rounded-2xl bg-black/60 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white text-[10px] font-bold transition-opacity">
+                <div className="absolute inset-0 rounded-2xl bg-black/60 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white text-xs font-medium transition-opacity">
                   {isAvatarProcessing ? 'Optimizing...' : (editAvatarUrl ? 'Change' : 'Upload')}
                 </div>
               </div>
@@ -3593,9 +3616,9 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                   type="button"
                   disabled={isAvatarProcessing}
                   onClick={() => profileAvatarInputRef.current?.click()}
-                  className="text-xs font-bold text-cyan-500 dark:text-cyan-300 hover:underline cursor-pointer disabled:opacity-50"
+                  className="text-xs font-semibold text-[var(--brand-blue)] hover:underline cursor-pointer disabled:opacity-50"
                 >
-                  {isAvatarProcessing ? 'Processing image...' : (editAvatarUrl ? 'Change Avatar Image' : 'Upload Avatar Image')}
+                  {isAvatarProcessing ? 'Processing image...' : (editAvatarUrl ? 'Change avatar' : 'Upload avatar')}
                 </button>
                 {editAvatarUrl && (
                   <button
@@ -3604,35 +3627,35 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                       setEditAvatarUrl('');
                       setAvatarUploadError(null);
                     }}
-                    className="text-xs font-bold text-rose-500 hover:text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                    className="text-xs font-semibold text-rose-500 hover:text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
                   >
-                    Remove Avatar
+                    Remove
                   </button>
                 )}
               </div>
               {avatarUploadError && (
-                <p className="text-[11px] text-rose-500 font-semibold text-center max-w-xs">{avatarUploadError}</p>
+                <p className="text-xs text-rose-500 font-medium text-center max-w-xs">{avatarUploadError}</p>
               )}
             </div>
 
             {/* Display Name Input */}
-            <div className="space-y-2">
-              <label className="text-xs font-black uppercase tracking-widest text-slate-400 dark:text-slate-500">
-                Display Name
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Display name
               </label>
               <input
                 type="text"
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
                 placeholder="Enter username..."
-                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base md:text-sm text-slate-900 dark:text-white rounded-2xl px-4 py-3 focus:outline-none focus:border-cyan-400 transition-colors font-bold"
+                className="w-full bg-slate-50 dark:bg-white/[0.04] border border-slate-200/90 dark:border-white/[0.1] text-base md:text-sm text-slate-900 dark:text-white rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-[var(--brand-blue)]/70 transition-colors font-medium"
               />
             </div>
 
             {/* Avatar Color Picker */}
-            <div className="space-y-2">
-              <label className="text-xs font-black uppercase tracking-widest text-slate-400 dark:text-slate-500">
-                Avatar Theme Accent
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Avatar color
               </label>
               <div className="flex flex-wrap items-center gap-2">
                 {['var(--vibrant-cyan)', '#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#ef4444'].map((color) => (
@@ -3640,8 +3663,8 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                     key={color}
                     type="button"
                     onClick={() => setEditColor(color)}
-                    className={`w-8 h-8 rounded-lg border-2 transition-all cursor-pointer ${
-                      editColor === color ? 'border-slate-900 dark:border-white scale-110 shadow-md' : 'border-transparent opacity-80 hover:opacity-100'
+                    className={`w-8 h-8 rounded-full border-2 transition-all cursor-pointer ${
+                      editColor === color ? 'border-slate-900 dark:border-white scale-110' : 'border-transparent opacity-80 hover:opacity-100'
                     }`}
                     style={{ backgroundColor: color }}
                   />
@@ -3650,25 +3673,25 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
             </div>
 
             {/* App Typography & Custom Font Settings */}
-            <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
+            <div className="pt-4 border-t border-slate-200/70 dark:border-white/[0.07]">
               <FontSettingsSection />
             </div>
 
             {/* Modal Actions */}
-            <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-200/70 dark:border-white/[0.07]">
               <button
                 type="button"
                 onClick={() => setIsProfileModalOpen(false)}
-                className="px-4 py-2.5 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold transition-colors cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-white/[0.06] hover:bg-slate-200/80 dark:hover:bg-white/[0.1] text-slate-700 dark:text-slate-300 text-xs font-semibold transition-colors cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={saveProfile}
-                className="px-6 py-2.5 rounded-2xl bg-cyan-500 hover:bg-cyan-400 text-white text-xs font-black shadow-lg shadow-cyan-500/30 transition-colors cursor-pointer"
+                className="px-5 py-2 rounded-xl bg-[var(--brand-blue)] hover:opacity-90 text-white text-xs font-semibold transition-opacity cursor-pointer"
               >
-                Save Changes
+                Save changes
               </button>
             </div>
           </div>

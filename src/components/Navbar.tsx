@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Film, Gamepad2, Menu, MessageSquare, Music, Search, Sparkles, Tv, X } from 'lucide-react';
+import { Film, Gamepad2, Lock, Menu, MessageCircle, MessageSquare, Music, Search, Shield, Tv, UserCog, X } from 'lucide-react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { FrostHubLogo } from './FrostHubLogo';
 import { AppTab } from './AppSidebar';
@@ -16,15 +16,22 @@ interface NavbarProps {
   onSelectLibrary: (lib: GameLibrarySelection) => void;
   onGoHome: () => void;
   onOpenMenu: () => void;
+  isModerator?: boolean;
+  isAdmin?: boolean;
+  isHeadAdmin?: boolean;
+  disabledTabs?: AppTab[];
+  lockedTabs?: AppTab[];
 }
 
-const MOBILE_QUICK_TABS: { id: AppTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+const MOBILE_QUICK_TABS: { id: AppTab; label: string; icon: React.ComponentType<{ className?: string }>; modOnly?: boolean; adminOnly?: boolean }[] = [
   { id: 'games', label: 'Games', icon: Gamepad2 },
   { id: 'movies', label: 'Movies', icon: Film },
   { id: 'music', label: 'Music', icon: Music },
   { id: 'tv', label: 'TV', icon: Tv },
   { id: 'chat', label: 'Chat', icon: MessageSquare },
-  { id: 'assistant', label: 'Assistant', icon: Sparkles },
+  { id: 'assistant', label: 'Assistant', icon: MessageCircle },
+  { id: 'mod', label: 'Mod', icon: Shield, modOnly: true },
+  { id: 'ranks', label: 'Ranks', icon: UserCog, adminOnly: true },
 ];
 
 interface NavSearchInputProps {
@@ -41,8 +48,10 @@ const NavSearchInput: React.FC<NavSearchInputProps> = React.memo(({
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    setLocalVal(searchQuery);
-  }, [searchQuery]);
+    if (!focused || searchQuery === '') {
+      setLocalVal(searchQuery);
+    }
+  }, [searchQuery, focused]);
 
   // Press "/" anywhere outside an input to focus search
   useEffect(() => {
@@ -62,9 +71,7 @@ const NavSearchInput: React.FC<NavSearchInputProps> = React.memo(({
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
     setLocalVal(val);
-    React.startTransition(() => {
-      onSearchChange(val);
-    });
+    onSearchChange(val);
   };
 
   const handleClear = () => {
@@ -133,8 +140,18 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
   onSelectLibrary,
   onGoHome,
   onOpenMenu,
+  isModerator = false,
+  isAdmin = false,
+  isHeadAdmin = false,
+  disabledTabs = [],
+  lockedTabs = [],
 }) => {
   const isGames = currentTab === 'games';
+  const visibleMobileTabs = MOBILE_QUICK_TABS.filter((t) => {
+    if (t.adminOnly) return isAdmin || isHeadAdmin;
+    if (t.modOnly) return isModerator || isAdmin || isHeadAdmin;
+    return !disabledTabs.includes(t.id);
+  });
 
   return (
     <header
@@ -193,7 +210,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                 className="lg:hidden flex-1 min-w-0 flex items-center justify-end gap-1 overflow-x-auto scrollbar-none"
               >
                 <LayoutGroup id="navbar-mobile-tabs">
-                  {MOBILE_QUICK_TABS.map(({ id, label, icon: Icon }) => {
+                  {visibleMobileTabs.map(({ id, label, icon: Icon }) => {
                     const active = currentTab === id;
                     return (
                       <button
@@ -217,6 +234,9 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                         )}
                         <Icon className={`relative z-10 w-4 h-4 shrink-0 ${active ? 'text-[var(--brand-blue)]' : ''}`} />
                         <span className="relative z-10 hidden xs:inline sm:inline">{label}</span>
+                        {lockedTabs.includes(id) && (isModerator || isAdmin || isHeadAdmin) && (
+                          <Lock className="relative z-10 w-3 h-3 text-amber-500/80 shrink-0" />
+                        )}
                       </button>
                     );
                   })}

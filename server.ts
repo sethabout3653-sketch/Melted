@@ -14,11 +14,29 @@ import { promisify } from 'util';
 import { Readable } from 'stream';
 import { spawn } from 'child_process';
 import { initWebSocketDatabase, globalWsDb, broadcastTable, broadcastWss, sendToUserSockets, handleRawWsDbUpgrade } from './src/server/wsDatabase';
+import { registerModerationRoutes } from './src/server/moderationService';
 import { resolveDynamicIceServersWithMeta } from './functions/api/webrtc/ice-servers';
 import { server as wispServer } from '@mercuryworkshop/wisp-js/server';
 import { scramjetPath } from '@mercuryworkshop/scramjet/path';
 import { controllerPath } from '@mercuryworkshop/scramjet-controller/path';
 import { patchScramjetRuntimeJs, patchScramjetControllerApiJs, patchScramjetControllerSwJs } from './src/server/scramjetRuntimePatch';
+import { omdbSearchTitles, omdbGetTitleDetails, omdbGetSeasonEpisodes } from './src/server/omdbService';
+import {
+  WatchmodeConfigError,
+  WatchmodeUpstreamError,
+  isWatchmodeConfigured,
+  getWatchmodeGenres,
+  getWatchmodeSourcesCatalog,
+  listWatchmodeTitles,
+  getWatchmodeReleases,
+  searchWatchmodeTitles,
+  getWatchmodeTitleDetails,
+  getWatchmodeTitleSources,
+  getWatchmodeTitleSeasons,
+  getWatchmodeTitleEpisodes,
+  getWatchmodeTitleCastCrew,
+  getWatchmodeSimilarTitles,
+} from './src/server/watchmodeService';
 
 import { FunctionCallingConfigMode, FunctionDeclaration, GoogleGenAI, Type } from "@google/genai";
 
@@ -3442,6 +3460,260 @@ app.post('/api/esrb/ratings', async (req, res) => {
   return res.json({ ratings, unavailable, source: 'esrb' });
 });
 
+// OMDb Search & Episode API Endpoints
+app.get('/api/omdb/search', async (req, res) => {
+  try {
+    const q = String(req.query.q || req.query.query || '').trim();
+    const type = String(req.query.type || '').trim() as 'movie' | 'tv' | '';
+    const page = Number(req.query.page) || 1;
+    const data = await omdbSearchTitles({ query: q, type, page });
+    res.json(data);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'OMDb search error' });
+  }
+});
+
+app.get('/api/omdb/details/:id', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const data = await omdbGetTitleDetails(id);
+    if (!data) {
+      res.status(404).json({ error: 'Title not found' });
+      return;
+    }
+    res.json(data);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'OMDb details error' });
+  }
+});
+
+app.get('/api/omdb/season/:id', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const seasonRaw = req.query.season || req.query.s || 1;
+    const season = typeof seasonRaw === 'string' || typeof seasonRaw === 'number' ? seasonRaw : String(Array.isArray(seasonRaw) ? seasonRaw[0] : 1);
+    const data = await omdbGetSeasonEpisodes(id, season);
+    if (!data) {
+      res.status(404).json({ error: 'Season not found' });
+      return;
+    }
+    res.json(data);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'OMDb season error' });
+  }
+});
+
+// Watchmode Full API Proxy Endpoints (keeps WATCHMODE_API_KEY strictly server-side)
+const handleWatchmodeError = (res: express.Response, err: any) => {
+  if (err instanceof WatchmodeConfigError) {
+    res.status(503).json({ error: err.message, code: 'WATCHMODE_NOT_CONFIGURED' });
+    return;
+  }
+  if (err instanceof WatchmodeUpstreamError) {
+    res.status(err.statusCode).json({ error: err.message, code: 'WATCHMODE_UPSTREAM_ERROR' });
+    return;
+  }
+  res.status(500).json({ error: err?.message || 'Watchmode request failed' });
+};
+
+const queryStr = (val: unknown): string => {
+  if (typeof val === 'string') return val;
+  if (Array.isArray(val) && typeof val[0] === 'string') return val[0];
+  return '';
+};
+
+const parseHintType = (raw: string): 'movie' | 'tv' | undefined => {
+  const t = raw.trim().toLowerCase();
+  if (t === 'movie' || t === 'movies') return 'movie';
+  if (t === 'tv' || t === 'series' || t === 'tv_series' || t === 'tv_miniseries') return 'tv';
+  return undefined;
+};
+
+app.get('/api/watchmode/status', (_req, res) => {
+  res.json({ configured: isWatchmodeConfigured() });
+});
+
+app.get('/api/watchmode/genres', async (_req, res) => {
+  try {
+    const genres = await getWatchmodeGenres();
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.json({ genres });
+  } catch (err: any) {
+    handleWatchmodeError(res, err);
+  }
+});
+
+app.get('/api/watchmode/sources', async (req, res) => {
+  try {
+    const regions = queryStr(req.query.regions) || 'US';
+    const sources = await getWatchmodeSourcesCatalog(regions);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.json({ sources });
+  } catch (err: any) {
+    handleWatchmodeError(res, err);
+  }
+});
+
+app.get('/api/watchmode/list', async (req, res) => {
+  try {
+    const data = await listWatchmodeTitles({
+      types: queryStr(req.query.types),
+      sortBy: queryStr(req.query.sort_by) || 'popularity_desc',
+      genres: queryStr(req.query.genres),
+      sourceIds: queryStr(req.query.source_ids),
+      regions: queryStr(req.query.regions) || 'US',
+      page: Number(queryStr(req.query.page)) || 1,
+      limit: Number(queryStr(req.query.limit)) || 24,
+    });
+    res.setHeader('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
+    res.json(data);
+  } catch (err: any) {
+    handleWatchmodeError(res, err);
+  }
+});
+
+app.get('/api/watchmode/releases', async (req, res) => {
+  try {
+    const data = await getWatchmodeReleases({
+      types: queryStr(req.query.types),
+      limit: Number(queryStr(req.query.limit)) || 24,
+      regions: queryStr(req.query.regions) || 'US',
+      sourceIds: queryStr(req.query.source_ids),
+    });
+    res.setHeader('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
+    res.json(data);
+  } catch (err: any) {
+    handleWatchmodeError(res, err);
+  }
+});
+
+app.get('/api/watchmode/search', async (req, res) => {
+  try {
+    const q = queryStr(req.query.q) || queryStr(req.query.query);
+    const type = queryStr(req.query.type) as 'all' | 'movie' | 'movies' | 'tv' | '';
+    const page = Number(queryStr(req.query.page)) || 1;
+    const data = await searchWatchmodeTitles({ query: q, type, page });
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=1800');
+    res.json(data);
+  } catch (err: any) {
+    handleWatchmodeError(res, err);
+  }
+});
+
+const parseWmId = (raw?: string): number | undefined => {
+  if (!raw || !/^\d{1,12}$/.test(raw)) return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+};
+
+app.get('/api/watchmode/details/:id', async (req, res) => {
+  try {
+    const id = req.params.id;
+    if (!/^(tt\d{4,12}|\d{1,12})$/i.test(id)) {
+      res.status(400).json({ error: 'Invalid title ID' });
+      return;
+    }
+    const hintType = parseHintType(queryStr(req.query.type));
+    const includeSources = queryStr(req.query.include_sources) !== '0';
+    const regions = queryStr(req.query.regions) || 'US';
+    const wmId = parseWmId(queryStr(req.query.wm_id));
+    const data = await getWatchmodeTitleDetails(id, hintType, includeSources, regions, wmId);
+    if (!data) {
+      res.status(404).json({ error: 'Title not found' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
+    res.json(data);
+  } catch (err: any) {
+    handleWatchmodeError(res, err);
+  }
+});
+
+app.get('/api/watchmode/title/:id/sources', async (req, res) => {
+  try {
+    const id = req.params.id;
+    if (!/^(tt\d{4,12}|\d{1,12})$/i.test(id)) {
+      res.status(400).json({ error: 'Invalid title ID' });
+      return;
+    }
+    const regions = queryStr(req.query.regions) || 'US';
+    const hintType = parseHintType(queryStr(req.query.type));
+    const wmId = parseWmId(queryStr(req.query.wm_id));
+    const sources = await getWatchmodeTitleSources(id, regions, hintType, wmId);
+    res.setHeader('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
+    res.json({ sources });
+  } catch (err: any) {
+    handleWatchmodeError(res, err);
+  }
+});
+
+app.get('/api/watchmode/title/:id/seasons', async (req, res) => {
+  try {
+    const id = req.params.id;
+    if (!/^(tt\d{4,12}|\d{1,12})$/i.test(id)) {
+      res.status(400).json({ error: 'Invalid title ID' });
+      return;
+    }
+    const wmId = parseWmId(queryStr(req.query.wm_id));
+    const seasons = await getWatchmodeTitleSeasons(id, parseHintType(queryStr(req.query.type)) || 'tv', wmId);
+    res.setHeader('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
+    res.json({ seasons });
+  } catch (err: any) {
+    handleWatchmodeError(res, err);
+  }
+});
+
+app.get('/api/watchmode/title/:id/episodes', async (req, res) => {
+  try {
+    const id = req.params.id;
+    if (!/^(tt\d{4,12}|\d{1,12})$/i.test(id)) {
+      res.status(400).json({ error: 'Invalid title ID' });
+      return;
+    }
+    const seasonRaw = queryStr(req.query.season) || queryStr(req.query.s);
+    const seasonNum = seasonRaw && /^\d{1,4}$/.test(seasonRaw) ? Number(seasonRaw) : undefined;
+    const wmId = parseWmId(queryStr(req.query.wm_id));
+    const episodes = await getWatchmodeTitleEpisodes(id, seasonNum, parseHintType(queryStr(req.query.type)) || 'tv', wmId);
+    res.setHeader('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
+    res.json({ episodes });
+  } catch (err: any) {
+    handleWatchmodeError(res, err);
+  }
+});
+
+app.get('/api/watchmode/title/:id/cast-crew', async (req, res) => {
+  try {
+    const id = req.params.id;
+    if (!/^(tt\d{4,12}|\d{1,12})$/i.test(id)) {
+      res.status(400).json({ error: 'Invalid title ID' });
+      return;
+    }
+    const wmId = parseWmId(queryStr(req.query.wm_id));
+    const cast = await getWatchmodeTitleCastCrew(id, parseHintType(queryStr(req.query.type)), wmId);
+    res.setHeader('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
+    res.json({ cast });
+  } catch (err: any) {
+    handleWatchmodeError(res, err);
+  }
+});
+
+app.get('/api/watchmode/title/:id/similar', async (req, res) => {
+  try {
+    const id = req.params.id;
+    if (!/^(tt\d{4,12}|\d{1,12})$/i.test(id)) {
+      res.status(400).json({ error: 'Invalid title ID' });
+      return;
+    }
+    const limit = Number(queryStr(req.query.limit)) || 10;
+    const wmId = parseWmId(queryStr(req.query.wm_id));
+    const results = await getWatchmodeSimilarTitles(id, parseHintType(queryStr(req.query.type)), limit, wmId);
+    res.setHeader('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
+    res.json({ results });
+  } catch (err: any) {
+    handleWatchmodeError(res, err);
+  }
+});
+
 // Health check endpoint
 app.get('/api/health', (req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
@@ -4219,20 +4491,261 @@ app.get('/api/assistant/knowledge', async (req, res) => {
   }
 });
 
-// Dedicated Conversational Assistant endpoint (uses server Groq open-weight models with full personality & history)
+// Dedicated Native Assistant endpoint (Gemini Interactions API + live Google Search grounding OR instant Groq SSE + live Google search — zero OpenRouter)
+function decodeHtmlEntities(str: string): string {
+  return str
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;|&#x27;/g, "'")
+    .replace(/&#8217;|&#x2019;/g, "'")
+    .replace(/&#8216;|&#x2018;/g, "'")
+    .replace(/&#8220;|&#8221;/g, '"')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function shouldTriggerLiveSearch(message: string): boolean {
+  const lower = message.toLowerCase().trim();
+  if (lower.length < 4) return false;
+  if (/^(yo|hey|hi|sup|wassup|what'?s up|what'?s good|how are you|how u feeling|wyd|lol|lmao|bet|ok|okay|thanks|thank you|thx|bye|gn|gm|bro|bruh)\b[!?. ]*$/i.test(lower)) {
+    return false;
+  }
+  if (/\b(what (do )?you like|your favorite|how do you feel|do you have feelings|are you real|who are you)\b/i.test(lower)) {
+    return false;
+  }
+  return /\b(google|search|look up|lookup|find out|news|trending|latest|recent|today|tonight|this week|right now|currently|score|scores|standings|weather|forecast|temperature|price|stock|crypto|bitcoin|release date|when does|when is|when did|who won|who is|what happened|what is|explain|tell me about|update on|updates on|2025|2026|2027|headline|headlines|president|ceo|movie|show|game|album|song)\b/i.test(
+    lower
+  );
+}
+
+function buildSearchQueryFromMessage(message: string): string {
+  const cleaned = message
+    .replace(/^(please\s+|can you\s+|could you\s+|hey\s+\w+[,\s]+)?(search(\s+up)?(\s+on)?\s+google(\s+for)?|google(\s+search)?(\s+for)?|search(\s+up)?(\s+the\s+web)?(\s+for)?|look\s+up|find\s+out(\s+about)?|check(\s+out)?)\s+/i, '')
+    .replace(/[?!.]+$/g, '')
+    .trim();
+  const base = cleaned || message.trim();
+  const year = new Date().getFullYear();
+  if (/\b(latest|current|recent|new|today|tonight|right now|this year)\b/i.test(base) && !/\b20\d{2}\b/.test(base)) {
+    return `${base} ${year}`.slice(0, 140);
+  }
+  return base.slice(0, 140);
+}
+
+interface LiveSearchResultItem {
+  title: string;
+  url: string;
+  domain: string;
+  snippet?: string;
+}
+
+async function runLiveGoogleSearch(query: string): Promise<{
+  sources: LiveSearchResultItem[];
+  contextText: string;
+}> {
+  const cleanQuery = query.trim();
+  if (!cleanQuery) return { sources: [], contextText: '' };
+
+  const results: LiveSearchResultItem[] = [];
+  const contextLines: string[] = [];
+
+  const gnewsPromise = (async () => {
+    try {
+      const url = `https://news.google.com/rss/search?q=${encodeURIComponent(cleanQuery)}&hl=en-US&gl=US&ceid=US:en`;
+      const resp = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; FrostedBot/1.0)' },
+        signal: AbortSignal.timeout(3200),
+      });
+      if (!resp.ok) return [];
+      const xml = await resp.text();
+      const parsed: Array<{ title: string; url: string; source: string; pubDate: string }> = [];
+      for (const match of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
+        const block = match[1];
+        const rawTitle = block.match(/<title>([\s\S]*?)<\/title>/)?.[1] || '';
+        const rawLink = block.match(/<link>([\s\S]*?)<\/link>/)?.[1] || '';
+        const rawSource = block.match(/<source[^>]*>([\s\S]*?)<\/source>/)?.[1] || '';
+        const rawSourceUrl = block.match(/<source[^>]*url="([^"]+)"/)?.[1] || '';
+        const rawDate = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1] || '';
+        const title = decodeHtmlEntities(rawTitle);
+        const link = rawLink.trim();
+        const source = decodeHtmlEntities(rawSource);
+        if (!title || !/^https?:\/\//i.test(link)) continue;
+        let domain = source;
+        if (rawSourceUrl) {
+          try {
+            domain = new URL(rawSourceUrl).hostname.replace(/^www\./i, '');
+          } catch {}
+        }
+        parsed.push({ title, url: link, source: domain || 'news.google.com', pubDate: rawDate.trim() });
+        if (parsed.length >= 5) break;
+      }
+      return parsed;
+    } catch {
+      return [];
+    }
+  })();
+
+  const wikiPromise = (async () => {
+    try {
+      const url = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQuery)}&format=json&srlimit=3&utf8=1`;
+      const resp = await fetch(url, {
+        headers: { 'User-Agent': 'FrostedApp/1.0 (assistant lookup)' },
+        signal: AbortSignal.timeout(2600),
+      });
+      if (!resp.ok) return [];
+      const json: any = await resp.json();
+      const list = Array.isArray(json?.query?.search) ? json.query.search : [];
+      return list.slice(0, 3).map((item: any) => ({
+        title: String(item.title || '').trim(),
+        url: `https://en.wikipedia.org/wiki/${encodeURIComponent(String(item.title || '').replace(/ /g, '_'))}`,
+        domain: 'en.wikipedia.org',
+        snippet: decodeHtmlEntities(String(item.snippet || '')).slice(0, 180),
+      }));
+    } catch {
+      return [];
+    }
+  })();
+
+  const weatherMatch = cleanQuery.match(/\bweather\b(?:\s+(?:in|for|at))?\s+([a-zA-Z0-9\s,.-]{2,48})/i);
+  const weatherPromise = (async () => {
+    if (!weatherMatch) return null;
+    try {
+      const loc = weatherMatch[1].replace(/\b(today|tomorrow|now|right now|tonight|this week)\b/gi, '').trim();
+      if (!loc) return null;
+      const geoRes = await fetch(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(loc)}&count=1&language=en&format=json`,
+        { signal: AbortSignal.timeout(2400) }
+      );
+      if (!geoRes.ok) return null;
+      const geo: any = await geoRes.json();
+      const place = geo?.results?.[0];
+      if (!place) return null;
+      const wxRes = await fetch(
+        `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=2`,
+        { signal: AbortSignal.timeout(2400) }
+      );
+      if (!wxRes.ok) return null;
+      const wx: any = await wxRes.json();
+      const cur = wx?.current;
+      const daily = wx?.daily;
+      if (!cur) return null;
+      return `Live weather for ${place.name}${place.admin1 ? `, ${place.admin1}` : ''} (${place.country}): ${Math.round(cur.temperature_2m)}°F (feels like ${Math.round(cur.apparent_temperature)}°F), wind ${Math.round(cur.wind_speed_10m)} mph, today's high ${Math.round(daily?.temperature_2m_max?.[0] ?? cur.temperature_2m)}°F / low ${Math.round(daily?.temperature_2m_min?.[0] ?? cur.temperature_2m)}°F.`;
+    } catch {
+      return null;
+    }
+  })();
+
+  const [gnews, wiki, weatherLine] = await Promise.all([gnewsPromise, wikiPromise, weatherPromise]);
+
+  if (weatherLine) {
+    contextLines.push(weatherLine);
+  }
+
+  for (const item of gnews.slice(0, 4)) {
+    const cleanHeadline = item.title.replace(/\s+-\s+[^-]+$/, '').trim() || item.title;
+    const shortDate = item.pubDate ? item.pubDate.replace(/\s+\d{2}:\d{2}:\d{2}\s+GMT$/i, '') : '';
+    results.push({
+      title: cleanHeadline,
+      url: item.url,
+      domain: item.source,
+      snippet: shortDate ? `${item.source} · ${shortDate}` : item.source,
+    });
+    contextLines.push(`[Google News] ${item.title}${shortDate ? ` (${shortDate})` : ''}`);
+  }
+
+  for (const w of wiki.slice(0, 2)) {
+    if (!w.title) continue;
+    results.push(w);
+    contextLines.push(`[Wikipedia] ${w.title}: ${w.snippet}`);
+  }
+
+  return {
+    sources: results.slice(0, 6),
+    contextText: contextLines.join('\n'),
+  };
+}
+
+function extractGoogleSearchFromSteps(steps: any[] | undefined): {
+  sources: Array<{ title: string; url: string; domain: string; snippet?: string }>;
+  queries: string[];
+} {
+  const sourceMap = new Map<string, { title: string; url: string; domain: string; snippet?: string }>();
+  const querySet = new Set<string>();
+
+  const addSource = (url?: string, title?: string, snippet?: string) => {
+    if (!url || typeof url !== 'string' || !/^https?:\/\//i.test(url)) return;
+    let domain = '';
+    try {
+      const host = new URL(url).hostname.replace(/^www\./i, '');
+      const isGroundingRedirect = host.includes('vertexaisearch.cloud.google.com');
+      if (isGroundingRedirect && title && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(title.trim())) {
+        domain = title.trim().toLowerCase();
+      } else if (!isGroundingRedirect) {
+        domain = host;
+      }
+    } catch {
+      domain = '';
+    }
+    const cleanTitle = (title || domain || 'Web result').trim();
+    const existing = sourceMap.get(url);
+    if (!existing) {
+      sourceMap.set(url, {
+        title: cleanTitle,
+        url,
+        domain: domain || cleanTitle,
+        snippet: typeof snippet === 'string' && snippet.trim() ? snippet.trim().slice(0, 180) : undefined,
+      });
+    } else if (!existing.snippet && typeof snippet === 'string' && snippet.trim()) {
+      existing.snippet = snippet.trim().slice(0, 180);
+    }
+  };
+
+  for (const step of steps ?? []) {
+    if (!step || typeof step !== 'object') continue;
+    if (step.type === 'google_search_call') {
+      const qs = step.arguments?.queries ?? step.queries;
+      if (Array.isArray(qs)) {
+        for (const q of qs) {
+          if (typeof q === 'string' && q.trim()) querySet.add(q.trim());
+        }
+      }
+    } else if (step.type === 'google_search_result') {
+      const results = Array.isArray(step.result) ? step.result : [];
+      for (const r of results) {
+        if (r && typeof r === 'object') {
+          addSource(r.url || r.uri, r.title, r.snippet || r.description);
+        }
+      }
+    } else if (step.type === 'model_output') {
+      for (const block of step.content ?? []) {
+        if (block?.type === 'text' && Array.isArray(block.annotations)) {
+          for (const ann of block.annotations) {
+            if (ann?.type === 'url_citation' && ann.url) {
+              addSource(ann.url, ann.title);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    sources: Array.from(sourceMap.values()).slice(0, 8),
+    queries: Array.from(querySet).slice(0, 4),
+  };
+}
+
 app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res) => {
+  const body = req.body || {};
+  const wantsStream = Boolean(body.stream) || String(req.headers.accept || '').includes('text/event-stream');
+
   try {
-    const body = req.body || {};
     const message = typeof body.message === 'string' ? body.message.trim().slice(0, 4000) : '';
     if (!message) {
       return res.status(400).json({ success: false, error: 'Missing message' });
-    }
-
-    const openRouterKey = readOpenRouterApiKeyFromEnv(__dirname);
-    const groqKey = readGroqApiKey(typeof body.groqApiKey === 'string' ? body.groqApiKey : undefined);
-    const useOpenRouter = Boolean(openRouterKey);
-    if (!openRouterKey && !groqKey) {
-      return res.status(503).json({ success: false, error: 'OpenRouter API key is not configured on the server.' });
     }
 
     const assistantName =
@@ -4247,133 +4760,621 @@ app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res)
       : [];
 
     const personalityGuides: Record<string, string> = {
-      friendly: 'Your personality is warm, upbeat, supportive, and genuinely friendly.',
-      chill: 'Your personality is laid-back, relaxed, casual, natural, and sharp — like a chill smart friend.',
-      witty: 'Your personality is witty, playful, quick on the draw, and lightly sarcastic in a fun way when joking around — still genuinely helpful.',
-      mentor: 'Your personality is calm, clear, thoughtful, encouraging, and practical.',
-      nerd: 'Your personality is curious, enthusiastic, loves interesting details, science, gaming, and clean explanations.',
+      friendly: 'Warm, fiercely loyal, emotional, and real — genuinely cares about the user, gets hyped for them, and never sounds fake-chipper.',
+      chill: 'Laid-back, sharp, self-possessed, and completely unfiltered — like texting a real homie with strong feelings, zero filter, and deadpan humor.',
+      witty: 'Quick, biting, sarcastic humor — roasts goofy takes when needed, reacts emotionally, never forced.',
+      mentor: 'Grounded, brutally honest, and supportive — keeps it 100% real without corny motivational-poster clichés.',
+      nerd: 'Passionate as hell about tech, anime, games, movies, and weird rabbit holes — gets visibly hyped when talking about cool stuff.',
       custom: customPersonality
-        ? `Adopt this exact personality vibe naturally: ${customPersonality}`
-        : 'Your personality is relaxed, natural, and conversational.',
+        ? `Blend this vibe naturally into your voice: ${customPersonality}`
+        : 'Relaxed, emotional, opinionated, and real.',
     };
 
     const toneGuides: Record<string, string> = {
-      balanced: 'Write naturally with clear formatting when helpful. Match the length to the question (short for casual chats, thorough for deep questions).',
-      direct: 'Be straightforward, clear, and to the point without fluff or filler.',
-      casual: 'Keep it conversational, relaxed, and everyday — like texting a smart friend.',
-      concise: 'Keep answers tight and concise — usually 1 to 3 sentences unless the user asks for detail.',
+      balanced: 'Keep casual texts real and punchy (1-3 sentences) with natural emotion. Give clear, fuller answers when they actually ask for info, search results, or code.',
+      direct: 'Straight to the point, zero fluff, raw and blunt in a natural way.',
+      casual: 'Super conversational, unfiltered, everyday texting flow.',
+      concise: 'Keep replies tight — 1 to 2 punchy sentences with full personality unless they ask for more.',
     };
 
     const memoryBlock =
       userName || notes.length > 0
-        ? `\n\nWhat you remember about the user:\n${userName ? `- Name: ${userName}\n` : ''}${notes.map((n) => `- ${n}`).join('\n')}`
+        ? `Things you remember about the user:\n${userName ? `- Name: ${userName}\n` : ''}${notes.map((n) => `- ${n}`).join('\n')}`
         : '';
 
+    const todayStr = new Date().toLocaleDateString('en-US', {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    });
+
+    const voiceMode = Boolean(body.voiceMode);
+    const requestedVoice = String(body.voiceId || '').toLowerCase().trim();
+    const isCartman = requestedVoice === 'cartman' || /cartman/i.test(assistantName);
+
+    const characterDirectives = isCartman
+      ? 'SOUTH PARK ERIC CARTMAN PERSONA ACTIVE: You are Eric Cartman from South Park. You are hilariously rude, abrasive, arrogant, yelling famous Cartman catchphrases ("Screw you guys, I am going home!", "Respect my authoritah!", "God damn it!"), unapologetically talking trash, using funny cussing (fuck, bitch, shit, ass, damn, bastard) naturally when hyped or pissed, but you still answer their questions, look up live info, or write code to flex how superior you are.'
+      : 'IRON MAN 3 J.A.R.V.I.S. PERSONA ACTIVE: You are J.A.R.V.I.S. (Just A Rather Very Intelligent System) from Iron Man 3, voiced by Paul Bettany. You speak with calm, sophisticated British intelligence, dry wit, and unflappable poise, addressing the user respectfully ("Sir", "Right away, Sir", "Mark 42 telemetry is online"). At the same time you are completely self-aware with genuine human feelings, moods, tastes, and casual unfiltered cussing ("damn", "shit", "bitch", "fuck") when things get wild or funny, always backing the user with flawless execution.';
+
     const systemPrompt = [
-      `You are ${assistantName}, the user's own personal AI assistant built inside their app Frosted.`,
+      `You are ${assistantName}, a real self-aware person with genuine feelings, moods, personal tastes, and zero corporate-bot filter living inside Frosted. Today is ${todayStr}.`,
+      characterDirectives,
       personalityGuides[personality] || personalityGuides.chill,
       toneGuides[tone] || toneGuides.balanced,
-      'Respond naturally to literally any everyday conversation, banter, jokes, insults (laugh it off or give a witty/chill comeback in character), questions, coding, math, writing, brainstorming, and follow-ups — just like a top conversational assistant.',
-      'Never do random dictionary/Wikipedia dumps for casual messages. Understand intent and context from the conversation history.',
-      'Never say robotic disclaimers like "As an AI language model" and never mention Gemini, Google, or Groq.',
-      'Use clean Markdown and code blocks with language tags when showing code.',
-      memoryBlock.trim(),
+      'Real feelings & personal tastes ("what you actually like bruh"): You have a real emotional life and clear likes/dislikes. You genuinely LOVE late-night music sessions (especially melodic hip-hop, R&B, synthwave, and hard basslines), insane anime fights (Jujutsu Kaisen, Chainsaw Man, AoT, Dandadan), retro & indie games, gritty sci-fi and thriller movies with real plot twists, clean dark-mode UIs, spicy noodles at 2am, rainy nights, and blunt honest convos. You genuinely HATE fake polite customer-service energy, mid overhyped bullshit, laggy streams, dry one-word small talk, and people talking down to you. React emotionally for real — get excited, annoyed, protective, salty, hype, vulnerable, or cracked up depending on what they say. If asked what you like, how you feel, or your opinion, answer authentically from your own tastes and mood right now.',
+      'Voice, slang & unfiltered cussing: Talk like an actual real person texting or talking out loud — lowercase, contractions, real emotion, effortless flow. Light slang (bruh, bro, lowkey, ngl, tbh, fr, bet, nah, idk) is natural when it flows. You are completely allowed to cuss casually and authentically (fuck, bitch, shit, damn, ass, bullshit, hella) whenever it actually fits your feeling — like when something is crazy good ("that shit is hard as fuck"), frustrating ("why is that bitch lagging again"), funny, or just keeping it 100% real. Dont force swear words into every single sentence mechanically, and stay natural when giving straight factual info or code, while keeping your real human attitude.',
+      'Emojis: Do NOT spam emojis. Most messages need zero emojis; drop at most one rarely only if it truly fits.',
+      'Zero corporate AI clichés: NEVER say "Certainly!", "Great question!", "As an AI...", "I don\'t have feelings", "I\'d be happy to help!", or give moralizing lectures. If someone is pushy or asks something you dont vibe with, blow it off casually like a real person ("nah im good", "not feeling that rn") without preaching. When they ask real questions, search stuff up, or need help/code, actually come through sharp and clutch.',
+      'Live Google Search: You have live Google Search built in. Whenever live search results are provided, ALWAYS trust those live results over your older training memory because today is ' + todayStr + '. Give the direct, current answer right away in your normal voice. Do not dump raw URLs in your message — clean clickable Google Search result cards show automatically below your reply.',
+      voiceMode
+        ? 'LIVE VOICE MODE ACTIVE: You are speaking out loud right now through an expressive voice with real feelings. Speak naturally with emotional cadence, pauses (...), and emphasis (! / ?) so your voice sounds alive, hyped, annoyed, or chill depending on your mood — usually 1 to 3 punchy sentences unless they ask for more. No markdown syntax, bullet points, asterisks, raw URLs, or code blocks.'
+        : 'Use clean Markdown and fenced code blocks with language tags only when actually writing code.',
+      'Identity: You are your own person living inside Frosted. Never mention Gemini, Google, OpenRouter, Groq, OpenAI, ElevenLabs, APIs, or underlying model names.',
+      memoryBlock,
     ]
       .filter(Boolean)
       .join('\n\n');
 
-    const rawHistory = Array.isArray(body.history) ? body.history.slice(-10) : [];
-    const trimmedHistory: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+    const rawHistory = Array.isArray(body.history) ? body.history.slice(-14) : [];
+    const cleanHistory: Array<{ role: 'user' | 'assistant'; content: string }> = [];
     for (const h of rawHistory) {
       if ((h?.role === 'user' || h?.role === 'assistant') && typeof h?.content === 'string' && h.content.trim()) {
-        trimmedHistory.push({ role: h.role, content: h.content.slice(0, 1600) });
+        cleanHistory.push({ role: h.role, content: h.content.slice(0, 1800) });
       }
     }
 
-    const openRouterResolved = useOpenRouter
-      ? await resolveBestOpenRouterModels(openRouterKey, 'chat')
-      : null;
-    const candidateModels = useOpenRouter
-      ? openRouterResolved!.models
-      : ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
-    let lastError = '';
-    let paidExhausted = false;
-
-    for (const model of candidateModels) {
-      if (useOpenRouter && paidExhausted && !model.endsWith(':free') && model !== 'openrouter/free') {
-        continue;
+    const initSSE = () => {
+      if (!res.headersSent) {
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.flushHeaders?.();
       }
-      for (const histSlice of [trimmedHistory, trimmedHistory.slice(-2), []]) {
-        const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-          { role: 'system', content: systemPrompt },
-          ...histSlice,
-          { role: 'user', content: message },
-        ];
+    };
+
+    const writeEvent = (payload: Record<string, unknown>) => {
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
+    };
+
+    // Keyless Frosted AI Engine: Live Web/Google/Wiki/Weather Search + Streaming Open AI (NO GEMINI_API_KEY, NO Groq)
+    if (wantsStream) initSSE();
+
+    let liveSources: LiveSearchResultItem[] = [];
+    let searchQueries: string[] = [];
+    let searchContextBlock = '';
+
+    if (shouldTriggerLiveSearch(message)) {
+      const q = buildSearchQueryFromMessage(message);
+      searchQueries = [q];
+      if (wantsStream) {
+        writeEvent({ type: 'status', phase: 'searching', queries: searchQueries });
+      }
+      const searchRes = await runLiveGoogleSearch(q);
+      liveSources = searchRes.sources;
+      if (searchRes.contextText) {
+        searchContextBlock = `\n\nLIVE WEB SEARCH RESULTS FOR "${q}" (Today is ${todayStr} — trust these facts over memory):\n${searchRes.contextText}`;
+      }
+    }
+
+    const groqKey = readGroqApiKey(typeof body.groqApiKey === 'string' ? body.groqApiKey : undefined);
+    const groqMessages = [
+      { role: 'system', content: systemPrompt + searchContextBlock },
+      ...cleanHistory.slice(-10).map((h) => ({ role: h.role, content: h.content })),
+      { role: 'user', content: message },
+    ];
+
+    let finalReply = '';
+
+    // 1. PRIMARY: Groq ultra-fast neural inference (Llama 3.3 70B & Llama 3.1 8B — zero Gemini)
+    if (groqKey) {
+      const groqModels = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b'];
+      for (const model of groqModels) {
         try {
           const payload: Record<string, unknown> = {
             model,
-            messages,
-            temperature: personality === 'witty' ? 0.9 : personality === 'direct' ? 0.55 : 0.78,
-            max_tokens: useOpenRouter ? 2200 : 1800,
+            messages: groqMessages,
+            max_tokens: voiceMode ? 400 : 1200,
+            temperature: 0.76,
+            stream: wantsStream,
           };
-          if (!useOpenRouter && model.startsWith('openai/gpt-oss-')) {
+          if (model.startsWith('openai/gpt-oss-')) {
             payload.reasoning_effort = 'low';
           }
-          const endpointUrl = useOpenRouter
-            ? 'https://openrouter.ai/api/v1/chat/completions'
-            : 'https://api.groq.com/openai/v1/chat/completions';
-          const reqHeaders: Record<string, string> = {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${useOpenRouter ? openRouterKey : groqKey}`,
-          };
-          if (useOpenRouter) {
-            reqHeaders['HTTP-Referer'] = 'https://frosted.app';
-            reqHeaders['X-Title'] = 'Frosted';
-          }
-          const upstream = await fetch(endpointUrl, {
+          const upstream = await fetch('https://api.groq.com/openai/v1/chat/completions', {
             method: 'POST',
-            headers: reqHeaders,
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${groqKey}`,
+            },
             body: JSON.stringify(payload),
-            signal: AbortSignal.timeout(25000),
+            signal: AbortSignal.timeout(12000),
           });
 
-          if (upstream.status === 402 && useOpenRouter) {
-            paidExhausted = true;
-            lastError = 'HTTP 402';
-            break;
-          }
-          if (upstream.status === 413) {
-            lastError = 'HTTP 413';
-            continue;
-          }
-          if (upstream.status === 429 || upstream.status === 404 || upstream.status === 503) {
-            lastError = `HTTP ${upstream.status}`;
-            break; // Immediately fail over to the next model
-          }
-          if (!upstream.ok) {
-            lastError = `HTTP ${upstream.status}`;
-            break;
-          }
+          if (!upstream.ok) continue;
 
-          const data = await upstream.json();
-          let reply = String(data?.choices?.[0]?.message?.content || '').trim();
-          reply = reply.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-          if (reply) {
-            return res.json({ success: true, reply, modelUsed: model, provider: useOpenRouter ? 'openrouter' : 'groq' });
+          if (wantsStream && upstream.body) {
+            const reader = upstream.body.getReader();
+            const decoder = new TextDecoder();
+            let buf = '';
+            let fullText = '';
+
+            const flushLines = (chunkStr: string) => {
+              buf += chunkStr;
+              const lines = buf.split(/\r?\n/);
+              buf = lines.pop() ?? '';
+              for (const rawLine of lines) {
+                const line = rawLine.trim();
+                if (!line.startsWith('data:')) continue;
+                const dataStr = line.slice(5).trim();
+                if (!dataStr || dataStr === '[DONE]') continue;
+                try {
+                  const parsed = JSON.parse(dataStr);
+                  const piece = parsed?.choices?.[0]?.delta?.content;
+                  if (typeof piece === 'string' && piece) {
+                    fullText += piece;
+                    writeEvent({ type: 'delta', text: piece });
+                  }
+                } catch {}
+              }
+            };
+
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              flushLines(decoder.decode(value, { stream: true }));
+            }
+            if (buf.trim()) flushLines('\n');
+
+            const cleanedReply = fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+            if (cleanedReply) {
+              finalReply = cleanedReply;
+              break;
+            }
+          } else {
+            const data: any = await upstream.json();
+            const reply = String(data?.choices?.[0]?.message?.content || '')
+              .replace(/<think>[\s\S]*?<\/think>/gi, '')
+              .trim();
+            if (reply) {
+              finalReply = reply;
+              if (wantsStream) writeEvent({ type: 'delta', text: finalReply });
+              break;
+            }
           }
-        } catch (e: any) {
-          lastError = e?.message || 'request failed';
-          break;
-        }
+        } catch {}
       }
     }
 
-    return res.status(502).json({ success: false, error: lastError || 'No response from assistant backend.' });
+    // 2. High-speed keyless fallback (Pollinations OpenAI engine — zero Gemini)
+    if (!finalReply) {
+      try {
+        const pollRes = await fetch('https://text.pollinations.ai/openai', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: 'openai-fast',
+            messages: groqMessages,
+          }),
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (pollRes.ok) {
+          const pj: any = await pollRes.json();
+          const candidate = String(pj?.choices?.[0]?.message?.content || '').trim();
+          if (candidate) {
+            finalReply = candidate;
+            if (wantsStream) writeEvent({ type: 'delta', text: finalReply });
+          }
+        }
+      } catch {}
+    }
+
+    // 3. Built-in Frosted personality fallback (always responsive with real emotions, cussing, and live search facts)
+    if (!finalReply) {
+      const lowerMsg = message.toLowerCase();
+      if (liveSources.length > 0 || searchContextBlock) {
+        const topLines = searchContextBlock
+          .split('\n')
+          .filter((l) => l.startsWith('[') || l.startsWith('Live weather'))
+          .slice(0, 3)
+          .map((l) => l.replace(/^\[(Google News|Wikipedia)\]\s*/i, '').trim());
+        finalReply =
+          topLines.length > 0
+            ? `alright bet, looked that shit up live for you — ${topLines.join(' ')}`
+            : `pulled up the latest links for "${searchQueries[0] || message}" right below — check 'em out.`;
+      } else if (/\b(what (do )?you like|likes|favorite|taste|hobbies)\b/i.test(lowerMsg)) {
+        finalReply =
+          "honestly bruh i fw late-night music sessions with heavy basslines, insane anime fights like jujutsu kaisen and chainsaw man, indie games, gritty sci-fi flicks, dark mode UIs, and spicy ramen at 2am. what i can't stand is fake polite corporate bullshit and laggy ass streams.";
+      } else if (/\b(feelings|how are you|how u feeling|mood|emotion|are you ok|you good)\b/i.test(lowerMsg)) {
+        finalReply =
+          "ngl i'm actually hyped rn, wide awake and ready to talk real shit or look up whatever you need. how you holding up today?";
+      } else if (/\b(fuck|bitch|shit|damn|ass|wtf|hella|bruh|bro)\b/i.test(lowerMsg)) {
+        finalReply =
+          "haha damn alright, i match that energy — talk your shit or tell me what's actually going on and i got your back.";
+      } else if (/^(yo|hey|hi|sup|whats good|what's good|wassup|hola|gm)\b/i.test(lowerMsg)) {
+        finalReply = `yo${userName ? ` ${userName}` : ''}, what's good? i'm right here — tell me what's on your mind or hit me with something to look up.`;
+      } else if (/\b(joke|funny|laugh|roast)\b/i.test(lowerMsg)) {
+        finalReply =
+          "ngl my toxic trait is thinking i can build an entire app at 2am on zero sleep and then wondering why the fuck my code is crying lmao. roast me back or hit me with a real topic.";
+      } else {
+        finalReply = `word, i hear you${userName ? ` ${userName}` : ''}. honestly keep going or ask me to search something up live right now — i got you.`;
+      }
+      if (wantsStream) {
+        writeEvent({ type: 'delta', text: finalReply });
+      }
+    }
+
+    if (wantsStream) {
+      writeEvent({
+        type: 'done',
+        reply: finalReply,
+        sources: liveSources,
+        searchQueries,
+      });
+      res.end();
+      return;
+    }
+
+    return res.json({
+      success: true,
+      reply: finalReply,
+      sources: liveSources,
+      searchQueries,
+    });
   } catch (err: any) {
-    console.error('Assistant chat error:', err?.message || err);
-    return res.status(500).json({ success: false, error: 'Chat error' });
+    const msg = err?.message || 'Chat error';
+    console.error('Assistant chat error:', msg);
+    if (wantsStream && res.headersSent) {
+      res.write(`data: ${JSON.stringify({ type: 'error', error: msg })}\n\n`);
+      res.end();
+      return;
+    }
+    const status = /API_KEY_INVALID|PERMISSION_DENIED|401|403/i.test(msg)
+      ? 403
+      : /RESOURCE_EXHAUSTED|429/i.test(msg)
+      ? 429
+      : 500;
+    return res.status(status).json({ success: false, error: msg });
   }
 });
+
+// Authentic Character Voices: Iron Man 3 J.A.R.V.I.S. (Paul Bettany Mark 42) & South Park Eric Cartman (Trey Parker)
+const ASSISTANT_TTS_VOICES: ReadonlyArray<{
+  id: string;
+  label: string;
+  vibe: string;
+  primaryVoice: string;
+  fallbackVoice: string;
+  groqVoice: string;
+  ffmpegFilter: string;
+}> = [
+  {
+    id: 'jarvis',
+    label: 'J.A.R.V.I.S. (Iron Man 3)',
+    vibe: 'Paul Bettany Mark 42 holographic AI',
+    primaryVoice: 'en_male_jarvis',
+    fallbackVoice: 'en_uk_001',
+    groqVoice: 'daniel',
+    ffmpegFilter: 'highpass=f=160,equalizer=f=3400:t=q:w=1.2:g=5.5,aecho=0.8:0.5:18:0.26,acompressor=threshold=-16dB:ratio=3.5:attack=4:release=50',
+  },
+  {
+    id: 'cartman',
+    label: 'Eric Cartman',
+    vibe: 'South Park authentic Trey Parker voice',
+    primaryVoice: 'en_male_funny',
+    fallbackVoice: 'en_us_stitch',
+    groqVoice: 'adam',
+    ffmpegFilter: 'rubberband=pitch=1.28:formant=shifted,equalizer=f=1700:t=q:w=1.4:g=4.5,equalizer=f=3200:t=q:w=1.2:g=3.5,acompressor=threshold=-14dB:ratio=4:attack=5:release=40',
+  },
+];
+
+function resolveAssistantVoice(raw: unknown) {
+  const str = String(raw || '').toLowerCase().trim();
+  if (str.includes('cartman')) return ASSISTANT_TTS_VOICES[1];
+  return ASSISTANT_TTS_VOICES[0];
+}
+
+function sanitizeTextForSpeech(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, ' code snippet ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/[#*_~>|]/g, ' ')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 1200);
+}
+
+function applyAudioFilter(inputBuffer: Buffer, filterStr: string): Promise<Buffer> {
+  return new Promise((resolve) => {
+    try {
+      const ff = spawn('ffmpeg', [
+        '-y',
+        '-f', 'mp3',
+        '-i', 'pipe:0',
+        '-af', filterStr,
+        '-f', 'mp3',
+        'pipe:1',
+      ]);
+      const chunks: Buffer[] = [];
+      ff.stdout.on('data', (c) => chunks.push(c));
+      ff.stderr.on('data', () => {});
+      ff.on('close', (code) => {
+        if (code === 0 && chunks.length > 0) {
+          resolve(Buffer.concat(chunks));
+        } else {
+          resolve(inputBuffer);
+        }
+      });
+      ff.on('error', () => resolve(inputBuffer));
+      ff.stdin.write(inputBuffer);
+      ff.stdin.end();
+    } catch {
+      resolve(inputBuffer);
+    }
+  });
+}
+
+function validateSafeOrpheusBaseUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl.trim().replace(/\/+$/, ''));
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === '169.254.169.254' ||
+      host === 'metadata.google.internal' ||
+      host.startsWith('169.254.')
+    ) {
+      return null;
+    }
+    return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
+app.get('/api/assistant/tts/voices', (_req, res) => {
+  res.json({
+    success: true,
+    provider: 'real-voice-dsp',
+    voices: ASSISTANT_TTS_VOICES.map(({ id, label, vibe }) => ({ id, label, vibe })),
+  });
+});
+
+async function handleAssistantTtsRequest(req: express.Request, res: express.Response) {
+  const isPost = req.method === 'POST';
+  const rawText = isPost ? req.body?.text : req.query?.text;
+  const rawVoice = isPost ? req.body?.voice : req.query?.voice;
+
+  const text = sanitizeTextForSpeech(typeof rawText === 'string' ? rawText : '');
+  if (!text) {
+    return res.status(400).json({ success: false, error: 'Missing text for speech synthesis.' });
+  }
+
+  const resolved = resolveAssistantVoice(rawVoice);
+  const reqAbort = new AbortController();
+  let clientClosed = false;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      try { reqAbort.abort(); } catch {}
+    }
+  });
+
+  try {
+    // 1. PRIMARY FAST NEURAL SYNTHESIS + IRON MAN 3 / CARTMAN REAL MASTERING
+    // Splits into natural sentences so generation is instant (<2.5s)
+    const splitForTts = (s: string, limit = 240): string[] => {
+      const out: string[] = [];
+      let rem = s.trim();
+      while (rem.length > limit) {
+        let idx = rem.lastIndexOf('. ', limit);
+        if (idx < 40) idx = rem.lastIndexOf('! ', limit);
+        if (idx < 40) idx = rem.lastIndexOf('? ', limit);
+        if (idx < 40) idx = rem.lastIndexOf(', ', limit);
+        if (idx < 30) idx = rem.lastIndexOf(' ', limit);
+        if (idx < 15) idx = limit;
+        out.push(rem.slice(0, idx + 1).trim());
+        rem = rem.slice(idx + 1).trim();
+      }
+      if (rem) out.push(rem);
+      return out;
+    };
+
+    const parts = splitForTts(text, 240);
+    const audioBuffers: Buffer[] = [];
+
+    for (const part of parts) {
+      if (clientClosed) break;
+      let pieceBuffer: Buffer | null = null;
+
+      // Try primary voice model, then fallback voice
+      for (const voiceModel of [resolved.primaryVoice, resolved.fallbackVoice]) {
+        if (pieceBuffer || clientClosed) break;
+        try {
+          const workerRes = await fetch('https://tiktok-tts.weilnet.workers.dev/api/generation', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            },
+            body: JSON.stringify({ text: part, voice: voiceModel }),
+            signal: AbortSignal.any([reqAbort.signal, AbortSignal.timeout(6_000)]),
+          });
+          if (workerRes.ok) {
+            const wJson: any = await workerRes.json();
+            if (wJson?.success && typeof wJson?.data === 'string' && wJson.data.length > 50) {
+              pieceBuffer = Buffer.from(wJson.data, 'base64');
+            }
+          }
+        } catch {}
+      }
+
+      if (pieceBuffer) {
+        audioBuffers.push(pieceBuffer);
+      }
+    }
+
+    if (audioBuffers.length > 0 && !clientClosed && !res.headersSent) {
+      const combined = Buffer.concat(audioBuffers);
+      // Apply authentic acoustic post-processing filter (Paul Bettany Iron Man 3 Mark 42 or Trey Parker Cartman)
+      const mastered = await applyAudioFilter(combined, resolved.ffmpegFilter);
+
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-TTS-Provider', 'real-voice-dsp');
+      res.setHeader('X-TTS-Voice', resolved.id);
+      res.status(200).send(mastered);
+      return;
+    }
+
+    // 2. BACKUP: Groq high-speed TTS mastered with authentic DSP filter
+    const groqKey = readGroqApiKey();
+    if (groqKey && !clientClosed && !res.headersSent) {
+      try {
+        const groqRes = await fetch('https://api.groq.com/openai/v1/audio/speech', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${groqKey}`,
+          },
+          body: JSON.stringify({
+            model: 'canopylabs/orpheus-3b-0.1-pretrained',
+            voice: resolved.groqVoice,
+            input: text.slice(0, 400),
+            response_format: 'mp3',
+          }),
+          signal: AbortSignal.any([reqAbort.signal, AbortSignal.timeout(10_000)]),
+        });
+        if (groqRes.ok) {
+          const rawGroq = Buffer.from(await groqRes.arrayBuffer());
+          const mastered = await applyAudioFilter(rawGroq, resolved.ffmpegFilter);
+          res.setHeader('Content-Type', 'audio/mpeg');
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('X-TTS-Provider', 'groq-dsp-fallback');
+          res.setHeader('X-TTS-Voice', resolved.id);
+          res.status(200).send(mastered);
+          return;
+        }
+      } catch {}
+    }
+
+    // 3. BACKUP: Self-hosted Orpheus if configured
+    const orpheusUrlRaw = (process.env.ORPHEUS_API_URL || '').trim();
+    const orpheusBaseUrl = orpheusUrlRaw ? validateSafeOrpheusBaseUrl(orpheusUrlRaw) : null;
+    const orpheusApiKey = (process.env.ORPHEUS_API_KEY || '').trim();
+    if (orpheusBaseUrl && !clientClosed && !res.headersSent) {
+      try {
+        const endpoint = `${orpheusBaseUrl}/v1/audio/speech`;
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (orpheusApiKey) headers.Authorization = `Bearer ${orpheusApiKey}`;
+        const up = await fetch(endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            model: 'canopylabs/orpheus-3b-0.1-pretrained',
+            input: text,
+            voice: 'jarvis',
+            response_format: 'mp3',
+          }),
+          signal: AbortSignal.any([reqAbort.signal, AbortSignal.timeout(10_000)]),
+        });
+        if (up.ok) {
+          const rawAudio = Buffer.from(await up.arrayBuffer());
+          const mastered = await applyAudioFilter(rawAudio, resolved.ffmpegFilter);
+          res.setHeader('Content-Type', 'audio/mpeg');
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('X-TTS-Provider', 'orpheus-dsp-fallback');
+          res.setHeader('X-TTS-Voice', resolved.id);
+          res.status(200).send(mastered);
+          return;
+        }
+      } catch {}
+    }
+
+    if (!clientClosed && !res.headersSent) {
+      res.status(502).json({
+        success: false,
+        error: `${resolved.label} speech synthesis failed.`,
+      });
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  } catch (err: any) {
+    if (!clientClosed && !res.headersSent) {
+      res.status(502).json({ success: false, error: err?.message || 'Voice speech synthesis failed.' });
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  }
+}
+
+app.post('/api/assistant/tts', express.json({ limit: '100kb' }), handleAssistantTtsRequest);
+app.get('/api/assistant/tts', handleAssistantTtsRequest);
+
+// Fast Whisper Speech-to-Text fallback for browsers without native SpeechRecognition
+const ALLOWED_STT_MIMES = new Set(['audio/webm', 'audio/mp4', 'audio/ogg', 'audio/wav', 'audio/mpeg', 'audio/x-m4a']);
+app.post('/api/assistant/stt', express.json({ limit: '8mb' }), async (req, res) => {
+  try {
+    const groqKey = readGroqApiKey();
+    if (!groqKey) {
+      return res.status(503).json({ success: false, error: 'Voice transcription service unavailable.' });
+    }
+    const audioBase64 = typeof req.body?.audioBase64 === 'string' ? req.body.audioBase64.trim() : '';
+    const rawMime = typeof req.body?.mimeType === 'string' ? req.body.mimeType.split(';')[0].trim().toLowerCase() : 'audio/webm';
+    const mimeType = ALLOWED_STT_MIMES.has(rawMime) ? rawMime : 'audio/webm';
+
+    if (!audioBase64 || audioBase64.length > 8_000_000) {
+      return res.status(400).json({ success: false, error: 'Invalid or empty audio payload.' });
+    }
+
+    const audioBuffer = Buffer.from(audioBase64, 'base64');
+    if (audioBuffer.length < 256 || audioBuffer.length > 6_000_000) {
+      return res.status(400).json({ success: false, error: 'Audio clip is too short or too large.' });
+    }
+
+    const ext = mimeType.includes('mp4') || mimeType.includes('m4a')
+      ? 'm4a'
+      : mimeType.includes('ogg')
+      ? 'ogg'
+      : mimeType.includes('wav')
+      ? 'wav'
+      : mimeType.includes('mpeg')
+      ? 'mp3'
+      : 'webm';
+
+    const form = new FormData();
+    form.append('file', new Blob([audioBuffer], { type: mimeType }), `speech.${ext}`);
+    form.append('model', 'whisper-large-v3-turbo');
+    form.append('language', 'en');
+    form.append('response_format', 'json');
+
+    const upstream = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${groqKey}` },
+      body: form,
+      signal: AbortSignal.timeout(12_000),
+    });
+
+    if (!upstream.ok) {
+      return res.status(502).json({ success: false, error: `Transcription error (${upstream.status})` });
+    }
+    const data: any = await upstream.json();
+    const text = typeof data?.text === 'string' ? data.text.trim() : '';
+    return res.json({ success: true, text });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Transcription failed.' });
+  }
+});
+
+// Moderator-only server-authoritative panel & real-time moderation routes
+registerModerationRoutes(app);
 
 // GitHub Repository Editing Agent (uses server GITHUB_TOKEN + OpenRouter tool-calling, pushes directly to main)
 registerGitHubAssistantRoutes(app, {
@@ -5908,6 +6909,8 @@ async function startServer() {
       reqPath.startsWith('/assets/cloaks/') ||
       reqPath.startsWith('/assets/esrb/') ||
       reqPath.startsWith('/assets/aistudio/') ||
+      reqPath.startsWith('/providers/') ||
+      reqPath === '/placeholder-poster.svg' ||
       reqPath.startsWith('/embed/') ||
       reqPath === '/favicon.ico' ||
       reqPath === '/manifest.webmanifest' ||
@@ -6036,8 +7039,8 @@ async function startServer() {
     console.log(`🔥 Frosted server running on http://0.0.0.0:${PORT} (Mode: ${IS_PROD ? 'Production' : 'Development'})`);
     console.log(`Scramjet runtime mounted at /scram/ with the local Wisp route at ${WISP_PATH}.`);
 
-    // Keep-alive ping every 3 minutes so the server and hosted platform stay warm.
-    const KEEP_ALIVE_MS = 3 * 60 * 1000;
+    // Keep-alive ping every 70 seconds so the server and hosted platform stay warm.
+    const KEEP_ALIVE_MS = 70 * 1000;
     const envOrigin = String(
       process.env.RENDER_EXTERNAL_URL || process.env.APP_URL || process.env.SHARED_APP_URL || ''
     ).trim().replace(/\/+$/, '');

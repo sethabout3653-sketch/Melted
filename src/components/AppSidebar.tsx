@@ -1,28 +1,33 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
+  Crown,
   Film,
   Gamepad2,
   Heart,
+  Lock,
   LogOut,
   LucideIcon,
+  MessageCircle,
   MessageSquare,
   Moon,
   Music,
   Palette,
+  Shield,
   Shuffle,
   Sliders,
-  Sparkles,
   Sun,
   Tv,
+  UserCog,
   X,
   ChevronUp,
 } from 'lucide-react';
 import { FrostHubLogo } from './FrostHubLogo';
 import type { FrostedAccountSession } from '../services/frostedAuthService';
+import type { UserRank } from '../services/moderationClient';
 import { snappySpring, smoothEase } from '../utils/animations';
 
-export type AppTab = 'games' | 'chat' | 'movies' | 'tv' | 'music' | 'assistant';
+export type AppTab = 'games' | 'chat' | 'movies' | 'tv' | 'music' | 'assistant' | 'mod' | 'ranks';
 
 export interface NavigationProps {
   currentTab: AppTab;
@@ -37,18 +42,25 @@ export interface NavigationProps {
   onOpenThemeSelector: () => void;
   onOpenStartupConfig: () => void;
   disabledTabs?: AppTab[];
+  lockedTabs?: AppTab[];
   frostedAccount?: FrostedAccountSession | null;
   onOpenAuthModal?: (mode?: 'login' | 'signup') => void;
   onFrostedSignOut?: () => void;
+  isModerator?: boolean;
+  isAdmin?: boolean;
+  isHeadAdmin?: boolean;
+  userRank?: UserRank;
 }
 
-const ALL_NAV_ITEMS: { id: AppTab; label: string; icon: LucideIcon }[] = [
+const ALL_NAV_ITEMS: { id: AppTab; label: string; icon: LucideIcon; modOnly?: boolean; adminOnly?: boolean }[] = [
   { id: 'games', label: 'Games', icon: Gamepad2 },
   { id: 'movies', label: 'Movies', icon: Film },
   { id: 'music', label: 'Music', icon: Music },
   { id: 'tv', label: 'Live TV', icon: Tv },
   { id: 'chat', label: 'Community', icon: MessageSquare },
-  { id: 'assistant', label: 'Assistant', icon: Sparkles },
+  { id: 'assistant', label: 'Assistant', icon: MessageCircle },
+  { id: 'mod', label: 'Mod Panel', icon: Shield, modOnly: true },
+  { id: 'ranks', label: 'Ranks & Roles', icon: UserCog, adminOnly: true },
 ];
 
 interface NavLinksProps extends NavigationProps {
@@ -63,9 +75,17 @@ const NavLinks: React.FC<NavLinksProps> = ({
   onNavigate,
   layoutGroupId,
   disabledTabs = [],
+  lockedTabs = [],
+  isModerator = false,
+  isAdmin = false,
+  isHeadAdmin = false,
 }) => {
   const [hoveredId, setHoveredId] = useState<AppTab | null>(null);
-  const activeNavItems = ALL_NAV_ITEMS.filter((item) => !disabledTabs.includes(item.id));
+  const activeNavItems = ALL_NAV_ITEMS.filter((item) => {
+    if (item.adminOnly) return isAdmin || isHeadAdmin;
+    if (item.modOnly) return isModerator || isAdmin || isHeadAdmin;
+    return !disabledTabs.includes(item.id);
+  });
 
   return (
     <LayoutGroup id={layoutGroupId}>
@@ -110,14 +130,7 @@ const NavLinks: React.FC<NavLinksProps> = ({
                 <motion.span
                   layoutId="sidebar-active-pill"
                   transition={snappySpring}
-                  className="pointer-events-none absolute inset-0 rounded-xl bg-slate-900/[0.07] dark:bg-white/[0.09]"
-                />
-              )}
-              {isActive && (
-                <motion.span
-                  layoutId="sidebar-active-bar"
-                  transition={snappySpring}
-                  className="pointer-events-none absolute left-1 top-2.5 bottom-2.5 w-[3px] rounded-full bg-[var(--brand-blue)]"
+                  className="pointer-events-none absolute inset-0 rounded-xl bg-slate-900/[0.065] dark:bg-white/[0.085]"
                 />
               )}
               <Icon
@@ -127,11 +140,22 @@ const NavLinks: React.FC<NavLinksProps> = ({
                     : 'text-slate-400 group-hover:text-slate-600 dark:text-slate-500 dark:group-hover:text-slate-300'
                 }`}
               />
-              <span className="relative z-10 flex-1 text-left truncate">{label}</span>
+              <span className="relative z-10 flex-1 text-left truncate">
+                {id === 'mod' && (isHeadAdmin || isAdmin) ? 'Admin Mod' : label}
+              </span>
+              {lockedTabs.includes(id) && (isModerator || isAdmin || isHeadAdmin) && (
+                <Lock
+                  className="relative z-10 w-3.5 h-3.5 text-amber-500/80 shrink-0"
+                  aria-label="Locked for non-staff"
+                />
+              )}
               {id === 'chat' && onlineCount > 0 && (
                 <span className="relative z-10 text-xs font-medium text-slate-400 dark:text-slate-500 tabular-nums">
                   {onlineCount}
                 </span>
+              )}
+              {(id === 'mod' || id === 'ranks') && isHeadAdmin && (
+                <Crown className="relative z-10 w-3.5 h-3.5 text-amber-500 shrink-0" />
               )}
             </button>
           );
@@ -146,6 +170,7 @@ const AccountSection: React.FC<NavigationProps & { onNavigate?: () => void }> = 
   onOpenAuthModal,
   onFrostedSignOut,
   onNavigate,
+  userRank,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -172,18 +197,48 @@ const AccountSection: React.FC<NavigationProps & { onNavigate?: () => void }> = 
             aria-expanded={menuOpen}
             className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
           >
-            <div
-              className="w-8 h-8 rounded-full text-white flex items-center justify-center text-xs font-semibold shrink-0 shadow-xs"
-              style={{ backgroundColor: frostedAccount.avatarColor || 'var(--brand-blue)' }}
-            >
-              {frostedAccount.username.charAt(0).toUpperCase()}
-            </div>
+            {frostedAccount.avatarUrl ? (
+              <img
+                src={frostedAccount.avatarUrl}
+                alt={frostedAccount.displayName || frostedAccount.username}
+                className="w-8 h-8 rounded-full object-cover shrink-0 border border-black/10 dark:border-white/10"
+              />
+            ) : (
+              <div
+                className="w-8 h-8 rounded-full text-white flex items-center justify-center text-xs font-semibold shrink-0 shadow-xs"
+                style={{ backgroundColor: frostedAccount.avatarColor || 'var(--brand-blue)' }}
+              >
+                {(frostedAccount.displayName || frostedAccount.username).charAt(0).toUpperCase()}
+              </div>
+            )}
             <div className="min-w-0 flex-1">
-              <div className="text-[13px] font-semibold text-slate-900 dark:text-white truncate leading-tight">
-                {frostedAccount.username}
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-[13px] font-semibold text-slate-900 dark:text-white truncate leading-tight">
+                  {frostedAccount.displayName || frostedAccount.username}
+                </span>
+                {userRank === 'head_admin' && (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-300 text-[9.5px] font-bold shrink-0">
+                    HEAD ADMIN
+                  </span>
+                )}
+                {userRank === 'admin' && (
+                  <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 text-[9.5px] font-bold shrink-0">
+                    ADMIN
+                  </span>
+                )}
+                {userRank === 'moderator' && (
+                  <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-300 text-[9.5px] font-bold shrink-0">
+                    MOD
+                  </span>
+                )}
+                {userRank === 'peasant' && (
+                  <span className="px-1.5 py-0.5 rounded bg-stone-500/15 text-stone-500 dark:text-stone-400 text-[9.5px] font-bold shrink-0">
+                    PEASANT
+                  </span>
+                )}
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5">
-                Signed in
+                @{frostedAccount.username}
               </div>
             </div>
             <ChevronUp
@@ -203,7 +258,7 @@ const AccountSection: React.FC<NavigationProps & { onNavigate?: () => void }> = 
                 className="absolute bottom-full left-0 right-0 mb-2 p-1.5 rounded-xl bg-white dark:bg-[#171a22] border border-slate-200/80 dark:border-white/10 shadow-xl z-20"
               >
                 <div className="px-2.5 py-1.5 text-[11px] text-slate-400 dark:text-slate-500 truncate">
-                  {frostedAccount.username}
+                  {frostedAccount.displayName ? `${frostedAccount.displayName} (@${frostedAccount.username})` : `@${frostedAccount.username}`}
                 </div>
                 <button
                   type="button"

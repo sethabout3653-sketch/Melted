@@ -2,6 +2,7 @@ import { Server as SocketIOServer, Socket } from 'socket.io';
 import { WebSocketServer, WebSocket as RawWebSocket } from 'ws';
 import type { Server, IncomingMessage } from 'http';
 import type { Duplex } from 'stream';
+import { moderationStore } from './moderationService';
 
 export interface DbUser {
   id: string;
@@ -283,8 +284,36 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
               updated_at: Date.now(),
             };
 
+            const activeBan = moderationStore.findActiveBan(uId, userObj.username);
+            if (activeBan) {
+              if (existingUser) {
+                globalWsDb.deleteUser(uId);
+                broadcastTable('users', globalWsDb.getUsers());
+              }
+              sendOverTransport(transport, {
+                type: 'MOD_EVENT',
+                eventId: `ban-sync-${Date.now()}`,
+                kind: 'BAN',
+                ban: activeBan,
+                targetUserId: uId,
+                targetUsername: userObj.username,
+                timestamp: Date.now(),
+              });
+              break;
+            }
+
             globalWsDb.upsertUser(userObj);
             broadcastTable('users', globalWsDb.getUsers());
+
+            if (moderationStore.activeAnnouncement) {
+              sendOverTransport(transport, {
+                type: 'MOD_EVENT',
+                eventId: `ann-init-${moderationStore.activeAnnouncement.id}`,
+                kind: 'ANNOUNCEMENT',
+                announcement: moderationStore.activeAnnouncement,
+                timestamp: Date.now(),
+              });
+            }
 
             if (userObj.current_channel === 'voice-general' || userObj.current_channel === 'video-general') {
               broadcastMediaPresence('USER_JOINED_MEDIA', uId, userObj.current_channel);
@@ -299,6 +328,14 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
         case 'SQL_UPDATE': {
           if (msg.table === 'users' && msg.id) {
             const existing = globalWsDb.getUser(msg.id);
+            const activeBan = moderationStore.findActiveBan(msg.id, existing?.username || msg.set?.username);
+            if (activeBan) {
+              if (existing) {
+                globalWsDb.deleteUser(msg.id);
+                broadcastTable('users', globalWsDb.getUsers());
+              }
+              break;
+            }
             const oldChannel = existing?.current_channel || 'text-general';
             const updated: DbUser = {
               id: msg.id,
@@ -362,6 +399,31 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
         case 'SQL_INSERT': {
           if (msg.table === 'messages' && msg.row) {
             const row = msg.row;
+            const senderId = row.sender_id || boundUserId || 'anon';
+            const senderName = row.sender_name || 'Player';
+            const gate = moderationStore.canSendChatMessage(senderId, senderName);
+            if (!gate.allowed) {
+              sendOverTransport(transport, {
+                type: 'MOD_EVENT',
+                eventId: `block-${Date.now()}`,
+                kind: 'SILENT_NOTIFY',
+                targetUserId: senderId,
+                announcement: {
+                  id: `blk-${Date.now()}`,
+                  title: 'Message blocked',
+                  message: gate.reason || 'You cannot send messages right now.',
+                  style: 'warning',
+                  from: 'Frosted Moderation',
+                  anonymous: true,
+                  silent: true,
+                  pinned: false,
+                  durationMs: 6000,
+                  createdAt: Date.now(),
+                },
+                timestamp: Date.now(),
+              });
+              break;
+            }
             const msgId = row.id || ('msg-' + Date.now() + '-' + Math.random().toString(36).substr(2, 6));
             if (globalWsDb.deletedMessageIds.has(msgId)) {
               break;
@@ -369,8 +431,8 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
             const newMsg: DbMessage = {
               id: msgId,
               channel_id: row.channel_id || 'text-general',
-              sender_id: row.sender_id || boundUserId || 'anon',
-              sender_name: row.sender_name || 'Player',
+              sender_id: senderId,
+              sender_name: senderName,
               avatar_color: row.avatar_color || '#0066ff',
               sender_avatar_url: row.sender_avatar_url || '',
               content: row.content || '',

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { Gamepad2, Film, Music, Tv, MessageSquare, Sparkles, Check, Sliders } from 'lucide-react';
+import { Gamepad2, Film, Music, Tv, MessageSquare, MessageCircle, Check, Sliders } from 'lucide-react';
 import type { AppTab } from './AppSidebar';
 import { gentleSpring, smoothEase } from '../utils/animations';
 
@@ -17,7 +17,7 @@ const ALL_TABS: { id: AppTab; label: string; icon: any; description: string }[] 
   { id: 'music', label: 'Music', icon: Music, description: 'Songs, albums, and lyrics' },
   { id: 'tv', label: 'Live TV', icon: Tv, description: 'Live channels and guide' },
   { id: 'chat', label: 'Community', icon: MessageSquare, description: 'Chat rooms and voice channels' },
-  { id: 'assistant', label: 'Assistant', icon: Sparkles, description: 'Your personal local Q&A and tools assistant' },
+  { id: 'assistant', label: 'Assistant', icon: MessageCircle, description: 'Your personal AI chat and helper' },
 ];
 
 export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({

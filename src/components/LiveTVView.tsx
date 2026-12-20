@@ -202,44 +202,45 @@ const ChannelListItem: React.FC<{
 
   return (
     <div
-      className={`group mx-2 mt-1.5 flex items-stretch min-h-[68px] rounded-2xl border transition-all duration-200 ${
+      className={`group mx-2 mt-1 flex items-stretch min-h-[64px] rounded-xl border transition-colors duration-150 ${
         isSelected
-          ? 'border-[var(--brand-blue)]/45 bg-[var(--brand-blue)]/10 shadow-[0_8px_24px_rgba(37,99,235,0.08)]'
-          : 'border-transparent hover:border-slate-200 hover:bg-white dark:hover:border-white/10 dark:hover:bg-white/[0.035]'
+          ? 'border-[var(--brand-blue)]/30 bg-[var(--brand-blue)]/[0.08] dark:bg-[var(--brand-blue)]/[0.12]'
+          : 'border-transparent hover:bg-slate-100/80 dark:hover:bg-white/[0.04]'
       }`}
     >
       <button
         type="button"
         onClick={() => onSelect(channel)}
-        className="flex-1 min-w-0 flex items-center text-left rounded-l-2xl cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-blue)]"
+        className="flex-1 min-w-0 flex items-center text-left rounded-l-xl cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-blue)]"
       >
         <div
-          className={`w-10 sm:w-11 shrink-0 text-center text-xs font-bold tabular-nums ${
-            isSelected ? 'text-[var(--brand-blue)]' : 'text-slate-400 dark:text-slate-500'
+          className={`w-10 shrink-0 text-center text-xs font-medium tabular-nums ${
+            isSelected ? 'text-[var(--brand-blue)] font-semibold' : 'text-slate-400 dark:text-slate-500'
           }`}
         >
           {number}
         </div>
-        <div className="w-12 h-11 shrink-0 rounded-xl bg-slate-100 dark:bg-[#070c15] border border-slate-200/80 dark:border-white/[0.07] flex items-center justify-center overflow-hidden p-1.5 shadow-sm">
+        <div className="w-11 h-10 shrink-0 rounded-lg bg-slate-100 dark:bg-white/[0.06] border border-slate-200/70 dark:border-white/[0.07] flex items-center justify-center overflow-hidden p-1.5">
           <ChannelLogo logo={channel.logo} name={channel.name} />
         </div>
         <div className="min-w-0 flex-1 pl-3 pr-2 py-2">
-          <div className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 truncate">{channel.name}</div>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className={`text-[13.5px] font-semibold truncate ${isSelected ? 'text-[var(--brand-blue)]' : 'text-slate-900 dark:text-slate-100'}`}>
+              {channel.name}
+            </span>
+          </div>
           {nowProgramme ? (
             <>
-              <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
-                <span className="inline-flex items-center gap-1 shrink-0 text-[9px] font-bold tracking-wide text-emerald-600 dark:text-emerald-400">
-                  <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                  ON NOW
-                </span>
-                <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate">{nowProgramme.title}</div>
+              <div className="flex items-center gap-1.5 min-w-0 mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                <span className="truncate">{nowProgramme.title}</span>
                 {nowProgramme.rating && nowProgramme.rating.toLowerCase() !== 'none' && nowProgramme.rating.toLowerCase() !== 'n/a' && (
-                  <span className="shrink-0 px-1.5 rounded-md bg-slate-100 dark:bg-white/[0.07] text-slate-500 dark:text-slate-400 text-[9px] font-semibold leading-4">
-                    {nowProgramme.rating}
-                  </span>
+                  <>
+                    <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+                    <span className="shrink-0 text-[11px]">{nowProgramme.rating}</span>
+                  </>
                 )}
               </div>
-              <div className="mt-1.5 h-1 w-full rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+              <div className="mt-1.5 h-1 w-full rounded-full bg-slate-200/80 dark:bg-white/10 overflow-hidden">
                 <div
                   className="h-full rounded-full bg-[var(--brand-blue)] transition-[width] duration-500"
                   style={{ width: `${programmeProgress(nowProgramme) * 100}%` }}
@@ -247,7 +248,7 @@ const ChannelListItem: React.FC<{
               </div>
             </>
           ) : (
-            <div className="text-[11px] text-slate-500 dark:text-slate-500 truncate mt-0.5">{classifyChannel(channel).category}</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">{classifyChannel(channel).category}</div>
           )}
         </div>
       </button>
@@ -259,7 +260,7 @@ const ChannelListItem: React.FC<{
           onToggleFavorite(channel.id);
         }}
         aria-label={isFavorite ? `Remove ${channel.name} from favorites` : `Save ${channel.name} to favorites`}
-        className={`w-10 sm:w-11 shrink-0 rounded-r-2xl flex items-center justify-center transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-400 ${
+        className={`w-10 shrink-0 rounded-r-xl flex items-center justify-center transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-400 ${
           isFavorite
             ? 'text-amber-500 dark:text-amber-400'
             : 'text-slate-400 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-amber-500 dark:text-slate-500 dark:hover:text-amber-400'
@@ -1254,7 +1255,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
           </div>
         )}
 
-        <div className="hidden md:flex items-center px-4 text-xs font-bold tabular-nums text-slate-700 dark:text-slate-300 border-l border-slate-200 dark:border-[#1c2a48] shrink-0">
+        <div className="hidden md:flex items-center px-4 text-xs font-medium tabular-nums text-slate-500 dark:text-slate-400 border-l border-slate-200/70 dark:border-white/[0.07] shrink-0">
           {clockLabel}
         </div>
 
@@ -1356,56 +1357,52 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                 </div>
               )}
 
-              {/* Channel Info Bar (Desktop overlay — on mobile/tablet it lives cleanly below the video player) */}
+              {/* Channel Info Bar (Desktop overlay — clean translucent cinema header) */}
               {!isFullscreen && (
-                <div className="hidden lg:flex absolute top-0 inset-x-0 z-20 items-stretch gap-3 px-4 py-2.5 bg-white/90 dark:bg-[#05080f]/90 border-b border-slate-200 dark:border-[#1c2a48] backdrop-blur-sm">
-                    <div className="flex items-center justify-center min-w-[3.5rem] px-2 rounded-lg bg-[var(--brand-blue)] text-white text-2xl font-extrabold tabular-nums">
-                      {selectedChannelNumber}
-                    </div>
-                    <div className="w-16 h-11 shrink-0 rounded-lg bg-slate-100 dark:bg-black/70 border border-slate-200 dark:border-slate-800 p-1 flex items-center justify-center overflow-hidden self-center">
+                <div className="hidden lg:flex absolute top-0 inset-x-0 z-20 items-center gap-3.5 px-5 py-3 bg-gradient-to-b from-black/85 via-black/60 to-transparent">
+                    <div className="w-12 h-10 shrink-0 rounded-xl bg-white/10 border border-white/15 backdrop-blur-md p-1.5 flex items-center justify-center overflow-hidden">
                       <ChannelLogo logo={selectedChannel.logo} name={selectedChannel.name} forceDark />
                     </div>
                     <div className="min-w-0 flex-1 flex flex-col justify-center">
                       <div className="flex items-center gap-2 min-w-0">
-                        <h2 className="text-base font-extrabold text-slate-900 dark:text-white truncate">
+                        <span className="text-xs font-semibold tabular-nums text-white/65 shrink-0">
+                          Ch. {selectedChannelNumber}
+                        </span>
+                        <span aria-hidden="true" className="text-white/30">·</span>
+                        <h2 className="text-sm sm:text-base font-semibold text-white truncate">
                           {selectedChannel.name}
                         </h2>
                         {selectedEpg?.now?.rating && selectedEpg.now.rating.toLowerCase() !== 'none' && selectedEpg.now.rating.toLowerCase() !== 'n/a' && (
-                          <span className="px-1.5 py-0.5 bg-slate-100/90 dark:bg-slate-900/90 border border-slate-400 dark:border-slate-500 rounded text-[10px] font-extrabold shrink-0 text-slate-700 dark:text-slate-200">
-                            {selectedEpg.now.rating}
-                          </span>
+                          <>
+                            <span aria-hidden="true" className="text-white/30">·</span>
+                            <span className="text-xs font-medium text-white/70 shrink-0">
+                              {selectedEpg.now.rating}
+                            </span>
+                          </>
                         )}
                       </div>
                       {selectedEpg?.now ? (
-                        <>
-                          <p className="text-xs text-slate-900 dark:text-white truncate mt-0.5">
-                            <span className="text-sky-600 dark:text-sky-300 font-semibold">Now</span>
-                            <span className="text-slate-500 mx-1.5 tabular-nums">{formatProgrammeRange(selectedEpg.now)}</span>
-                            {selectedEpg.now.title}
+                        <div className="mt-1 space-y-1 max-w-xl">
+                          <p className="text-xs text-white/85 truncate">
+                            <span className="font-medium text-white">{selectedEpg.now.title}</span>
+                            <span className="text-white/55 ml-2 tabular-nums">{formatProgrammeRange(selectedEpg.now)}</span>
+                            {selectedEpg.next && (
+                              <span className="text-white/55 ml-2">
+                                · Up next: {selectedEpg.next.title}
+                              </span>
+                            )}
                           </p>
-                          <div className="mt-1.5 h-1 w-full rounded-full bg-slate-200 dark:bg-slate-700/80 overflow-hidden">
+                          <div className="h-1 w-full rounded-full bg-white/20 overflow-hidden">
                             <div
-                              className="h-full bg-[var(--brand-blue)]"
+                              className="h-full bg-white rounded-full"
                               style={{ width: `${programmeProgress(selectedEpg.now) * 100}%` }}
                             />
                           </div>
-                          {selectedEpg.next && (
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-1.5">
-                              <span className="font-semibold">Next</span>
-                              <span className="text-slate-500 mx-1.5 tabular-nums">{formatProgrammeRange(selectedEpg.next)}</span>
-                              {selectedEpg.next.title}
-                              {selectedEpg.next.rating && selectedEpg.next.rating.toLowerCase() !== 'none' && selectedEpg.next.rating.toLowerCase() !== 'n/a' && (
-                                <span className="ml-1.5 px-1 rounded border border-slate-500 text-[9px] font-extrabold text-slate-600 dark:text-slate-300">
-                                  {selectedEpg.next.rating}
-                                </span>
-                              )}
-                            </p>
-                          )}
-                        </>
+                        </div>
                       ) : (
                         selectedChannelMeta && (
-                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                            {selectedChannelMeta.category} • {selectedChannelMeta.network}
+                          <p className="text-xs text-white/65 truncate mt-0.5">
+                            {selectedChannelMeta.category} · {selectedChannelMeta.network}
                           </p>
                         )
                       )}
@@ -1413,8 +1410,8 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                     <button
                       type="button"
                       onClick={() => toggleFavorite(selectedChannel.id)}
-                      className={`self-center p-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-black/60 dark:hover:bg-black/80 border border-slate-300 dark:border-slate-700/80 transition-colors cursor-pointer shrink-0 ${
-                        favoriteSet.has(selectedChannel.id) ? 'text-amber-500 dark:text-amber-400' : 'text-slate-500 hover:text-amber-500 dark:text-slate-300 dark:hover:text-amber-400'
+                      className={`p-2 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-md border border-white/10 transition-colors cursor-pointer shrink-0 ${
+                        favoriteSet.has(selectedChannel.id) ? 'text-amber-400' : 'text-white/75 hover:text-amber-300'
                       }`}
                       title={favoriteSet.has(selectedChannel.id) ? 'Remove favorite' : 'Favorite channel'}
                     >
@@ -1537,55 +1534,65 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
               </div>
             </>
           ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-slate-100 to-slate-50 dark:from-[#111520] dark:to-[#0b0e14]">
-              <div className="w-[76px] h-[76px] rounded-[26px] bg-white/80 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 shadow-xl shadow-slate-300/20 dark:shadow-black/20 flex items-center justify-center mb-5">
-                <Tv className="w-8 h-8 text-[var(--brand-blue)]" />
+            <div className="w-full h-full flex flex-col items-center justify-center p-6 sm:p-10 text-center bg-slate-50 dark:bg-[#0b0d13]">
+              <div className="w-14 h-14 rounded-2xl bg-white dark:bg-white/[0.06] border border-slate-200/80 dark:border-white/[0.08] flex items-center justify-center mb-4">
+                <Tv className="w-6 h-6 text-slate-700 dark:text-slate-200" />
               </div>
-              <p className="text-[10px] font-bold tracking-[0.2em] uppercase text-[var(--brand-blue)] mb-2">Your screen is ready</p>
-              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white mb-2">Find something good to watch</h2>
-              <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-400 max-w-sm">
-                Pick a channel from the guide and settle in. You can see what's on now and what's coming up next.
+              <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 dark:text-white mb-1.5 [text-wrap:balance]">
+                Pick a channel to start watching
+              </h2>
+              <p className="text-sm leading-relaxed text-slate-500 dark:text-slate-400 max-w-sm">
+                Browse the guide on the right or jump straight into a live channel below.
               </p>
+              {visibleChannels.length > 0 && (
+                <div className="mt-6 grid grid-cols-2 gap-2.5 w-full max-w-md">
+                  {visibleChannels.slice(0, 4).map((ch) => (
+                    <button
+                      key={`quick-${ch.id}`}
+                      type="button"
+                      onClick={() => handleSelectChannel(ch)}
+                      className="press flex items-center gap-2.5 p-2.5 rounded-xl bg-white dark:bg-white/[0.04] hover:bg-slate-100 dark:hover:bg-white/[0.08] border border-slate-200/80 dark:border-white/[0.08] text-left transition-colors cursor-pointer"
+                    >
+                      <div className="w-9 h-8 shrink-0 rounded-lg bg-slate-100 dark:bg-white/[0.06] p-1 flex items-center justify-center overflow-hidden">
+                        <ChannelLogo logo={ch.logo} name={ch.name} />
+                      </div>
+                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                        {ch.name}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
 
         {/* Mobile / Tablet Compact Channel Info & Quick Switcher Below Video */}
         {selectedChannel && !isFullscreen && !isSearchFocused && (
-          <div className="lg:hidden bg-white dark:bg-[#0d1422] border-t border-slate-200/80 dark:border-white/[0.07] px-3.5 py-3 shrink-0">
+          <div className="lg:hidden bg-white dark:bg-[#0e1015] border-t border-slate-200/80 dark:border-white/[0.07] px-3.5 py-3 shrink-0">
             <div className="flex items-center gap-2.5">
-              <div className="flex items-center justify-center min-w-[2.75rem] h-8 px-1.5 rounded-lg bg-[var(--brand-blue)] text-white text-sm font-extrabold tabular-nums shrink-0">
+              <div className="flex items-center justify-center min-w-[2.5rem] h-8 px-2 rounded-lg bg-slate-100 dark:bg-white/[0.08] text-[var(--brand-blue)] text-xs font-semibold tabular-nums shrink-0">
                 {selectedChannelNumber}
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <h2 className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                     {selectedChannel.name}
                   </h2>
                   {selectedEpg?.now?.rating && selectedEpg.now.rating.toLowerCase() !== 'none' && selectedEpg.now.rating.toLowerCase() !== 'n/a' && (
-                    <span className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-900 border border-slate-400 dark:border-slate-500 rounded text-[9px] font-extrabold shrink-0 text-slate-700 dark:text-slate-200">
-                      {selectedEpg.now.rating}
+                    <span className="text-[11px] text-slate-400 shrink-0">
+                      · {selectedEpg.now.rating}
                     </span>
                   )}
                 </div>
                 {selectedEpg?.now ? (
-                  <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
-                    <span className="text-sky-600 dark:text-sky-300 font-semibold mr-1">Now:</span>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                     {selectedEpg.now.title}
-                    {selectedEpg.next && (
-                      <span className="text-slate-500 dark:text-slate-400 ml-1.5">
-                        • Next: {selectedEpg.next.title}{' '}
-                        {selectedEpg.next.rating && selectedEpg.next.rating.toLowerCase() !== 'none' && selectedEpg.next.rating.toLowerCase() !== 'n/a' && (
-                          <span className="px-1 rounded border border-slate-400 dark:border-slate-500 text-[9px] font-extrabold text-slate-600 dark:text-slate-300">
-                            {selectedEpg.next.rating}
-                          </span>
-                        )}
-                      </span>
-                    )}
+                    {selectedEpg.next ? ` · Next: ${selectedEpg.next.title}` : ''}
                   </p>
                 ) : selectedChannelMeta ? (
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                    {selectedChannelMeta.category} • {selectedChannelMeta.network}
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    {selectedChannelMeta.category} · {selectedChannelMeta.network}
                   </p>
                 ) : null}
               </div>
@@ -1594,7 +1601,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                   type="button"
                   onClick={() => stepChannel(-1)}
                   aria-label="Previous channel"
-                  className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg bg-slate-100 dark:bg-[#141926] border border-slate-200 dark:border-slate-700/80 text-slate-700 hover:text-slate-900 dark:text-slate-200 dark:hover:text-white cursor-pointer"
+                  className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl bg-slate-100 dark:bg-white/[0.06] text-slate-700 hover:text-slate-900 dark:text-slate-200 dark:hover:text-white cursor-pointer"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -1602,7 +1609,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                   type="button"
                   onClick={() => stepChannel(1)}
                   aria-label="Next channel"
-                  className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg bg-slate-100 dark:bg-[#141926] border border-slate-200 dark:border-slate-700/80 text-slate-700 hover:text-slate-900 dark:text-slate-200 dark:hover:text-white cursor-pointer"
+                  className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl bg-slate-100 dark:bg-white/[0.06] text-slate-700 hover:text-slate-900 dark:text-slate-200 dark:hover:text-white cursor-pointer"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -1610,7 +1617,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                   type="button"
                   onClick={() => toggleFavorite(selectedChannel.id)}
                   aria-label={favoriteSet.has(selectedChannel.id) ? 'Remove favorite' : 'Favorite channel'}
-                  className={`min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg bg-slate-100 dark:bg-[#141926] border border-slate-200 dark:border-slate-700/80 transition-colors cursor-pointer ${
+                  className={`min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl bg-slate-100 dark:bg-white/[0.06] transition-colors cursor-pointer ${
                     favoriteSet.has(selectedChannel.id) ? 'text-amber-500 dark:text-amber-400' : 'text-slate-500 hover:text-amber-500 dark:text-slate-300 dark:hover:text-amber-400'
                   }`}
                 >
@@ -1619,9 +1626,9 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
               </div>
             </div>
             {selectedEpg?.now && (
-              <div className="mt-1.5 h-1 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+              <div className="mt-2 h-1 w-full rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
                 <div
-                  className="h-full bg-[var(--brand-blue)]"
+                  className="h-full bg-[var(--brand-blue)] rounded-full"
                   style={{ width: `${programmeProgress(selectedEpg.now) * 100}%` }}
                 />
               </div>
@@ -1631,15 +1638,16 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
 
         {/* Channel Guide Sidebar */}
         {isGuideVisible && (
-          <div className="w-full lg:w-[390px] xl:w-[420px] flex-1 lg:flex-initial min-h-0 bg-[#fbfcff] dark:bg-[#0d1422] border-t lg:border-t-0 lg:border-l border-slate-200/80 dark:border-white/[0.07] flex flex-col overflow-hidden transition-colors">
+          <div className="w-full lg:w-[380px] xl:w-[410px] flex-1 lg:flex-initial min-h-0 bg-white dark:bg-[#0d0f15] border-t lg:border-t-0 lg:border-l border-slate-200/70 dark:border-white/[0.07] flex flex-col overflow-hidden transition-colors">
             {/* Search Header */}
-            <div className="px-3.5 sm:px-4 pt-4 pb-3 border-b border-slate-200/70 dark:border-white/[0.07] shrink-0">
-              <div className="flex items-start justify-between gap-3 mb-3">
-                <div className="min-w-0">
-                  <p className="text-[9px] font-bold tracking-[0.2em] uppercase text-[var(--brand-blue)] mb-1">The channel guide</p>
-                  <h3 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">Find your next watch</h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{filteredChannels.length.toLocaleString()} channels to explore</p>
-                </div>
+            <div className="px-4 pt-4 pb-3 border-b border-slate-200/70 dark:border-white/[0.07] shrink-0">
+              <div className="flex items-baseline justify-between gap-2 mb-3">
+                <h3 className="text-base font-semibold tracking-tight text-slate-900 dark:text-white">
+                  Channel guide
+                </h3>
+                <span className="text-xs text-slate-400 dark:text-slate-500 tabular-nums">
+                  {filteredChannels.length.toLocaleString()} channels
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 <div className="relative flex-1 min-w-0">
@@ -1659,8 +1667,8 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                       }, 120);
                     }}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Find a channel..."
-                    className="w-full pl-10 pr-9 py-3 sm:py-2.5 bg-white dark:bg-[#111a2a] border border-slate-200 dark:border-white/10 focus:border-[var(--brand-blue)] focus:ring-2 focus:ring-[var(--brand-blue)]/10 rounded-2xl text-base sm:text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none transition-all shadow-sm"
+                    placeholder="Search channels or shows..."
+                    className="w-full pl-10 pr-9 py-2.5 bg-slate-100/90 hover:bg-slate-200/60 focus:bg-white dark:bg-white/[0.05] dark:hover:bg-white/[0.07] dark:focus:bg-white/[0.08] border border-slate-200/80 dark:border-white/[0.08] focus:border-[var(--brand-blue)]/70 focus:ring-2 focus:ring-[var(--brand-blue)]/15 rounded-xl text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none transition-colors"
                   />
                   {searchQuery && (
                     <button
@@ -1686,23 +1694,16 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                       setIsSearchFocused(false);
                       guideSearchInputRef.current?.blur();
                     }}
-                    className="lg:hidden shrink-0 px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-white/[0.07] border border-slate-200 dark:border-white/10 text-xs font-semibold text-[var(--brand-blue)] cursor-pointer"
+                    className="lg:hidden shrink-0 px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-white/[0.07] text-xs font-semibold text-[var(--brand-blue)] cursor-pointer"
                   >
-                    Back
+                    Done
                   </button>
                 )}
               </div>
             </div>
 
-            <div className="flex items-center h-8 px-2 bg-slate-50/80 dark:bg-white/[0.025] border-b border-slate-200/70 dark:border-white/[0.06] text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400 dark:text-slate-500 shrink-0">
-              <span className="w-9 text-center">#</span>
-              <span className="w-12 shrink-0" />
-              <span className="flex-1 pl-3">Playing now</span>
-              <span className="w-10" />
-            </div>
-
             {/* Channel List */}
-            <div className="flex-1 min-h-0 overflow-y-auto">
+            <div className="flex-1 min-h-0 overflow-y-auto py-1">
               {visibleChannels.map((channel) => (
                 <ChannelListItem
                   key={channel.id}

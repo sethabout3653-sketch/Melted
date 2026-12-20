@@ -16,6 +16,7 @@ import {
 } from './x8rrExtractors';
 
 export const VIDSRC_SCRAPER_PROVIDERS = [
+  'https://vidsrc.sh',
   'https://vidsrc2.ru',
   'https://vidsrc.ir',
   'https://vidsrcme.ru',

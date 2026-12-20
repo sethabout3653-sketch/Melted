@@ -3,7 +3,6 @@ import { motion, AnimatePresence } from 'motion/react';
 import { 
   Palette, 
   X, 
-  Sparkles, 
   Image as ImageIcon, 
   Layers, 
   Check, 
@@ -172,20 +171,20 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
           <div className="flex border-b border-slate-200/70 dark:border-white/[0.07] bg-slate-50/70 dark:bg-white/[0.02] px-4 sm:px-6 pt-2 shrink-0 gap-1 sm:gap-2 overflow-x-auto scrollbar-none">
             <button
               onClick={() => setActiveTab('accent')}
-              className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs font-bold whitespace-nowrap shrink-0 rounded-t-xl transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer ${
+              className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs font-semibold whitespace-nowrap shrink-0 rounded-t-xl transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer ${
                 activeTab === 'accent'
-                  ? 'border-cyan-500 text-cyan-500 dark:text-cyan-300 bg-white dark:bg-slate-900'
+                  ? 'border-[var(--brand-blue)] text-[var(--brand-blue)] bg-white dark:bg-[#13161e]'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <Sparkles className="w-4 h-4" />
+              <Palette className="w-4 h-4" />
               <span>Accent</span>
             </button>
             <button
               onClick={() => setActiveTab('radius')}
-              className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs font-bold whitespace-nowrap shrink-0 rounded-t-xl transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer ${
+              className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs font-semibold whitespace-nowrap shrink-0 rounded-t-xl transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer ${
                 activeTab === 'radius'
-                  ? 'border-cyan-500 text-cyan-500 dark:text-cyan-300 bg-white dark:bg-slate-900'
+                  ? 'border-[var(--brand-blue)] text-[var(--brand-blue)] bg-white dark:bg-[#13161e]'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
@@ -194,9 +193,9 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
             </button>
             <button
               onClick={() => setActiveTab('background')}
-              className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs font-bold whitespace-nowrap shrink-0 rounded-t-xl transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer ${
+              className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs font-semibold whitespace-nowrap shrink-0 rounded-t-xl transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer ${
                 activeTab === 'background'
-                  ? 'border-cyan-500 text-cyan-500 dark:text-cyan-300 bg-white dark:bg-slate-900'
+                  ? 'border-[var(--brand-blue)] text-[var(--brand-blue)] bg-white dark:bg-[#13161e]'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
@@ -205,9 +204,9 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
             </button>
             <button
               onClick={() => setActiveTab('typography')}
-              className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs font-bold whitespace-nowrap shrink-0 rounded-t-xl transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer ${
+              className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs font-semibold whitespace-nowrap shrink-0 rounded-t-xl transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer ${
                 activeTab === 'typography'
-                  ? 'border-cyan-500 text-cyan-500 dark:text-cyan-300 bg-white dark:bg-slate-900'
+                  ? 'border-[var(--brand-blue)] text-[var(--brand-blue)] bg-white dark:bg-[#13161e]'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'
               }`}
             >

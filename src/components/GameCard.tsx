@@ -107,7 +107,7 @@ export const GameCard: React.FC<GameCardProps & { variant?: 'standard' | 'large'
       {/* Artwork Frame */}
       <div
         onClick={() => onPlay(game)}
-        className="relative w-full aspect-[16/10] sm:aspect-[4/3] rounded-2xl overflow-hidden bg-slate-200/70 dark:bg-[#151821] cursor-pointer ring-1 ring-black/[0.06] dark:ring-white/[0.08] shadow-xs group-hover:shadow-xl group-hover:shadow-black/15 dark:group-hover:shadow-black/40 group-hover:ring-[var(--brand-blue)]/45 transition-[box-shadow,border-color] duration-200"
+        className="relative w-full aspect-[16/10] sm:aspect-[4/3] rounded-2xl overflow-hidden bg-slate-100 dark:bg-[#151821] cursor-pointer ring-1 ring-black/[0.06] dark:ring-white/[0.07] group-hover:ring-slate-300 dark:group-hover:ring-white/20 group-hover:shadow-lg group-hover:shadow-black/10 dark:group-hover:shadow-black/35 transition-all duration-200"
       >
         {imageError || !currentCover ? (
           <div className="absolute inset-0 bg-slate-100 dark:bg-[#151821] flex flex-col items-center justify-center p-3 text-center select-none">
@@ -140,12 +140,12 @@ export const GameCard: React.FC<GameCardProps & { variant?: 'standard' | 'large'
             decoding={index < 6 ? 'sync' : 'async'}
             fetchPriority={index < 12 ? 'high' : 'auto'}
             onError={handleImageError}
-            className="w-full h-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.045]"
+            className="w-full h-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.04]"
           />
         )}
 
         {/* Subtle bottom scrim for ESRB legibility */}
-        <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/35 via-black/10 to-transparent pointer-events-none" />
+        <div className="absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/35 to-transparent pointer-events-none" />
 
         {/* Favorite Button */}
         <button
@@ -157,8 +157,8 @@ export const GameCard: React.FC<GameCardProps & { variant?: 'standard' | 'large'
           aria-label={isFavorite ? `Remove ${game.name} from saved` : `Save ${game.name}`}
           className={`press absolute top-2 right-2 w-8 h-8 flex items-center justify-center rounded-full backdrop-blur-md transition-all duration-200 cursor-pointer z-10 ${
             isFavorite
-              ? 'bg-rose-500 text-white shadow-md opacity-100'
-              : 'bg-black/45 text-white/85 hover:bg-black/65 hover:text-white opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100'
+              ? 'bg-rose-500 text-white shadow-sm opacity-100'
+              : 'bg-black/45 text-white/90 hover:bg-black/65 hover:text-white opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100'
           }`}
           title={isFavorite ? 'Remove from saved' : 'Save game'}
         >
@@ -168,12 +168,12 @@ export const GameCard: React.FC<GameCardProps & { variant?: 'standard' | 'large'
         {/* Official ESRB badge */}
         <EsrbBadge
           rating={esrbRating || estimatedRatingForGame(game.name, game.category)}
-          className="absolute bottom-2 left-2 z-10 w-[28px] sm:w-[34px]"
+          className="absolute bottom-2 left-2 z-10 w-[26px] sm:w-[32px]"
         />
 
         {/* Hover Play Overlay */}
-        <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center justify-center pointer-events-none">
-          <div className="w-11 h-11 rounded-full bg-white/95 text-slate-950 flex items-center justify-center shadow-lg transform scale-90 group-hover:scale-100 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]">
+        <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center justify-center pointer-events-none">
+          <div className="w-11 h-11 rounded-full bg-white text-slate-950 flex items-center justify-center shadow-lg transform scale-92 group-hover:scale-100 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]">
             <Play className="w-4 h-4 fill-current translate-x-0.5" />
           </div>
         </div>
@@ -183,14 +183,13 @@ export const GameCard: React.FC<GameCardProps & { variant?: 'standard' | 'large'
       <div className="pt-2.5 px-0.5 space-y-0.5">
         <h3
           onClick={() => onPlay(game)}
-          className="font-semibold tracking-tight text-slate-900 dark:text-slate-100 text-[13.5px] group-hover:text-[var(--brand-blue)] transition-colors leading-snug line-clamp-1 cursor-pointer"
+          className="font-semibold tracking-tight text-slate-900 dark:text-slate-100 text-sm group-hover:text-[var(--brand-blue)] transition-colors leading-snug line-clamp-1 cursor-pointer"
           title={game.name}
         >
           {game.name}
         </h3>
-        <p className="text-[11.5px] text-slate-500 dark:text-slate-400 font-normal truncate">
-          {game.author || game.category || 'Play now'}
-          {esrbRating?.descriptors ? ` · ${esrbRating.descriptors.split(',')[0].trim()}` : ''}
+        <p className="text-xs text-slate-500 dark:text-slate-400 font-normal truncate">
+          {game.author || game.category || 'Ready to play'}
         </p>
       </div>
     </article>
