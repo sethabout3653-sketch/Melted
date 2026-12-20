@@ -199,6 +199,15 @@ function broadcastMediaPresence(type: 'USER_JOINED_MEDIA' | 'USER_LEFT_MEDIA' | 
   });
 }
 
+function broadcastRtcPresence(userId: string, channel: string) {
+  broadcastWss({
+    type: 'RTC_PRESENCE',
+    userId,
+    channel,
+    timestamp: Date.now(),
+  });
+}
+
 function attachSharedConnection(transport: ClientTransport, registerClose: (cb: () => void) => void, registerMessage: (cb: (msg: any) => void) => void): void {
   let boundUserId: string | null = null;
 
@@ -317,6 +326,7 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
 
             if (userObj.current_channel === 'voice-general' || userObj.current_channel === 'video-general') {
               broadcastMediaPresence('USER_JOINED_MEDIA', uId, userObj.current_channel);
+              broadcastRtcPresence(uId, userObj.current_channel);
             }
 
             const queued = globalWsDb.popPendingSignals(uId);
@@ -374,6 +384,7 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
             if (msg.set?.current_channel !== undefined && msg.set.current_channel !== oldChannel) {
               if (msg.set.current_channel === 'voice-general' || msg.set.current_channel === 'video-general') {
                 broadcastMediaPresence('USER_JOINED_MEDIA', msg.id, msg.set.current_channel);
+                broadcastRtcPresence(msg.id, msg.set.current_channel);
               }
               if (oldChannel === 'voice-general' || oldChannel === 'video-general') {
                 broadcastMediaPresence('USER_LEFT_MEDIA', msg.id, oldChannel);
@@ -470,23 +481,32 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
 
         case 'RTC_SIGNAL': {
           const fromId = msg.fromUserId || boundUserId;
-          if (msg.targetUserId && msg.targetUserId !== fromId) {
+          const toId = msg.targetUserId;
+          if (toId && toId !== fromId) {
+            // Only route RTC signaling when both users are registered and share a media channel
+            const fromUser = globalWsDb.getUser(fromId);
+            const toUser = globalWsDb.getUser(toId);
+            if (fromUser && toUser) {
+              if (fromUser.current_channel !== toUser.current_channel) break;
+              if (fromUser.current_channel !== 'video-general' && fromUser.current_channel !== 'voice-general') break;
+            }
+
             const isVolatileAudio = msg.signal?.type === 'ws-audio';
             const signalPayload = {
               type: 'RTC_SIGNAL',
               fromUserId: fromId,
-              targetUserId: msg.targetUserId,
+              targetUserId: toId,
               signal: msg.signal,
               sigId: isVolatileAudio ? undefined : msg.sigId,
             };
 
-            const delivered = sendToUserSockets(msg.targetUserId, signalPayload);
+            const delivered = sendToUserSockets(toId, signalPayload);
 
             if (!delivered && !isVolatileAudio) {
               globalWsDb.addPendingSignal({
                 id: `sig-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
                 fromUserId: fromId || 'anon',
-                targetUserId: msg.targetUserId,
+                targetUserId: toId,
                 type: 'RTC_SIGNAL',
                 signal: msg.signal,
                 sigId: msg.sigId,
@@ -539,6 +559,23 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
             if (oldChannel === 'video-general' || oldChannel === 'voice-general') {
               broadcastMediaPresence('USER_LEFT_MEDIA', uId, oldChannel);
             }
+          }
+          break;
+        }
+
+        case 'RTC_PRESENCE': {
+          // Broadcast presence to all users in the same channel
+          const channel = msg.channel;
+          const userId = msg.userId;
+
+          if (channel && userId) {
+            console.log(`[RTC_PRESENCE] User ${userId} joined media channel ${channel}`);
+            broadcastWss({
+              type: 'RTC_PRESENCE',
+              userId,
+              channel,
+              timestamp: Date.now(),
+            });
           }
           break;
         }

@@ -670,6 +670,9 @@ export function useWebSocketDatabase(currentUser: {
           }
         } else if (msg.type === 'USER_JOINED_MEDIA') {
           if (onUserJoinedMediaRef.current) onUserJoinedMediaRef.current(msg.userId, msg.channel);
+        } else if (msg.type === 'RTC_PRESENCE') {
+          // RTC presence broadcast mirrors the media-join event so remote peers start WebRTC
+          if (onUserJoinedMediaRef.current) onUserJoinedMediaRef.current(msg.userId, msg.channel);
         } else if (msg.type === 'USER_LEFT_MEDIA') {
           if (onUserLeftMediaRef.current) onUserLeftMediaRef.current(msg.userId, msg.channel);
         } else if (msg.type === 'MOD_EVENT') {
