@@ -368,22 +368,37 @@ export const FrostedWelcomeOverlay: React.FC<FrostedWelcomeOverlayProps> = ({
                   xmlns="http://www.w3.org/2000/svg"
                   viewBox="0 0 64 64"
                   aria-hidden="true"
-                  className="w-12 h-12 text-white mb-7"
+                  className="w-14 h-14 text-white mb-7 drop-shadow-[0_0_16px_rgba(255,255,255,0.25)]"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="6"
+                  strokeWidth="3.5"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 >
-                  {BRANCH_ANGLES.map((angle) => (
+                  <defs>
+                    <radialGradient id="welcome-glow" cx="50%" cy="50%" r="50%" fx="50%" fy="50%">
+                      <stop offset="0%" stopColor="currentColor" stopOpacity="0.75" />
+                      <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+                    </radialGradient>
+                  </defs>
+                  {[0, 60, 120, 180, 240, 300].map((angle) => (
                     <g key={angle} transform={`rotate(${angle} 32 32)`}>
-                      <line x1="32" y1="32" x2="32" y2="5" />
-                      <line x1="32" y1="13" x2="25" y2="6" />
-                      <line x1="32" y1="13" x2="39" y2="6" />
-                      <line x1="32" y1="21" x2="26.5" y2="15.5" />
-                      <line x1="32" y1="21" x2="37.5" y2="15.5" />
+                      <line x1="32" y1="32" x2="32" y2="6" />
+                      <line x1="32" y1="16" x2="26" y2="14" strokeWidth="2.2" />
+                      <line x1="32" y1="16" x2="38" y2="14" strokeWidth="2.2" />
+                      <line x1="32" y1="24" x2="27.5" y2="22.5" strokeWidth="1.8" />
+                      <line x1="32" y1="24" x2="36.5" y2="22.5" strokeWidth="1.8" />
                     </g>
                   ))}
+                  {[30, 90, 150, 210, 270, 330].map((angle) => (
+                    <g key={`inner-${angle}`} transform={`rotate(${angle} 32 32)`}>
+                      <line x1="32" y1="32" x2="32" y2="14" strokeWidth="2.4" />
+                      <line x1="32" y1="22" x2="28.5" y2="20.5" strokeWidth="1.8" />
+                      <line x1="32" y1="22" x2="35.5" y2="20.5" strokeWidth="1.8" />
+                    </g>
+                  ))}
+                  <circle cx="32" cy="32" r="4.5" fill="url(#welcome-glow)" opacity="0.7" />
+                  <circle cx="32" cy="32" r="1.8" fill="currentColor" opacity="0.95" />
                 </svg>
 
                 <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-white mb-9">
