@@ -43,26 +43,50 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
         style={{ fontFamily: 'var(--app-font-heading)' }}
       >
         <svg
-          className="shrink-0 text-[var(--brand-blue)] transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/logo:rotate-[60deg]"
+          className="shrink-0 text-[var(--brand-blue)] transition-transform duration-500 ease-[cubic-bezier(0.25, 0.46, 0.45, 0.94)] group-hover/logo:rotate-[360deg] group-hover/logo:scale-110"
           viewBox="0 0 64 64"
           width="0.95em"
           height="0.95em"
           fill="none"
           stroke="currentColor"
-          strokeWidth="5"
+          strokeWidth="3.5"
           strokeLinecap="round"
           strokeLinejoin="round"
           aria-hidden="true"
         >
-          {[0, 60, 120, 180, 240, 300].map((angle) => (
-            <g key={angle} transform={`rotate(${angle} 32 32)`}>
-              <line x1="32" y1="32" x2="32" y2="5" />
-              <line x1="32" y1="13" x2="25" y2="6" />
-              <line x1="32" y1="13" x2="39" y2="6" />
-              <line x1="32" y1="21" x2="26.5" y2="15.5" />
-              <line x1="32" y1="21" x2="37.5" y2="15.5" />
-            </g>
-          ))}
+          {/* Main snowflake with intricate design */}
+          <g>
+            <!-- Outer branches -->
+            {[0, 60, 120, 180, 240, 300].map((angle) => (
+              <g key={`outer-${angle}`} transform={`rotate(${angle} 32 32)`}>
+                <line x1="32" y1="32" x2="32" y2="8" />
+                <line x1="32" y1="18" x2="26" y2="16" stroke-width="2" />
+                <line x1="32" y1="18" x2="38" y2="16" stroke-width="2" />
+              </g>
+            ))}
+
+            <!-- Inner branches -->
+            {[30, 90, 150, 210, 270, 330].map((angle) => (
+              <g key={`inner-${angle}`} transform={`rotate(${angle} 32 32)`}>
+                <line x1="32" y1="32" x2="32" y2="14" stroke-width="2.5" />
+                <line x1="32" y1="22" x2="28" y2="21" stroke-width="2" />
+                <line x1="32" y1="22" x2="36" y2="21" stroke-width="2" />
+              </g>
+            ))}
+
+            <!-- Center glow circle -->
+            <circle cx="32" cy="32" r="4" fill="url(#frost-center-glow)" opacity="0.5">
+              <animate attributeName="opacity" values="0.3;0.8;0.3" dur="3s" repeatCount="indefinite" />
+            </circle>
+
+            {/* Gradient definitions */}
+            <defs>
+              <radialGradient id="frost-center-glow" cx="50%" cy="50%" r="50%" fx="50%" fy="50%">
+                <stop offset="0%" stopColor="currentColor" stopOpacity="0.6" />
+                <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+              </radialGradient>
+            </defs>
+          </g>
         </svg>
         <span
           className="frosthub-logo-text text-slate-900 dark:text-white tracking-[-0.03em] transition-colors font-bold"

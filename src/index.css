@@ -40,24 +40,24 @@
 @theme {
   --font-sans: "Google Sans Variable", "Google Sans", system-ui, -apple-system, sans-serif;
   --default-transition-duration: 300ms;
-  --default-transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  --default-transition-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94);
 }
 
 @layer base {
   :root {
-    --bg-light: #f8f9fa;
+    --bg-light: #fafafa;
     --bg-white: #ffffff;
-    --brand-blue: #0ea5e9;
-    --brand-blue-hover: #0284c7;
-    --brand-blue-glow: rgba(14, 165, 233, 0.28);
-    --brand-accent-tint: color-mix(in srgb, var(--brand-blue) 78%, #ffffff);
-    --brand-navy-bg: color-mix(in srgb, var(--brand-blue) 3%, #0b0d11);
-    --brand-navy-surface: color-mix(in srgb, var(--brand-blue) 4%, #12141a);
-    --brand-navy-elevated: color-mix(in srgb, var(--brand-blue) 5%, #1a1d26);
-    --brand-navy-border: color-mix(in srgb, var(--brand-blue) 7%, #262934);
-    --text-slate: #111827;
+    --brand-blue: #3b82f6;
+    --brand-blue-hover: #2563eb;
+    --brand-blue-glow: rgba(59, 130, 246, 0.35);
+    --brand-accent-tint: color-mix(in srgb, var(--brand-blue) 78%, #4ade80);
+    --brand-navy-bg: color-mix(in srgb, #20c997 4%, #0b1551);
+    --brand-navy-surface: color-mix(in srgb, #20c997 5%, #141d3f);
+    --brand-navy-elevated: color-mix(in srgb, #20c997 6%, #1d264d);
+    --brand-navy-border: color-mix(in srgb, #20c997 8%, #323a5e);
+    --text-slate: #1a212c;
     --text-muted: #64748b;
-    --border-slate: #eef0f4;
+    --border-slate: #f1f5f9;
 
     /* Tailwind v4 theme color variable overrides */
     --color-blue-400: var(--brand-blue);
@@ -79,24 +79,25 @@
   body {
     font-family: var(--app-font-family);
     background-color: var(--bg-light);
+    background-image: radial-gradient(circle at 50% 0%, rgba(59, 130, 246, 0.4), transparent 60%);
     @variant dark {
       background-color: var(--brand-navy-bg);
-      color: #f3f4f6;
-      background-image: radial-gradient(950px 480px at 20% -12%, color-mix(in srgb, var(--brand-blue) 7%, transparent), transparent 65%);
+      color: #f8fafc;
+      background-image: radial-gradient(circle at 10% 0%, rgba(32, 201, 151, 0.3), transparent 50%), radial-gradient(circle at 90% 100%, rgba(59, 130, 246, 0.2), transparent 50%);
       background-attachment: fixed;
     }
     color: var(--text-slate);
     overflow-x: hidden;
     scrollbar-width: thin;
-    scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
-    letter-spacing: -0.01em;
+    scrollbar-color: rgba(148, 163, 184, 0.4) transparent;
+    letter-spacing: -0.015em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     -webkit-overflow-scrolling: touch;
     text-rendering: optimizeLegibility;
     font-optical-sizing: auto;
     font-style: normal;
-    font-variation-settings: "GRAD" 51;
+    font-variation-settings: "GRAD" 50;
   }
 
   h1, h2, h3 {
@@ -138,7 +139,7 @@
   @keyframes frostCardIn {
     from {
       opacity: 0;
-      transform: translate3d(0, 10px, 0) scale(0.99);
+      transform: translate3d(0, 8px, 0) scale(0.96);
     }
     to {
       opacity: 1;
@@ -250,14 +251,15 @@
   }
 
   .card-smooth-hover {
-    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease;
+    transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 160ms ease, box-shadow 160ms ease;
     will-change: transform;
   }
   .card-smooth-hover:hover {
-    transform: translate3d(0, -3px, 0);
+    transform: translate3d(0, -3.5px, 0);
+    box-shadow: 0 8px 30px -10px rgba(59, 130, 246, 0.25);
   }
   .card-smooth-hover:active {
-    transform: translate3d(0, -1px, 0) scale(0.985);
+    transform: translate3d(0, -1.5px, 0) scale(0.988);
   }
 
   /* Render containment for smooth mobile & desktop scrolling */
@@ -342,10 +344,10 @@
 
 @layer components {
   .press {
-    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, color 180ms ease, border-color 180ms ease, box-shadow 200ms ease;
+    transition: transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 150ms ease, color 150ms ease, border-color 150ms ease, box-shadow 160ms ease;
   }
   .press:active:not(:disabled) {
-    transform: scale(0.975);
+    transform: scale(0.96);
   }
 }
 
@@ -828,6 +830,57 @@ html.monochrome {
   }
 }
 
+@keyframes snowfall {
+  0% {
+    transform: translateY(-20px) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(100vh) rotate(360deg);
+    opacity: 0;
+  }
+}
+
+@keyframes sparkle {
+  0%, 100% {
+    opacity: 0.3;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+@keyframes whirlwind {
+  0% {
+    transform: translateY(50%) rotate(0deg) translateX(0) scale(1);
+    opacity: 0.6;
+  }
+  25% {
+    transform: translateY(50%) rotate(90deg) translateX(30px) scale(1.1);
+    opacity: 0.8;
+  }
+  50% {
+    transform: translateY(50%) rotate(180deg) translateX(-20px) scale(0.9);
+    opacity: 0.6;
+  }
+  75% {
+    transform: translateY(50%) rotate(270deg) translateX(25px) scale(1.05);
+    opacity: 0.8;
+  }
+  100% {
+    transform: translateY(50%) rotate(360deg) translateX(0) scale(1);
+    opacity: 0.6;
+  }
+}
+
 .frost-cursor-ripple {
   position: fixed;
   width: 28px;
@@ -839,4 +892,66 @@ html.monochrome {
   z-index: 2147483646;
   will-change: transform, opacity;
   animation: frostCursorRipple 400ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Beautiful frost snowflake decorations that follow accent color */
+.frost-decoration {
+  position: fixed;
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform, opacity;
+}
+
+.frost-snowflake {
+  color: var(--brand-blue);
+  opacity: 0.5;
+  animation: snowfall 14s ease-in-out infinite;
+}
+
+.frost-snowflake.sparkling {
+  animation: snowfall 14s ease-in-out infinite, sparkle 4s ease-in-out infinite;
+  opacity: 0.8;
+}
+
+.frost-snowflake.large {
+  font-size: 2rem;
+}
+
+.frost-snowflake.medium {
+  font-size: 1.25rem;
+}
+
+.frost-snowflake.small {
+  font-size: 1rem;
+}
+
+.frost-background {
+  --whirlwind-duration: 4s;
+  animation: whirlwind var(--whirlwind-duration) linear infinite;
+}
+
+@keyframes snowfall {
+  0% {
+    transform: translateY(-20px) rotate(0deg) translateX(0);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.8;
+  }
+  25% {
+    transform: translateY(25vh) rotate(90deg) translateX(20px);
+    opacity: 1;
+  }
+  50% {
+    transform: translateY(50vh) rotate(180deg) translateX(-20px);
+    opacity: 0.6;
+  }
+  75% {
+    transform: translateY(75vh) rotate(270deg) translateX(10px);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(105vh) rotate(360deg) translateX(-15px);
+    opacity: 0;
+  }
 }

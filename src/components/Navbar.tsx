@@ -96,7 +96,7 @@ const NavSearchInput: React.FC<NavSearchInputProps> = React.memo(({
         onChange={handleChange}
         placeholder="Search games..."
         aria-label="Search games"
-        className="w-full h-10 bg-slate-100/90 hover:bg-slate-200/60 focus:bg-white dark:bg-white/[0.05] dark:hover:bg-white/[0.07] dark:focus:bg-white/[0.08] text-base sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 rounded-xl pl-10 pr-10 border border-slate-200/80 dark:border-white/[0.08] focus:border-[var(--brand-blue)]/70 focus:ring-2 focus:ring-[var(--brand-blue)]/15 transition-[background-color,border-color,box-shadow] duration-150 focus:outline-none"
+        className="w-full h-10 bg-white/60 dark:bg-white/[0.06] backdrop-blur-sm hover:bg-white/80 dark:hover:bg-white/[0.09] focus:bg-white/90 dark:focus:bg-white/[0.12] text-base sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400/60 dark:placeholder:text-slate-400/50 rounded-xl pl-10 pr-10 border border-white/60 dark:border-white/[0.1] focus:border-[var(--brand-blue)]/80 focus:ring-2 focus:ring-[var(--brand-blue)]/30 shadow-sm transition-all duration-250 focus:outline-none decoration-0"
       />
       <AnimatePresence mode="wait" initial={false}>
         {localVal ? (
@@ -155,13 +155,13 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
 
   return (
     <header
-      className={`sticky top-0 z-50 w-full shrink-0 text-slate-900 dark:text-white lg:transition-[max-height,opacity,transform] lg:duration-200 lg:ease-[cubic-bezier(0.22,1,0.36,1)] ${
+      className={`sticky top-0 z-50 w-full shrink-0 text-slate-900 dark:text-white lg:transition-[max-height,opacity,transform] lg:duration-200 lg:ease-[cubic-bezier(0.25, 0.46, 0.45, 0.94)] ${
         isGames
           ? 'lg:max-h-[65px] lg:opacity-100 lg:translate-y-0'
           : 'lg:max-h-0 lg:opacity-0 lg:-translate-y-1 lg:pointer-events-none lg:overflow-hidden'
       }`}
     >
-      <div className="bg-white/80 dark:bg-[#0b0d11]/85 backdrop-blur-xl border-b border-slate-200/70 dark:border-white/[0.07] transition-colors duration-200">
+      <div className="bg-gradient-to-b from-white/90 to-white/70 dark:from-[#0b0d11]/90 dark:to-[#0a0c10]/80 backdrop-blur-2xl border-b border-white/40 dark:border-white/[0.08] shadow-lg shadow-black/5 dark:shadow-black/10 transition-all duration-300">
         <div className="h-14 lg:h-[4rem] px-3 sm:px-6 lg:px-8 flex items-center gap-2 sm:gap-3">
           <button
             type="button"
