@@ -56,7 +56,7 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
         >
           {/* Main snowflake with intricate design */}
           <g>
-            <!-- Outer branches -->
+            {/* Outer branches */}
             {[0, 60, 120, 180, 240, 300].map((angle) => (
               <g key={`outer-${angle}`} transform={`rotate(${angle} 32 32)`}>
                 <line x1="32" y1="32" x2="32" y2="8" />
@@ -65,7 +65,7 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
               </g>
             ))}
 
-            <!-- Inner branches -->
+            {/* Inner branches */}
             {[30, 90, 150, 210, 270, 330].map((angle) => (
               <g key={`inner-${angle}`} transform={`rotate(${angle} 32 32)`}>
                 <line x1="32" y1="32" x2="32" y2="14" stroke-width="2.5" />
@@ -74,7 +74,7 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
               </g>
             ))}
 
-            <!-- Center glow circle -->
+            {/* Center glow circle */}
             <circle cx="32" cy="32" r="4" fill="url(#frost-center-glow)" opacity="0.5">
               <animate attributeName="opacity" values="0.3;0.8;0.3" dur="3s" repeatCount="indefinite" />
             </circle>
