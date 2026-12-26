@@ -2758,8 +2758,27 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     }
 
     const intervalMs = typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite') ? 110 : 55;
+
+    // Rewind/seek guard: keep the subtitle offset frozen at its current value while
+    // the user rewinds or seeks, and only re-correct after playback has been stable.
+    let lastVideoTime = video.currentTime;
+    let stableSinceMs = performance.now();
+
     const timer = window.setInterval(() => {
       const stats = engine.sample(video);
+      const nowMs = performance.now();
+      const t = video.currentTime;
+
+      // Detect rewinds/seeks (time jumps or the element is mid-seek): freeze the offset.
+      if (video.seeking || Math.abs(t - lastVideoTime) > 0.5) {
+        stableSinceMs = nowMs;
+      }
+      lastVideoTime = t;
+
+      // Require ~2.5s of continuous, non-seeked playback before auto-correcting again
+      // so the offset stays at 0 (or its saved value) while rewinding instead of
+      // chasing garbage from a half-filled correlation window.
+      if (nowMs - stableSinceMs < 2500) return;
 
       if (captionCues.length >= 3 && stats.audioActive && !video.paused && !video.muted) {
         const result = engine.computeBestOffset();
