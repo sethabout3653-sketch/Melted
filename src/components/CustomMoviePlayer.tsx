@@ -512,8 +512,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const effectiveSkipPreroll = skipPreroll || !prerollsEnabled;
 
   const activePreroll: PrerollConfig | null = useMemo<PrerollConfig | null>(() => {
-    return null;
-  }, []);
+    return detectPreroll(enrichedMedia, providerHint);
+  }, [enrichedMedia, providerHint]);
   const activePrerollRef = useRef<PrerollConfig | null>(activePreroll);
   activePrerollRef.current = activePreroll;
 
