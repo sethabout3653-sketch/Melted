@@ -1048,12 +1048,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           toggleCaptionsQuick();
           break;
         case 'z':
-          e.preventDefault();
-          nudgeSubtitleOffset(e.shiftKey ? 0.1 : 0.5);
-          break;
         case 'x':
           e.preventDefault();
-          nudgeSubtitleOffset(e.shiftKey ? -0.1 : -0.5);
           break;
         case '?':
           e.preventDefault();
@@ -4874,50 +4870,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                           {subtitleOffset > 0 ? `+${subtitleOffset.toFixed(1)}s (Delayed)` : subtitleOffset < 0 ? `${subtitleOffset.toFixed(1)}s (Earlier)` : '0.0s (In Sync)'}
                         </span>
                       </div>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => nudgeSubtitleOffset(-1.0)}
-                          className="flex-1 py-1 px-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-medium text-white transition-colors cursor-pointer text-center"
-                          title="Advance subtitles 1.0s"
-                        >
-                          -1.0s
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => nudgeSubtitleOffset(-0.5)}
-                          className="flex-1 py-1 px-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-medium text-white transition-colors cursor-pointer text-center"
-                          title="Advance subtitles 0.5s"
-                        >
-                          -0.5s
-                        </button>
-                        <button
-                          type="button"
-                          onClick={resetSubtitleOffset}
-                          className="py-1 px-2 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-medium text-white/70 hover:text-white transition-colors cursor-pointer"
-                          title="Reset offset to 0.0s"
-                        >
-                          Reset
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => nudgeSubtitleOffset(0.5)}
-                          className="flex-1 py-1 px-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-medium text-white transition-colors cursor-pointer text-center"
-                          title="Delay subtitles +0.5s (use if playing too early)"
-                        >
-                          +0.5s
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => nudgeSubtitleOffset(1.0)}
-                          className="flex-1 py-1 px-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-medium text-white transition-colors cursor-pointer text-center"
-                          title="Delay subtitles +1.0s (use if playing too early)"
-                        >
-                          +1.0s
-                        </button>
-                      </div>
                       <p className="text-[10px] text-white/40 text-center">
-                        Press Z to delay (+0.5s) · X to advance (-0.5s)
+                        Auto-sync active: subtitles adjust automatically to dialogue
                       </p>
                     </div>
                   )}
