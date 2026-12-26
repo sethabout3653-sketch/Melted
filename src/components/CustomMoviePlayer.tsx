@@ -2776,18 +2776,24 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       lastVideoTime = t;
 
       // Require ~2.5s of continuous, non-seeked playback before auto-correcting again
-      // so the offset stays at 0 (or its saved value) while rewinding instead of
+      // so the offset stays frozen while rewinding/fast-forwarding instead of
       // chasing garbage from a half-filled correlation window.
       if (nowMs - stableSinceMs < 2500) return;
 
       if (captionCues.length >= 3 && stats.audioActive && !video.paused && !video.muted) {
         const result = engine.computeBestOffset();
-        if (result) {
+        // Only move the offset when the match is extremely confident (near-certain).
+        // Anything less and the offset stays exactly where it is (0 or its saved value).
+        if (result && result.confidence >= 0.75 && engine.isLocked()) {
           setSubtitleOffset((prev) => {
             if (Math.abs(result.offset - prev) < 0.02) return prev;
             saveSubtitleOffset(subtitleSyncStorageKey, result.offset);
             return result.offset;
           });
+        } else if (result) {
+          // Rejected as not-100%-certain: snap the engine back to the applied offset
+          // so its internal state never drifts away from what's actually on screen.
+          engine.setCurrentOffset(subtitleOffsetRef.current);
         }
       }
     }, intervalMs);
