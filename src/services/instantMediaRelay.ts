@@ -324,12 +324,20 @@ export function useInstantMediaRelay({
       );
       if (!stillNeedsFallback) return;
 
+<<<<<<< Updated upstream
       video = document.createElement('video');
       video.srcObject = cameraStream;
       video.autoplay = true;
       video.muted = true;
       video.playsInline = true;
       video.play().catch(() => {});
+=======
+    const captureAndSend = (now: number) => {
+      animId = requestAnimationFrame(captureAndSend);
+      if (now - lastSend < 16) return; // ~60 fps (aligned with rAF cadence)
+      if (!video.videoWidth || !video.videoHeight) return;
+      lastSend = now;
+>>>>>>> Stashed changes
 
       canvas = document.createElement('canvas');
       ctx = canvas.getContext('2d', { alpha: false });
@@ -416,12 +424,20 @@ export function useInstantMediaRelay({
       );
       if (!stillNeedsFallback) return;
 
+<<<<<<< Updated upstream
       video = document.createElement('video');
       video.srcObject = screenStream;
       video.autoplay = true;
       video.muted = true;
       video.playsInline = true;
       video.play().catch(() => {});
+=======
+    const captureAndSend = (now: number) => {
+      animId = requestAnimationFrame(captureAndSend);
+      if (now - lastSend < 16) return; // ~60 fps (aligned with rAF cadence)
+      if (!video.videoWidth || !video.videoHeight) return;
+      lastSend = now;
+>>>>>>> Stashed changes
 
       canvas = document.createElement('canvas');
       ctx = canvas.getContext('2d', { alpha: false });
