@@ -1,25 +1,38 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
-import { X, Play, Star, ExternalLink } from 'lucide-react';
-import { tmdbService, TMDBMedia, TMDBEpisode, WatchmodeSource, getBackdropUrl, getPosterUrl } from '../services/tmdbService';
+import { X, Play, Star, ExternalLink, Clock } from 'lucide-react';
+import {
+  watchmodeService,
+  WatchmodeMedia,
+  WatchmodeEpisode,
+  WatchmodeSource,
+  getBackdropUrl,
+  getPosterUrl,
+  getTitleLogoUrl,
+  handleWatchmodeImgError,
+  getTitleReleaseAvailability,
+} from '../services/watchmodeService';
 import { watchHistoryService } from '../services/watchHistoryService';
-import { gentleSpring, smoothEase } from '../utils/animations';
+import { modalBackdropVariants, modalPanelVariants, smoothEase } from '../utils/animations';
+import { MovieTitleLogo } from './MovieTitleLogo';
+import { BorderBeam } from './magicui/border-beam';
+import { ShimmerButton } from './magicui/shimmer-button';
 
 interface MediaDetailModalProps {
-  media: TMDBMedia;
+  media: WatchmodeMedia;
   onClose: () => void;
-  onPlay: (season: number, episode: number, enrichedMedia?: TMDBMedia) => void;
-  onSelectMedia?: (media: TMDBMedia) => void;
+  onPlay: (season: number, episode: number, enrichedMedia?: WatchmodeMedia) => void;
+  onSelectMedia?: (media: WatchmodeMedia) => void;
 }
 
 export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClose, onPlay, onSelectMedia }) => {
-  const [detailedMedia, setDetailedMedia] = useState<TMDBMedia>(media);
+  const [detailedMedia, setDetailedMedia] = useState<WatchmodeMedia>(media);
   const [cast, setCast] = useState<{ id: number; name: string; character: string; profile_path: string | null }[]>([]);
   const [contentRating, setContentRating] = useState<string | null>(media.content_rating || null);
-  const [recommendations, setRecommendations] = useState<TMDBMedia[]>([]);
+  const [recommendations, setRecommendations] = useState<WatchmodeMedia[]>([]);
   const [watchSources, setWatchSources] = useState<WatchmodeSource[]>(media.sources || []);
-  const [seasonEpisodes, setSeasonEpisodes] = useState<TMDBEpisode[]>([]);
+  const [seasonEpisodes, setSeasonEpisodes] = useState<WatchmodeEpisode[]>([]);
   const [selectedSeason, setSelectedSeason] = useState<number>(() => {
     const saved = watchHistoryService.getLatest(media.id, 'tv');
     return saved?.season || 1;
@@ -29,13 +42,40 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
     return saved?.episode || 1;
   });
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [modalLogoFailed, setModalLogoFailed] = useState<boolean>(false);
 
   const isTV =
     detailedMedia.media_type === 'tv' ||
     (detailedMedia.media_type !== 'movie' && (!!detailedMedia.first_air_date || (!detailedMedia.title && !!detailedMedia.name)));
 
+  const savedProgress =
+    watchHistoryService.getLatest(detailedMedia.id, isTV ? 'tv' : 'movie') ||
+    (detailedMedia.tmdb_id ? watchHistoryService.getLatest(detailedMedia.tmdb_id, isTV ? 'tv' : 'movie') : null) ||
+    watchHistoryService.getLatest(media.id, isTV ? 'tv' : 'movie');
+  const hasContinueProgress = Boolean(
+    savedProgress &&
+      savedProgress.progress < 95 &&
+      (savedProgress.progress >= 1 || savedProgress.currentTime >= 15)
+  );
+  const continuePct = hasContinueProgress && savedProgress
+    ? Math.min(99, Math.max(2, Math.round(savedProgress.progress || 2)))
+    : 0;
+  const continueRemainingLabel = (() => {
+    if (!hasContinueProgress || !savedProgress || !savedProgress.duration || savedProgress.duration <= savedProgress.currentTime) {
+      return '';
+    }
+    const leftMin = Math.max(1, Math.round((savedProgress.duration - savedProgress.currentTime) / 60));
+    if (leftMin < 60) return `${leftMin}m left`;
+    const h = Math.floor(leftMin / 60);
+    const m = leftMin % 60;
+    return m > 0 ? `${h}h ${m}m left` : `${h}h left`;
+  })();
+  const continueSeason = savedProgress?.season || selectedSeason;
+  const continueEpisode = savedProgress?.episode || selectedEpisode;
+
   useEffect(() => {
     setDetailedMedia(media);
+    setModalLogoFailed(false);
     setContentRating(media.content_rating || null);
     setCast([]);
     setRecommendations([]);
@@ -56,7 +96,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
 
   useEffect(() => {
     let cancelled = false;
-    tmdbService.rememberWatchmodeId(media);
+    watchmodeService.rememberWatchmodeId(media);
     const mType: 'movie' | 'tv' =
       media.media_type === 'tv' || (media.media_type !== 'movie' && (!!media.first_air_date || (!media.title && !!media.name)))
         ? 'tv'
@@ -65,18 +105,17 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
     setIsLoading(true);
 
     // 1. Primary details first — update modal immediately without waiting for cast/similar
-    const detailsReq = mType === 'tv' ? tmdbService.getTVDetails(media.id) : tmdbService.getMovieDetails(media.id);
+    const detailsReq = mType === 'tv' ? watchmodeService.getTVDetails(media.id) : watchmodeService.getMovieDetails(media.id);
     detailsReq
       .then((fullDetails) => {
         if (cancelled) return;
         if (fullDetails) {
           setDetailedMedia((prev) => ({
             ...fullDetails,
-            poster_path: prev.poster_path || fullDetails.poster_path,
-            backdrop_path:
-              prev.backdrop_path && prev.backdrop_path !== prev.poster_path
-                ? prev.backdrop_path
-                : fullDetails.backdrop_path || prev.backdrop_path,
+            poster_path: fullDetails.poster_path || prev.poster_path,
+            backdrop_path: fullDetails.backdrop_path || fullDetails.poster_path || prev.backdrop_path,
+            provider_artwork_url: null,
+            provider_artwork_source: null,
           }));
           setWatchSources(Array.isArray(fullDetails.sources) ? fullDetails.sources : []);
           if (fullDetails.content_rating) {
@@ -93,7 +132,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
           }
         }
         if (!fullDetails?.sources?.length) {
-          tmdbService.getTitleSources(media.id, mType).then((srcs) => {
+          watchmodeService.getTitleSources(media.id, mType).then((srcs) => {
             if (!cancelled && srcs.length > 0) setWatchSources(srcs);
           }).catch(() => {});
         }
@@ -106,14 +145,14 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
       });
 
     // 2. Cast loads independently
-    tmdbService.getCredits(media.id, mType)
+    watchmodeService.getCredits(media.id, mType)
       .then((cList) => {
         if (!cancelled) setCast(cList);
       })
       .catch(() => {});
 
     // 3. Recommendations stream in last without blocking the modal
-    tmdbService.getRecommendations(media.id, mType)
+    watchmodeService.getRecommendations(media.id, mType)
       .then((recs) => {
         if (!cancelled) setRecommendations(recs);
       })
@@ -127,7 +166,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
     let cancelled = false;
     const loadSeasonEps = async () => {
       try {
-        const seasonData = await tmdbService.getTVSeason(detailedMedia.id, selectedSeason);
+        const seasonData = await watchmodeService.getTVSeason(detailedMedia.id, selectedSeason);
         if (!cancelled) {
           const eps = seasonData.episodes || [];
           setSeasonEpisodes(eps);
@@ -162,13 +201,18 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
     if (type === 'buy') return 'Buy';
     return type || 'Watch';
   };
+  const releaseAvailability = getTitleReleaseAvailability(
+    detailedMedia,
+    !isLoading ? watchSources : detailedMedia.sources
+  );
 
   const modalContent = (
     <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.2, ease: smoothEase }}
-      className="fixed inset-0 z-[99999] bg-black/75 backdrop-blur-md overflow-y-auto overscroll-contain"
+      variants={modalBackdropVariants}
+      initial="hidden"
+      animate="visible"
+      exit="exit"
+      className="fixed inset-0 z-[99999] bg-black/80 overflow-y-auto overscroll-contain"
       role="dialog"
       aria-modal="true"
       aria-label={detailedMedia.title || detailedMedia.name || 'Media details'}
@@ -180,66 +224,76 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
         }}
       >
         <motion.div
-          initial={{ opacity: 0, y: 14, scale: 0.97 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={gentleSpring}
-          className="relative w-full max-w-5xl bg-[#111319] text-white rounded-3xl overflow-hidden border border-white/[0.08] shadow-2xl my-2 sm:my-6"
+          variants={modalPanelVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          className="frost-modal-dark relative w-full max-w-5xl text-white rounded-3xl overflow-hidden my-2 sm:my-6"
         >
+          <BorderBeam size={170} duration={14} borderWidth={1.2} />
           {/* Close Button */}
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="press absolute top-4 right-4 z-30 w-10 h-10 rounded-full bg-black/55 hover:bg-black/80 text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer backdrop-blur-md border border-white/10"
+            className="press absolute top-4 right-4 z-30 w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md text-white/90 hover:text-white flex items-center justify-center transition-colors cursor-pointer border border-white/15"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
 
           {/* Hero Backdrop Preview Header */}
-          <div className="relative w-full min-h-[280px] sm:min-h-[380px] overflow-hidden bg-[#0c0e13] flex items-end">
-            <img
-              src={getBackdropUrl(detailedMedia.backdrop_path || detailedMedia.poster_path)}
-              alt={detailedMedia.title || detailedMedia.name || 'Preview'}
-              className="absolute inset-0 w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#111319] via-[#111319]/60 to-black/20" />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#111319] via-[#111319]/40 to-transparent" />
+          <div className="relative w-full bg-[#060914]">
+            <div className="relative w-full aspect-video overflow-hidden bg-[#060914] flex items-end">
+              <img
+                src={getBackdropUrl(detailedMedia.backdrop_path || detailedMedia.poster_path)}
+                alt={detailedMedia.title || detailedMedia.name || 'Preview'}
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 w-full h-full object-cover object-center"
+                onError={(e) => handleWatchmodeImgError(e, detailedMedia.backdrop_path || detailedMedia.poster_path)}
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0b1020] via-[#0b1020]/20 to-transparent" />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#0b1020]/55 via-transparent to-transparent" />
 
-            <div className="relative z-10 w-full p-5 sm:p-8 flex flex-col sm:flex-row items-start sm:items-end justify-between gap-5">
-              <div className="flex items-end gap-4 sm:gap-6 max-w-3xl">
-                {detailedMedia.poster_path && (
-                  <img
-                    src={getPosterUrl(detailedMedia.poster_path, 'w342')}
-                    alt={detailedMedia.title || detailedMedia.name || 'Poster'}
-                    className="hidden sm:block w-28 md:w-34 aspect-[2/3] object-cover rounded-2xl shadow-2xl ring-1 ring-white/10 shrink-0"
-                  />
-                )}
-                <div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs sm:text-[13px] font-medium text-white/75 mb-2 tabular-nums">
+              {/* Mobile: keep only the clean title logo overlaid on top of the textless backdrop */}
+              <div className="relative z-10 w-full p-4 sm:hidden">
+                <MovieTitleLogo
+                  title={detailedMedia.title || detailedMedia.name || 'Title'}
+                  logoUrl={getTitleLogoUrl(detailedMedia)}
+                  imdbId={detailedMedia.imdb_id}
+                  tmdbId={detailedMedia.tmdb_id}
+                  mediaType={isTV ? 'tv' : 'movie'}
+                  size="modal"
+                />
+              </div>
+
+              {/* Desktop / tablet: full overlay layout */}
+              <div className="hidden sm:flex relative z-10 w-full p-8 items-end justify-between gap-5">
+                <div className="max-w-2xl">
+                  <div className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-white/85 mb-2 tabular-nums">
                     <span className="text-[var(--brand-accent-tint)] font-semibold">
                       {isTV ? 'Series' : 'Movie'}
                     </span>
                     {contentRating && (
                       <>
-                        <span aria-hidden="true" className="text-white/35">·</span>
-                        <span className="text-white/90 font-semibold">{contentRating}</span>
+                        <span aria-hidden="true" className="text-white/40">·</span>
+                        <span className="text-white/95 font-semibold">{contentRating}</span>
                       </>
                     )}
                     {releaseYear && (
                       <>
-                        <span aria-hidden="true" className="text-white/35">·</span>
+                        <span aria-hidden="true" className="text-white/40">·</span>
                         <span>{releaseYear}</span>
                       </>
                     )}
                     {runtimeMinutes > 0 && (
                       <>
-                        <span aria-hidden="true" className="text-white/35">·</span>
+                        <span aria-hidden="true" className="text-white/40">·</span>
                         <span>{runtimeMinutes} min</span>
                       </>
                     )}
                     {detailedMedia.vote_average !== undefined && detailedMedia.vote_average > 0 && (
                       <>
-                        <span aria-hidden="true" className="text-white/35">·</span>
+                        <span aria-hidden="true" className="text-white/40">·</span>
                         <span className="inline-flex items-center gap-1 text-amber-400 font-semibold">
                           ★ {detailedMedia.vote_average.toFixed(1)}
                         </span>
@@ -247,32 +301,195 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                     )}
                   </div>
 
-                  <h1 className="text-2xl sm:text-4xl lg:text-[42px] font-bold text-white tracking-tight leading-[1.1]">
-                    {detailedMedia.title || detailedMedia.name}
-                  </h1>
+                  <MovieTitleLogo
+                    title={detailedMedia.title || detailedMedia.name || 'Title'}
+                    logoUrl={getTitleLogoUrl(detailedMedia)}
+                    imdbId={detailedMedia.imdb_id}
+                    tmdbId={detailedMedia.tmdb_id}
+                    mediaType={isTV ? 'tv' : 'movie'}
+                    size="hero"
+                  />
                   {detailedMedia.tagline && (
-                    <p className="mt-1.5 text-xs sm:text-sm text-white/60 italic">
+                    <p className="mt-1.5 text-sm text-white/75 italic">
                       {detailedMedia.tagline}
                     </p>
                   )}
                 </div>
-              </div>
 
-              {/* Play & Trailer Buttons */}
-              <div className="flex items-center gap-3 w-full sm:w-auto shrink-0">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onPlay(selectedSeason, selectedEpisode, {
-                      ...detailedMedia,
-                      sources: watchSources.length > 0 ? watchSources : detailedMedia.sources,
-                    })
-                  }
-                  className="press inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl bg-white hover:bg-slate-200 text-slate-950 font-semibold text-sm sm:text-[15px] shadow-xl transition-colors cursor-pointer shrink-0 flex-1 sm:flex-initial min-h-[44px]"
-                >
-                  <Play className="w-4 h-4 fill-current" />
-                  {isTV ? `Play S${selectedSeason} E${selectedEpisode}` : 'Watch now'}
-                </button>
+                {/* Play / Release Gate & Trailer Buttons */}
+                <div className="flex flex-col items-end gap-2.5 shrink-0">
+                  <div className="flex items-center gap-3">
+                    {releaseAvailability.unavailable ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-white/10 text-white/60 border border-white/15 font-semibold text-sm cursor-not-allowed shrink-0 min-h-[44px]"
+                      >
+                        <Clock className="w-4 h-4 text-amber-300" />
+                        <span>
+                          {releaseAvailability.waitDateLabel && releaseAvailability.waitDateLabel !== 'TBA'
+                            ? `Wait till ${releaseAvailability.waitDateLabel}`
+                            : 'Not released yet'}
+                        </span>
+                      </button>
+                    ) : (
+                      <ShimmerButton
+                        type="button"
+                        onClick={() =>
+                          onPlay(
+                            hasContinueProgress && isTV ? continueSeason : selectedSeason,
+                            hasContinueProgress && isTV ? continueEpisode : selectedEpisode,
+                            {
+                              ...detailedMedia,
+                              sources: watchSources.length > 0 ? watchSources : detailedMedia.sources,
+                            }
+                          )
+                        }
+                        className="px-6 py-3 h-auto rounded-xl bg-white hover:bg-slate-100 text-slate-950 font-semibold text-[15px] shadow-xl min-h-[44px]"
+                      >
+                        <Play className="w-4 h-4 fill-current" />
+                        <span>
+                          {hasContinueProgress
+                            ? isTV
+                              ? `Continue S${continueSeason} E${continueEpisode}`
+                              : 'Continue watching'
+                            : isTV
+                              ? `Play S${selectedSeason} E${selectedEpisode}`
+                              : 'Watch now'}
+                        </span>
+                      </ShimmerButton>
+                    )}
+                    {safeTrailerUrl && (
+                      <a
+                        href={safeTrailerUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="press inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-md text-white font-semibold text-sm border border-white/15 transition-colors cursor-pointer shrink-0 min-h-[44px]"
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                        Trailer
+                      </a>
+                    )}
+                  </div>
+                  {hasContinueProgress && !releaseAvailability.unavailable && (
+                    <div className="w-full max-w-[260px] space-y-1">
+                      <div className="h-1.5 w-full rounded-full bg-white/20 overflow-hidden">
+                        <motion.div
+                          initial={{ scaleX: 0 }}
+                          animate={{ scaleX: continuePct / 100 }}
+                          transition={{ duration: 0.36, ease: smoothEase, delay: 0.1 }}
+                          className="h-full w-full origin-left rounded-full bg-[var(--brand-blue)]"
+                        />
+                      </div>
+                      <p className="text-[11px] font-medium text-white/75 text-right tabular-nums">
+                        {isTV ? `Continue S${continueSeason} E${continueEpisode} · ` : ''}
+                        {continuePct}% watched
+                        {continueRemainingLabel ? ` · ${continueRemainingLabel}` : ''}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {releaseAvailability.unavailable && (
+              <div className="hidden sm:flex items-start gap-3 mx-8 mt-1 mb-2 px-4 py-3 rounded-xl bg-amber-500/12 border border-amber-400/30 text-amber-100">
+                <Clock className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-white">{releaseAvailability.message}</p>
+                  {releaseAvailability.subMessage && (
+                    <p className="text-xs text-white/65 mt-0.5">{releaseAvailability.subMessage}</p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Mobile metadata & action buttons beneath the clean artwork */}
+            <div className="sm:hidden bg-[#0b1020] px-4 pt-3 pb-1 space-y-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-white/85 tabular-nums">
+                <span className="text-[var(--brand-accent-tint)] font-semibold">
+                  {isTV ? 'Series' : 'Movie'}
+                </span>
+                {contentRating && (
+                  <>
+                    <span aria-hidden="true" className="text-white/40">·</span>
+                    <span className="text-white/95 font-semibold">{contentRating}</span>
+                  </>
+                )}
+                {releaseYear && (
+                  <>
+                    <span aria-hidden="true" className="text-white/40">·</span>
+                    <span>{releaseYear}</span>
+                  </>
+                )}
+                {runtimeMinutes > 0 && (
+                  <>
+                    <span aria-hidden="true" className="text-white/40">·</span>
+                    <span>{runtimeMinutes} min</span>
+                  </>
+                )}
+                {detailedMedia.vote_average !== undefined && detailedMedia.vote_average > 0 && (
+                  <>
+                    <span aria-hidden="true" className="text-white/40">·</span>
+                    <span className="inline-flex items-center gap-1 text-amber-400 font-semibold">
+                      ★ {detailedMedia.vote_average.toFixed(1)}
+                    </span>
+                  </>
+                )}
+              </div>
+              {detailedMedia.tagline && (
+                <p className="text-xs text-white/75 italic">{detailedMedia.tagline}</p>
+              )}
+              {releaseAvailability.unavailable && (
+                <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-amber-500/12 border border-amber-400/30 text-amber-100">
+                  <Clock className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-white">{releaseAvailability.message}</p>
+                    {releaseAvailability.subMessage && (
+                      <p className="text-[11px] text-white/65 mt-0.5">{releaseAvailability.subMessage}</p>
+                    )}
+                  </div>
+                </div>
+              )}
+              <div className="flex items-center gap-3 w-full">
+                {releaseAvailability.unavailable ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-white/10 text-white/60 border border-white/15 font-semibold text-sm cursor-not-allowed shrink-0 flex-1 min-h-[44px]"
+                  >
+                    <Clock className="w-4 h-4 text-amber-300" />
+                    <span>
+                      {releaseAvailability.waitDateLabel && releaseAvailability.waitDateLabel !== 'TBA'
+                        ? `Wait till ${releaseAvailability.waitDateLabel}`
+                        : 'Not released yet'}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onPlay(
+                        hasContinueProgress && isTV ? continueSeason : selectedSeason,
+                        hasContinueProgress && isTV ? continueEpisode : selectedEpisode,
+                        {
+                          ...detailedMedia,
+                          sources: watchSources.length > 0 ? watchSources : detailedMedia.sources,
+                        }
+                      )
+                    }
+                    className="press inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl bg-white hover:bg-slate-200 text-slate-950 font-semibold text-sm shadow-xl transition-colors cursor-pointer shrink-0 flex-1 min-h-[44px]"
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    {hasContinueProgress
+                      ? isTV
+                        ? `Continue S${continueSeason} E${continueEpisode}`
+                        : 'Continue watching'
+                      : isTV
+                        ? `Play S${selectedSeason} E${selectedEpisode}`
+                        : 'Watch now'}
+                  </button>
+                )}
                 {safeTrailerUrl && (
                   <a
                     href={safeTrailerUrl}
@@ -285,6 +502,23 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                   </a>
                 )}
               </div>
+              {hasContinueProgress && !releaseAvailability.unavailable && (
+                <div className="space-y-1">
+                  <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
+                    <motion.div
+                      initial={{ scaleX: 0 }}
+                      animate={{ scaleX: continuePct / 100 }}
+                      transition={{ duration: 0.36, ease: smoothEase, delay: 0.1 }}
+                      className="h-full w-full origin-left rounded-full bg-[var(--brand-blue)]"
+                    />
+                  </div>
+                  <p className="text-[11px] font-medium text-white/70 tabular-nums">
+                    {isTV ? `Continue S${continueSeason} E${continueEpisode} · ` : ''}
+                    {continuePct}% watched
+                    {continueRemainingLabel ? ` · ${continueRemainingLabel}` : ''}
+                  </p>
+                </div>
+              )}
             </div>
           </div>
 
@@ -312,12 +546,12 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
               </div>
 
               {/* Meta Details Card */}
-              <div className="bg-white/5 rounded-xl p-4 border border-white/10 space-y-2.5 text-xs">
-                <h3 className="text-xs font-bold text-white/50 uppercase tracking-wider mb-2">Details</h3>
+              <div className="bg-white/[0.05] rounded-2xl p-4 border border-white/[0.08] space-y-2.5 text-xs">
+                <h3 className="text-xs font-medium text-white/60 mb-2">Details</h3>
                 {contentRating && (
                   <div className="flex items-center justify-between">
                     <span className="text-white/50">Rating</span>
-                    <span className="font-bold text-white px-2 py-0.5 rounded bg-white/10 border border-white/15">{contentRating}</span>
+                    <span className="font-semibold text-white">{contentRating}</span>
                   </div>
                 )}
                 {detailedMedia.vote_average > 0 && (
@@ -362,7 +596,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
             {/* Watchmode Streaming Availability */}
             {watchSources.length > 0 && (
               <div className="space-y-3">
-                <h3 className="text-xs font-bold text-white/50 uppercase tracking-wider">Where to Watch</h3>
+                <h3 className="text-xs font-medium text-white/60">Where to watch</h3>
                 <div className="flex flex-wrap gap-2.5">
                   {watchSources.slice(0, 12).map((src) => {
                     const href = safeExternalUrl(src.web_url);
@@ -418,9 +652,9 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
             {isTV && (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
                     <span>Episodes</span>
-                    <span className="text-xs text-[var(--brand-blue)] font-mono">{seasonEpisodes.length} eps</span>
+                    <span className="text-xs text-white/50 font-normal">{seasonEpisodes.length} episodes</span>
                   </h3>
                   <select
                     value={selectedSeason}
@@ -453,7 +687,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                             sources: watchSources.length > 0 ? watchSources : detailedMedia.sources,
                           });
                         }}
-                        className={`group text-left rounded-xl overflow-hidden border transition-all cursor-pointer flex flex-col ${
+                        className={`press group text-left rounded-xl overflow-hidden border transition-colors cursor-pointer flex flex-col ${
                           isSelected
                             ? 'bg-[var(--brand-blue)]/20 border-[var(--brand-blue)] shadow-lg'
                             : 'bg-white/5 hover:bg-white/10 border-white/10'
@@ -468,6 +702,14 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                             }
                             alt={ep.name}
                             loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            onError={(e) =>
+                              handleWatchmodeImgError(
+                                e,
+                                ep.still_path || detailedMedia.backdrop_path || detailedMedia.poster_path
+                              )
+                            }
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           />
                           <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
@@ -506,20 +748,24 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
             {/* Cast Members Section */}
             {cast.length > 0 && (
               <div>
-                <h3 className="text-xs font-bold text-white/50 uppercase tracking-wider mb-3">Top Cast</h3>
+                <h3 className="text-xs font-medium text-white/60 mb-3">Top cast</h3>
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                   {cast.map((actor) => (
                     <div key={actor.id} className="flex items-center gap-2.5 bg-white/5 rounded-xl p-2 border border-white/10">
-                      <div className="w-12 h-12 rounded-lg overflow-hidden bg-white/10 shrink-0">
-                        <img
-                          src={
-                            actor.profile_path
-                              ? getPosterUrl(actor.profile_path, 'w185')
-                              : 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80'
-                          }
-                          alt={actor.name}
-                          className="w-full h-full object-cover"
-                        />
+                      <div className="w-12 h-12 rounded-lg overflow-hidden bg-white/10 shrink-0 flex items-center justify-center text-white/70 font-semibold text-sm">
+                        {actor.profile_path ? (
+                          <img
+                            src={getPosterUrl(actor.profile_path, 'w185')}
+                            alt={actor.name}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            onError={(e) => handleWatchmodeImgError(e, actor.profile_path)}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <span>{(actor.name || '?').slice(0, 1).toUpperCase()}</span>
+                        )}
                       </div>
                       <div className="min-w-0">
                         <h4 className="text-xs font-bold text-white truncate">{actor.name}</h4>
@@ -534,17 +780,64 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
             {/* Recommendations Carousel */}
             {recommendations.length > 0 && (
               <div>
-                <h3 className="text-xs font-bold text-white/50 uppercase tracking-wider mb-3">More Like This</h3>
+                <h3 className="text-xs font-medium text-white/60 mb-3">More like this</h3>
                 <div className="flex items-stretch gap-3 overflow-x-auto pb-2 scrollbar-none">
                   {recommendations.map((rec) => (
                     <button
                       key={rec.id}
                       type="button"
                       onClick={() => onSelectMedia?.(rec)}
-                      className="text-left flex-none w-32 sm:w-40 bg-white/5 hover:bg-white/10 rounded-xl overflow-hidden border border-white/10 hover:border-white/30 transition-all cursor-pointer"
+                      className="press text-left flex-none w-44 sm:w-52 bg-white/5 hover:bg-white/10 rounded-xl overflow-hidden border border-white/10 hover:border-white/25 transition-colors cursor-pointer"
                     >
-                      <div className="relative aspect-[2/3] bg-black/40">
-                        <img src={getPosterUrl(rec.poster_path, 'w342')} alt={rec.title || rec.name} className="w-full h-full object-cover" />
+                      <div className="relative aspect-video bg-black/40">
+                        <img
+                          src={getBackdropUrl(rec.backdrop_path || rec.poster_path, 'w780')}
+                          alt={rec.title || rec.name}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => handleWatchmodeImgError(e, rec.backdrop_path || rec.poster_path)}
+                          className="w-full h-full object-cover object-center"
+                        />
+                        <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black/80 via-black/25 to-transparent pointer-events-none" />
+                        {(() => {
+                          const recLogo = getTitleLogoUrl(rec);
+                          const recTitle = rec.title || rec.name || '';
+                          return (
+                            <div className="absolute inset-x-2 bottom-2 flex items-end justify-center pointer-events-none">
+                              {recLogo ? (
+                                <>
+                                  <img
+                                    src={recLogo}
+                                    alt={recTitle}
+                                    loading="lazy"
+                                    decoding="async"
+                                    referrerPolicy="no-referrer"
+                                    onError={(e) => {
+                                      e.currentTarget.style.display = 'none';
+                                      const fallback = e.currentTarget.nextElementSibling as HTMLElement | null;
+                                      if (fallback) fallback.style.display = 'block';
+                                    }}
+                                    className="max-h-8 max-w-[80%] w-auto object-contain drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]"
+                                  />
+                                  <span
+                                    style={{ display: 'none', textShadow: '0 2px 8px rgba(0,0,0,0.95)' }}
+                                    className="text-white text-[11px] font-bold text-center line-clamp-1"
+                                  >
+                                    {recTitle}
+                                  </span>
+                                </>
+                              ) : (
+                                <span
+                                  className="text-white text-[11px] font-bold text-center line-clamp-1"
+                                  style={{ textShadow: '0 2px 8px rgba(0,0,0,0.95)' }}
+                                >
+                                  {recTitle}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                         {rec.content_rating && (
                           <span className="absolute top-1.5 left-1.5 bg-black/80 text-white text-[9px] font-bold px-1.5 py-0.5 rounded border border-white/20">
                             {rec.content_rating}

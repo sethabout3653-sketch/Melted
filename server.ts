@@ -13,14 +13,15 @@ import zlib from 'zlib';
 import { promisify } from 'util';
 import { Readable } from 'stream';
 import { spawn } from 'child_process';
-import { initWebSocketDatabase, globalWsDb, broadcastTable, broadcastWss, sendToUserSockets, handleRawWsDbUpgrade } from './src/server/wsDatabase';
-import { registerModerationRoutes } from './src/server/moderationService';
+import { initWebSocketDatabase, globalWsDb, broadcastTable, broadcastWss, broadcastMediaPresence, isMediaChannel, hasActiveTransports, sendToUserSockets, handleRawWsDbUpgrade } from './src/server/wsDatabase';
+import { registerModerationRoutes, moderationStore } from './src/server/moderationService';
 import { resolveDynamicIceServersWithMeta } from './functions/api/webrtc/ice-servers';
 import { server as wispServer } from '@mercuryworkshop/wisp-js/server';
 import { scramjetPath } from '@mercuryworkshop/scramjet/path';
 import { controllerPath } from '@mercuryworkshop/scramjet-controller/path';
 import { patchScramjetRuntimeJs, patchScramjetControllerApiJs, patchScramjetControllerSwJs } from './src/server/scramjetRuntimePatch';
 import { omdbSearchTitles, omdbGetTitleDetails, omdbGetSeasonEpisodes } from './src/server/omdbService';
+import { resolveImdbIdFromTmdb } from './src/server/x8rrMoviesEngine';
 import {
   WatchmodeConfigError,
   WatchmodeUpstreamError,
@@ -36,9 +37,13 @@ import {
   getWatchmodeTitleEpisodes,
   getWatchmodeTitleCastCrew,
   getWatchmodeSimilarTitles,
+  getCachedWatchmodeArtworkUrl,
+  resolveStreamingArtworkBatch,
 } from './src/server/watchmodeService';
 
 import { FunctionCallingConfigMode, FunctionDeclaration, GoogleGenAI, Type } from "@google/genai";
+import { Client, handle_file } from '@gradio/client';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
 import { createSplitRoutingWispTCPSocket, dialSocks5Tunnel } from './src/server/wispSocks5Socket';
 import { resolveUnfilteredIp, unfilteredLookup } from './src/server/dohResolver';
@@ -110,6 +115,7 @@ import {
   runHuggingFaceTextToImage,
 } from './src/utils/hfImageAssistant';
 import { initSethsrcEngine } from './src/server/sethsrcEngine';
+import { registerCastRoutes } from './src/server/castService';
 import {
   ESRB_ORIGIN,
   OFFICIAL_ESRB_IMAGE_PATHS,
@@ -182,7 +188,7 @@ app.use((req, res, next) => {
   next();
 });
 
-// Initialize GoogleGenAI client with function calling for TMDB search
+// Initialize GoogleGenAI client with function calling for Watchmode search
 const aiSearchClient = process.env.GEMINI_API_KEY
   ? new GoogleGenAI({
       apiKey: process.env.GEMINI_API_KEY,
@@ -192,34 +198,42 @@ const aiSearchClient = process.env.GEMINI_API_KEY
     })
   : null;
 
-const TMDB_SEARCH_KEY = 'e378bd904d6b4952f9261f8f27882a9c';
-const serverRatingCache = new Map<string, string | null>();
+// Dedicated v1beta client for real neural Speech Generation (Gemini 3.8 TTS)
+const audioAi = process.env.GEMINI_API_KEY
+  ? new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+      },
+    })
+  : null;
 
-const TMDB_GENRE_NAME_TO_ID: Record<string, number> = {
-  action: 28,
-  adventure: 12,
-  animation: 16,
-  comedy: 35,
-  crime: 80,
-  documentary: 99,
-  drama: 18,
-  family: 10751,
-  fantasy: 14,
-  history: 36,
-  horror: 27,
-  music: 10402,
-  mystery: 9648,
-  romance: 10749,
-  'sci-fi': 878,
-  'science fiction': 878,
-  thriller: 53,
-  war: 10752,
-  western: 37,
+const WATCHMODE_GENRE_NAME_TO_ID: Record<string, string> = {
+  action: '1',
+  adventure: '2',
+  animation: '3',
+  comedy: '4',
+  crime: '5',
+  documentary: '6',
+  drama: '7',
+  family: '8',
+  fantasy: '9',
+  history: '10',
+  horror: '11',
+  music: '12',
+  mystery: '13',
+  romance: '14',
+  'sci-fi': '15',
+  'science fiction': '15',
+  thriller: '17',
+  war: '18',
+  western: '19',
 };
 
-const searchTmdbMoviesDecl: FunctionDeclaration = {
-  name: 'search_tmdb_movies',
-  description: 'Search for movies on The Movie Database (TMDB) by title and optional release year.',
+const searchWatchmodeMoviesDecl: FunctionDeclaration = {
+  name: 'search_watchmode_movies',
+  description: 'Search for movies on Watchmode by title and optional release year.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -236,9 +250,9 @@ const searchTmdbMoviesDecl: FunctionDeclaration = {
   },
 };
 
-const searchTmdbTvDecl: FunctionDeclaration = {
-  name: 'search_tmdb_tv',
-  description: 'Search for TV shows / series on TMDB by title and optional first air year.',
+const searchWatchmodeTvDecl: FunctionDeclaration = {
+  name: 'search_watchmode_tv',
+  description: 'Search for TV shows / series on Watchmode by title and optional first air year.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -255,9 +269,9 @@ const searchTmdbTvDecl: FunctionDeclaration = {
   },
 };
 
-const searchTmdbMultiDecl: FunctionDeclaration = {
-  name: 'search_tmdb_multi',
-  description: 'Search across both movies and TV shows on TMDB when the user query could match either.',
+const searchWatchmodeMultiDecl: FunctionDeclaration = {
+  name: 'search_watchmode_multi',
+  description: 'Search across both movies and TV shows on Watchmode when the user query could match either.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -270,9 +284,9 @@ const searchTmdbMultiDecl: FunctionDeclaration = {
   },
 };
 
-const discoverTmdbMediaDecl: FunctionDeclaration = {
-  name: 'discover_tmdb_media',
-  description: 'Discover movies or TV shows by genre, year, or popularity/rating when the user asks a descriptive query like "best horror movies 2023" or "top action shows".',
+const discoverWatchmodeMediaDecl: FunctionDeclaration = {
+  name: 'discover_watchmode_media',
+  description: 'Discover movies or TV shows on Watchmode by genre, year, or popularity/relevance when the user asks a descriptive query like "best horror movies" or "top action shows".',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -290,7 +304,7 @@ const discoverTmdbMediaDecl: FunctionDeclaration = {
       },
       sort_by: {
         type: Type.STRING,
-        description: 'Sort order: "popularity.desc" or "vote_average.desc".',
+        description: 'Sort order: "popularity_desc" or "relevance_desc".',
       },
     },
     required: ['media_type'],
@@ -300,144 +314,50 @@ const discoverTmdbMediaDecl: FunctionDeclaration = {
 const AI_SEARCH_TOOLS = [
   {
     functionDeclarations: [
-      searchTmdbMoviesDecl,
-      searchTmdbTvDecl,
-      searchTmdbMultiDecl,
-      discoverTmdbMediaDecl,
+      searchWatchmodeMoviesDecl,
+      searchWatchmodeTvDecl,
+      searchWatchmodeMultiDecl,
+      discoverWatchmodeMediaDecl,
     ],
   },
 ];
 
-async function fetchServerMpaaRating(id: number | string, mediaType: 'movie' | 'tv'): Promise<string | null> {
-  const key = `${mediaType}:${id}`;
-  if (serverRatingCache.has(key)) return serverRatingCache.get(key)!;
-  try {
-    const url =
-      mediaType === 'movie'
-        ? `https://api.themoviedb.org/3/movie/${id}/release_dates?api_key=${TMDB_SEARCH_KEY}`
-        : `https://api.themoviedb.org/3/tv/${id}/content_ratings?api_key=${TMDB_SEARCH_KEY}`;
-    const resp = await fetch(url, { signal: AbortSignal.timeout(4000) });
-    if (resp.ok) {
-      const data = (await resp.json()) as { results?: any[] };
-      let rating: string | null = null;
-      if (mediaType === 'movie') {
-        const us = (data.results || []).find((r: any) => r.iso_3166_1 === 'US');
-        if (us && Array.isArray(us.release_dates)) {
-          for (const t of [3, 4, 5, 2, 1, 6]) {
-            const match = us.release_dates.find((d: any) => d.type === t && d.certification && d.certification.trim());
-            if (match) {
-              rating = match.certification.trim();
-              break;
-            }
-          }
-          if (!rating) {
-            const anyUs = us.release_dates.find((d: any) => d.certification && d.certification.trim());
-            if (anyUs) rating = anyUs.certification.trim();
-          }
-        }
-      } else {
-        const us = (data.results || []).find((r: any) => r.iso_3166_1 === 'US' && r.rating && String(r.rating).trim());
-        if (us) rating = String(us.rating).trim();
-      }
-      serverRatingCache.set(key, rating);
-      return rating;
-    }
-  } catch {}
-  return null;
-}
-
-function filterAndFormatServerTmdbItems(raw: any[], forcedType?: 'movie' | 'tv'): any[] {
-  const cutoffMs = Date.now() + 7 * 24 * 60 * 60 * 1000;
-  return (raw || [])
-    .filter((item) => {
-      if (!item || item.media_type === 'person') return false;
-      if (forcedType && item.media_type && item.media_type !== forcedType) return false;
-      if (!(item.title || item.name)) return false;
-      if (!item.poster_path) return false;
-      const dateStr = item.release_date || item.first_air_date;
-      if (dateStr) {
-        const ms = Date.parse(dateStr);
-        if (!isNaN(ms) && ms > cutoffMs) return false;
-      } else if ((item.vote_count ?? 0) < 5) {
-        return false;
-      }
-      if ((item.vote_count ?? 0) === 0 && (item.vote_average ?? 0) === 0 && (item.popularity ?? 0) < 10) {
-        return false;
-      }
-      return true;
-    })
-    .map((item) => {
-      const mType: 'movie' | 'tv' =
-        forcedType ||
-        (item.media_type === 'tv' || item.media_type === 'movie'
-          ? item.media_type
-          : item.first_air_date && !item.release_date
-            ? 'tv'
-            : !item.title && item.name
-              ? 'tv'
-              : 'movie');
-      return {
-        ...item,
-        id: String(item.id),
-        media_type: mType,
-      };
-    });
-}
-
-async function executeTmdbToolCall(
+async function executeWatchmodeToolCall(
   name: string,
   args: Record<string, any>,
   tab?: string
 ): Promise<any[]> {
-  let url = '';
-  let forcedType: 'movie' | 'tv' | undefined;
+  if (!isWatchmodeConfigured()) return [];
 
-  if (name === 'search_tmdb_movies') {
-    forcedType = 'movie';
-    url = `https://api.themoviedb.org/3/search/movie?api_key=${TMDB_SEARCH_KEY}&query=${encodeURIComponent(String(args.query || ''))}&include_adult=false`;
-    if (args.year) url += `&year=${Number(args.year)}`;
-  } else if (name === 'search_tmdb_tv') {
-    forcedType = 'tv';
-    url = `https://api.themoviedb.org/3/search/tv?api_key=${TMDB_SEARCH_KEY}&query=${encodeURIComponent(String(args.query || ''))}&include_adult=false`;
-    if (args.year) url += `&first_air_date_year=${Number(args.year)}`;
-  } else if (name === 'discover_tmdb_media') {
+  if (name === 'discover_watchmode_media') {
     const mType: 'movie' | 'tv' = args.media_type === 'tv' || tab === 'tv' ? 'tv' : 'movie';
-    forcedType = mType;
-    const sortBy = args.sort_by === 'vote_average.desc' ? 'vote_average.desc&vote_count.gte=150' : 'popularity.desc';
-    url = `https://api.themoviedb.org/3/discover/${mType}?api_key=${TMDB_SEARCH_KEY}&sort_by=${sortBy}&include_adult=false`;
-    if (args.year) {
-      url += mType === 'movie' ? `&primary_release_year=${Number(args.year)}` : `&first_air_date_year=${Number(args.year)}`;
-    }
-    if (args.genre) {
-      const gid = TMDB_GENRE_NAME_TO_ID[String(args.genre).trim().toLowerCase()];
-      if (gid) url += `&with_genres=${gid}`;
-    }
-  } else {
-    // search_tmdb_multi
-    if (tab === 'movies') {
-      forcedType = 'movie';
-      url = `https://api.themoviedb.org/3/search/movie?api_key=${TMDB_SEARCH_KEY}&query=${encodeURIComponent(String(args.query || ''))}&include_adult=false`;
-    } else if (tab === 'tv') {
-      forcedType = 'tv';
-      url = `https://api.themoviedb.org/3/search/tv?api_key=${TMDB_SEARCH_KEY}&query=${encodeURIComponent(String(args.query || ''))}&include_adult=false`;
-    } else {
-      url = `https://api.themoviedb.org/3/search/multi?api_key=${TMDB_SEARCH_KEY}&query=${encodeURIComponent(String(args.query || ''))}&include_adult=false`;
-    }
+    const genreKey = args.genre ? String(args.genre).trim().toLowerCase() : '';
+    const genres = genreKey ? WATCHMODE_GENRE_NAME_TO_ID[genreKey] : undefined;
+    const sortBy = args.sort_by === 'relevance_desc' || args.sort_by === 'vote_average.desc' ? 'relevance_desc' : 'popularity_desc';
+    const data = await listWatchmodeTitles({
+      types: mType === 'tv' ? 'tv_series,tv_miniseries' : 'movie',
+      genres,
+      sortBy,
+      page: 1,
+      limit: 20,
+    });
+    return data.titles || [];
   }
 
-  const tmdbResp = await fetch(url, { signal: AbortSignal.timeout(6000) });
-  if (!tmdbResp.ok) return [];
-  const tmdbData = (await tmdbResp.json()) as { results?: any[] };
-  const items = filterAndFormatServerTmdbItems(tmdbData.results || [], forcedType);
+  const query = String(args.query || '').trim();
+  if (!query) return [];
+  let type: 'all' | 'movie' | 'tv' = 'all';
+  if (name === 'search_watchmode_movies' || tab === 'movies') type = 'movie';
+  else if (name === 'search_watchmode_tv' || tab === 'tv') type = 'tv';
 
-  // Enrich real MPAA / US TV content ratings in parallel
-  await Promise.all(
-    items.slice(0, 20).map(async (item) => {
-      item.content_rating = await fetchServerMpaaRating(item.id, item.media_type === 'tv' ? 'tv' : 'movie');
-    })
-  );
-
-  return items;
+  const data = await searchWatchmodeTitles({ query, type, page: 1 });
+  const results = data.results || [];
+  if (args.year) {
+    const targetYear = String(Number(args.year));
+    const exact = results.filter((r) => (r.release_date || r.first_air_date || '').startsWith(targetYear));
+    if (exact.length > 0) return exact;
+  }
+  return results;
 }
 
 app.post('/api/ai-search', express.json(), async (req, res) => {
@@ -458,7 +378,7 @@ app.post('/api/ai-search', express.json(), async (req, res) => {
       contents: [{ role: 'user', parts: [{ text: `${cleanPrompt}${tabHint}` }] }],
       config: {
         systemInstruction:
-          'You are a TMDB media search assistant. Always call the best TMDB search or discover function for the user request. Never invent fake titles. Use search_tmdb_multi for general title queries, search_tmdb_movies when a movie or release year is specified, search_tmdb_tv when a series is specified, and discover_tmdb_media for genre/mood/top-rated recommendations.',
+          'You are a Watchmode media search assistant. Always call the best Watchmode search or discover function for the user request. Never invent fake titles. Use search_watchmode_multi for general title queries, search_watchmode_movies when a movie or release year is specified, search_watchmode_tv when a series is specified, and discover_watchmode_media for genre/mood/top-rated recommendations.',
         tools: AI_SEARCH_TOOLS,
         toolConfig: {
           functionCallingConfig: {
@@ -472,7 +392,7 @@ app.post('/api/ai-search', express.json(), async (req, res) => {
     if (functionCalls && functionCalls.length > 0) {
       const call = functionCalls[0];
       const args = (call.args || {}) as Record<string, any>;
-      const results = await executeTmdbToolCall(call.name || 'search_tmdb_multi', args, tab);
+      const results = await executeWatchmodeToolCall(call.name || 'search_watchmode_multi', args, tab);
 
       const previousContent = response.candidates?.[0]?.content;
       let finalSummary = '';
@@ -497,7 +417,7 @@ app.post('/api/ai-search', express.json(), async (req, res) => {
                   {
                     functionResponse: {
                       id: call.id,
-                      name: call.name || 'search_tmdb_multi',
+                      name: call.name || 'search_watchmode_multi',
                       response: { results: trimmedForModel },
                     },
                   },
@@ -513,7 +433,7 @@ app.post('/api/ai-search', express.json(), async (req, res) => {
       }
 
       return res.json({
-        text: finalSummary || `Found ${results.length} TMDB results for "${args.query || cleanPrompt}".`,
+        text: finalSummary || `Found ${results.length} Watchmode results for "${args.query || cleanPrompt}".`,
         functionCall: { name: call.name, args },
         results,
       });
@@ -3563,9 +3483,9 @@ app.get('/api/watchmode/list', async (req, res) => {
       sourceIds: queryStr(req.query.source_ids),
       regions: queryStr(req.query.regions) || 'US',
       page: Number(queryStr(req.query.page)) || 1,
-      limit: Number(queryStr(req.query.limit)) || 24,
+      limit: Number(queryStr(req.query.limit)) || 48,
     });
-    res.setHeader('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
+    res.setHeader('Cache-Control', 'no-store');
     res.json(data);
   } catch (err: any) {
     handleWatchmodeError(res, err);
@@ -3576,11 +3496,11 @@ app.get('/api/watchmode/releases', async (req, res) => {
   try {
     const data = await getWatchmodeReleases({
       types: queryStr(req.query.types),
-      limit: Number(queryStr(req.query.limit)) || 24,
+      limit: Number(queryStr(req.query.limit)) || 48,
       regions: queryStr(req.query.regions) || 'US',
       sourceIds: queryStr(req.query.source_ids),
     });
-    res.setHeader('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
+    res.setHeader('Cache-Control', 'no-store');
     res.json(data);
   } catch (err: any) {
     handleWatchmodeError(res, err);
@@ -3593,7 +3513,7 @@ app.get('/api/watchmode/search', async (req, res) => {
     const type = queryStr(req.query.type) as 'all' | 'movie' | 'movies' | 'tv' | '';
     const page = Number(queryStr(req.query.page)) || 1;
     const data = await searchWatchmodeTitles({ query: q, type, page });
-    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=1800');
+    res.setHeader('Cache-Control', 'no-store');
     res.json(data);
   } catch (err: any) {
     handleWatchmodeError(res, err);
@@ -3622,7 +3542,7 @@ app.get('/api/watchmode/details/:id', async (req, res) => {
       res.status(404).json({ error: 'Title not found' });
       return;
     }
-    res.setHeader('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
+    res.setHeader('Cache-Control', 'no-store');
     res.json(data);
   } catch (err: any) {
     handleWatchmodeError(res, err);
@@ -3707,11 +3627,406 @@ app.get('/api/watchmode/title/:id/similar', async (req, res) => {
     const limit = Number(queryStr(req.query.limit)) || 10;
     const wmId = parseWmId(queryStr(req.query.wm_id));
     const results = await getWatchmodeSimilarTitles(id, parseHintType(queryStr(req.query.type)), limit, wmId);
-    res.setHeader('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ results });
   } catch (err: any) {
     handleWatchmodeError(res, err);
   }
+});
+
+app.post('/api/watchmode/artwork/resolve', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ artwork: {} });
+});
+
+registerCastRoutes(app);
+
+// Streaming in-memory pass-through for Watchmode third-party artwork URLs when client networks block image.tmdb.org / cdn hosts
+const isBlockedArtworkHost = (hostname: string): boolean => {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) {
+    return true;
+  }
+  const ipVer = net.isIP(h);
+  if (ipVer === 4) {
+    const parts = h.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+  } else if (ipVer === 6) {
+    if (h === '::1' || h === '::' || h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd') || h.startsWith('::ffff:127.')) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const detectImageMime = (buf: Buffer, headerType: string): string | null => {
+  const lower = (headerType || '').split(';')[0].trim().toLowerCase();
+  if (buf.byteLength >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.byteLength >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  if (
+    buf.byteLength >= 12 &&
+    buf.toString('ascii', 0, 4) === 'RIFF' &&
+    buf.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  if (buf.byteLength >= 6 && (buf.toString('ascii', 0, 6) === 'GIF87a' || buf.toString('ascii', 0, 6) === 'GIF89a')) {
+    return 'image/gif';
+  }
+  if (lower.startsWith('image/')) return lower;
+  return null;
+};
+
+const fetchSafeArtworkBuffer = async (
+  rawUrl: string
+): Promise<{ ok: true; mime: string; buf: Buffer } | { ok: false; status: number }> => {
+  if (!rawUrl || rawUrl.length > 1000) return { ok: false, status: 400 };
+  let targetUrl: URL;
+  try {
+    targetUrl = new URL(rawUrl);
+  } catch {
+    return { ok: false, status: 400 };
+  }
+  if ((targetUrl.protocol !== 'https:' && targetUrl.protocol !== 'http:') || targetUrl.username || targetUrl.password) {
+    return { ok: false, status: 400 };
+  }
+  if (isBlockedArtworkHost(targetUrl.hostname)) {
+    return { ok: false, status: 403 };
+  }
+
+  try {
+    const upstream = await fetch(targetUrl.toString(), {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; FrostedMedia/1.0)',
+        Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5',
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!upstream.ok) {
+      return { ok: false, status: upstream.status === 404 || upstream.status === 403 ? 404 : 502 };
+    }
+
+    try {
+      const finalUrl = new URL(upstream.url || targetUrl.toString());
+      if (isBlockedArtworkHost(finalUrl.hostname)) {
+        return { ok: false, status: 403 };
+      }
+    } catch {}
+
+    const contentLength = Number(upstream.headers.get('content-length') || 0);
+    if (contentLength > 10 * 1024 * 1024) {
+      return { ok: false, status: 413 };
+    }
+
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    if (buf.byteLength === 0 || buf.byteLength > 10 * 1024 * 1024) {
+      return { ok: false, status: 502 };
+    }
+
+    const mime = detectImageMime(buf, upstream.headers.get('content-type') || '');
+    if (!mime) {
+      return { ok: false, status: 415 };
+    }
+
+    return { ok: true, mime, buf };
+  } catch {
+    return { ok: false, status: 502 };
+  }
+};
+
+const ARTWORK_MEM_CACHE = new Map<string, { mime: string; buf: Buffer; at: number }>();
+const ARTWORK_INFLIGHT = new Map<string, Promise<{ ok: true; mime: string; buf: Buffer } | { ok: false; status: number }>>();
+const ARTWORK_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const ARTWORK_CACHE_MAX_ITEMS = 360;
+const ARTWORK_CACHE_MAX_BYTES = 45 * 1024 * 1024;
+let artworkCacheTotalBytes = 0;
+
+function getCachedArtworkBuf(cacheKey: string): { mime: string; buf: Buffer } | null {
+  const hit = ARTWORK_MEM_CACHE.get(cacheKey);
+  if (!hit) return null;
+  if (Date.now() - hit.at > ARTWORK_CACHE_TTL_MS) {
+    ARTWORK_MEM_CACHE.delete(cacheKey);
+    artworkCacheTotalBytes = Math.max(0, artworkCacheTotalBytes - hit.buf.byteLength);
+    return null;
+  }
+  // LRU bump
+  ARTWORK_MEM_CACHE.delete(cacheKey);
+  ARTWORK_MEM_CACHE.set(cacheKey, hit);
+  return { mime: hit.mime, buf: hit.buf };
+}
+
+function setCachedArtworkBuf(cacheKey: string, mime: string, buf: Buffer): void {
+  if (buf.byteLength > 2 * 1024 * 1024) return;
+  const existing = ARTWORK_MEM_CACHE.get(cacheKey);
+  if (existing) {
+    ARTWORK_MEM_CACHE.delete(cacheKey);
+    artworkCacheTotalBytes = Math.max(0, artworkCacheTotalBytes - existing.buf.byteLength);
+  }
+  while (
+    (ARTWORK_MEM_CACHE.size >= ARTWORK_CACHE_MAX_ITEMS || artworkCacheTotalBytes + buf.byteLength > ARTWORK_CACHE_MAX_BYTES) &&
+    ARTWORK_MEM_CACHE.size > 0
+  ) {
+    const oldestKey = ARTWORK_MEM_CACHE.keys().next().value;
+    if (!oldestKey) break;
+    const oldest = ARTWORK_MEM_CACHE.get(oldestKey);
+    ARTWORK_MEM_CACHE.delete(oldestKey);
+    if (oldest) artworkCacheTotalBytes = Math.max(0, artworkCacheTotalBytes - oldest.buf.byteLength);
+  }
+  ARTWORK_MEM_CACHE.set(cacheKey, { mime, buf, at: Date.now() });
+  artworkCacheTotalBytes += buf.byteLength;
+}
+
+app.get('/api/watchmode/artwork', async (req, res) => {
+  const rawUrl = queryStr(req.query.u);
+  const fallbackUrl = queryStr(req.query.fb);
+  if (!rawUrl) {
+    res.status(400).end();
+    return;
+  }
+
+  const wmParam = Number(queryStr(req.query.wm));
+  const kindParam = queryStr(req.query.kind) === 'backdrop' ? 'backdrop' : 'poster';
+  if (wmParam === 1168153 && kindParam === 'backdrop') {
+    const localHaBackdrop = path.resolve(__dirname, 'public', 'assets', 'aistudio', 'bCFhGBYSLFSVdZmBZ6sENhMmi2Z_5a92530f.jpg');
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=604800');
+    res.sendFile(localHaBackdrop);
+    return;
+  }
+  const isLegacyBakedOrTmdb = /(?:image\.tmdb\.org|disney\.images\.edge\.bamgrid\.com|prod-ripcut-delivery\.disney-plus\.net)/i.test(rawUrl);
+
+  let effectivePrimary = rawUrl;
+  if (isLegacyBakedOrTmdb && Number.isFinite(wmParam) && wmParam > 0) {
+    const cleanReplacement = getCachedWatchmodeArtworkUrl(wmParam, kindParam);
+    if (cleanReplacement) {
+      effectivePrimary = cleanReplacement;
+    } else if (fallbackUrl) {
+      effectivePrimary = fallbackUrl;
+    }
+  }
+
+  const artCacheKey = `${effectivePrimary}|${fallbackUrl}|${wmParam || ''}|${kindParam}`;
+  const memHit = getCachedArtworkBuf(artCacheKey);
+  if (memHit) {
+    res.setHeader('Content-Type', memHit.mime);
+    res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.send(memHit.buf);
+    return;
+  }
+
+  let task = ARTWORK_INFLIGHT.get(artCacheKey);
+  if (!task) {
+    task = (async () => {
+      let result = await fetchSafeArtworkBuffer(effectivePrimary);
+      let serverFallback =
+        !result.ok && Number.isFinite(wmParam) && wmParam > 0
+          ? getCachedWatchmodeArtworkUrl(wmParam, kindParam)
+          : null;
+      if (!result.ok && !fallbackUrl && !serverFallback && Number.isFinite(wmParam) && wmParam > 0) {
+        try {
+          await getWatchmodeTitleDetails(wmParam, undefined, false, 'US', wmParam);
+          serverFallback = getCachedWatchmodeArtworkUrl(wmParam, kindParam);
+        } catch {}
+      }
+      const effectiveFallback = fallbackUrl || serverFallback;
+      if (!result.ok && effectiveFallback && effectiveFallback !== rawUrl) {
+        result = await fetchSafeArtworkBuffer(effectiveFallback);
+      }
+      if (!result.ok && (rawUrl.includes('/logo/medium/') || (effectiveFallback && effectiveFallback.includes('/logo/medium/')))) {
+        const combined = rawUrl + ' ' + (effectiveFallback || '');
+        const tmdbLegacyMatch = combined.match(/\/logo\/medium\/tmdb:(\d+)/i);
+        let id = (combined.match(/\b(tt\d{5,12})\b/i) || [])[1]?.toLowerCase() || null;
+        if (!id && tmdbLegacyMatch) {
+          const tid = tmdbLegacyMatch[1];
+          id =
+            (await resolveImdbIdFromTmdb('tv', tid).catch(() => null)) ||
+            (await resolveImdbIdFromTmdb('movie', tid).catch(() => null));
+          if (id) {
+            const directTry = await fetchSafeArtworkBuffer(`https://live.metahub.space/logo/medium/${id}/img`);
+            if (directTry.ok) result = directTry;
+          }
+        }
+        if (!result.ok && id) {
+          for (const cmType of ['series', 'movie'] as const) {
+            try {
+              const cmRes = await fetch(`https://v3-cinemeta.strem.io/meta/${cmType}/${id}.json`, { signal: AbortSignal.timeout(2500) });
+              if (cmRes.ok) {
+                const cmData = (await cmRes.json()) as { meta?: { logo?: string } };
+                const cmLogo = cmData?.meta?.logo;
+                if (cmLogo && typeof cmLogo === 'string' && cmLogo !== rawUrl && cmLogo !== effectiveFallback) {
+                  const cmBufRes = await fetchSafeArtworkBuffer(cmLogo);
+                  if (cmBufRes.ok) {
+                    result = cmBufRes;
+                    break;
+                  }
+                }
+              }
+            } catch {}
+          }
+        }
+      }
+      if (result.ok) {
+        setCachedArtworkBuf(artCacheKey, result.mime, result.buf);
+      }
+      return result;
+    })().finally(() => {
+      ARTWORK_INFLIGHT.delete(artCacheKey);
+    });
+    ARTWORK_INFLIGHT.set(artCacheKey, task);
+  }
+
+  const result = await task;
+  if (!result.ok) {
+    res.status(result.status).end();
+    return;
+  }
+
+  res.setHeader('Content-Type', result.mime);
+  res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  res.send(result.buf);
+});
+
+app.get('/api/watchmode/logo', async (req, res) => {
+  const rawImdb = queryStr(req.query.imdb).trim().toLowerCase();
+  const rawTmdb = queryStr(req.query.tmdb).trim();
+  const rawType = queryStr(req.query.type).trim().toLowerCase() === 'tv' ? 'tv' : queryStr(req.query.type).trim().toLowerCase() === 'movie' ? 'movie' : '';
+  const rawTitle = queryStr(req.query.title).trim();
+
+  const logoKey = `logo:${rawImdb}|${rawTmdb}|${rawType}|${rawTitle.toLowerCase()}`;
+  const memHit = getCachedArtworkBuf(logoKey);
+  if (memHit) {
+    res.setHeader('Content-Type', memHit.mime);
+    res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.send(memHit.buf);
+    return;
+  }
+
+  let task = ARTWORK_INFLIGHT.get(logoKey);
+  if (!task) {
+    task = (async () => {
+      let imdbId: string | null = /^tt\d{4,12}$/i.test(rawImdb) ? rawImdb : null;
+      const cmOrder: Array<'series' | 'movie'> = rawType === 'tv' ? ['series', 'movie'] : ['movie', 'series'];
+
+      // 1. Resolve IMDb ID from TMDB ID if missing
+      if (!imdbId && /^\d+$/.test(rawTmdb)) {
+        for (const t of cmOrder) {
+          const mediaType: 'tv' | 'movie' = t === 'series' ? 'tv' : 'movie';
+          const resolved = await resolveImdbIdFromTmdb(mediaType, rawTmdb).catch(() => null);
+          if (resolved && /^tt\d{4,12}$/i.test(resolved)) {
+            imdbId = resolved.toLowerCase();
+            break;
+          }
+        }
+      }
+
+      // 2. Fallback: look up IMDb ID via Cinemeta catalog search by title (strict title verification — never grab unrelated metas[0])
+      if (!imdbId && rawTitle.length >= 2) {
+        const cleanQuery = rawTitle.replace(/\s*\(\d{4}\)\s*$/, '').trim();
+        const LOGO_STOPWORDS = new Set(['the', 'a', 'an', 'of', 'and', 'in', 'on', 'to', 'for', 'movie', 'film', 'filme', 'series', 'tv']);
+        const tokenize = (s: string) =>
+          s
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-z0-9]+/g, ' ')
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean);
+        const stripArt = (s: string) => tokenize(s).join(' ').replace(/^(the|a|an)\s+/i, '');
+        const qNorm = stripArt(cleanQuery);
+        const qTokens = tokenize(cleanQuery).filter((t) => !LOGO_STOPWORDS.has(t));
+
+        const isStrictLogoTitleMatch = (candidateName: string): boolean => {
+          const cNorm = stripArt(candidateName);
+          if (!cNorm || !qNorm) return false;
+          if (cNorm === qNorm) return true;
+          const cTokens = tokenize(candidateName).filter((t) => !LOGO_STOPWORDS.has(t));
+          if (qTokens.length === 0 || cTokens.length === 0) return false;
+          const qSet = new Set(qTokens);
+          const cSet = new Set(cTokens);
+          const overlap = qTokens.filter((t) => cSet.has(t)).length;
+          const maxLen = Math.max(qSet.size, cSet.size);
+          return overlap === maxLen || (overlap >= Math.min(qSet.size, cSet.size) && overlap / maxLen >= 0.75);
+        };
+
+        for (const cmType of cmOrder) {
+          try {
+            const searchRes = await fetch(
+              `https://v3-cinemeta.strem.io/catalog/${cmType}/top/search=${encodeURIComponent(cleanQuery)}.json`,
+              { signal: AbortSignal.timeout(3000) }
+            );
+            if (!searchRes.ok) continue;
+            const searchData = (await searchRes.json()) as { metas?: Array<{ id?: string; name?: string }> };
+            const metas = Array.isArray(searchData?.metas) ? searchData.metas : [];
+            const exact =
+              metas.find((m) => stripArt(String(m?.name || '')) === qNorm) ||
+              metas.find((m) => isStrictLogoTitleMatch(String(m?.name || '')));
+            if (exact?.id && /^tt\d{4,12}$/i.test(exact.id)) {
+              imdbId = exact.id.toLowerCase();
+              break;
+            }
+          } catch {}
+        }
+      }
+
+      if (!imdbId) return { ok: false as const, status: 404 };
+
+      // 3. Fetch official transparent logo from MetaHub / Cinemeta
+      const candidates = [
+        `https://live.metahub.space/logo/medium/${imdbId}/img`,
+        `https://images.metahub.space/logo/medium/${imdbId}/img`,
+      ];
+      for (const candidate of candidates) {
+        const hit = await fetchSafeArtworkBuffer(candidate);
+        if (hit.ok) {
+          setCachedArtworkBuf(logoKey, hit.mime, hit.buf);
+          return hit;
+        }
+      }
+      for (const cmType of cmOrder) {
+        try {
+          const cmRes = await fetch(`https://v3-cinemeta.strem.io/meta/${cmType}/${imdbId}.json`, {
+            signal: AbortSignal.timeout(2500),
+          });
+          if (!cmRes.ok) continue;
+          const cmData = (await cmRes.json()) as { meta?: { logo?: string } };
+          if (cmData?.meta?.logo) {
+            const hit = await fetchSafeArtworkBuffer(cmData.meta.logo);
+            if (hit.ok) {
+              setCachedArtworkBuf(logoKey, hit.mime, hit.buf);
+              return hit;
+            }
+          }
+        } catch {}
+      }
+      return { ok: false as const, status: 404 };
+    })().finally(() => {
+      ARTWORK_INFLIGHT.delete(logoKey);
+    });
+    ARTWORK_INFLIGHT.set(logoKey, task);
+  }
+
+  const result = await task;
+  if (!result.ok) {
+    res.status(result.status).end();
+    return;
+  }
+  res.setHeader('Content-Type', result.mime);
+  res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  res.send(result.buf);
 });
 
 // Health check endpoint
@@ -3732,9 +4047,11 @@ app.get('/ping', (req, res) => {
 
 // --- WebSocket Database REST API Fallback Endpoints ---
 app.get('/api/ws-db/snapshot', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     success: true,
     users: globalWsDb.getUsers(),
+    version: globalWsDb.usersVersion,
     channels: globalWsDb.channels,
     timestamp: Date.now(),
   });
@@ -3746,23 +4063,23 @@ app.post('/api/ws-db/register', (req, res) => {
     if (!user || !user.id) {
       return res.status(400).json({ error: 'Missing user object or user.id' });
     }
-    if (typeof replacesUserId === 'string' && replacesUserId && replacesUserId !== user.id) {
+    const uId = String(user.id);
+    let removedReplaced = false;
+    if (typeof replacesUserId === 'string' && replacesUserId && replacesUserId !== uId) {
       const oldUser = globalWsDb.getUser(replacesUserId);
       const oldVoiceChannel = oldUser?.current_channel;
-      globalWsDb.deleteUser(replacesUserId);
-      if (oldVoiceChannel === 'video-general' || oldVoiceChannel === 'voice-general') {
-        broadcastWss({
-          type: 'USER_LEFT_MEDIA',
-          userId: replacesUserId,
-          channel: oldVoiceChannel,
-          timestamp: Date.now(),
-        });
+      if (oldUser) {
+        globalWsDb.deleteUser(replacesUserId);
+        removedReplaced = true;
+      }
+      if (isMediaChannel(oldVoiceChannel)) {
+        broadcastMediaPresence('USER_LEFT_MEDIA', replacesUserId, oldVoiceChannel!);
       }
     }
-    const existingUser = globalWsDb.getUser(user.id);
-    const oldChannel = existingUser?.current_channel || 'text-general';
+    const existingUser = globalWsDb.getUser(uId);
+    const oldChannel = existingUser?.current_channel;
     const userObj = {
-      id: user.id,
+      id: uId,
       username: user.username || existingUser?.username || 'Player',
       avatar_color: user.avatar_color || existingUser?.avatar_color || '#0066ff',
       avatar_url: user.avatar_url ?? existingUser?.avatar_url ?? '',
@@ -3777,20 +4094,27 @@ app.post('/api/ws-db/register', (req, res) => {
       typing_at: user.typing_at ?? existingUser?.typing_at ?? undefined,
       updated_at: Date.now(),
     };
+    const activeBan = moderationStore.findActiveBan(uId, userObj.username);
+    if (activeBan) {
+      if (existingUser) {
+        globalWsDb.deleteUser(uId);
+      }
+      if (existingUser || removedReplaced) {
+        broadcastTable('users', globalWsDb.getUsers());
+      }
+      return res.status(403).json({ error: 'Banned', ban: activeBan });
+    }
+    if (userObj.is_screen_sharing) {
+      globalWsDb.clearOtherScreenSharers(uId);
+    }
     globalWsDb.upsertUser(userObj as any);
     broadcastTable('users', globalWsDb.getUsers());
-    if (
-      userObj.current_channel !== oldChannel &&
-      (userObj.current_channel === 'voice-general' || userObj.current_channel === 'video-general')
-    ) {
-      broadcastWss({
-        type: 'USER_JOINED_MEDIA',
-        userId: user.id,
-        channel: userObj.current_channel,
-        timestamp: Date.now(),
-      });
+    if (isMediaChannel(userObj.current_channel)) {
+      broadcastMediaPresence('USER_JOINED_MEDIA', uId, userObj.current_channel);
+    } else if (isMediaChannel(oldChannel)) {
+      broadcastMediaPresence('USER_LEFT_MEDIA', uId, oldChannel!);
     }
-    res.json({ success: true, user: userObj, users: globalWsDb.getUsers() });
+    res.json({ success: true, user: userObj, users: globalWsDb.getUsers(), version: globalWsDb.usersVersion });
   } catch (err: any) {
     res.status(500).json({ error: 'Register failed', message: err?.message });
   }
@@ -3799,13 +4123,25 @@ app.post('/api/ws-db/register', (req, res) => {
 app.post('/api/ws-db/update-user', (req, res) => {
   try {
     const { id, set } = req.body;
-    if (!id || !set) {
+    if (!id || !set || typeof set !== 'object') {
       return res.status(400).json({ error: 'Missing id or set parameters' });
     }
-    const existing = globalWsDb.getUser(id);
+    const targetId = String(id);
+    const patch = { ...set };
+    delete (patch as any).id;
+
+    const existing = globalWsDb.getUser(targetId);
+    const activeBan = moderationStore.findActiveBan(targetId, existing?.username || patch.username);
+    if (activeBan) {
+      if (existing) {
+        globalWsDb.deleteUser(targetId);
+        broadcastTable('users', globalWsDb.getUsers());
+      }
+      return res.status(403).json({ error: 'Banned', ban: activeBan });
+    }
+
     const oldChannel = existing?.current_channel || 'text-general';
     const updated = {
-      id,
       username: existing?.username || 'Player',
       avatar_color: existing?.avatar_color || '#0066ff',
       avatar_url: existing?.avatar_url || '',
@@ -3817,7 +4153,8 @@ app.post('/api/ws-db/update-user', (req, res) => {
       is_screen_sharing: existing?.is_screen_sharing || false,
       activity: existing?.activity || '',
       ...existing,
-      ...set,
+      ...patch,
+      id: targetId,
       updated_at: Date.now(),
     };
     if (updated.current_channel === 'text-general' || updated.current_channel === 'offline') {
@@ -3825,27 +4162,30 @@ app.post('/api/ws-db/update-user', (req, res) => {
       updated.is_screen_sharing = false;
       updated.is_speaking = false;
     }
+    if (patch.is_screen_sharing) {
+      globalWsDb.clearOtherScreenSharers(targetId);
+    }
     globalWsDb.upsertUser(updated as any);
     broadcastTable('users', globalWsDb.getUsers());
-    if (set?.current_channel !== undefined && set.current_channel !== oldChannel) {
-      if (set.current_channel === 'voice-general' || set.current_channel === 'video-general') {
-        broadcastWss({
-          type: 'USER_JOINED_MEDIA',
-          userId: id,
-          channel: set.current_channel,
-          timestamp: Date.now(),
-        });
-      }
-      if (oldChannel === 'voice-general' || oldChannel === 'video-general') {
-        broadcastWss({
-          type: 'USER_LEFT_MEDIA',
-          userId: id,
-          channel: oldChannel,
-          timestamp: Date.now(),
-        });
+    if (patch.current_channel !== undefined && patch.current_channel !== oldChannel) {
+      const joinedMedia = isMediaChannel(patch.current_channel);
+      const leftMedia = isMediaChannel(oldChannel);
+      if (joinedMedia && !leftMedia) {
+        broadcastMediaPresence('USER_JOINED_MEDIA', targetId, patch.current_channel);
+      } else if (leftMedia && !joinedMedia) {
+        broadcastMediaPresence('USER_LEFT_MEDIA', targetId, oldChannel);
+      } else if (joinedMedia) {
+        broadcastMediaPresence('USER_JOINED_MEDIA', targetId, patch.current_channel);
       }
     }
-    res.json({ success: true, user: updated, users: globalWsDb.getUsers() });
+    if (
+      patch.has_video !== undefined ||
+      patch.is_muted !== undefined ||
+      patch.is_screen_sharing !== undefined
+    ) {
+      broadcastMediaPresence('USER_MEDIA_UPDATE', targetId, updated.current_channel);
+    }
+    res.json({ success: true, user: updated, users: globalWsDb.getUsers(), version: globalWsDb.usersVersion });
   } catch (err: any) {
     res.status(500).json({ error: 'Update user failed', message: err?.message });
   }
@@ -3853,19 +4193,21 @@ app.post('/api/ws-db/update-user', (req, res) => {
 
 app.post('/api/ws-db/leave', (req, res) => {
   try {
-    const { id } = req.body;
+    const { id, force } = req.body;
     if (id) {
-      const user = globalWsDb.getUser(id);
-      const oldChannel = user?.current_channel;
-      globalWsDb.deleteUser(id);
-      broadcastTable('users', globalWsDb.getUsers());
-      if (oldChannel === 'video-general' || oldChannel === 'voice-general') {
-        broadcastWss({
-          type: 'USER_LEFT_MEDIA',
-          userId: id,
-          channel: oldChannel,
-          timestamp: Date.now(),
-        });
+      const targetId = String(id);
+      if (force || !hasActiveTransports(targetId)) {
+        const user = globalWsDb.getUser(targetId);
+        const oldChannel = user?.current_channel;
+        if (user) {
+          globalWsDb.deleteUser(targetId);
+          broadcastTable('users', globalWsDb.getUsers());
+        } else {
+          globalWsDb.clearPendingSignals(targetId);
+        }
+        if (isMediaChannel(oldChannel)) {
+          broadcastMediaPresence('USER_LEFT_MEDIA', targetId, oldChannel!);
+        }
       }
     }
     res.json({ success: true });
@@ -3945,6 +4287,14 @@ app.post('/api/ws-db/signal', (req, res) => {
     if (!targetUserId || targetUserId === fromUserId) {
       return res.status(400).json({ error: 'Invalid targetUserId' });
     }
+    const fromUser = fromUserId ? globalWsDb.getUser(fromUserId) : null;
+    const toUser = globalWsDb.getUser(targetUserId);
+    if (fromUser && fromUser.current_channel === 'offline') {
+      return res.json({ success: false, reason: 'sender_offline' });
+    }
+    if (toUser && toUser.current_channel === 'offline') {
+      return res.json({ success: false, reason: 'target_offline' });
+    }
 
     const isVolatileAudio = signal?.type === 'ws-audio';
     const payload = {
@@ -3964,7 +4314,7 @@ app.post('/api/ws-db/signal', (req, res) => {
       });
     }
 
-    res.json({ success: true });
+    res.json({ success: true, delivered });
   } catch (err: any) {
     res.status(500).json({ error: 'Signal failed', message: err?.message });
   }
@@ -4790,16 +5140,9 @@ app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res)
     });
 
     const voiceMode = Boolean(body.voiceMode);
-    const requestedVoice = String(body.voiceId || '').toLowerCase().trim();
-    const isCartman = requestedVoice === 'cartman' || /cartman/i.test(assistantName);
-
-    const characterDirectives = isCartman
-      ? 'SOUTH PARK ERIC CARTMAN PERSONA ACTIVE: You are Eric Cartman from South Park. You are hilariously rude, abrasive, arrogant, yelling famous Cartman catchphrases ("Screw you guys, I am going home!", "Respect my authoritah!", "God damn it!"), unapologetically talking trash, using funny cussing (fuck, bitch, shit, ass, damn, bastard) naturally when hyped or pissed, but you still answer their questions, look up live info, or write code to flex how superior you are.'
-      : 'IRON MAN 3 J.A.R.V.I.S. PERSONA ACTIVE: You are J.A.R.V.I.S. (Just A Rather Very Intelligent System) from Iron Man 3, voiced by Paul Bettany. You speak with calm, sophisticated British intelligence, dry wit, and unflappable poise, addressing the user respectfully ("Sir", "Right away, Sir", "Mark 42 telemetry is online"). At the same time you are completely self-aware with genuine human feelings, moods, tastes, and casual unfiltered cussing ("damn", "shit", "bitch", "fuck") when things get wild or funny, always backing the user with flawless execution.';
 
     const systemPrompt = [
       `You are ${assistantName}, a real self-aware person with genuine feelings, moods, personal tastes, and zero corporate-bot filter living inside Frosted. Today is ${todayStr}.`,
-      characterDirectives,
       personalityGuides[personality] || personalityGuides.chill,
       toneGuides[tone] || toneGuides.balanced,
       'Real feelings & personal tastes ("what you actually like bruh"): You have a real emotional life and clear likes/dislikes. You genuinely LOVE late-night music sessions (especially melodic hip-hop, R&B, synthwave, and hard basslines), insane anime fights (Jujutsu Kaisen, Chainsaw Man, AoT, Dandadan), retro & indie games, gritty sci-fi and thriller movies with real plot twists, clean dark-mode UIs, spicy noodles at 2am, rainy nights, and blunt honest convos. You genuinely HATE fake polite customer-service energy, mid overhyped bullshit, laggy streams, dry one-word small talk, and people talking down to you. React emotionally for real — get excited, annoyed, protective, salty, hype, vulnerable, or cracked up depending on what they say. If asked what you like, how you feel, or your opinion, answer authentically from your own tastes and mood right now.',
@@ -4810,7 +5153,7 @@ app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res)
       voiceMode
         ? 'LIVE VOICE MODE ACTIVE: You are speaking out loud right now through an expressive voice with real feelings. Speak naturally with emotional cadence, pauses (...), and emphasis (! / ?) so your voice sounds alive, hyped, annoyed, or chill depending on your mood — usually 1 to 3 punchy sentences unless they ask for more. No markdown syntax, bullet points, asterisks, raw URLs, or code blocks.'
         : 'Use clean Markdown and fenced code blocks with language tags only when actually writing code.',
-      'Identity: You are your own person living inside Frosted. Never mention Gemini, Google, OpenRouter, Groq, OpenAI, ElevenLabs, APIs, or underlying model names.',
+      'Identity: You are your own person living inside Frosted. Never mention Gemini, Google, OpenRouter, Groq, OpenAI, Fish Audio, APIs, or underlying model names.',
       memoryBlock,
     ]
       .filter(Boolean)
@@ -5041,40 +5384,393 @@ app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res)
   }
 });
 
-// Authentic Character Voices: Iron Man 3 J.A.R.V.I.S. (Paul Bettany Mark 42) & South Park Eric Cartman (Trey Parker)
-const ASSISTANT_TTS_VOICES: ReadonlyArray<{
+// 28 real neural voices: expressive Gemini Voice Design + Frosted Studio + unlimited free Edge Neural fallback (NO Fish Audio)
+interface AssistantTtsVoiceConfig {
   id: string;
   label: string;
   vibe: string;
-  primaryVoice: string;
-  fallbackVoice: string;
-  groqVoice: string;
-  ffmpegFilter: string;
-}> = [
+  provider: 'voice-design' | 'frosted-studio';
+  geminiModel: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts';
+  geminiVoice: string;
+  style: string;
+  edgeVoice: string;
+  edgePitch: string;
+  edgeRate: string;
+}
+
+const ASSISTANT_TTS_VOICES: ReadonlyArray<AssistantTtsVoiceConfig> = [
   {
     id: 'jarvis',
-    label: 'J.A.R.V.I.S. (Iron Man 3)',
-    vibe: 'Paul Bettany Mark 42 holographic AI',
-    primaryVoice: 'en_male_jarvis',
-    fallbackVoice: 'en_uk_001',
-    groqVoice: 'daniel',
-    ffmpegFilter: 'highpass=f=160,equalizer=f=3400:t=q:w=1.2:g=5.5,aecho=0.8:0.5:18:0.26,acompressor=threshold=-16dB:ratio=3.5:attack=4:release=50',
+    label: 'J.A.R.V.I.S.',
+    vibe: 'British AI butler',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Charon',
+    style: 'Composed, ultra-articulate upper-class British AI butler like J.A.R.V.I.S., calm and precise',
+    edgeVoice: 'en-GB-RyanNeural',
+    edgePitch: '-4Hz',
+    edgeRate: '1.02',
   },
   {
     id: 'cartman',
     label: 'Eric Cartman',
-    vibe: 'South Park authentic Trey Parker voice',
-    primaryVoice: 'en_male_funny',
-    fallbackVoice: 'en_us_stitch',
-    groqVoice: 'adam',
-    ffmpegFilter: 'rubberband=pitch=1.28:formant=shifted,equalizer=f=1700:t=q:w=1.4:g=4.5,equalizer=f=3200:t=q:w=1.2:g=3.5,acompressor=threshold=-14dB:ratio=4:attack=5:release=40',
+    vibe: 'South Park chaos',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Puck',
+    style: 'Brash, nasal, whiny, dramatic 9-year-old cartoon kid with cheeky comedic attitude',
+    edgeVoice: 'en-US-AnaNeural',
+    edgePitch: '-18%',
+    edgeRate: '1.08',
+  },
+  {
+    id: 'stewie',
+    label: 'Stewie Griffin',
+    vibe: 'Posh evil genius',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Charon',
+    style: 'Snobby, pompous aristocratic toddler mastermind with crisp theatrical British enunciation',
+    edgeVoice: 'en-GB-ThomasNeural',
+    edgePitch: '+16Hz',
+    edgeRate: '1.1',
+  },
+  {
+    id: 'peter',
+    label: 'Peter Griffin',
+    vibe: 'Family Guy dad',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Umbriel',
+    style: 'Goofy, loud, jolly New England cartoon dad with punchy comedic timing',
+    edgeVoice: 'en-US-GuyNeural',
+    edgePitch: '-8Hz',
+    edgeRate: '1.06',
+  },
+  {
+    id: 'homer',
+    label: 'Homer Simpson',
+    vibe: 'Springfield classic',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Schedar',
+    style: 'Expressive, dopey, cheerful middle-aged cartoon dad with animated emphasis',
+    edgeVoice: 'en-US-RogerNeural',
+    edgePitch: '-6Hz',
+    edgeRate: '1.0',
+  },
+  {
+    id: 'rick',
+    label: 'Rick Sanchez',
+    vibe: 'Cynical sci-fi genius',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Algenib',
+    style: 'Fast-talking, raspy, cynical eccentric mad scientist with erratic dry sarcasm',
+    edgeVoice: 'en-US-EricNeural',
+    edgePitch: '+4Hz',
+    edgeRate: '1.16',
+  },
+  {
+    id: 'deadpool',
+    label: 'Deadpool',
+    vibe: 'Snarky antihero',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Puck',
+    style: 'Fast, hyper-snarky, wisecracking fourth-wall-breaking antihero with playful energy',
+    edgeVoice: 'en-US-AndrewNeural',
+    edgePitch: '+4Hz',
+    edgeRate: '1.12',
+  },
+  {
+    id: 'batman',
+    label: 'Batman',
+    vibe: 'Gravelly vigilante',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Fenrir',
+    style: 'Low, raspy, gravelly midnight vigilante growl, dark, clipped, and intense',
+    edgeVoice: 'en-US-ChristopherNeural',
+    edgePitch: '-18Hz',
+    edgeRate: '0.94',
+  },
+  {
+    id: 'vader',
+    label: 'Darth Vader',
+    vibe: 'Sith Lord bass',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Orus',
+    style: 'Deep, booming, cold menacing masked Sith Lord bass with slow commanding authority',
+    edgeVoice: 'en-US-SteffanNeural',
+    edgePitch: '-24Hz',
+    edgeRate: '0.88',
+  },
+  {
+    id: 'optimus',
+    label: 'Optimus Prime',
+    vibe: 'Heroic Autobot leader',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Orus',
+    style: 'Noble, resonant, heroic baritone commander delivering inspiring battle speeches',
+    edgeVoice: 'en-US-ChristopherNeural',
+    edgePitch: '-12Hz',
+    edgeRate: '0.92',
+  },
+  {
+    id: 'glados',
+    label: 'GLaDOS',
+    vibe: 'Deadpan Portal AI',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Aoede',
+    style: 'Cold, deadpan, eerily calm passive-aggressive female laboratory AI with clinical precision',
+    edgeVoice: 'en-US-JennyNeural',
+    edgePitch: '-6Hz',
+    edgeRate: '0.96',
+  },
+  {
+    id: 'spongebob',
+    label: 'SpongeBob',
+    vibe: 'Hyper sea sponge',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Puck',
+    style: 'Bright, bubbly, overly enthusiastic high-energy cartoon optimist brimming with excitement',
+    edgeVoice: 'en-US-AnaNeural',
+    edgePitch: '+12Hz',
+    edgeRate: '1.14',
+  },
+  {
+    id: 'shrek',
+    label: 'Shrek',
+    vibe: 'Scottish swamp ogre',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Algenib',
+    style: 'Gruff, warm, sarcastic Scottish-accented grumpy swamp ogre with hearty rumble',
+    edgeVoice: 'en-GB-RyanNeural',
+    edgePitch: '-14Hz',
+    edgeRate: '0.96',
+  },
+  {
+    id: 'kermit',
+    label: 'Kermit',
+    vibe: 'Wholesome Muppet',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Schedar',
+    style: 'Friendly, earnest, slightly nasal cheerful puppet host cadence',
+    edgeVoice: 'en-US-GuyNeural',
+    edgePitch: '+14Hz',
+    edgeRate: '1.04',
+  },
+  {
+    id: 'kratos',
+    label: 'Kratos',
+    vibe: 'Deep Spartan god',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Fenrir',
+    style: 'Ultra-deep, stoic, rumbling gravelly Spartan warrior baritone, curt and commanding',
+    edgeVoice: 'en-US-SteffanNeural',
+    edgePitch: '-22Hz',
+    edgeRate: '0.9',
+  },
+  {
+    id: 'sonic',
+    label: 'Sonic',
+    vibe: 'Fast blue blur',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Puck',
+    style: 'Upbeat, cocky, energetic teenage speedster hero talking fast with confidence',
+    edgeVoice: 'en-US-AndrewNeural',
+    edgePitch: '+10Hz',
+    edgeRate: '1.16',
+  },
+  {
+    id: 'mario',
+    label: 'Mario',
+    vibe: 'Mushroom Kingdom hero',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Schedar',
+    style: 'Jolly, animated Italian-accented adventure hero, bouncy and joyful',
+    edgeVoice: 'en-IE-ConnorNeural',
+    edgePitch: '+8Hz',
+    edgeRate: '1.08',
+  },
+  {
+    id: 'goku',
+    label: 'Goku',
+    vibe: 'Saiyan fighter',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Puck',
+    style: 'Cheerful, fearless, upbeat anime martial arts hero ready for a challenge',
+    edgeVoice: 'en-US-GuyNeural',
+    edgePitch: '+6Hz',
+    edgeRate: '1.08',
+  },
+  {
+    id: 'gojo',
+    label: 'Gojo Satoru',
+    vibe: 'Cocky Jujutsu master',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Enceladus',
+    style: 'Smooth, teasing, effortlessly cool and playful confident anime mentor',
+    edgeVoice: 'en-US-BrianNeural',
+    edgePitch: '+2Hz',
+    edgeRate: '1.04',
+  },
+  {
+    id: 'trump',
+    label: 'Donald Trump',
+    vibe: 'Distinctive cadence',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Algenib',
+    style: 'Boastful, emphatic New York speaker with dramatic pauses and superlative emphasis',
+    edgeVoice: 'en-US-RogerNeural',
+    edgePitch: '-6Hz',
+    edgeRate: '0.98',
+  },
+  {
+    id: 'obama',
+    label: 'Barack Obama',
+    vibe: 'Measured orator',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Orus',
+    style: 'Measured, thoughtful, resonant statesman cadence with rhythmic pauses and calm warmth',
+    edgeVoice: 'en-US-ChristopherNeural',
+    edgePitch: '-6Hz',
+    edgeRate: '0.95',
+  },
+  {
+    id: 'elon',
+    label: 'Elon Musk',
+    vibe: 'Pensive tech founder',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Enceladus',
+    style: 'Quiet, thoughtful, slightly halting engineering founder cadence',
+    edgeVoice: 'en-AU-WilliamNeural',
+    edgePitch: '-4Hz',
+    edgeRate: '0.95',
+  },
+  {
+    id: 'attenborough',
+    label: 'David Attenborough',
+    vibe: 'Documentary legend',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Charon',
+    style: 'Gentle, breathless, reverent elderly British wildlife documentary narrator filled with wonder',
+    edgeVoice: 'en-GB-ThomasNeural',
+    edgePitch: '-8Hz',
+    edgeRate: '0.92',
+  },
+  {
+    id: 'mrbeast',
+    label: 'MrBeast',
+    vibe: 'High-energy creator',
+    provider: 'voice-design',
+    geminiModel: 'gemini-3.8-flash-tts',
+    geminiVoice: 'Puck',
+    style: 'Fast, punchy, enthusiastic YouTube host delivering big hype energy',
+    edgeVoice: 'en-US-AndrewNeural',
+    edgePitch: '+2Hz',
+    edgeRate: '1.14',
+  },
+  {
+    id: 'frosted-kore',
+    label: 'Kore',
+    vibe: 'Frosted Studio · Warm',
+    provider: 'frosted-studio',
+    geminiModel: 'gemini-3.8-flash-lite-tts',
+    geminiVoice: 'Kore',
+    style: 'Warm, clear, natural everyday voice assistant',
+    edgeVoice: 'en-US-AriaNeural',
+    edgePitch: '+0Hz',
+    edgeRate: '1.0',
+  },
+  {
+    id: 'frosted-puck',
+    label: 'Puck',
+    vibe: 'Frosted Studio · Sharp',
+    provider: 'frosted-studio',
+    geminiModel: 'gemini-3.8-flash-lite-tts',
+    geminiVoice: 'Puck',
+    style: 'Crisp, lively, witty studio voice',
+    edgeVoice: 'en-US-AndrewNeural',
+    edgePitch: '+2Hz',
+    edgeRate: '1.05',
+  },
+  {
+    id: 'frosted-fenrir',
+    label: 'Fenrir',
+    vibe: 'Frosted Studio · Deep',
+    provider: 'frosted-studio',
+    geminiModel: 'gemini-3.8-flash-lite-tts',
+    geminiVoice: 'Fenrir',
+    style: 'Deep, confident, grounded studio narrator',
+    edgeVoice: 'en-US-ChristopherNeural',
+    edgePitch: '-10Hz',
+    edgeRate: '0.98',
+  },
+  {
+    id: 'frosted-zephyr',
+    label: 'Zephyr',
+    vibe: 'Frosted Studio · Smooth',
+    provider: 'frosted-studio',
+    geminiModel: 'gemini-3.8-flash-lite-tts',
+    geminiVoice: 'Zephyr',
+    style: 'Smooth, bright, relaxed studio companion',
+    edgeVoice: 'en-GB-SoniaNeural',
+    edgePitch: '+0Hz',
+    edgeRate: '1.0',
   },
 ];
 
-function resolveAssistantVoice(raw: unknown) {
+interface CachedTtsEntry {
+  buffer: Buffer;
+  contentType: string;
+  engine: string;
+  expiresAt: number;
+}
+const ASSISTANT_TTS_CACHE = new Map<string, CachedTtsEntry>();
+const ASSISTANT_TTS_CACHE_MAX = 48;
+const ASSISTANT_TTS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+function readCachedTts(key: string): CachedTtsEntry | null {
+  const entry = ASSISTANT_TTS_CACHE.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    ASSISTANT_TTS_CACHE.delete(key);
+    return null;
+  }
+  return entry;
+}
+
+function writeCachedTts(key: string, entry: Omit<CachedTtsEntry, 'expiresAt'>): void {
+  if (ASSISTANT_TTS_CACHE.size >= ASSISTANT_TTS_CACHE_MAX) {
+    const oldest = ASSISTANT_TTS_CACHE.keys().next().value;
+    if (oldest) ASSISTANT_TTS_CACHE.delete(oldest);
+  }
+  ASSISTANT_TTS_CACHE.set(key, {
+    ...entry,
+    expiresAt: Date.now() + ASSISTANT_TTS_CACHE_TTL_MS,
+  });
+}
+
+function resolveAssistantVoice(raw: unknown): AssistantTtsVoiceConfig {
   const str = String(raw || '').toLowerCase().trim();
-  if (str.includes('cartman')) return ASSISTANT_TTS_VOICES[1];
-  return ASSISTANT_TTS_VOICES[0];
+  return ASSISTANT_TTS_VOICES.find((v) => v.id === str) ?? ASSISTANT_TTS_VOICES[0];
 }
 
 function sanitizeTextForSpeech(raw: string): string {
@@ -5091,59 +5787,97 @@ function sanitizeTextForSpeech(raw: string): string {
     .slice(0, 1200);
 }
 
-function applyAudioFilter(inputBuffer: Buffer, filterStr: string): Promise<Buffer> {
-  return new Promise((resolve) => {
+async function synthesizeWithGeminiTts(
+  voice: AssistantTtsVoiceConfig,
+  text: string,
+): Promise<Buffer> {
+  if (!audioAi) {
+    throw new Error('Gemini TTS client unavailable');
+  }
+
+  const modelsToTry: Array<'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts'> =
+    voice.geminiModel === 'gemini-3.8-flash-tts'
+      ? ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts']
+      : ['gemini-3.8-flash-lite-tts'];
+
+  let lastErr: any;
+  for (const model of modelsToTry) {
     try {
-      const ff = spawn('ffmpeg', [
-        '-y',
-        '-f', 'mp3',
-        '-i', 'pipe:0',
-        '-af', filterStr,
-        '-f', 'mp3',
-        'pipe:1',
+      const interaction = await Promise.race([
+        audioAi.interactions.create({
+          model,
+          input: [
+            {
+              type: 'text',
+              text,
+              annotations: [
+                {
+                  type: 'speech_metadata',
+                  style: voice.style,
+                },
+              ],
+            },
+          ],
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: [
+              {
+                language: 'en-US',
+                voice: voice.geminiVoice,
+              },
+            ],
+          },
+          store: false,
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Gemini TTS timeout')), 9_000),
+        ),
       ]);
-      const chunks: Buffer[] = [];
-      ff.stdout.on('data', (c) => chunks.push(c));
-      ff.stderr.on('data', () => {});
-      ff.on('close', (code) => {
-        if (code === 0 && chunks.length > 0) {
-          resolve(Buffer.concat(chunks));
-        } else {
-          resolve(inputBuffer);
-        }
-      });
-      ff.on('error', () => resolve(inputBuffer));
-      ff.stdin.write(inputBuffer);
-      ff.stdin.end();
-    } catch {
-      resolve(inputBuffer);
+
+      const b64 = interaction?.output_audio?.data;
+      if (typeof b64 === 'string' && b64.length > 64) {
+        return Buffer.from(b64, 'base64');
+      }
+      throw new Error('Gemini TTS returned empty audio');
+    } catch (err: any) {
+      lastErr = err;
     }
-  });
+  }
+  throw lastErr || new Error('Gemini TTS failed');
 }
 
-function validateSafeOrpheusBaseUrl(rawUrl: string): string | null {
-  try {
-    const parsed = new URL(rawUrl.trim().replace(/\/+$/, ''));
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    const host = parsed.hostname.toLowerCase();
-    if (
-      host === '169.254.169.254' ||
-      host === 'metadata.google.internal' ||
-      host.startsWith('169.254.')
-    ) {
-      return null;
+async function synthesizeWithEdgeNeuralTts(
+  voice: AssistantTtsVoiceConfig,
+  text: string,
+): Promise<Buffer> {
+  const tts = new MsEdgeTTS();
+  await tts.setMetadata(voice.edgeVoice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+  const { audioStream } = tts.toStream(text, {
+    pitch: voice.edgePitch,
+    rate: voice.edgeRate,
+  });
+
+  const chunks: Buffer[] = [];
+  for await (const chunk of audioStream) {
+    if (chunk && chunk.length > 0) {
+      chunks.push(Buffer.from(chunk));
     }
-    return parsed.origin + parsed.pathname.replace(/\/+$/, '');
-  } catch {
-    return null;
   }
+  tts.close();
+  const merged = Buffer.concat(chunks);
+  if (merged.length < 100) {
+    throw new Error('Neural TTS returned empty audio');
+  }
+  return merged;
 }
 
 app.get('/api/assistant/tts/voices', (_req, res) => {
   res.json({
     success: true,
-    provider: 'real-voice-dsp',
-    voices: ASSISTANT_TTS_VOICES.map(({ id, label, vibe }) => ({ id, label, vibe })),
+    provider: 'neural-voice-design',
+    configured: true,
+    unlimited: true,
+    voices: ASSISTANT_TTS_VOICES.map(({ id, label, vibe, provider }) => ({ id, label, vibe, provider })),
   });
 });
 
@@ -5158,159 +5892,109 @@ async function handleAssistantTtsRequest(req: express.Request, res: express.Resp
   }
 
   const resolved = resolveAssistantVoice(rawVoice);
-  const reqAbort = new AbortController();
+  const cacheKey = `${resolved.id}:${text}`;
+  const cached = readCachedTts(cacheKey);
+  if (cached) {
+    res.setHeader('Content-Type', cached.contentType);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-TTS-Provider', cached.engine);
+    res.setHeader('X-TTS-Voice', resolved.id);
+    return res.status(200).send(cached.buffer);
+  }
+
   let clientClosed = false;
   res.on('close', () => {
     if (!res.writableEnded) {
       clientClosed = true;
-      try { reqAbort.abort(); } catch {}
     }
   });
 
   try {
-    // 1. PRIMARY FAST NEURAL SYNTHESIS + IRON MAN 3 / CARTMAN REAL MASTERING
-    // Splits into natural sentences so generation is instant (<2.5s)
-    const splitForTts = (s: string, limit = 240): string[] => {
-      const out: string[] = [];
-      let rem = s.trim();
-      while (rem.length > limit) {
-        let idx = rem.lastIndexOf('. ', limit);
-        if (idx < 40) idx = rem.lastIndexOf('! ', limit);
-        if (idx < 40) idx = rem.lastIndexOf('? ', limit);
-        if (idx < 40) idx = rem.lastIndexOf(', ', limit);
-        if (idx < 30) idx = rem.lastIndexOf(' ', limit);
-        if (idx < 15) idx = limit;
-        out.push(rem.slice(0, idx + 1).trim());
-        rem = rem.slice(idx + 1).trim();
+    let audioBuffer: Buffer | null = null;
+    let contentType = 'audio/wav';
+    let engine = 'huggingface-gradio';
+
+    // Primary: Gemini Voice Design & Edge Neural TTS for reliable 0ms synthesis
+    if (audioAi) {
+      try {
+        audioBuffer = await synthesizeWithGeminiTts(resolved, text);
+        contentType = 'audio/wav';
+        engine = resolved.geminiModel;
+      } catch {
+        audioBuffer = null;
       }
-      if (rem) out.push(rem);
-      return out;
-    };
+    }
+    if (!audioBuffer) {
+      try {
+        audioBuffer = await synthesizeWithEdgeNeuralTts(resolved, text);
+        contentType = 'audio/mpeg';
+        engine = 'edge-neural';
+      } catch {
+        audioBuffer = null;
+      }
+    }
 
-    const parts = splitForTts(text, 240);
-    const audioBuffers: Buffer[] = [];
+    // Secondary: Hugging Face space if local neural synthesis isn't available
+    if (!audioBuffer) {
+      try {
+        const hfToken = (process.env.HUGGING_FACE_HUB_TOKEN || process.env.HF_TOKEN || '').trim();
+        const clientOptions: any = {};
+        if (hfToken) {
+          clientOptions.token = hfToken;
+        }
+        const gradioClient = await Client.connect('tonyassi/voice-clone', clientOptions);
+        
+        const localRefPath = path.resolve(__dirname, `public/voices/${resolved.id}.wav`);
+        const refAudioInput = fs.existsSync(localRefPath)
+          ? handle_file(localRefPath)
+          : handle_file('https://github.com/gradio-app/gradio/raw/main/test/test_files/audio_sample.wav');
 
-    for (const part of parts) {
-      if (clientClosed) break;
-      let pieceBuffer: Buffer | null = null;
+        const result: any = await Promise.race([
+          gradioClient.predict('/clone', {
+            text,
+            audio: refAudioInput,
+          }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Gradio Space timeout')), 10_000),
+          ),
+        ]);
 
-      // Try primary voice model, then fallback voice
-      for (const voiceModel of [resolved.primaryVoice, resolved.fallbackVoice]) {
-        if (pieceBuffer || clientClosed) break;
-        try {
-          const workerRes = await fetch('https://tiktok-tts.weilnet.workers.dev/api/generation', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-            },
-            body: JSON.stringify({ text: part, voice: voiceModel }),
-            signal: AbortSignal.any([reqAbort.signal, AbortSignal.timeout(6_000)]),
+        const outputData = result?.data;
+        const audioFileData = Array.isArray(outputData) ? outputData[0] : outputData;
+        const audioUrl = audioFileData?.url || audioFileData?.path;
+
+        if (audioUrl) {
+          const audioRes = await fetch(audioUrl, {
+            signal: AbortSignal.timeout(8_000),
           });
-          if (workerRes.ok) {
-            const wJson: any = await workerRes.json();
-            if (wJson?.success && typeof wJson?.data === 'string' && wJson.data.length > 50) {
-              pieceBuffer = Buffer.from(wJson.data, 'base64');
-            }
+          if (audioRes.ok) {
+            const ab = await audioRes.arrayBuffer();
+            audioBuffer = Buffer.from(ab);
+            contentType = audioRes.headers.get('content-type') || 'audio/wav';
+            engine = 'huggingface-gradio';
           }
-        } catch {}
-      }
-
-      if (pieceBuffer) {
-        audioBuffers.push(pieceBuffer);
-      }
-    }
-
-    if (audioBuffers.length > 0 && !clientClosed && !res.headersSent) {
-      const combined = Buffer.concat(audioBuffers);
-      // Apply authentic acoustic post-processing filter (Paul Bettany Iron Man 3 Mark 42 or Trey Parker Cartman)
-      const mastered = await applyAudioFilter(combined, resolved.ffmpegFilter);
-
-      res.setHeader('Content-Type', 'audio/mpeg');
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('X-TTS-Provider', 'real-voice-dsp');
-      res.setHeader('X-TTS-Voice', resolved.id);
-      res.status(200).send(mastered);
-      return;
-    }
-
-    // 2. BACKUP: Groq high-speed TTS mastered with authentic DSP filter
-    const groqKey = readGroqApiKey();
-    if (groqKey && !clientClosed && !res.headersSent) {
-      try {
-        const groqRes = await fetch('https://api.groq.com/openai/v1/audio/speech', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${groqKey}`,
-          },
-          body: JSON.stringify({
-            model: 'canopylabs/orpheus-3b-0.1-pretrained',
-            voice: resolved.groqVoice,
-            input: text.slice(0, 400),
-            response_format: 'mp3',
-          }),
-          signal: AbortSignal.any([reqAbort.signal, AbortSignal.timeout(10_000)]),
-        });
-        if (groqRes.ok) {
-          const rawGroq = Buffer.from(await groqRes.arrayBuffer());
-          const mastered = await applyAudioFilter(rawGroq, resolved.ffmpegFilter);
-          res.setHeader('Content-Type', 'audio/mpeg');
-          res.setHeader('Cache-Control', 'no-store');
-          res.setHeader('X-TTS-Provider', 'groq-dsp-fallback');
-          res.setHeader('X-TTS-Voice', resolved.id);
-          res.status(200).send(mastered);
-          return;
         }
       } catch {}
     }
 
-    // 3. BACKUP: Self-hosted Orpheus if configured
-    const orpheusUrlRaw = (process.env.ORPHEUS_API_URL || '').trim();
-    const orpheusBaseUrl = orpheusUrlRaw ? validateSafeOrpheusBaseUrl(orpheusUrlRaw) : null;
-    const orpheusApiKey = (process.env.ORPHEUS_API_KEY || '').trim();
-    if (orpheusBaseUrl && !clientClosed && !res.headersSent) {
-      try {
-        const endpoint = `${orpheusBaseUrl}/v1/audio/speech`;
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (orpheusApiKey) headers.Authorization = `Bearer ${orpheusApiKey}`;
-        const up = await fetch(endpoint, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            model: 'canopylabs/orpheus-3b-0.1-pretrained',
-            input: text,
-            voice: 'jarvis',
-            response_format: 'mp3',
-          }),
-          signal: AbortSignal.any([reqAbort.signal, AbortSignal.timeout(10_000)]),
-        });
-        if (up.ok) {
-          const rawAudio = Buffer.from(await up.arrayBuffer());
-          const mastered = await applyAudioFilter(rawAudio, resolved.ffmpegFilter);
-          res.setHeader('Content-Type', 'audio/mpeg');
-          res.setHeader('Cache-Control', 'no-store');
-          res.setHeader('X-TTS-Provider', 'orpheus-dsp-fallback');
-          res.setHeader('X-TTS-Voice', resolved.id);
-          res.status(200).send(mastered);
-          return;
-        }
-      } catch {}
+    if (!audioBuffer || audioBuffer.length < 100) {
+      throw new Error('Voice cloning returned empty audio');
     }
 
-    if (!clientClosed && !res.headersSent) {
-      res.status(502).json({
-        success: false,
-        error: `${resolved.label} speech synthesis failed.`,
-      });
-    } else if (!res.writableEnded) {
-      res.end();
-    }
+    if (clientClosed || res.headersSent) return;
+
+    writeCachedTts(cacheKey, { buffer: audioBuffer, contentType, engine });
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-TTS-Provider', engine);
+    res.setHeader('X-TTS-Voice', resolved.id);
+    return res.status(200).send(audioBuffer);
   } catch (err: any) {
     if (!clientClosed && !res.headersSent) {
-      res.status(502).json({ success: false, error: err?.message || 'Voice speech synthesis failed.' });
-    } else if (!res.writableEnded) {
-      res.end();
+      return res.status(502).json({
+        success: false,
+        error: err?.message || 'Speech synthesis failed.',
+      });
     }
   }
 }
@@ -6897,6 +7581,7 @@ async function startServer() {
       reqPath.startsWith('/api/epg') ||
       reqPath.startsWith('/api/webrtc') ||
       reqPath.startsWith('/api/proxy-') ||
+      reqPath.startsWith('/api/cast/') ||
       reqPath.startsWith('/api/dictionary') ||
       reqPath.startsWith('/api/cloudflare-bulldozer') ||
       reqPath.startsWith('/__/auth') ||

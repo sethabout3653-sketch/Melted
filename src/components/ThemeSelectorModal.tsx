@@ -1,5 +1,16 @@
 import React, { useState, useRef } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, AnimatePresence, LayoutGroup } from 'motion/react';
+import {
+  snappySpring,
+  modalBackdropVariants,
+  modalPanelVariants,
+  frostSectionSwap,
+  frostIconSwap,
+} from '../utils/animations';
+import { Switch } from './ui/switch';
+import { Separator } from './ui/separator';
+import { Button } from './ui/button';
+import { BorderBeam } from './magicui/border-beam';
 import { 
   Palette, 
   X, 
@@ -60,8 +71,6 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  if (!isOpen) return null;
-
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -103,34 +112,38 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
 
   return (
     <AnimatePresence>
+      {isOpen && (
       <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: 0.18 }}
+        key="theme-modal-backdrop"
+        variants={modalBackdropVariants}
+        initial="hidden"
+        animate="visible"
+        exit="exit"
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();
         }}
-        className="fixed inset-0 z-[150] flex items-center justify-center p-2.5 sm:p-6 bg-black/65 backdrop-blur-md"
+        className="fixed inset-0 z-[150] flex items-center justify-center p-2.5 sm:p-6 bg-black/65 backdrop-blur-sm"
       >
         <motion.div
-          initial={{ opacity: 0, scale: 0.96, y: 12 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.96, y: 10 }}
-          transition={{ type: 'spring', stiffness: 380, damping: 32, mass: 0.85 }}
-          className="bg-white dark:bg-[#13161e] border border-slate-200/80 dark:border-white/[0.08] rounded-3xl w-full max-w-2xl max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden"
+          key="theme-modal-panel"
+          variants={modalPanelVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          className="frost-modal relative rounded-3xl w-full max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden"
         >
+          <BorderBeam size={140} duration={12} borderWidth={1.2} />
           {/* Header */}
-          <div className="px-5 sm:px-6 py-4 border-b border-slate-200/70 dark:border-white/[0.07] flex items-center justify-between shrink-0">
+          <div className="px-6 py-5 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-white/[0.07] text-[var(--brand-blue)] flex items-center justify-center shrink-0">
-                <Palette className="w-5 h-5" />
+              <div className="w-9 h-9 rounded-full bg-[var(--accent)] border border-[var(--brand-blue)]/25 text-[var(--brand-blue)] flex items-center justify-center shrink-0">
+                <Palette className="w-4.5 h-4.5" />
               </div>
               <div className="min-w-0">
-                <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white font-heading truncate">
+                <h2 className="text-lg font-semibold text-zinc-950 dark:text-white font-heading truncate">
                   Appearance
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                <p className="text-xs text-[var(--muted-foreground)] truncate">
                   Colors, corner style, background, and fonts
                 </p>
               </div>
@@ -140,26 +153,37 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                 <button
                   type="button"
                   onClick={onToggleTheme}
-                  className="press flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50 dark:bg-white/[0.05] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-white/20 transition-colors cursor-pointer"
+                  className="frost-control press flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-[var(--foreground)] cursor-pointer"
                   title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} mode`}
                   aria-label={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} mode`}
                 >
-                  {theme === 'dark' ? (
-                    <>
-                      <Moon className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
-                      <span className="hidden sm:inline">Dark</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sun className="w-3.5 h-3.5 text-amber-500" />
-                      <span className="hidden sm:inline">Light</span>
-                    </>
-                  )}
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.span
+                      key={theme}
+                      variants={frostIconSwap}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                      className="flex items-center gap-1.5"
+                    >
+                      {theme === 'dark' ? (
+                        <>
+                          <Moon className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
+                          <span className="hidden sm:inline">Dark</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sun className="w-3.5 h-3.5 text-amber-500" />
+                          <span className="hidden sm:inline">Light</span>
+                        </>
+                      )}
+                    </motion.span>
+                  </AnimatePresence>
                 </button>
               )}
               <button
                 onClick={onClose}
-                className="press min-w-[36px] min-h-[36px] flex items-center justify-center p-2 rounded-xl text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.07] transition-colors cursor-pointer shrink-0"
+                className="press min-w-[36px] min-h-[36px] flex items-center justify-center p-2 rounded-full text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0"
                 aria-label="Close appearance modal"
               >
                 <X className="w-5 h-5" />
@@ -168,98 +192,79 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
           </div>
 
           {/* Navigation Tabs */}
-          <div className="flex border-b border-slate-200/70 dark:border-white/[0.07] bg-slate-50/70 dark:bg-white/[0.02] px-4 sm:px-6 pt-2 shrink-0 gap-1 sm:gap-2 overflow-x-auto scrollbar-none">
-            <button
-              onClick={() => setActiveTab('accent')}
-              className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs font-semibold whitespace-nowrap shrink-0 rounded-t-xl transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer ${
-                activeTab === 'accent'
-                  ? 'border-[var(--brand-blue)] text-[var(--brand-blue)] bg-white dark:bg-[#13161e]'
-                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <Palette className="w-4 h-4" />
-              <span>Accent</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('radius')}
-              className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs font-semibold whitespace-nowrap shrink-0 rounded-t-xl transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer ${
-                activeTab === 'radius'
-                  ? 'border-[var(--brand-blue)] text-[var(--brand-blue)] bg-white dark:bg-[#13161e]'
-                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <Layers className="w-4 h-4" />
-              <span>Radius</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('background')}
-              className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs font-semibold whitespace-nowrap shrink-0 rounded-t-xl transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer ${
-                activeTab === 'background'
-                  ? 'border-[var(--brand-blue)] text-[var(--brand-blue)] bg-white dark:bg-[#13161e]'
-                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <ImageIcon className="w-4 h-4" />
-              <span>Background</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('typography')}
-              className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs font-semibold whitespace-nowrap shrink-0 rounded-t-xl transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer ${
-                activeTab === 'typography'
-                  ? 'border-[var(--brand-blue)] text-[var(--brand-blue)] bg-white dark:bg-[#13161e]'
-                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <Type className="w-4 h-4" />
-              <span>Fonts</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('tabSpoofing')}
-              className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs font-bold whitespace-nowrap shrink-0 rounded-t-xl transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer ${
-                activeTab === 'tabSpoofing'
-                  ? 'border-cyan-500 text-cyan-500 dark:text-cyan-300 bg-white dark:bg-slate-900'
-                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <Globe className="w-4 h-4" />
-              <span>Tab Spoofing</span>
-            </button>
-          </div>
+          <LayoutGroup id="theme-selector-tabs">
+            <div className="flex px-6 shrink-0 gap-5 overflow-x-auto scrollbar-none border-b border-[var(--border)]">
+              {(
+                [
+                  { id: 'accent', label: 'Accent', icon: Palette },
+                  { id: 'radius', label: 'Radius', icon: Layers },
+                  { id: 'background', label: 'Background', icon: ImageIcon },
+                  { id: 'typography', label: 'Fonts', icon: Type },
+                  { id: 'tabSpoofing', label: 'Tab disguise', icon: Globe },
+                ] as const
+              ).map(({ id, label, icon: Icon }) => {
+                const isActive = activeTab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setActiveTab(id)}
+                    className={`relative py-3 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors duration-150 flex items-center gap-1.5 cursor-pointer ${
+                      isActive
+                        ? 'text-[var(--foreground)]'
+                        : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                    }`}
+                  >
+                    <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-[var(--brand-blue)]' : ''}`} />
+                    <span>{label}</span>
+                    {isActive && (
+                      <motion.span
+                        layoutId="theme-tab-active-underline"
+                        transition={snappySpring}
+                        className="pointer-events-none absolute -bottom-[1px] inset-x-0 h-[2px] rounded-full bg-[var(--brand-blue)] shadow-[0_0_10px_var(--brand-blue-glow)]"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </LayoutGroup>
 
-          {/* Modal Body */}
+          {/* Modal Body with smooth tab crossfade */}
           <div className="p-4 sm:p-6 overflow-y-auto space-y-5 sm:space-y-6 flex-1 min-h-0">
+            <AnimatePresence mode="wait" initial={false}>
             {/* TAB 1: ACCENT COLOR */}
             {activeTab === 'accent' && (
-              <div className="space-y-6">
-                <button
-                  type="button"
+              <motion.div
+                key="tab-accent"
+                variants={frostSectionSwap}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className="space-y-6"
+              >
+                <div
                   onClick={() => onUpdateConfig({ monochrome: !config.monochrome })}
-                  aria-pressed={config.monochrome}
-                  className={`w-full p-3 rounded-2xl border flex items-center justify-between gap-3 transition-all cursor-pointer ${
+                  className={`w-full p-3.5 rounded-2xl border flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                     config.monochrome
-                      ? 'border-cyan-400 ring-2 ring-cyan-400/30 bg-cyan-500/10 dark:bg-cyan-400/10'
-                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-900'
+                      ? 'bg-[var(--accent)] border-[var(--brand-blue)]/30'
+                      : 'frost-control'
                   }`}
                 >
                   <span className="flex items-center gap-3 min-w-0">
-                    <Contrast className="w-4 h-4 text-slate-700 dark:text-slate-200 shrink-0" />
+                    <Contrast className="w-4 h-4 text-[var(--foreground)] shrink-0" />
                     <span className="text-left min-w-0">
-                      <span className="block text-xs font-bold text-slate-900 dark:text-white">Black & White</span>
-                      <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">Render the entire app in grayscale</span>
+                      <span className="block text-xs font-semibold text-[var(--foreground)]">Grayscale</span>
+                      <span className="block text-[11px] text-[var(--muted-foreground)]">Turn off color across the app</span>
                     </span>
                   </span>
-                  <span
-                    className={`w-10 h-6 rounded-full p-0.5 flex items-center shrink-0 transition-colors ${
-                      config.monochrome ? 'bg-slate-900 dark:bg-white' : 'bg-slate-300 dark:bg-slate-700'
-                    }`}
-                  >
-                    <span
-                      className={`w-5 h-5 rounded-full bg-white dark:bg-slate-900 shadow transition-transform ${
-                        config.monochrome ? 'translate-x-4' : 'translate-x-0'
-                      }`}
-                    />
-                  </span>
-                </button>
+                  <Switch
+                    checked={config.monochrome}
+                    onCheckedChange={(checked) => onUpdateConfig({ monochrome: checked })}
+                    onClick={(e) => e.stopPropagation()}
+                    aria-label="Toggle grayscale mode"
+                  />
+                </div>
                 {/* Interactive Color Wheel */}
                 <div>
                   <ColorWheelPicker
@@ -273,8 +278,8 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
 
                 {/* Color Presets */}
                 <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
-                  <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-3">
-                    Curated Accent Presets
+                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400 block mb-3">
+                    Accent presets
                   </label>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
                     {ACCENT_PRESETS.map((p) => {
@@ -290,19 +295,19 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                             });
                             setCustomHexInput(p.color);
                           }}
-                          className={`p-3 rounded-2xl border text-left flex items-center gap-3 transition-all cursor-pointer ${
+                          className={`press p-3 rounded-xl border text-left flex items-center gap-3 transition-colors cursor-pointer ${
                             isSelected
-                              ? 'border-cyan-400 ring-2 ring-cyan-400/30 bg-blue-50/50 dark:bg-blue-950/30'
-                              : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-900'
+                              ? 'border-[var(--brand-blue)]/75 bg-slate-900/[0.04] dark:bg-white/[0.06]'
+                              : 'border-slate-200/80 dark:border-white/[0.08] hover:border-slate-300 dark:hover:border-white/[0.16] bg-white dark:bg-white/[0.02]'
                           }`}
                         >
                           <div
-                            className="w-6 h-6 rounded-md shrink-0 shadow-sm flex items-center justify-center text-white"
+                            className="w-6 h-6 rounded-md shrink-0 flex items-center justify-center text-white"
                             style={{ backgroundColor: p.color }}
                           >
                             {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
                           </div>
-                          <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
                             {p.name}
                           </span>
                         </button>
@@ -313,8 +318,8 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
 
                 {/* Custom Hex Color Input */}
                 <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
-                  <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-2">
-                    Custom Hex Color Code
+                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400 block mb-2">
+                    Custom hex color
                   </label>
                   <div className="flex items-center gap-3">
                     <input
@@ -338,19 +343,26 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                         }
                       }}
                       placeholder="#2563eb"
-                      className="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-400"
+                      className="flex-1 px-4 py-2.5 rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-white dark:bg-white/[0.04] text-xs font-mono font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-[var(--brand-blue)] transition-colors"
                     />
                   </div>
                 </div>
-              </div>
+              </motion.div>
             )}
 
             {/* TAB 2: BORDER RADIUS */}
             {activeTab === 'radius' && (
-              <div className="space-y-6">
+              <motion.div
+                key="tab-radius"
+                variants={frostSectionSwap}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className="space-y-6"
+              >
                 <div>
-                  <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-3">
-                    Choose App Component Rounding Scale
+                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400 block mb-3">
+                    Corner rounding
                   </label>
                   <div className="space-y-3">
                     {RADIUS_PRESETS.map((r) => {
@@ -359,20 +371,20 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                         <button
                           key={r.id}
                           onClick={() => onUpdateConfig({ radius: r.id })}
-                          className={`w-full p-4 border text-left flex items-center justify-between transition-all cursor-pointer ${
+                          className={`press w-full p-4 border text-left flex items-center justify-between transition-colors cursor-pointer ${
                             r.class
                           } ${
                             isSelected
-                              ? 'border-cyan-400 ring-2 ring-cyan-400/30 bg-blue-50/50 dark:bg-blue-950/30'
-                              : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-900'
+                              ? 'border-[var(--brand-blue)]/75 bg-slate-900/[0.04] dark:bg-white/[0.06]'
+                              : 'border-slate-200/80 dark:border-white/[0.08] hover:border-slate-300 dark:hover:border-white/[0.16] bg-white dark:bg-white/[0.02]'
                           }`}
                         >
                           <div className="flex items-center gap-3">
-                            <div className="w-5 h-5 rounded-md border-2 border-slate-300 dark:border-slate-700 flex items-center justify-center">
-                              {isSelected && <div className="w-2.5 h-2.5 rounded-[2px] bg-cyan-500" />}
+                            <div className="w-5 h-5 rounded-md border-2 border-slate-300 dark:border-white/20 flex items-center justify-center">
+                              {isSelected && <div className="w-2.5 h-2.5 rounded-[2px] bg-[var(--brand-blue)]" />}
                             </div>
                             <div>
-                              <span className="text-sm font-black text-slate-900 dark:text-white block font-heading">
+                              <span className="text-sm font-semibold text-slate-900 dark:text-white block font-heading">
                                 {r.label}
                               </span>
                               <span className="text-xs text-slate-500 dark:text-slate-400 font-mono">
@@ -382,56 +394,63 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                           </div>
 
                           <div
-                            className={`px-3 py-1 bg-cyan-500 text-white text-xs font-bold ${r.class}`}
+                            className={`px-3 py-1 bg-slate-900 text-white dark:bg-white dark:text-slate-950 text-xs font-semibold ${r.class}`}
                           >
-                            Sample Card
+                            Sample
                           </div>
                         </button>
                       );
                     })}
                   </div>
                 </div>
-              </div>
+              </motion.div>
             )}
 
             {/* TAB 3: APP CANVAS BACKGROUND */}
             {activeTab === 'background' && (
-              <div className="space-y-6">
+              <motion.div
+                key="tab-background"
+                variants={frostSectionSwap}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className="space-y-6"
+              >
                 {/* Mode Selector */}
                 <div>
-                  <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-3">
-                    Background Mode
+                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400 block mb-3">
+                    Background style
                   </label>
-                  <div className="grid grid-cols-3 gap-3 p-1.5 bg-slate-100 dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-800">
+                  <div className="grid grid-cols-3 gap-2 p-1 bg-slate-100 dark:bg-white/[0.04] rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
                     <button
                       onClick={() => onUpdateConfig({ bgMode: 'solid' })}
-                      className={`py-2.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                      className={`press py-2 px-3 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer ${
                         config.bgMode === 'solid'
-                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
-                          : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                          ? 'bg-white dark:bg-white/[0.12] text-slate-900 dark:text-white shadow-sm'
+                          : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                       }`}
                     >
                       <span>Solid Color</span>
                     </button>
                     <button
                       onClick={() => onUpdateConfig({ bgMode: 'gradient' })}
-                      className={`py-2.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                      className={`press py-2 px-3 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer ${
                         config.bgMode === 'gradient'
-                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
-                          : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                          ? 'bg-white dark:bg-white/[0.12] text-slate-900 dark:text-white shadow-sm'
+                          : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                       }`}
                     >
-                      <span>Gradient Mesh</span>
+                      <span>Gradient</span>
                     </button>
                     <button
                       onClick={() => onUpdateConfig({ bgMode: 'image' })}
-                      className={`py-2.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                      className={`press py-2 px-3 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer ${
                         config.bgMode === 'image'
-                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
-                          : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                          ? 'bg-white dark:bg-white/[0.12] text-slate-900 dark:text-white shadow-sm'
+                          : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                       }`}
                     >
-                      <span>Custom Picture</span>
+                      <span>Image</span>
                     </button>
                   </div>
                 </div>
@@ -439,8 +458,8 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                 {/* SOLID MODE */}
                 {config.bgMode === 'solid' && (
                   <div className="space-y-4">
-                    <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
-                      Dark Canvas Color Presets
+                    <label className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+                      Solid color presets
                     </label>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                       {BG_SOLID_PRESETS.map((b) => {
@@ -452,10 +471,10 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                               onUpdateConfig({ bgSolidColor: b.color });
                               setCustomBgHexInput(b.color);
                             }}
-                            className={`p-3 rounded-2xl border text-left flex items-center gap-2.5 transition-all cursor-pointer ${
+                            className={`press p-3 rounded-xl border text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
                               isSelected
-                                ? 'border-cyan-400 ring-2 ring-cyan-400/30'
-                                : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                                ? 'border-[var(--brand-blue)]/80 bg-slate-900/[0.04] dark:bg-white/[0.06]'
+                                : 'border-slate-200/80 dark:border-white/[0.08] hover:border-slate-300 dark:hover:border-white/[0.16]'
                             }`}
                           >
                             <div
@@ -503,8 +522,8 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                 {/* GRADIENT MODE */}
                 {config.bgMode === 'gradient' && (
                   <div className="space-y-4">
-                    <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
-                      Ambient Gradient Mesh Presets
+                    <label className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+                      Gradient presets
                     </label>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {BG_GRADIENT_PRESETS.map((g) => {
@@ -517,12 +536,12 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                           <button
                             key={g.id}
                             onClick={() => onUpdateConfig({ bgGradientPreset: g.id })}
-                            className={`p-4 rounded-2xl border text-left h-20 flex items-end justify-between transition-all cursor-pointer overflow-hidden relative ${
-                              isSelected ? 'border-cyan-400 ring-2 ring-cyan-400/30' : 'border-slate-200 dark:border-slate-800'
+                            className={`press p-4 rounded-xl border text-left h-20 flex items-end justify-between transition-colors cursor-pointer overflow-hidden relative ${
+                              isSelected ? 'border-[var(--brand-blue)] ring-1 ring-[var(--brand-blue)]/40' : 'border-slate-200/80 dark:border-white/[0.08]'
                             }`}
                             style={{ background: bgStyle }}
                           >
-                            <span className="text-xs font-black text-white relative z-10 shadow-sm">
+                            <span className="text-xs font-semibold text-white relative z-10 shadow-sm">
                               {g.name}
                             </span>
                             {isSelected && <Check className="w-4 h-4 text-white relative z-10 stroke-[3]" />}
@@ -537,8 +556,8 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                 {config.bgMode === 'image' && (
                   <div className="space-y-5">
                     <div>
-                      <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-3">
-                        Curated Wallpaper Presets
+                      <label className="text-xs font-medium text-slate-500 dark:text-slate-400 block mb-3">
+                        Wallpaper presets
                       </label>
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                         {BG_IMAGE_PRESETS.map((img) => {
@@ -550,13 +569,13 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                                 onUpdateConfig({ bgImageUrl: img.url });
                                 setCustomUrlInput(img.url);
                               }}
-                              className={`h-24 rounded-2xl border overflow-hidden relative group text-left p-3 flex items-end transition-all cursor-pointer ${
-                                isSelected ? 'border-cyan-400 ring-2 ring-cyan-400/30' : 'border-slate-200 dark:border-slate-800'
+                              className={`press h-24 rounded-xl border overflow-hidden relative group text-left p-3 flex items-end transition-colors cursor-pointer ${
+                                isSelected ? 'border-[var(--brand-blue)] ring-1 ring-[var(--brand-blue)]/40' : 'border-slate-200/80 dark:border-white/[0.08]'
                               }`}
                             >
                               <img src={img.url} alt={img.name} className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform" />
                               <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
-                              <span className="text-[11px] font-black text-white relative z-10 leading-tight">
+                              <span className="text-[11px] font-semibold text-white relative z-10 leading-tight">
                                 {img.name}
                               </span>
                             </button>
@@ -567,8 +586,8 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
 
                     {/* Upload or Custom URL */}
                     <div className="space-y-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-                      <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
-                        Upload Custom Background or Paste URL
+                      <label className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+                        Upload image or paste URL
                       </label>
                       <div className="flex flex-col sm:flex-row gap-2">
                         <input
@@ -585,10 +604,10 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                           type="button"
                           onClick={() => fileInputRef.current?.click()}
                           disabled={isUploading}
-                          className="px-4 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer shrink-0 shadow-md"
+                          className="press px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 font-semibold text-xs flex items-center justify-center gap-2 cursor-pointer shrink-0 transition-colors"
                         >
                           <Upload className="w-4 h-4" />
-                          <span>{isUploading ? 'Uploading...' : 'Upload File'}</span>
+                          <span>{isUploading ? 'Uploading...' : 'Upload file'}</span>
                         </button>
                         <input
                           ref={fileInputRef}
@@ -598,20 +617,20 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                           className="hidden"
                         />
                       </div>
-                      {uploadError && <p className="text-xs text-red-500 dark:text-red-400 font-bold">{uploadError}</p>}
+                      {uploadError && <p className="text-xs text-red-500 dark:text-red-400 font-semibold">{uploadError}</p>}
                     </div>
 
                     {/* Image Controls: Blur & Dimming Opacity */}
-                    <div className="p-4 bg-slate-50 dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-4">
-                      <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
-                        <Sliders className="w-4 h-4 text-cyan-500 dark:text-cyan-300" />
-                        <span>Background Adjustments</span>
+                    <div className="p-4 bg-slate-50/80 dark:bg-white/[0.03] rounded-xl border border-slate-200/80 dark:border-white/[0.08] space-y-4">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
+                        <Sliders className="w-4 h-4 text-[var(--brand-blue)]" />
+                        <span>Background adjustments</span>
                       </div>
 
                       <div className="space-y-1.5">
                         <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400 font-medium">
-                          <span>Blur Intensity</span>
-                          <span className="font-mono">{config.bgBlur}px</span>
+                          <span>Blur intensity</span>
+                          <span className="font-mono tabular-nums">{config.bgBlur}px</span>
                         </div>
                         <input
                           type="range"
@@ -619,14 +638,14 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                           max={20}
                           value={config.bgBlur}
                           onChange={(e) => onUpdateConfig({ bgBlur: Number(e.target.value) })}
-                          className="w-full accent-cyan-500 cursor-pointer"
+                          className="w-full accent-[var(--brand-blue)] cursor-pointer"
                         />
                       </div>
 
                       <div className="space-y-1.5">
                         <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400 font-medium">
-                          <span>Dark Overlay Dimming (Readability)</span>
-                          <span className="font-mono">{Math.round(config.bgOverlayOpacity * 100)}%</span>
+                          <span>Overlay dimming</span>
+                          <span className="font-mono tabular-nums">{Math.round(config.bgOverlayOpacity * 100)}%</span>
                         </div>
                         <input
                           type="range"
@@ -635,35 +654,49 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                           step={0.05}
                           value={config.bgOverlayOpacity}
                           onChange={(e) => onUpdateConfig({ bgOverlayOpacity: Number(e.target.value) })}
-                          className="w-full accent-cyan-500 cursor-pointer"
+                          className="w-full accent-[var(--brand-blue)] cursor-pointer"
                         />
                       </div>
                     </div>
                   </div>
                 )}
-              </div>
+              </motion.div>
             )}
 
             {/* TAB 4: TYPOGRAPHY & CUSTOM FONT */}
             {activeTab === 'typography' && (
-              <div className="space-y-6">
+              <motion.div
+                key="tab-typography"
+                variants={frostSectionSwap}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className="space-y-6"
+              >
                 <FontSettingsSection />
-              </div>
+              </motion.div>
             )}
 
             {/* TAB 5: TAB SPOOFING */}
             {activeTab === 'tabSpoofing' && (
-              <div className="space-y-6">
+              <motion.div
+                key="tab-spoofing"
+                variants={frostSectionSwap}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className="space-y-6"
+              >
                 <div>
-                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white font-heading">
-                    Tab Spoofing Presets
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white font-heading">
+                    Tab disguise presets
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Disguise your browser tab title and favicon with high-quality authentic vector presets.
+                    Change your browser tab title and icon.
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {cloak?.presets?.map((preset: any) => {
                     const isActive = cloak.activePreset === preset.id;
                     return (
@@ -671,13 +704,13 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                         key={preset.id}
                         type="button"
                         onClick={() => cloak.applyPreset(preset.id)}
-                        className={`flex items-center gap-3 p-3.5 rounded-2xl border transition-all text-left cursor-pointer group ${
+                        className={`flex items-center gap-3 p-3 rounded-xl border transition-colors text-left cursor-pointer group ${
                           isActive
-                            ? 'border-cyan-500 bg-cyan-500/10 dark:bg-cyan-400/15 shadow-sm'
-                            : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-900'
+                            ? 'border-[var(--brand-blue)] bg-[var(--brand-blue)]/10'
+                            : 'border-slate-200 dark:border-white/[0.08] hover:border-slate-300 dark:hover:border-white/20 bg-white dark:bg-white/[0.03]'
                         }`}
                       >
-                        <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0 border border-slate-200/60 dark:border-slate-700/60 overflow-hidden">
+                        <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-white/[0.06] flex items-center justify-center shrink-0 border border-slate-200/60 dark:border-white/[0.08] overflow-hidden">
                           <img
                             src={preset.favicon}
                             alt=""
@@ -699,7 +732,7 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                           </p>
                         </div>
                         {isActive && (
-                          <div className="w-5 h-5 rounded-full bg-cyan-500 text-white flex items-center justify-center shrink-0">
+                          <div className="w-5 h-5 rounded-full bg-[var(--brand-blue)] text-white flex items-center justify-center shrink-0">
                             <Check className="w-3 h-3 stroke-[3]" />
                           </div>
                         )}
@@ -709,27 +742,27 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                 </div>
 
                 {/* Custom Tab Spoof Form */}
-                <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-3">
-                  <h4 className="text-xs font-bold text-slate-900 dark:text-white">Custom Tab Spoofing</h4>
-                  <div className="space-y-2">
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#0c0e12] space-y-3">
+                  <h4 className="text-xs font-semibold text-slate-900 dark:text-white">Custom tab disguise</h4>
+                  <div className="space-y-2.5">
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Custom Title</label>
+                      <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Title</label>
                       <input
                         type="text"
                         placeholder="e.g. My Drive - Google Drive"
                         value={customTitleInput}
                         onChange={(e) => setCustomTitleInput(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-cyan-500"
+                        className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#13161d] border border-slate-200 dark:border-white/[0.08] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[var(--brand-blue)]"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Custom Favicon URL or SVG Data URI</label>
+                      <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Icon URL</label>
                       <input
                         type="text"
                         placeholder="https://... or data:image/svg+xml,..."
                         value={customFaviconInput}
                         onChange={(e) => setCustomFaviconInput(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-cyan-500 font-mono"
+                        className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#13161d] border border-slate-200 dark:border-white/[0.08] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[var(--brand-blue)] font-mono"
                       />
                     </div>
                     <button
@@ -739,19 +772,24 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                           cloak.applyCustomCloak(customTitleInput, customFaviconInput);
                         }
                       }}
-                      className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white font-bold text-xs transition-colors cursor-pointer"
+                      className="w-full py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 font-semibold text-xs transition-colors cursor-pointer"
                     >
-                      Apply Custom Tab Spoof
+                      Apply
                     </button>
                   </div>
                 </div>
-              </div>
+              </motion.div>
             )}
+            </AnimatePresence>
           </div>
 
           {/* Footer Controls */}
-          <div className="px-4 sm:px-6 py-3 sm:py-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between shrink-0 bg-slate-50/50 dark:bg-slate-900/50">
-            <button
+          <Separator />
+          <div className="px-4 sm:px-6 py-3 sm:py-4 flex items-center justify-between shrink-0 bg-black/[0.02] dark:bg-white/[0.02]">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
               onClick={() => {
                 if (activeTab === 'tabSpoofing') {
                   cloak?.applyPreset('default');
@@ -762,21 +800,18 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                   setCustomUrlInput('');
                 }
               }}
-              className="press px-3.5 py-2 rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white text-xs font-semibold transition-colors flex items-center gap-2 cursor-pointer hover:bg-slate-100 dark:hover:bg-white/[0.06]"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>{activeTab === 'tabSpoofing' ? 'Reset to Frosted' : 'Reset defaults'}</span>
-            </button>
+            </Button>
 
-            <button
-              onClick={onClose}
-              className="press px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 font-semibold text-xs transition-colors cursor-pointer"
-            >
+            <Button type="button" size="sm" onClick={onClose} className="px-5">
               Done
-            </button>
+            </Button>
           </div>
         </motion.div>
       </motion.div>
+      )}
     </AnimatePresence>
   );
 };

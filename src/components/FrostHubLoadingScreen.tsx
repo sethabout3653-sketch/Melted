@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { FrostedSnowflake } from './FrostHubLogo';
 
 interface FrostHubLoadingScreenProps {
   onComplete?: () => void;
@@ -6,10 +7,12 @@ interface FrostHubLoadingScreenProps {
   holdBlackOnComplete?: boolean;
 }
 
-const SPINNER_DELAY_MS = 2000;
-const SPINNER_DURATION_MS = 5000;
-const BOOT_DURATION_MS = SPINNER_DELAY_MS + SPINNER_DURATION_MS;
-const FADE_DURATION_MS = 400;
+const IS_BOOT_PERF_LITE =
+  typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite');
+const SPINNER_DELAY_MS = IS_BOOT_PERF_LITE ? 10000 : 2000;
+const SPINNER_DURATION_MS = IS_BOOT_PERF_LITE ? 0 : 5000;
+const BOOT_DURATION_MS = IS_BOOT_PERF_LITE ? 220 : SPINNER_DELAY_MS + SPINNER_DURATION_MS;
+const FADE_DURATION_MS = IS_BOOT_PERF_LITE ? 150 : 400;
 const DOT_DELAYS_MS = [0, 115, 230, 345, 460] as const;
 
 export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
@@ -41,7 +44,7 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
       mainTimerRef.current = undefined;
     }
 
-    if (!audioPlayedRef.current) {
+    if (!IS_BOOT_PERF_LITE && !audioPlayedRef.current) {
       audioPlayedRef.current = true;
       audioRef.current?.play().catch(() => {});
     }
@@ -60,13 +63,15 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
       // Ignore storage access errors
     }
 
-    const audio = new Audio('/assets/aistudio/undertale-flicker_cab9144e.mp3');
-    audio.preload = 'auto';
-    audioRef.current = audio;
+    if (!IS_BOOT_PERF_LITE) {
+      const audio = new Audio('/assets/aistudio/undertale-flicker_cab9144e.mp3');
+      audio.preload = 'auto';
+      audioRef.current = audio;
 
-    spinnerTimerRef.current = window.setTimeout(() => {
-      setShowSpinner(true);
-    }, SPINNER_DELAY_MS);
+      spinnerTimerRef.current = window.setTimeout(() => {
+        setShowSpinner(true);
+      }, SPINNER_DELAY_MS);
+    }
 
     mainTimerRef.current = window.setTimeout(triggerExit, BOOT_DURATION_MS);
 
@@ -102,58 +107,30 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
       aria-live="polite"
       aria-label="Loading Frosted"
       onClick={triggerExit}
-      className={`fixed inset-0 z-[99999] flex flex-col items-center justify-center bg-black select-none transition-opacity duration-[400ms] ease-out ${isFading && !holdBlackOnComplete ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}
+      className={`fixed inset-0 z-[99999] flex flex-col items-center justify-center bg-[#000000] select-none overflow-hidden transition-opacity duration-[400ms] ease-out ${
+        isFading && !holdBlackOnComplete ? 'opacity-0 pointer-events-none' : 'opacity-100'
+      }`}
     >
       <div
-        className={`flex flex-col items-center justify-center gap-16 sm:gap-20 transition-opacity duration-[400ms] ease-out ${isFading ? 'opacity-0' : 'opacity-100'}`}
+        className={`relative z-10 flex flex-col items-center justify-center gap-14 sm:gap-16 transition-opacity duration-[400ms] ease-out ${
+          isFading ? 'opacity-0' : 'opacity-100'
+        }`}
       >
-        {/* Frosted snowflake mark - follows accent color */}
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          viewBox="0 0 64 64"
-          aria-hidden="true"
-          className="w-20 h-20 sm:w-24 sm:h-24 text-[var(--brand-blue)] drop-shadow-[0_0_22px_var(--brand-blue-glow)]"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="3.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <defs>
-            <radialGradient id="loading-glow" cx="50%" cy="50%" r="50%" fx="50%" fy="50%">
-              <stop offset="0%" stopColor="currentColor" stopOpacity="0.75" />
-              <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-            </radialGradient>
-          </defs>
-          <g>
-            {/* Outer branches */}
-            {[0, 60, 120, 180, 240, 300].map((angle) => (
-              <g key={`main-outer-${angle}`} transform={`rotate(${angle} 32 32)`}>
-                <line x1="32" y1="32" x2="32" y2="6" />
-                <line x1="32" y1="16" x2="26" y2="14" strokeWidth="2.2" />
-                <line x1="32" y1="16" x2="38" y2="14" strokeWidth="2.2" />
-                <line x1="32" y1="24" x2="27.5" y2="22.5" strokeWidth="1.8" />
-                <line x1="32" y1="24" x2="36.5" y2="22.5" strokeWidth="1.8" />
-              </g>
-            ))}
-            {/* Inner branches */}
-            {[30, 90, 150, 210, 270, 330].map((angle) => (
-              <g key={`main-inner-${angle}`} transform={`rotate(${angle} 32 32)`}>
-                <line x1="32" y1="32" x2="32" y2="14" strokeWidth="2.4" />
-                <line x1="32" y1="22" x2="28.5" y2="20.5" strokeWidth="1.8" />
-                <line x1="32" y1="22" x2="35.5" y2="20.5" strokeWidth="1.8" />
-              </g>
-            ))}
-            {/* Center glow */}
-            <circle cx="32" cy="32" r="4.5" fill="url(#loading-glow)" opacity="0.7">
-              <animate attributeName="opacity" values="0.35;0.85;0.35" dur="2.8s" repeatCount="indefinite" />
-            </circle>
-            <circle cx="32" cy="32" r="1.8" fill="currentColor" opacity="0.95" />
-          </g>
-        </svg>
+        {/* Pure crisp white hexagonal snowflake — zero color glow or neon aura */}
+        <div className={`relative flex items-center justify-center ${IS_BOOT_PERF_LITE ? '' : 'motion-safe:animate-[winBootLogoIn_640ms_cubic-bezier(0.22,1,0.36,1)_both]'}`}>
+          <FrostedSnowflake
+            strokeWidthScale={1}
+            className={`w-20 h-20 sm:w-24 sm:h-24 text-white ${IS_BOOT_PERF_LITE ? '' : 'motion-safe:animate-[winBootSnowDrift_18s_linear_infinite]'}`}
+          />
+        </div>
 
-        {/* Minimal orbiting dot ring — appears after 2s */}
-        <div aria-hidden="true" className="relative w-9 h-9 sm:w-10 sm:h-10">
+        {/* Minimal crisp white orbiting dot ring — appears after 2s */}
+        <div
+          aria-hidden="true"
+          className={`relative w-8 h-8 sm:w-9 sm:h-9 transition-opacity duration-300 ease-out ${
+            showSpinner ? 'opacity-100' : 'opacity-0'
+          }`}
+        >
           {showSpinner && (
             <>
               {DOT_DELAYS_MS.map((delayMs) => (
@@ -165,7 +142,7 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
                     opacity: 0,
                   }}
                 >
-                  <span className="block mx-auto w-[4.5px] h-[4.5px] sm:w-[5px] sm:h-[5px] rounded-full bg-white/90" />
+                  <span className="block mx-auto w-[4px] h-[4px] sm:w-[4.5px] sm:h-[4.5px] rounded-full bg-white/95" />
                 </span>
               ))}
               <span className="hidden motion-reduce:block absolute inset-0 rounded-full border-2 border-white/25 border-t-white" />

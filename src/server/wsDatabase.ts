@@ -53,16 +53,28 @@ export interface PendingSignal {
 
 // Ephemeral in-memory state (presence, voice/video rooms, typing & WebRTC signaling; chat history lives in Firebase)
 const DISCONNECT_GRACE_MS = 60000;
+const USER_TTL_MS = 5 * 60 * 1000;
+const SIGNAL_TTL_MS = 25000;
+
+export function isMediaChannel(channel?: string | null): boolean {
+  return channel === 'voice-general' || channel === 'video-general';
+}
 
 export class WebSocketDatabase {
   public users: Map<string, DbUser> = new Map();
   public pendingSignals: Map<string, PendingSignal[]> = new Map(); // targetUserId -> signals
   public deletedMessageIds: Set<string> = new Set();
+  public usersVersion = 0;
 
   public channels = [
     { id: 'text-general', name: 'general', type: 'text' },
     { id: 'video-general', name: 'general', type: 'video' },
   ];
+
+  public bumpUsersVersion(): number {
+    this.usersVersion += 1;
+    return this.usersVersion;
+  }
 
   public markMessageDeleted(messageId: string): void {
     if (!messageId) return;
@@ -76,10 +88,13 @@ export class WebSocketDatabase {
   public getUsers(): DbUser[] {
     const now = Date.now();
     const active: DbUser[] = [];
-    this.users.forEach((u) => {
+    this.users.forEach((u, id) => {
       // 5 minutes TTL to prevent users from disappearing during idle or game sessions
-      if (now - (u.updated_at || 0) < 300000) {
+      if (now - (u.updated_at || 0) < USER_TTL_MS) {
         active.push(u);
+      } else {
+        this.users.delete(id);
+        this.pendingSignals.delete(id);
       }
     });
     return active.sort((a, b) => {
@@ -98,6 +113,16 @@ export class WebSocketDatabase {
 
   public deleteUser(userId: string): void {
     this.users.delete(userId);
+    this.pendingSignals.delete(userId);
+    this.bumpUsersVersion();
+  }
+
+  public clearOtherScreenSharers(activeSharerId: string): void {
+    this.users.forEach((u, uid) => {
+      if (uid !== activeSharerId && u.is_screen_sharing) {
+        u.is_screen_sharing = false;
+      }
+    });
   }
 
   public upsertUser(user: DbUser): void {
@@ -105,22 +130,32 @@ export class WebSocketDatabase {
     const updated: DbUser = {
       ...(existing || {}),
       ...user,
+      id: user.id,
       updated_at: Date.now(),
     };
     this.users.set(user.id, updated);
+    this.bumpUsersVersion();
   }
 
   public addPendingSignal(signal: PendingSignal): void {
-    const list = this.pendingSignals.get(signal.targetUserId) || [];
-    list.push(signal);
-    if (list.length > 50) list.shift();
-    this.pendingSignals.set(signal.targetUserId, list);
+    const now = Date.now();
+    const existing = this.pendingSignals.get(signal.targetUserId) || [];
+    const fresh = existing.filter((s) => now - (s.timestamp || 0) < SIGNAL_TTL_MS);
+    fresh.push({ ...signal, timestamp: signal.timestamp || now });
+    if (fresh.length > 60) fresh.splice(0, fresh.length - 60);
+    this.pendingSignals.set(signal.targetUserId, fresh);
   }
 
   public popPendingSignals(targetUserId: string): PendingSignal[] {
-    const list = this.pendingSignals.get(targetUserId) || [];
+    const list = this.pendingSignals.get(targetUserId);
     this.pendingSignals.delete(targetUserId);
-    return list;
+    if (!list || list.length === 0) return [];
+    const now = Date.now();
+    return list.filter((s) => now - (s.timestamp || 0) < SIGNAL_TTL_MS);
+  }
+
+  public clearPendingSignals(targetUserId: string): void {
+    this.pendingSignals.delete(targetUserId);
   }
 }
 
@@ -132,6 +167,10 @@ type ClientTransport =
   | { kind: 'io'; socket: Socket }
   | { kind: 'ws'; socket: RawWebSocket };
 const userTransportsMap = new Map<string, Set<ClientTransport>>();
+
+function isTransportOpen(t: ClientTransport): boolean {
+  return t.kind === 'io' ? t.socket.connected : t.socket.readyState === RawWebSocket.OPEN;
+}
 
 function sendOverTransport(t: ClientTransport, payload: any): boolean {
   try {
@@ -152,24 +191,53 @@ function sendOverTransport(t: ClientTransport, payload: any): boolean {
   }
 }
 
+export function hasActiveTransports(userId: string): boolean {
+  const transports = userTransportsMap.get(userId);
+  if (!transports || transports.size === 0) return false;
+  for (const t of Array.from(transports)) {
+    if (isTransportOpen(t)) return true;
+    transports.delete(t);
+  }
+  if (transports.size === 0) {
+    userTransportsMap.delete(userId);
+  }
+  return false;
+}
+
 export function sendToUserSockets(targetUserId: string, payload: any): boolean {
   if (!targetUserId) return false;
   const transports = userTransportsMap.get(targetUserId);
   if (!transports || transports.size === 0) return false;
   let delivered = false;
-  transports.forEach((t) => {
+  for (const t of Array.from(transports)) {
+    if (!isTransportOpen(t)) {
+      transports.delete(t);
+      continue;
+    }
     if (sendOverTransport(t, payload)) {
       delivered = true;
+    } else {
+      transports.delete(t);
     }
-  });
+  }
+  if (transports.size === 0) {
+    userTransportsMap.delete(targetUserId);
+  }
   return delivered;
 }
 
-export function broadcastWss(payload: any) {
-  activeIo?.emit('message', payload);
+export function broadcastWss(payload: any, excludeTransport?: ClientTransport) {
+  const serialized = typeof payload === 'string' ? payload : JSON.stringify(payload);
+  if (activeIo) {
+    if (excludeTransport?.kind === 'io') {
+      excludeTransport.socket.broadcast.emit('message', payload);
+    } else {
+      activeIo.emit('message', payload);
+    }
+  }
   if (rawWss) {
-    const serialized = typeof payload === 'string' ? payload : JSON.stringify(payload);
     rawWss.clients.forEach((client) => {
+      if (excludeTransport?.kind === 'ws' && client === excludeTransport.socket) return;
       if (client.readyState === RawWebSocket.OPEN) {
         try {
           client.send(serialized);
@@ -179,18 +247,56 @@ export function broadcastWss(payload: any) {
   }
 }
 
+function broadcastMediaPacketToRoom(outbound: any, fromUserId: string | null, senderTransport: ClientTransport) {
+  const serialized = JSON.stringify(outbound);
+  const deliveredSockets = new Set<any>();
+
+  userTransportsMap.forEach((transports, uid) => {
+    if (fromUserId && uid === fromUserId) return;
+    const u = globalWsDb.getUser(uid);
+    if (!u || !isMediaChannel(u.current_channel)) return;
+
+    for (const t of Array.from(transports)) {
+      if (t === senderTransport) continue;
+      if (!isTransportOpen(t)) {
+        transports.delete(t);
+        continue;
+      }
+      if (deliveredSockets.has(t.socket)) continue;
+      deliveredSockets.add(t.socket);
+      try {
+        if (t.kind === 'io') {
+          t.socket.emit('media_packet', outbound);
+        } else {
+          t.socket.send(serialized);
+        }
+      } catch {
+        transports.delete(t);
+      }
+    }
+    if (transports.size === 0) {
+      userTransportsMap.delete(uid);
+    }
+  });
+}
+
 export function broadcastTable(tableName: string, data: any) {
   broadcastWss({
     type: 'DB_SYNC',
     table: tableName,
     data: Array.isArray(data) ? data : [],
+    version: tableName === 'users' ? globalWsDb.usersVersion : undefined,
     timestamp: Date.now(),
   });
 }
 
 const disconnectTimers = new Map<string, NodeJS.Timeout>();
 
-function broadcastMediaPresence(type: 'USER_JOINED_MEDIA' | 'USER_LEFT_MEDIA' | 'USER_MEDIA_UPDATE', userId: string, channel: string) {
+export function broadcastMediaPresence(
+  type: 'USER_JOINED_MEDIA' | 'USER_LEFT_MEDIA' | 'USER_MEDIA_UPDATE',
+  userId: string,
+  channel: string
+) {
   broadcastWss({
     type,
     userId,
@@ -199,20 +305,16 @@ function broadcastMediaPresence(type: 'USER_JOINED_MEDIA' | 'USER_LEFT_MEDIA' | 
   });
 }
 
-function broadcastRtcPresence(userId: string, channel: string) {
-  broadcastWss({
-    type: 'RTC_PRESENCE',
-    userId,
-    channel,
-    timestamp: Date.now(),
-  });
-}
-
-function attachSharedConnection(transport: ClientTransport, registerClose: (cb: () => void) => void, registerMessage: (cb: (msg: any) => void) => void): void {
+function attachSharedConnection(
+  transport: ClientTransport,
+  registerClose: (cb: () => void) => void,
+  registerMessage: (cb: (msg: any) => void) => void
+): void {
   let boundUserId: string | null = null;
 
   sendOverTransport(transport, {
     type: 'DB_INIT',
+    usersVersion: globalWsDb.usersVersion,
     tables: {
       users: globalWsDb.getUsers(),
       channels: globalWsDb.channels,
@@ -232,7 +334,7 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
       switch (msg?.type) {
         case 'REGISTER_USER': {
           if (msg.user && msg.user.id) {
-            const uId: string = msg.user.id;
+            const uId: string = String(msg.user.id);
             const prevBoundId = boundUserId;
             const replacedId: string | undefined =
               typeof msg.replacesUserId === 'string' && msg.replacesUserId && msg.replacesUserId !== uId
@@ -241,6 +343,7 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
                 ? prevBoundId
                 : undefined;
 
+            let removedReplaced = false;
             if (replacedId) {
               if (disconnectTimers.has(replacedId)) {
                 clearTimeout(disconnectTimers.get(replacedId)!);
@@ -256,9 +359,12 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
               if (!userTransportsMap.has(replacedId) || replacedId === msg.replacesUserId) {
                 const staleUser = globalWsDb.getUser(replacedId);
                 const staleChannel = staleUser?.current_channel;
-                globalWsDb.deleteUser(replacedId);
-                if (staleChannel === 'video-general' || staleChannel === 'voice-general') {
-                  broadcastMediaPresence('USER_LEFT_MEDIA', replacedId, staleChannel);
+                if (staleUser) {
+                  globalWsDb.deleteUser(replacedId);
+                  removedReplaced = true;
+                }
+                if (isMediaChannel(staleChannel)) {
+                  broadcastMediaPresence('USER_LEFT_MEDIA', replacedId, staleChannel!);
                 }
               }
             }
@@ -276,17 +382,33 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
             userTransportsMap.get(uId)!.add(transport);
 
             const existingUser = globalWsDb.getUser(uId);
+            const oldChannel = existingUser?.current_channel;
             const userObj: DbUser = {
               id: uId,
               username: msg.user.username || existingUser?.username || 'Player',
               avatar_color: msg.user.avatar_color || existingUser?.avatar_color || '#0066ff',
               avatar_url: msg.user.avatar_url ?? existingUser?.avatar_url ?? '',
               current_channel: msg.user.current_channel || existingUser?.current_channel || 'text-general',
-              is_speaking: msg.user.is_speaking !== undefined ? Boolean(msg.user.is_speaking) : Boolean(existingUser?.is_speaking),
-              is_muted: msg.user.is_muted !== undefined ? Boolean(msg.user.is_muted) : Boolean(existingUser?.is_muted),
-              is_deafened: msg.user.is_deafened !== undefined ? Boolean(msg.user.is_deafened) : Boolean(existingUser?.is_deafened),
-              has_video: msg.user.has_video !== undefined ? Boolean(msg.user.has_video) : Boolean(existingUser?.has_video),
-              is_screen_sharing: msg.user.is_screen_sharing !== undefined ? Boolean(msg.user.is_screen_sharing) : Boolean(existingUser?.is_screen_sharing),
+              is_speaking:
+                msg.user.is_speaking !== undefined
+                  ? Boolean(msg.user.is_speaking)
+                  : Boolean(existingUser?.is_speaking),
+              is_muted:
+                msg.user.is_muted !== undefined
+                  ? Boolean(msg.user.is_muted)
+                  : Boolean(existingUser?.is_muted),
+              is_deafened:
+                msg.user.is_deafened !== undefined
+                  ? Boolean(msg.user.is_deafened)
+                  : Boolean(existingUser?.is_deafened),
+              has_video:
+                msg.user.has_video !== undefined
+                  ? Boolean(msg.user.has_video)
+                  : Boolean(existingUser?.has_video),
+              is_screen_sharing:
+                msg.user.is_screen_sharing !== undefined
+                  ? Boolean(msg.user.is_screen_sharing)
+                  : Boolean(existingUser?.is_screen_sharing),
               activity: msg.user.activity ?? existingUser?.activity ?? '',
               typing_channel: msg.user.typing_channel ?? existingUser?.typing_channel ?? undefined,
               typing_at: msg.user.typing_at ?? existingUser?.typing_at ?? undefined,
@@ -297,6 +419,8 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
             if (activeBan) {
               if (existingUser) {
                 globalWsDb.deleteUser(uId);
+              }
+              if (existingUser || removedReplaced) {
                 broadcastTable('users', globalWsDb.getUsers());
               }
               sendOverTransport(transport, {
@@ -309,6 +433,10 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
                 timestamp: Date.now(),
               });
               break;
+            }
+
+            if (userObj.is_screen_sharing) {
+              globalWsDb.clearOtherScreenSharers(uId);
             }
 
             globalWsDb.upsertUser(userObj);
@@ -324,9 +452,10 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
               });
             }
 
-            if (userObj.current_channel === 'voice-general' || userObj.current_channel === 'video-general') {
+            if (isMediaChannel(userObj.current_channel)) {
               broadcastMediaPresence('USER_JOINED_MEDIA', uId, userObj.current_channel);
-              broadcastRtcPresence(uId, userObj.current_channel);
+            } else if (isMediaChannel(oldChannel)) {
+              broadcastMediaPresence('USER_LEFT_MEDIA', uId, oldChannel!);
             }
 
             const queued = globalWsDb.popPendingSignals(uId);
@@ -337,18 +466,21 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
 
         case 'SQL_UPDATE': {
           if (msg.table === 'users' && msg.id) {
-            const existing = globalWsDb.getUser(msg.id);
-            const activeBan = moderationStore.findActiveBan(msg.id, existing?.username || msg.set?.username);
+            const targetId = String(msg.id);
+            const patch = msg.set && typeof msg.set === 'object' ? { ...msg.set } : {};
+            delete patch.id; // Prevent overwriting user ID
+
+            const existing = globalWsDb.getUser(targetId);
+            const activeBan = moderationStore.findActiveBan(targetId, existing?.username || patch.username);
             if (activeBan) {
               if (existing) {
-                globalWsDb.deleteUser(msg.id);
+                globalWsDb.deleteUser(targetId);
                 broadcastTable('users', globalWsDb.getUsers());
               }
               break;
             }
             const oldChannel = existing?.current_channel || 'text-general';
             const updated: DbUser = {
-              id: msg.id,
               username: existing?.username || 'Player',
               avatar_color: existing?.avatar_color || '#0066ff',
               avatar_url: existing?.avatar_url || '',
@@ -360,7 +492,8 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
               is_screen_sharing: existing?.is_screen_sharing || false,
               activity: existing?.activity || '',
               ...existing,
-              ...msg.set,
+              ...patch,
+              id: targetId,
               updated_at: Date.now(),
             };
 
@@ -370,40 +503,44 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
               updated.is_speaking = false;
             }
 
-            if (msg.set?.is_screen_sharing) {
-              globalWsDb.users.forEach((u, uid) => {
-                if (uid !== msg.id && u.is_screen_sharing) {
-                  u.is_screen_sharing = false;
-                }
-              });
+            if (patch.is_screen_sharing) {
+              globalWsDb.clearOtherScreenSharers(targetId);
             }
 
             globalWsDb.upsertUser(updated);
             broadcastTable('users', globalWsDb.getUsers());
 
-            if (msg.set?.current_channel !== undefined && msg.set.current_channel !== oldChannel) {
-              if (msg.set.current_channel === 'voice-general' || msg.set.current_channel === 'video-general') {
-                broadcastMediaPresence('USER_JOINED_MEDIA', msg.id, msg.set.current_channel);
-                broadcastRtcPresence(msg.id, msg.set.current_channel);
-              }
-              if (oldChannel === 'voice-general' || oldChannel === 'video-general') {
-                broadcastMediaPresence('USER_LEFT_MEDIA', msg.id, oldChannel);
+            if (patch.current_channel !== undefined && patch.current_channel !== oldChannel) {
+              const joinedMedia = isMediaChannel(patch.current_channel);
+              const leftMedia = isMediaChannel(oldChannel);
+              if (joinedMedia && !leftMedia) {
+                broadcastMediaPresence('USER_JOINED_MEDIA', targetId, patch.current_channel);
+              } else if (leftMedia && !joinedMedia) {
+                broadcastMediaPresence('USER_LEFT_MEDIA', targetId, oldChannel);
+              } else if (joinedMedia) {
+                broadcastMediaPresence('USER_JOINED_MEDIA', targetId, patch.current_channel);
               }
             }
 
             if (
-              msg.set?.has_video !== undefined ||
-              msg.set?.is_muted !== undefined ||
-              msg.set?.is_screen_sharing !== undefined
+              patch.has_video !== undefined ||
+              patch.is_muted !== undefined ||
+              patch.is_screen_sharing !== undefined
             ) {
-              broadcastMediaPresence('USER_MEDIA_UPDATE', msg.id, updated.current_channel);
+              broadcastMediaPresence('USER_MEDIA_UPDATE', targetId, updated.current_channel);
             }
           }
           break;
         }
 
         case 'GET_USERS': {
-          broadcastTable('users', globalWsDb.getUsers());
+          sendOverTransport(transport, {
+            type: 'DB_SYNC',
+            table: 'users',
+            data: globalWsDb.getUsers(),
+            version: globalWsDb.usersVersion,
+            timestamp: Date.now(),
+          });
           break;
         }
 
@@ -435,7 +572,7 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
               });
               break;
             }
-            const msgId = row.id || ('msg-' + Date.now() + '-' + Math.random().toString(36).substr(2, 6));
+            const msgId = row.id || 'msg-' + Date.now() + '-' + Math.random().toString(36).substr(2, 6);
             if (globalWsDb.deletedMessageIds.has(msgId)) {
               break;
             }
@@ -450,7 +587,9 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
               attachment_url: row.attachment_url,
               attachment_type: row.attachment_type,
               attachment_name: row.attachment_name,
-              timestamp: row.timestamp || ('Today at ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })),
+              timestamp:
+                row.timestamp ||
+                'Today at ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
               created_at: Number(row.created_at) || Date.now(),
             };
             broadcastTable('messages', [newMsg]);
@@ -483,28 +622,27 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
           const fromId = msg.fromUserId || boundUserId;
           const toId = msg.targetUserId;
           if (toId && toId !== fromId) {
-            // Only route RTC signaling when both users are registered and share a media channel
-            const fromUser = globalWsDb.getUser(fromId);
+            // Treat voice-general and video-general as one shared media room; only drop if a registered user is explicitly offline
+            const fromUser = fromId ? globalWsDb.getUser(fromId) : null;
             const toUser = globalWsDb.getUser(toId);
-            if (fromUser && toUser) {
-              if (fromUser.current_channel !== toUser.current_channel) break;
-              if (fromUser.current_channel !== 'video-general' && fromUser.current_channel !== 'voice-general') break;
-            }
+            if (fromUser && fromUser.current_channel === 'offline') break;
+            if (toUser && toUser.current_channel === 'offline') break;
 
             const isVolatileAudio = msg.signal?.type === 'ws-audio';
             const signalPayload = {
-              type: 'RTC_SIGNAL',
+              type: 'RTC_SIGNAL' as const,
               fromUserId: fromId,
               targetUserId: toId,
               signal: msg.signal,
               sigId: isVolatileAudio ? undefined : msg.sigId,
+              timestamp: Date.now(),
             };
 
             const delivered = sendToUserSockets(toId, signalPayload);
 
             if (!delivered && !isVolatileAudio) {
               globalWsDb.addPendingSignal({
-                id: `sig-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                id: msg.sigId || `sig-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
                 fromUserId: fromId || 'anon',
                 targetUserId: toId,
                 type: 'RTC_SIGNAL',
@@ -521,23 +659,9 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
         case 'MEDIA_AUDIO':
         case 'MEDIA_STOP':
         case 'media_packet': {
-          const fromId = msg.fromUserId || boundUserId;
+          const fromId = msg.fromUserId || boundUserId || null;
           const outbound = { ...msg, fromUserId: fromId };
-          if (transport.kind === 'io') {
-            transport.socket.broadcast.emit('media_packet', outbound);
-            transport.socket.broadcast.emit('message', outbound);
-          } else {
-            activeIo?.emit('media_packet', outbound);
-            activeIo?.emit('message', outbound);
-          }
-          if (rawWss) {
-            const rawStr = JSON.stringify(outbound);
-            rawWss.clients.forEach((client) => {
-              if (client !== (transport.kind === 'ws' ? transport.socket : null) && client.readyState === RawWebSocket.OPEN) {
-                try { client.send(rawStr); } catch {}
-              }
-            });
-          }
+          broadcastMediaPacketToRoom(outbound, fromId, transport);
           break;
         }
 
@@ -548,34 +672,46 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
             const transports = userTransportsMap.get(uId);
             if (transports) {
               transports.delete(transport);
+              for (const t of Array.from(transports)) {
+                if (!isTransportOpen(t)) transports.delete(t);
+              }
               if (transports.size === 0) {
                 userTransportsMap.delete(uId);
               }
             }
-            const user = globalWsDb.getUser(uId);
-            const oldChannel = user?.current_channel;
-            globalWsDb.deleteUser(uId);
-            broadcastTable('users', globalWsDb.getUsers());
-            if (oldChannel === 'video-general' || oldChannel === 'voice-general') {
-              broadcastMediaPresence('USER_LEFT_MEDIA', uId, oldChannel);
+            // Only remove user if they have no other active tabs/sockets open
+            if (!hasActiveTransports(uId)) {
+              if (disconnectTimers.has(uId)) {
+                clearTimeout(disconnectTimers.get(uId)!);
+                disconnectTimers.delete(uId);
+              }
+              const user = globalWsDb.getUser(uId);
+              const oldChannel = user?.current_channel;
+              if (user) {
+                globalWsDb.deleteUser(uId);
+                broadcastTable('users', globalWsDb.getUsers());
+              }
+              if (isMediaChannel(oldChannel)) {
+                broadcastMediaPresence('USER_LEFT_MEDIA', uId, oldChannel!);
+              }
             }
           }
           break;
         }
 
         case 'RTC_PRESENCE': {
-          // Broadcast presence to all users in the same channel
           const channel = msg.channel;
-          const userId = msg.userId;
-
-          if (channel && userId) {
-            console.log(`[RTC_PRESENCE] User ${userId} joined media channel ${channel}`);
-            broadcastWss({
-              type: 'RTC_PRESENCE',
-              userId,
-              channel,
-              timestamp: Date.now(),
-            });
+          const userId = msg.userId || boundUserId;
+          if (channel && userId && isMediaChannel(channel)) {
+            broadcastWss(
+              {
+                type: 'RTC_PRESENCE',
+                userId,
+                channel,
+                timestamp: Date.now(),
+              },
+              transport
+            );
           }
           break;
         }
@@ -599,17 +735,27 @@ function attachSharedConnection(transport: ClientTransport, registerClose: (cb: 
     const transports = userTransportsMap.get(uId);
     if (!transports) return;
     transports.delete(transport);
+    for (const t of Array.from(transports)) {
+      if (!isTransportOpen(t)) transports.delete(t);
+    }
     if (transports.size === 0) {
       userTransportsMap.delete(uId);
+      if (disconnectTimers.has(uId)) {
+        clearTimeout(disconnectTimers.get(uId)!);
+      }
       const timer = setTimeout(() => {
         disconnectTimers.delete(uId);
-        if (userTransportsMap.has(uId)) return;
+        if (hasActiveTransports(uId)) return;
         const user = globalWsDb.getUser(uId);
         const oldChannel = user?.current_channel;
-        globalWsDb.deleteUser(uId);
-        broadcastTable('users', globalWsDb.getUsers());
-        if (oldChannel === 'video-general' || oldChannel === 'voice-general') {
-          broadcastMediaPresence('USER_LEFT_MEDIA', uId, oldChannel);
+        if (user) {
+          globalWsDb.deleteUser(uId);
+          broadcastTable('users', globalWsDb.getUsers());
+        } else {
+          globalWsDb.clearPendingSignals(uId);
+        }
+        if (isMediaChannel(oldChannel)) {
+          broadcastMediaPresence('USER_LEFT_MEDIA', uId, oldChannel!);
         }
       }, DISCONNECT_GRACE_MS);
       disconnectTimers.set(uId, timer);
@@ -661,7 +807,9 @@ export function initWebSocketDatabase(server: Server): void {
     );
     socket.on('media_packet', (data: any) => {
       try {
-        socket.broadcast.emit('media_packet', data);
+        if (!data || typeof data !== 'object') return;
+        const fromId = data.fromUserId || null;
+        broadcastMediaPacketToRoom(data, fromId, transport);
       } catch {}
     });
   });

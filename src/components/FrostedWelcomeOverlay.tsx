@@ -25,6 +25,7 @@ import {
 import { ACCENT_PRESETS, BG_SOLID_PRESETS, type ThemeConfig } from '../hooks/useThemeConfig';
 import { processAvatarImage, persistAvatarUrl } from '../utils/avatarUtils';
 import { UserAvatar } from './UserAvatar';
+import { FrostedSnowflake } from './FrostHubLogo';
 import type { AppTab } from './AppSidebar';
 
 interface FrostedWelcomeOverlayProps {
@@ -43,8 +44,6 @@ interface FrostedWelcomeOverlayProps {
 
 type SetupStep = 'black-wait' | 'welcome' | 'account' | 'theme' | 'profile' | 'tabs' | 'done-message';
 type FinishPhase = 'idle' | 'white-in' | 'white-out';
-
-const BRANCH_ANGLES = [0, 60, 120, 180, 240, 300] as const;
 
 const AVATAR_COLOR_OPTIONS = [
   '#0ea5e9',
@@ -364,42 +363,14 @@ export const FrostedWelcomeOverlay: React.FC<FrostedWelcomeOverlayProps> = ({
                 transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
                 className="flex flex-col items-center text-center max-w-md w-full"
               >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 64 64"
-                  aria-hidden="true"
-                  className="w-14 h-14 text-white mb-7 drop-shadow-[0_0_16px_rgba(255,255,255,0.25)]"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="3.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.9, rotate: -10 }}
+                  animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                  transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+                  className="mb-7 text-white"
                 >
-                  <defs>
-                    <radialGradient id="welcome-glow" cx="50%" cy="50%" r="50%" fx="50%" fy="50%">
-                      <stop offset="0%" stopColor="currentColor" stopOpacity="0.75" />
-                      <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-                    </radialGradient>
-                  </defs>
-                  {[0, 60, 120, 180, 240, 300].map((angle) => (
-                    <g key={angle} transform={`rotate(${angle} 32 32)`}>
-                      <line x1="32" y1="32" x2="32" y2="6" />
-                      <line x1="32" y1="16" x2="26" y2="14" strokeWidth="2.2" />
-                      <line x1="32" y1="16" x2="38" y2="14" strokeWidth="2.2" />
-                      <line x1="32" y1="24" x2="27.5" y2="22.5" strokeWidth="1.8" />
-                      <line x1="32" y1="24" x2="36.5" y2="22.5" strokeWidth="1.8" />
-                    </g>
-                  ))}
-                  {[30, 90, 150, 210, 270, 330].map((angle) => (
-                    <g key={`inner-${angle}`} transform={`rotate(${angle} 32 32)`}>
-                      <line x1="32" y1="32" x2="32" y2="14" strokeWidth="2.4" />
-                      <line x1="32" y1="22" x2="28.5" y2="20.5" strokeWidth="1.8" />
-                      <line x1="32" y1="22" x2="35.5" y2="20.5" strokeWidth="1.8" />
-                    </g>
-                  ))}
-                  <circle cx="32" cy="32" r="4.5" fill="url(#welcome-glow)" opacity="0.7" />
-                  <circle cx="32" cy="32" r="1.8" fill="currentColor" opacity="0.95" />
-                </svg>
+                  <FrostedSnowflake className="w-16 h-16 text-white" strokeWidthScale={1} />
+                </motion.div>
 
                 <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-white mb-9">
                   Welcome to Frosted
@@ -946,7 +917,7 @@ export const FrostedWelcomeOverlay: React.FC<FrostedWelcomeOverlayProps> = ({
                 className="text-center max-w-md px-4"
               >
                 <p className="text-2xl sm:text-3xl font-medium tracking-tight text-white leading-snug">
-                  Your all finished with the setup, now enjoy frosted
+                  You&apos;re all set. Enjoy Frosted.
                 </p>
               </motion.div>
             )}

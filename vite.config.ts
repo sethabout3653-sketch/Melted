@@ -76,12 +76,16 @@ export default defineConfig(({ mode }) => {
             }
             if (
               id.includes('/src/data/gnMathGames.json') ||
-              id.includes('/src/data/ugsGames.json') ||
-              id.includes('/src/data/ckvGames.json') ||
               id.includes('/src/data/luminBuiltinGames.json') ||
               id.includes('/src/data/gnMathFileMap.json')
             ) {
               return 'data-games';
+            }
+            if (
+              id.includes('/src/data/ugsGames.json') ||
+              id.includes('/src/data/ckvGames.json')
+            ) {
+              return 'data-games-extra';
             }
           },
         },

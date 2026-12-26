@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Award,
   Check,
@@ -22,7 +22,7 @@ import {
   type PublicModState,
   type UserRank,
 } from '../services/moderationClient';
-import { smoothEase } from '../utils/animations';
+import { frostInlineReveal, frostSectionSwap, snappySpring } from '../utils/animations';
 
 interface RankStudioViewProps {
   isHeadAdmin: boolean;
@@ -308,22 +308,22 @@ export const RankStudioView: React.FC<RankStudioViewProps> = ({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 h-full w-full overflow-y-auto">
-      <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-20 space-y-6">
+      <div className="max-w-[1280px] w-full mx-auto px-4 sm:px-6 lg:px-10 py-8 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-20 space-y-8">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-300 flex items-center justify-center shrink-0">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-full bg-amber-500/12 text-amber-600 dark:text-amber-300 flex items-center justify-center shrink-0">
               <UserCog className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                <h1 className="text-2xl font-semibold tracking-tight text-zinc-950 dark:text-white">
                   Ranks & Roles
                 </h1>
                 <RankPill rank={isHeadAdmin ? 'head_admin' : isAdmin ? 'admin' : 'member'} />
               </div>
-              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                Separate role assignment for Head Admin, Admin, Moderator, Member, and Peasant.
+              <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400">
+                Manage Head Admin, Admin, Moderator, Member, and Peasant roles.
               </p>
             </div>
           </div>
@@ -332,7 +332,7 @@ export const RankStudioView: React.FC<RankStudioViewProps> = ({
             type="button"
             disabled={busy}
             onClick={() => void handleSync()}
-            className="press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200/90 dark:border-white/[0.1] bg-white dark:bg-white/[0.04] hover:bg-slate-50 dark:hover:bg-white/[0.08] text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+            className="press inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-black/[0.045] hover:bg-black/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-xs font-medium text-zinc-700 dark:text-zinc-200 transition-colors cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
             <span>Sync</span>
@@ -340,11 +340,14 @@ export const RankStudioView: React.FC<RankStudioViewProps> = ({
         </div>
 
         {/* Feedback */}
+        <AnimatePresence initial={false}>
         {feedback && (
           <motion.div
-            initial={{ opacity: 0, y: -4 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.16, ease: smoothEase }}
+            key="rank-feedback-banner"
+            variants={frostInlineReveal}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
             className={`px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 border ${
               feedback.ok
                 ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
@@ -357,13 +360,17 @@ export const RankStudioView: React.FC<RankStudioViewProps> = ({
             </button>
           </motion.div>
         )}
+        </AnimatePresence>
 
         {/* 5-Tier Ladder & Filter Bar */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-          <button
+          <motion.button
             type="button"
+            whileHover={{ y: -2 }}
+            whileTap={{ scale: 0.96 }}
+            transition={snappySpring}
             onClick={() => setFilterRank('all')}
-            className={`text-left p-3 rounded-2xl border transition-all cursor-pointer ${
+            className={`text-left p-3 rounded-2xl border transition-colors cursor-pointer ${
               filterRank === 'all'
                 ? 'border-[var(--brand-blue)] bg-[var(--brand-blue)]/[0.08]'
                 : 'border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-white/[0.03] hover:bg-slate-50 dark:hover:bg-white/[0.05]'
@@ -376,17 +383,20 @@ export const RankStudioView: React.FC<RankStudioViewProps> = ({
             <div className="mt-1 text-lg font-bold text-slate-900 dark:text-white tabular-nums">
               {directory.length}
             </div>
-          </button>
+          </motion.button>
 
           {RANK_META.map((tier) => {
             const Icon = tier.icon;
             const active = filterRank === tier.rank;
             return (
-              <button
+              <motion.button
                 key={tier.rank}
                 type="button"
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.96 }}
+                transition={snappySpring}
                 onClick={() => setFilterRank(active ? 'all' : tier.rank)}
-                className={`text-left p-3 rounded-2xl border transition-all cursor-pointer ${
+                className={`text-left p-3 rounded-2xl border transition-colors cursor-pointer ${
                   active
                     ? tier.cardAccent
                     : 'border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-white/[0.03] hover:bg-slate-50 dark:hover:bg-white/[0.05]'
@@ -399,7 +409,7 @@ export const RankStudioView: React.FC<RankStudioViewProps> = ({
                 <div className="mt-1 text-lg font-bold text-slate-900 dark:text-white tabular-nums">
                   {countsByRank[tier.rank]}
                 </div>
-              </button>
+              </motion.button>
             );
           })}
         </div>
@@ -420,8 +430,14 @@ export const RankStudioView: React.FC<RankStudioViewProps> = ({
             </div>
 
             {/* Direct @username lookup card when typing an offline or unlisted user */}
+            <AnimatePresence initial={false}>
             {cleanTypedTarget.length >= 2 && !hasExactMatchInList && (
-              <button
+              <motion.button
+                key="direct-lookup-card"
+                variants={frostInlineReveal}
+                initial="hidden"
+                animate="visible"
+                exit="exit"
                 type="button"
                 onClick={() =>
                   setSelectedTarget({
@@ -441,8 +457,9 @@ export const RankStudioView: React.FC<RankStudioViewProps> = ({
                   </div>
                 </div>
                 <RankPill rank={resolveRankFromState(cleanTypedTarget, modState)} />
-              </button>
+              </motion.button>
             )}
+            </AnimatePresence>
 
             <div className="space-y-2">
               {filteredDirectory.length === 0 ? (
@@ -467,7 +484,7 @@ export const RankStudioView: React.FC<RankStudioViewProps> = ({
                           activity: entry.activity,
                         })
                       }
-                      className={`w-full text-left p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center gap-3 ${
+                      className={`press w-full text-left p-3.5 rounded-2xl border transition-colors cursor-pointer flex items-center gap-3 ${
                         isSelected
                           ? 'border-[var(--brand-blue)] bg-[var(--brand-blue)]/[0.07]'
                           : 'border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-white/[0.03] hover:bg-slate-50 dark:hover:bg-white/[0.06]'
@@ -525,8 +542,16 @@ export const RankStudioView: React.FC<RankStudioViewProps> = ({
 
           {/* Right: Dedicated 5-Rank Assigner Card */}
           <div className="lg:col-span-5">
+            <AnimatePresence mode="wait" initial={false}>
             {selectedEntry ? (
-              <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.09] bg-white dark:bg-white/[0.03] p-5 space-y-4 sticky top-4">
+              <motion.div
+                key={`assign-${selectedEntry.key}`}
+                variants={frostSectionSwap}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className="rounded-2xl border border-slate-200/80 dark:border-white/[0.09] bg-white dark:bg-white/[0.03] p-5 space-y-4 sticky top-4"
+              >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     {selectedEntry.avatarUrl ? (
@@ -614,7 +639,7 @@ export const RankStudioView: React.FC<RankStudioViewProps> = ({
                               type="button"
                               disabled={busy || isCurrent || locked}
                               onClick={() => void handleAssignRank(selectedEntry, tier.rank)}
-                              className={`w-full text-left p-3 rounded-xl border transition-all flex items-start gap-3 ${
+                              className={`w-full text-left p-3 rounded-xl border transition-colors flex items-start gap-3 ${
                                 isCurrent
                                   ? `${tier.cardAccent} cursor-default`
                                   : locked
@@ -656,9 +681,16 @@ export const RankStudioView: React.FC<RankStudioViewProps> = ({
                     </div>
                   );
                 })()}
-              </div>
+              </motion.div>
             ) : (
-              <div className="rounded-2xl border border-dashed border-slate-200 dark:border-white/[0.1] p-8 text-center space-y-2">
+              <motion.div
+                key="assign-empty"
+                variants={frostSectionSwap}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className="rounded-2xl border border-dashed border-slate-200 dark:border-white/[0.1] p-8 text-center space-y-2"
+              >
                 <UserCog className="w-7 h-7 text-slate-400 mx-auto" />
                 <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
                   Pick anyone on the left or type any @username
@@ -666,8 +698,9 @@ export const RankStudioView: React.FC<RankStudioViewProps> = ({
                 <p className="text-xs text-slate-400 dark:text-slate-500">
                   Assign Head Admin, Admin, Moderator, Member, or Peasant in one click — synced live everywhere.
                 </p>
-              </div>
+              </motion.div>
             )}
+            </AnimatePresence>
           </div>
         </div>
       </div>

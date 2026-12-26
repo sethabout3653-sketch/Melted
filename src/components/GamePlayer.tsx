@@ -6,9 +6,9 @@ import {
   Minimize2,
   X,
   AlertCircle,
-  ShieldAlert,
-  Gamepad2
 } from 'lucide-react';
+import { motion } from 'motion/react';
+import { modalBackdropVariants, modalPanelVariants } from '../utils/animations';
 import { GameItem, GameRatingInfo } from '../types/game';
 import {
   getPlayableGameUrl,
@@ -20,15 +20,11 @@ import {
   fetchSingleEsrbRating,
   getCachedGameRating,
 } from '../services/gameRatingService';
-import { EsrbBadge } from './EsrbBadge';
 import {
   launchInScramjetFrame,
   cleanupScramjetFrame,
 } from '../services/scramjetProxyService';
 import { storeGameSave, restoreAutoSaveToIframe, flushPendingSaves } from '../services/saveService';
-import { getGameControls } from '../services/gameControlsService';
-import { GameControlsOverlay } from './GameControlsOverlay';
-import { GameKeybindsModal } from './GameKeybindsModal';
 import { injectGameInputBridge } from '../utils/gameInputBridge';
 
 interface GamePlayerProps {
@@ -54,14 +50,11 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
   const [errorDetail, setErrorDetail] = useState<string>('');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isLoadingProxy, setIsLoadingProxy] = useState(false);
-  const [showKeybindsModal, setShowKeybindsModal] = useState(false);
-  const gameControls = getGameControls(game.name);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const prevGameIdRef = useRef<number | string | null>(null);
 
-  // Sync default proxy mode and fetch real ESRB rating whenever switching to a different game
   useEffect(() => {
     let active = true;
     const cached = game.rating || getCachedGameRating(game.name) || null;
@@ -90,7 +83,6 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
     };
   }, [game]);
 
-  // Background Auto-Save Sync Listener from Iframe Game Stream + YouTube Bot-Gate Bypass
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (!event.data || typeof event.data !== 'object') return;
@@ -112,7 +104,6 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
     };
   }, [game.id, game.name]);
 
-  // Screen Wake Lock & Inactivity Resume for Chromebooks (zero per-click IPC overhead)
   useEffect(() => {
     let wakeLockSentinel: any = null;
     let cancelled = false;
@@ -133,9 +124,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
             }
           }, { once: true });
         }
-      } catch {
-        // Silent fail
-      }
+      } catch {}
     };
 
     void requestWakeLock();
@@ -172,7 +161,6 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
     };
   }, []);
 
-  // Handle Fullscreen change listener
   useEffect(() => {
     const handleFullscreenChange = () => {
       setIsFullscreen(!!document.fullscreenElement);
@@ -181,7 +169,6 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
   }, []);
 
-  // Keyboard shortcut: Escape to close player, and refocus game only when focus drifted
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !document.fullscreenElement) {
@@ -199,7 +186,6 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
 
-  // Launch via Scramjet or Direct URL (strictly blocked until ageConfirmed is true)
   useEffect(() => {
     let active = true;
     setHasError(false);
@@ -228,11 +214,10 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
             onFrameCrash: () => {
               if (!active) return;
               setIsLoadingProxy(false);
-              setErrorDetail('The embedded page stopped responding inside the proxy frame.');
+              setErrorDetail('The game stopped responding.');
               setHasError(true);
             },
           });
-          if (!active) return;
         } catch (err: any) {
           console.warn('[GamePlayer] Scramjet launch error:', err);
           if (!active) return;
@@ -293,13 +278,13 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
   };
 
   useEffect(() => {
-    if (!ageConfirmed || hasError || showKeybindsModal) {
+    if (!ageConfirmed || hasError) {
       setEmbedCursorHidden(false);
     }
     return () => {
       setEmbedCursorHidden(false);
     };
-  }, [ageConfirmed, hasError, showKeybindsModal]);
+  }, [ageConfirmed, hasError]);
 
   if (!game) return null;
 
@@ -322,125 +307,84 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#05070c] p-0 sm:p-4">
-
-      {/* Outer Game Theater Frame: Edge-to-edge on mobile, theater framed on desktop */}
-      <div
+    <motion.div
+      variants={modalBackdropVariants}
+      initial="hidden"
+      animate="visible"
+      exit="exit"
+      className="fixed inset-0 z-[600] flex items-center justify-center bg-[#09090b] sm:p-5 lg:p-8"
+    >
+      <motion.div
         ref={containerRef}
+        variants={modalPanelVariants}
+        initial="hidden"
+        animate="visible"
+        exit="exit"
         className={`relative flex flex-col bg-black overflow-hidden ${
           isFullscreen
-            ? 'h-[100dvh] w-screen border-none rounded-none'
-            : 'w-full h-[100dvh] sm:h-auto sm:max-w-5xl sm:aspect-video sm:max-h-[85vh] bg-white dark:bg-slate-900 rounded-none sm:rounded-2xl shadow-2xl'
+            ? 'h-[100dvh] w-screen rounded-none'
+            : 'w-full h-[100dvh] sm:h-auto sm:max-w-5xl sm:aspect-video sm:max-h-[86vh] sm:rounded-2xl sm:shadow-2xl'
         }`}
       >
-
-        {/* Top Header Bar: ONLY shown when NOT fullscreen */}
+        {/* Minimal, calm top bar: just title & Close on mobile; quiet ghost actions on desktop */}
         {!isFullscreen && (
-          <div className="flex items-center justify-between px-3 sm:px-4 py-2 sm:py-3 pt-[max(0.5rem,env(safe-area-inset-top))] sm:pt-3 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800 select-none gap-2 shrink-0 transition-colors">
+          <div className="h-12 sm:h-13 px-4 sm:px-5 pt-[env(safe-area-inset-top)] bg-[#0f0f12] flex items-center justify-between gap-3 shrink-0 select-none box-content">
+            <h3 className="text-[14px] sm:text-[15px] font-medium text-white truncate min-w-0">
+              {game.name}
+            </h3>
 
-            {/* Left info */}
-            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl overflow-hidden bg-slate-900/90 dark:bg-[#0c0d14] shrink-0 border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-center p-1">
-                {(() => {
-                  const headerCover = (game.resolvedCover || game.cover || game.fallbackCover || '').trim();
-                  if (!headerCover) {
-                    return <Gamepad2 className="w-5 h-5 text-slate-400" />;
-                  }
-                  return (
-                    <img
-                      src={headerCover}
-                      alt={game.name}
-                      referrerPolicy="no-referrer"
-                      onError={(e) => {
-                        const fallback = (game.fallbackCover || '').trim();
-                        if (fallback && e.currentTarget.src !== fallback) {
-                          e.currentTarget.src = fallback;
-                        } else {
-                          e.currentTarget.style.display = 'none';
-                        }
-                      }}
-                      className="w-full h-full object-contain"
-                    />
-                  );
-                })()}
-              </div>
-              <div className="min-w-0 flex items-center gap-2.5">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <h3 className="font-extrabold text-slate-900 dark:text-white text-sm sm:text-base truncate font-heading">
-                      {game.name}
-                    </h3>
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate font-bold flex items-center gap-2">
-                    <span>{game.author ? `By ${game.author}` : game.category}</span>
-                    {ratingInfo?.descriptors && (
-                      <span className="hidden sm:inline text-slate-400 dark:text-slate-500 font-medium truncate">
-                        · {ratingInfo.descriptors}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                {ratingInfo && (
-                  <EsrbBadge rating={ratingInfo} className="w-[24px] sm:w-[26px] shrink-0" />
-                )}
-              </div>
-            </div>
-
-            {/* Right Controls */}
-            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-
-              {/* Favorite Button */}
+            <div className="flex items-center gap-1 shrink-0">
+              {/* Desktop-only quiet actions */}
               <button
                 type="button"
                 onClick={() => onToggleFavorite(game.id)}
-                className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl border transition-[transform,colors] duration-100 hover:scale-105 active:scale-95 cursor-pointer ${
+                aria-label={isFavorite ? 'Remove from saved' : 'Save game'}
+                title={isFavorite ? 'Saved' : 'Save'}
+                className={`hidden sm:flex w-9 h-9 items-center justify-center rounded-full transition-colors cursor-pointer ${
                   isFavorite
-                    ? 'bg-[var(--brand-blue)] text-white border-[var(--brand-blue)] shadow-md shadow-[var(--brand-blue-glow)]'
-                    : 'bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-[var(--brand-blue)] dark:hover:text-[var(--brand-blue)] border-slate-200 dark:border-slate-700 hover:border-blue-200 dark:hover:border-blue-700'
+                    ? 'text-rose-400 bg-rose-500/15'
+                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.08]'
                 }`}
-                title={isFavorite ? 'Saved to Favorites' : 'Add to Favorites'}
               >
                 <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
               </button>
 
-              {/* Reload button */}
               <button
                 type="button"
                 onClick={reloadGame}
-                className="min-w-[40px] min-h-[40px] flex items-center justify-center bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-[var(--brand-blue)] dark:hover:text-[var(--brand-blue)] rounded-xl border border-slate-200 dark:border-slate-700 transition-[transform,colors] duration-100 hover:scale-105 active:scale-95 cursor-pointer"
-                title="Reload game"
+                aria-label="Reload game"
+                title="Reload"
+                className="hidden sm:flex w-9 h-9 items-center justify-center rounded-full text-zinc-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
               >
                 <RotateCw className="w-4 h-4" />
               </button>
 
-              {/* Fullscreen button */}
               <button
                 type="button"
                 onClick={toggleFullscreen}
-                className="min-w-[40px] min-h-[40px] flex items-center justify-center bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-[var(--brand-blue)] dark:hover:text-[var(--brand-blue)] rounded-xl border border-slate-200 dark:border-slate-700 transition-[transform,colors] duration-100 hover:scale-105 active:scale-95 cursor-pointer"
-                title="Enter Fullscreen"
+                aria-label="Fullscreen"
+                title="Fullscreen"
+                className="hidden sm:flex w-9 h-9 items-center justify-center rounded-full text-zinc-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
               >
                 <Maximize2 className="w-4 h-4" />
               </button>
 
-              {/* Close button */}
               <button
                 type="button"
                 onClick={onClose}
-                className="min-w-[40px] min-h-[40px] flex items-center justify-center bg-[var(--brand-blue)] hover:bg-red-500 text-white font-bold rounded-xl transition-[transform,colors] duration-100 hover:scale-105 active:scale-95 cursor-pointer ml-0.5 border border-[var(--brand-blue)] hover:border-red-500 shadow-lg shadow-[var(--brand-blue-glow)]"
-                title="Close game (Esc)"
+                aria-label="Close game"
+                title="Close (Esc)"
+                className="press min-w-[40px] min-h-[40px] sm:w-9 sm:h-9 sm:min-w-0 sm:min-h-0 flex items-center justify-center rounded-full text-zinc-200 hover:text-white hover:bg-white/[0.1] transition-colors cursor-pointer -mr-1.5 sm:mr-0"
               >
-                <X className="w-4 h-4 stroke-[3]" />
+                <X className="w-5 h-5 sm:w-4 sm:h-4" />
               </button>
-
             </div>
-
           </div>
         )}
 
-        {/* Game Canvas Container: Isolated hardware layer for steady 60+ fps gameplay */}
+        {/* Pure full-area gameplay surface */}
         <div
-          className="relative flex-1 w-full h-full bg-black overflow-hidden"
+          className="relative flex-1 w-full min-h-0 bg-black overflow-hidden pb-[env(safe-area-inset-bottom)] sm:pb-0"
           style={{ contain: 'strict', isolation: 'isolate' }}
           onClick={() => {
             if (iframeRef.current && document.activeElement !== iframeRef.current) {
@@ -451,99 +395,69 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
             }
           }}
         >
-
-          {/* Floating exit fullscreen button (no backdrop-blur over gameplay surface) */}
+          {/* Quiet exit fullscreen trigger */}
           {isFullscreen && (
-            <div className="absolute top-3 right-3 z-30 opacity-90 sm:opacity-0 sm:hover:opacity-100 transition-opacity duration-150 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={reloadGame}
-                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl bg-black/90 hover:bg-black text-white hover:text-[var(--brand-blue)] border border-white/20 transition-colors cursor-pointer shadow-xl"
-                title="Reload Game"
-              >
-                <RotateCw className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={toggleFullscreen}
-                className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-black/90 hover:bg-black text-white hover:text-[var(--brand-blue)] border border-white/20 transition-colors cursor-pointer shadow-xl text-xs font-semibold"
-                title="Exit Fullscreen (Esc)"
-              >
-                <Minimize2 className="w-4 h-4 text-[var(--brand-blue)]" />
-                <span>Exit Fullscreen</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="absolute top-3 right-3 z-30 flex items-center gap-1.5 px-3.5 h-9 rounded-full bg-black/75 hover:bg-black text-white text-xs font-medium opacity-0 hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+              title="Exit fullscreen (Esc)"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>Exit</span>
+            </button>
           )}
 
-          {/* Interactive Age / Content Warning Gate (blocks iframe/port load until confirmed) */}
+          {/* Simple content warning gate */}
           {!ageConfirmed && ratingInfo && (
-            <div className="absolute inset-0 z-20 flex items-center justify-center p-4 sm:p-8 bg-black/95 overflow-y-auto">
-              <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 shadow-2xl text-center space-y-4">
-                <div className="flex items-center justify-center gap-3">
-                  <EsrbBadge rating={ratingInfo} className="w-[46px] shrink-0" />
-                  <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/35 text-amber-500 flex items-center justify-center">
-                    <ShieldAlert className="w-6 h-6" />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="text-[11px] font-black uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                    {ratingInfo.gateMinAge === '18+'
-                      ? '18+ Adults Only Content Warning'
-                      : '17+ Mature Content Warning'}
-                  </div>
-                  <h4 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white font-heading">
+            <div className="absolute inset-0 z-20 flex items-center justify-center p-6 bg-[#09090b]">
+              <div className="w-full max-w-sm text-center space-y-5">
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-amber-400">
+                    Rated {ratingInfo.gateMinAge === '18+' ? '18+' : '17+'}
+                  </p>
+                  <h4 className="text-xl font-semibold text-white">
                     {game.name}
                   </h4>
-                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-4">
+                  <p className="text-sm text-zinc-400 leading-relaxed">
                     {ratingInfo.warningMessage ||
-                      `Rated ${ratingInfo.code} (${ratingInfo.label})${ratingInfo.descriptors ? `: ${ratingInfo.descriptors}` : ''}.`}
+                      `This game may include mature content (${ratingInfo.descriptors || ratingInfo.label}).`}
                   </p>
                 </div>
 
-                {/* Real ESRB Content Descriptors */}
-                {ratingInfo.specialTags && ratingInfo.specialTags.length > 0 && (
-                  <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
-                    {ratingInfo.specialTags.map((tag) => (
-                      <span
-                        key={tag}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700"
-                      >
-                        {tag}
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-2">
+                <div className="flex items-center justify-center gap-3">
                   <button
                     type="button"
                     onClick={onClose}
-                    className="sm:flex-1 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+                    className="press px-5 h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-white text-sm font-medium transition-colors cursor-pointer"
                   >
-                    Go Back
+                    Go back
                   </button>
                   <button
                     type="button"
                     onClick={() => setAgeConfirmed(true)}
-                    className="sm:flex-[2] px-4 py-2.5 rounded-xl bg-[var(--brand-blue)] hover:bg-[var(--brand-blue-hover)] text-white text-xs sm:text-sm font-extrabold shadow-lg shadow-[var(--brand-blue-glow)] transition-all cursor-pointer"
+                    className="press px-5 h-10 rounded-full bg-white hover:bg-zinc-200 text-zinc-950 text-sm font-semibold transition-colors cursor-pointer"
                   >
-                    {ratingInfo.gateMinAge === '18+'
-                      ? 'I understand and am 18+'
-                      : 'I understand and am 17+'}
+                    Continue
                   </button>
                 </div>
               </div>
             </div>
           )}
 
-          {/* Iframe (strictly rendered only after ageConfirmed) */}
+          {/* Game Iframe */}
           {ageConfirmed && (useScramjet || directUrl) && (
             <iframe
               data-frosthub-embed="true"
               key={`${game.id}-${useScramjet ? 'sj' : 'direct'}-${reloadNonce}`}
               ref={iframeRef}
-              src={useScramjet ? undefined : (reloadNonce > 0 && directUrl ? `${directUrl}${directUrl.includes('?') ? '&' : '?'}reload=${reloadNonce}` : directUrl || undefined)}
+              src={
+                useScramjet
+                  ? undefined
+                  : reloadNonce > 0 && directUrl
+                    ? `${directUrl}${directUrl.includes('?') ? '&' : '?'}reload=${reloadNonce}`
+                    : directUrl || undefined
+              }
               title={game.name}
               tabIndex={0}
               loading="eager"
@@ -572,7 +486,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
                             Boolean(doc.querySelector('script[src*="/assets/index-"], script[src*="/src/main.tsx"]')));
                         if (isSpaClone || bodyText.includes('This page could not load inside the proxy frame')) {
                           setHasError(true);
-                          setErrorDetail('Proxy route escaped to app shell. Click Try again to reload cleanly.');
+                          setErrorDetail('Try reloading the game.');
                           return;
                         }
                         if (
@@ -580,7 +494,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
                           bodyText.includes("Page couldn't load")
                         ) {
                           setHasError(true);
-                          setErrorDetail(bodyText.slice(0, 200));
+                          setErrorDetail('This game could not load right now.');
                           return;
                         }
                         injectGameInputBridge(doc, win);
@@ -606,7 +520,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
                             return;
                           }
                           setHasError(true);
-                          setErrorDetail('Game proxy endpoint returned the app shell instead of game files.');
+                          setErrorDetail('Try reloading the game.');
                           return;
                         }
                         import('../utils/scaffolding-loader').then(({ injectScaffolding }) => {
@@ -615,9 +529,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
                         injectGameInputBridge(doc, win);
                         attachIframeCursorBridge(doc);
                       }
-                    } catch {
-                      // Cross-origin frames restrict document access by browser security design; ignore silently.
-                    }
+                    } catch {}
                   }
 
                   try {
@@ -633,63 +545,48 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
             />
           )}
 
-          {/* Loading overlay while Scramjet initializes & connects */}
+          {/* Quiet loading indicator */}
           {ageConfirmed && isLoadingProxy && !hasError && (
-            <div className="absolute inset-0 bg-slate-950/90 flex flex-col items-center justify-center p-6 text-center z-10 pointer-events-none">
-              <div className="w-10 h-10 rounded-full border-2 border-slate-700 border-t-[var(--brand-blue)] animate-spin mb-3" />
-              <p className="text-xs font-semibold text-slate-300 tracking-wide">
+            <div className="absolute inset-0 bg-[#09090b] flex flex-col items-center justify-center p-6 text-center z-10 pointer-events-none">
+              <div className="w-8 h-8 rounded-full border-2 border-white/15 border-t-white animate-spin mb-3" />
+              <p className="text-xs font-medium text-zinc-400">
                 Loading {game.name}...
               </p>
             </div>
           )}
 
-          {/* Fallback */}
+          {/* Simple error state */}
           {hasError && (
-            <div className="absolute inset-0 bg-white/95 dark:bg-slate-950/95 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center z-20 space-y-4">
-              <div className="w-12 h-12 rounded-2xl bg-red-500/10 border border-red-500/30 flex items-center justify-center text-red-500 dark:text-red-400">
-                <AlertCircle className="w-6 h-6" />
-              </div>
-              <div>
-                <h4 className="text-base font-bold text-slate-900 dark:text-white font-heading">
-                  This game didn&rsquo;t load
+            <div className="absolute inset-0 bg-[#09090b] flex flex-col items-center justify-center p-6 text-center z-20 space-y-4">
+              <AlertCircle className="w-8 h-8 text-zinc-500" />
+              <div className="space-y-1">
+                <h4 className="text-base font-medium text-white">
+                  Couldn&rsquo;t load {game.name}
                 </h4>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm leading-relaxed">
-                  {errorDetail || 'The game’s server may be blocking embeds. Please try again.'}
+                <p className="text-sm text-zinc-400 max-w-xs">
+                  {errorDetail || 'Please try again in a moment.'}
                 </p>
               </div>
-              <div className="flex items-center gap-3 pt-2">
+              <div className="flex items-center gap-3 pt-1">
                 <button
+                  type="button"
+                  onClick={onClose}
+                  className="press px-5 h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-white text-sm font-medium transition-colors cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
                   onClick={reloadGame}
-                  className="press px-4 py-2 bg-[var(--brand-blue)] hover:bg-[var(--brand-blue-hover)] text-white text-xs font-bold rounded-xl transition-all cursor-pointer shadow-lg shadow-[var(--brand-blue-glow)]"
+                  className="press px-5 h-10 rounded-full bg-white hover:bg-zinc-200 text-zinc-950 text-sm font-semibold transition-colors cursor-pointer"
                 >
                   Try again
                 </button>
               </div>
             </div>
           )}
-
-          {/* On-Screen Mobile Controls Overlay & PC Keybinds Button */}
-          {ageConfirmed && (
-            <GameControlsOverlay
-              controls={gameControls}
-              iframeRef={iframeRef}
-              onOpenKeybindsModal={() => setShowKeybindsModal(true)}
-            />
-          )}
-
-          {/* Keybinds Modal */}
-          {showKeybindsModal && (
-            <GameKeybindsModal
-              controls={gameControls}
-              gameName={game.name}
-              onClose={() => setShowKeybindsModal(false)}
-            />
-          )}
-
         </div>
-
-      </div>
-
-    </div>
+      </motion.div>
+    </motion.div>
   );
 };

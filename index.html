@@ -13,6 +13,56 @@
           }
         } catch(e){}
         try {
+          var rawCfg = localStorage.getItem('frosted_theme_config');
+          if (rawCfg) {
+            var cfg = JSON.parse(rawCfg);
+            var rootStyle = document.documentElement.style;
+            if (cfg && typeof cfg.accentColor === 'string' && cfg.accentColor.trim()) {
+              var ac = cfg.accentColor.trim();
+              rootStyle.setProperty('--brand-blue', ac);
+              rootStyle.setProperty('--brand-blue-hover', (typeof cfg.accentHover === 'string' && cfg.accentHover.trim()) ? cfg.accentHover.trim() : ac);
+              rootStyle.setProperty('--brand-blue-glow', (typeof cfg.accentGlow === 'string' && cfg.accentGlow.trim()) ? cfg.accentGlow.trim() : ac + '47');
+              rootStyle.setProperty('--brand-accent-tint', 'color-mix(in srgb, ' + ac + ' 78%, #ffffff)');
+            }
+          } else {
+            var rootDef = document.documentElement.style;
+            rootDef.setProperty('--brand-blue', '#0ea5e9');
+            rootDef.setProperty('--brand-blue-hover', '#0284c7');
+            rootDef.setProperty('--brand-blue-glow', 'rgba(14, 165, 233, 0.28)');
+            rootDef.setProperty('--brand-accent-tint', 'color-mix(in srgb, #0ea5e9 78%, #ffffff)');
+          }
+        } catch(e){}
+        try {
+          var manualPerf = null;
+          try { manualPerf = localStorage.getItem('frosthub_perf_lite'); } catch(e) {}
+          var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+          var isCrOS = /\bCrOS\b/i.test(ua);
+          var isEchoOrSilk = /\b(Silk|Echo|Kindle|Fire|AEO[A-Z0-9]*|AFT[A-Z0-9]*|KF[A-Z0-9]+|Vega|SmartTV|SMART-TV)\b/i.test(ua);
+          var devMem = (typeof navigator !== 'undefined' && navigator.deviceMemory) || 0;
+          var cores = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 0;
+          var isAndroidArm = /\bAndroid\b|\bLinux arm|\baarch64\b|\barmv\d+/i.test(ua);
+          var isAndroidWebView = /;\s*wv\)|Android.*Version\/\d/i.test(ua);
+          var maxTouch = (typeof navigator !== 'undefined' && navigator.maxTouchPoints) || 0;
+          var hasTouch = maxTouch > 0 || (typeof window !== 'undefined' && 'ontouchstart' in window);
+          var isLinuxTouchKiosk = /\bLinux\b/i.test(ua) && !/\bCrOS\b/i.test(ua) && hasTouch;
+          var isKioskDisplay = hasTouch && (isAndroidArm || isLinuxTouchKiosk) && ((cores > 0 && cores <= 8) || (devMem > 0 && devMem <= 4) || isLinuxTouchKiosk);
+          var isLowPower =
+            manualPerf === 'true'
+              ? true
+              : manualPerf === 'false'
+                ? false
+                : isCrOS ||
+                  isEchoOrSilk ||
+                  isAndroidWebView ||
+                  isKioskDisplay ||
+                  (devMem > 0 && devMem <= 2);
+          if (isLowPower) {
+            document.documentElement.classList.add('perf-lite');
+            document.documentElement.dataset.perfLite = 'true';
+            window.__frostIsPerfLite = true;
+          }
+        } catch(e){}
+        try {
           if (typeof WebSocket !== 'undefined' && !window.__frostWasmWsGuardInstalled) {
             window.__frostWasmWsGuardInstalled = true;
             var proto = WebSocket.prototype;
@@ -85,16 +135,16 @@
     <link rel="dns-prefetch" href="https://thumb.wikimedia.org" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="dns-prefetch" href="https://image.tmdb.org" />
-    <link rel="preconnect" href="https://image.tmdb.org" crossorigin />
-    <link rel="dns-prefetch" href="https://api.themoviedb.org" />
-    <link rel="preconnect" href="https://api.themoviedb.org" crossorigin />
     <link rel="dns-prefetch" href="https://fonts.googleapis.com" />
     <link rel="dns-prefetch" href="https://fonts.gstatic.com" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Google+Sans:ital,opsz,wght,GRAD@0,17..18,400..700,-50..200;1,17..18,400..700,-50..200&display=swap" rel="stylesheet" />
-    <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Outfit:wght@400;500;600;700&family=Pixelify+Sans:wght@400;500;600;700&family=VT323&display=swap" rel="stylesheet" />
+    <script>
+      if (!window.__frostIsPerfLite) {
+        document.write('<link href="https://fonts.googleapis.com/css2?family=Google+Sans:ital,opsz,wght,GRAD@0,17..18,400..700,-50..200;1,17..18,400..700,-50..200&display=swap" rel="stylesheet" />');
+        document.write('<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Outfit:wght@400;500;600;700&family=Pixelify+Sans:wght@400;500;600;700&family=VT323&display=swap" rel="stylesheet" />');
+      }
+    </script>
     <link id="dynamic-favicon" rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link id="dynamic-shortcut-icon" rel="shortcut icon" type="image/svg+xml" href="/favicon.svg" />
     <link id="dynamic-ico-fallback" rel="alternate icon" type="image/x-icon" href="/favicon.ico" />
@@ -205,6 +255,12 @@
     <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="Frosted" />
     <meta name="twitter:image" content="/pwa-512x512.png" />
+    <script>
+      window.__onGCastApiAvailable = window.__onGCastApiAvailable || function(isAvailable) {
+        window.__frostGCastReady = Boolean(isAvailable);
+      };
+    </script>
+    <script data-frosted-cast-sdk="true" src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1" async></script>
   </head>
   <body class="bg-[#050505] text-[#f1f3f9] antialiased selection:bg-[#0891b2] selection:text-white">
     <div id="root"></div>

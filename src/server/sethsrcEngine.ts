@@ -34,7 +34,6 @@ import {
   omdbRawQuery,
   omdbSearchTitles,
 } from './omdbService';
-import { enrichCardsWithTmdbImages, lookupTmdbImagesForImdbId } from './tmdbImages';
 
 export function initSethsrcEngine(app: express.Express, baseDir: string) {
   // MovieWeb/VidLink providers register lazily via the engine on first
@@ -45,16 +44,6 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
 
   initEpgRoutes(app);
   initX8rrMusicEngine(app);
-
-  // Pre-warm IMDb charts + TMDB images asynchronously on boot & refresh periodically
-  const warmImdbCatalog = () => {
-    void getImdbChart('popular-movies').then((d) => enrichCardsWithTmdbImages(d.results, 8000)).catch(() => {});
-    void getImdbChart('popular-tv').then((d) => enrichCardsWithTmdbImages(d.results, 8000)).catch(() => {});
-    void getImdbChart('top-movies').then((d) => enrichCardsWithTmdbImages(d.results, 8000)).catch(() => {});
-  };
-  warmImdbCatalog();
-  const warmTimer = setInterval(warmImdbCatalog, 8 * 60 * 1000);
-  if (typeof warmTimer.unref === 'function') warmTimer.unref();
   const hlsOutputDir = path.resolve(baseDir, 'hls_output');
   if (!fs.existsSync(hlsOutputDir)) {
     fs.mkdirSync(hlsOutputDir, { recursive: true });
@@ -513,8 +502,7 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
       const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
       const country = typeof req.query.country === 'string' ? req.query.country : 'US';
       const data = await getImdbChart(kind, cursor, country);
-      const enrichedResults = await enrichCardsWithTmdbImages(data.results, 2800);
-      res.json({ ...data, results: enrichedResults });
+      res.json(data);
     } catch (err: any) {
       res.status(400).json({ error: err?.message || 'IMDb chart failed' });
     }
@@ -551,7 +539,6 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
       if (query) {
         const omdbRes = await omdbSearchTitles({ query, type: typeParam, page });
         if (omdbRes.results.length > 0 || page > 1) {
-          const enrichedResults = await enrichCardsWithTmdbImages(omdbRes.results, 1500);
           return res.json({
             source: 'omdb',
             count: omdbRes.count,
@@ -560,7 +547,7 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
               next_cursor: omdbRes.hasMore ? String(omdbRes.page + 1) : null,
               total: omdbRes.totalResults,
             },
-            results: enrichedResults,
+            results: omdbRes.results,
           });
         }
       }
@@ -572,8 +559,7 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
         cursor: typeof req.query.cursor === 'string' ? req.query.cursor : undefined,
         country: typeof req.query.country === 'string' ? req.query.country : 'US',
       });
-      const enrichedResults = await enrichCardsWithTmdbImages(data.results, 1800);
-      res.json({ ...data, results: enrichedResults });
+      res.json(data);
     } catch (err: any) {
       res.status(400).json({ error: err?.message || 'IMDb search failed' });
     }
@@ -585,12 +571,10 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
       const query = typeof req.query.query === 'string' ? req.query.query : '';
       const omdb = await omdbSearchTitles({ query, page: 1 }).catch(() => null);
       if (omdb && omdb.results.length > 0) {
-        const enriched = await enrichCardsWithTmdbImages(omdb.results, 1200);
-        return res.json({ count: enriched.length, results: enriched });
+        return res.json({ count: omdb.results.length, results: omdb.results });
       }
       const results = await imdbAutocomplete(query);
-      const enriched = await enrichCardsWithTmdbImages(results, 1200);
-      res.json({ count: enriched.length, results: enriched });
+      res.json({ count: results.length, results });
     } catch (err: any) {
       res.status(400).json({ error: err?.message || 'IMDb autocomplete failed' });
     }
@@ -603,7 +587,6 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
       const titleId = typeof req.query.title_id === 'string' ? req.query.title_id : '';
       const country = typeof req.query.country === 'string' ? req.query.country : 'US';
       const extraPromise = getImdbTitleDetails(titleId, country).catch(() => null);
-      const tmdbImgPromise = lookupTmdbImagesForImdbId(titleId).catch(() => ({ poster: null, backdrop: null }));
       const omdbDetails = await omdbGetTitleDetails(titleId).catch(() => null);
       const extraDetails = omdbDetails
         ? await Promise.race([
@@ -611,16 +594,12 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
             new Promise<null>((resolve) => setTimeout(() => resolve(null), 1400)),
           ])
         : await extraPromise;
-      const tmdbImgs = await Promise.race([
-        tmdbImgPromise,
-        new Promise<{ poster: null; backdrop: null }>((resolve) => setTimeout(() => resolve({ poster: null, backdrop: null }), 1500)),
-      ]);
       if (!omdbDetails && !extraDetails) return res.status(404).json({ error: 'Title not found' });
       const baseDetails = omdbDetails
         ? {
             ...omdbDetails,
-            image: tmdbImgs.poster || omdbDetails.image || extraDetails?.image || null,
-            backdrop: tmdbImgs.backdrop || extraDetails?.backdrop || omdbDetails.backdrop || tmdbImgs.poster || omdbDetails.image,
+            image: omdbDetails.image || extraDetails?.image || null,
+            backdrop: extraDetails?.backdrop || omdbDetails.backdrop || omdbDetails.image,
             cast: extraDetails?.cast?.length ? extraDetails.cast : omdbDetails.cast,
             recommendations: extraDetails?.recommendations || [],
             seasons: omdbDetails.seasons.length ? omdbDetails.seasons : extraDetails?.seasons || [],
@@ -628,12 +607,9 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
           }
         : {
             ...extraDetails!,
-            image: tmdbImgs.poster || extraDetails!.image,
-            backdrop: tmdbImgs.backdrop || extraDetails!.backdrop || tmdbImgs.poster || extraDetails!.image,
+            image: extraDetails!.image,
+            backdrop: extraDetails!.backdrop || extraDetails!.image,
           };
-      if (baseDetails.recommendations?.length) {
-        baseDetails.recommendations = await enrichCardsWithTmdbImages(baseDetails.recommendations, 900);
-      }
       res.json(baseDetails);
     } catch (err: any) {
       res.status(400).json({ error: err?.message || 'IMDb title details failed' });
@@ -879,7 +855,9 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
   app.get('/api/movie-server/subtitles/movie/:tmdbId', async (req, res) => {
     try {
       res.setHeader('Access-Control-Allow-Origin', '*');
-      const captions = await scrapeMovieCaptions('movie', req.params.tmdbId);
+      const imdbId = typeof req.query.imdb === 'string' ? req.query.imdb : null;
+      const title = typeof req.query.title === 'string' ? req.query.title : null;
+      const captions = await scrapeMovieCaptions('movie', req.params.tmdbId, undefined, undefined, { imdbId, title });
       res.json({ captions });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Subtitles fetch failed' });
@@ -890,7 +868,9 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
     try {
       res.setHeader('Access-Control-Allow-Origin', '*');
       const { tmdbId, season, episode } = req.params;
-      const captions = await scrapeMovieCaptions('tv', tmdbId, season, episode);
+      const imdbId = typeof req.query.imdb === 'string' ? req.query.imdb : null;
+      const title = typeof req.query.title === 'string' ? req.query.title : null;
+      const captions = await scrapeMovieCaptions('tv', tmdbId, season, episode, { imdbId, title });
       res.json({ captions });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Subtitles fetch failed' });

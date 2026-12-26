@@ -28,6 +28,7 @@ interface UseInstantMediaRelayOptions {
   sendMediaPacket: (packet: InstantMediaPacket) => boolean;
   setMediaPacketHandler: (fn: (packet: any) => void) => void;
   peers: DbUser[];
+  rtcConnectedPeerIds?: string[];
 }
 
 function base64ToFloat32Stereo(b64: string): { left: Float32Array; right: Float32Array } {
@@ -77,6 +78,7 @@ export function useInstantMediaRelay({
   sendMediaPacket,
   setMediaPacketHandler,
   peers,
+  rtcConnectedPeerIds = [],
 }: UseInstantMediaRelayOptions) {
   const [remoteCameraStreams, setRemoteCameraStreams] = useState<Record<string, MediaStream>>({});
   const [remoteScreenStreams, setRemoteScreenStreams] = useState<Record<string, MediaStream>>({});
@@ -88,6 +90,15 @@ export function useInstantMediaRelay({
   // Receiver audio context & pipelines
   const rxAudioCtxRef = useRef<AudioContext | null>(null);
   const peerAudioNodesRef = useRef<Map<string, { dest: MediaStreamAudioDestinationNode; gain: GainNode; nextPlayTime: number }>>(new Map());
+  const wasSendingCamRef = useRef(false);
+  const wasSendingScreenRef = useRef(false);
+  const rtcConnectedSetRef = useRef<Set<string>>(new Set(rtcConnectedPeerIds));
+  rtcConnectedSetRef.current = new Set(rtcConnectedPeerIds);
+  const peersRef = useRef<DbUser[]>(peers);
+  peersRef.current = peers;
+
+  const hasDisconnectedPeer = peers.some((p) => p.id !== currentUserId && !rtcConnectedPeerIds.includes(p.id));
+  const shouldFallbackBroadcast = isInVideo && hasDisconnectedPeer;
 
   const getOrCreateRxAudioCtx = useCallback(() => {
     if (!rxAudioCtxRef.current || rxAudioCtxRef.current.state === 'closed') {
@@ -284,10 +295,11 @@ export function useInstantMediaRelay({
     });
   }, [currentUserId, getOrCreateCanvasStream, getOrCreateRxAudioCtx, isDeafened, setMediaPacketHandler]);
 
-  // SENDER: High-Performance Instant Camera Frame Broadcaster (0ms lag, zero WebRTC dependency)
+  // SENDER: Fallback camera frame broadcaster (only runs when a peer has no active WebRTC connection)
   useEffect(() => {
-    if (!isInVideo || !isVideoEnabled || !cameraStream) {
-      if (isInVideo) {
+    if (!shouldFallbackBroadcast || !isVideoEnabled || !cameraStream) {
+      if (wasSendingCamRef.current) {
+        wasSendingCamRef.current = false;
         sendMediaPacket({
           type: 'MEDIA_STOP',
           fromUserId: currentUserId,
@@ -298,65 +310,89 @@ export function useInstantMediaRelay({
       return;
     }
 
-    const video = document.createElement('video');
-    video.srcObject = cameraStream;
-    video.autoplay = true;
-    video.muted = true;
-    video.playsInline = true;
-    video.play().catch(() => {});
+    let cancelled = false;
+    let timerId: ReturnType<typeof setInterval> | null = null;
+    let video: HTMLVideoElement | null = null;
+    let canvas: HTMLCanvasElement | null = null;
+    let ctx: CanvasRenderingContext2D | null = null;
 
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d', { alpha: false });
-    let animId: number;
-    let lastSend = 0;
+    // Give WebRTC P2P 2.5s to establish before sending lightweight JPEG fallback frames over the signaling WS
+    const startDelay = setTimeout(() => {
+      if (cancelled) return;
+      const stillNeedsFallback = peersRef.current.some(
+        (p) => p.id !== currentUserId && !rtcConnectedSetRef.current.has(p.id)
+      );
+      if (!stillNeedsFallback) return;
 
-    const captureAndSend = (now: number) => {
-      animId = requestAnimationFrame(captureAndSend);
-      if (now - lastSend < 33) return; // ~30 fps
-      if (!video.videoWidth || !video.videoHeight) return;
-      lastSend = now;
+      video = document.createElement('video');
+      video.srcObject = cameraStream;
+      video.autoplay = true;
+      video.muted = true;
+      video.playsInline = true;
+      video.play().catch(() => {});
 
-      if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
-      }
-      if (ctx) {
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      canvas = document.createElement('canvas');
+      ctx = canvas.getContext('2d', { alpha: false });
+      wasSendingCamRef.current = true;
+
+      timerId = setInterval(() => {
+        if (cancelled || !video || !canvas || !ctx) return;
+        const needsNow = peersRef.current.some(
+          (p) => p.id !== currentUserId && !rtcConnectedSetRef.current.has(p.id)
+        );
+        if (!needsNow) return;
+        if (!video.videoWidth || !video.videoHeight) return;
+
+        const maxDim = 480;
+        const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
+        const targetW = Math.max(2, Math.round(video.videoWidth * scale));
+        const targetH = Math.max(2, Math.round(video.videoHeight * scale));
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+
+        ctx.drawImage(video, 0, 0, targetW, targetH);
         try {
-          const frame = canvas.toDataURL('image/jpeg', 0.75);
-          const isVertical = canvas.height > canvas.width;
+          const frame = canvas.toDataURL('image/jpeg', 0.55);
           sendMediaPacket({
             type: 'MEDIA_FRAME',
             fromUserId: currentUserId,
             streamType: 'camera',
             frame,
-            width: canvas.width,
-            height: canvas.height,
-            isVertical,
+            width: targetW,
+            height: targetH,
+            isVertical: targetH > targetW,
             ts: Date.now(),
           });
         } catch {}
-      }
-    };
-
-    animId = requestAnimationFrame(captureAndSend);
+      }, 200); // ~5 FPS lightweight fallback
+    }, 2500);
 
     return () => {
-      cancelAnimationFrame(animId);
-      try { video.srcObject = null; } catch {}
-      sendMediaPacket({
-        type: 'MEDIA_STOP',
-        fromUserId: currentUserId,
-        streamType: 'camera',
-        ts: Date.now(),
-      });
+      cancelled = true;
+      clearTimeout(startDelay);
+      if (timerId) clearInterval(timerId);
+      if (video) {
+        try { video.srcObject = null; } catch {}
+      }
+      if (wasSendingCamRef.current) {
+        wasSendingCamRef.current = false;
+        sendMediaPacket({
+          type: 'MEDIA_STOP',
+          fromUserId: currentUserId,
+          streamType: 'camera',
+          ts: Date.now(),
+        });
+      }
     };
-  }, [cameraStream, currentUserId, isInVideo, isVideoEnabled, sendMediaPacket]);
+  }, [cameraStream, currentUserId, shouldFallbackBroadcast, isVideoEnabled, sendMediaPacket]);
 
-  // SENDER: High-Performance Instant Screen Share Frame Broadcaster (0ms lag)
+  // SENDER: Fallback screen share frame broadcaster (only runs when a peer has no active WebRTC connection)
   useEffect(() => {
-    if (!isInVideo || !isScreenSharing || !screenStream) {
-      if (isInVideo) {
+    if (!shouldFallbackBroadcast || !isScreenSharing || !screenStream) {
+      if (wasSendingScreenRef.current) {
+        wasSendingScreenRef.current = false;
         sendMediaPacket({
           type: 'MEDIA_STOP',
           fromUserId: currentUserId,
@@ -367,58 +403,81 @@ export function useInstantMediaRelay({
       return;
     }
 
-    const video = document.createElement('video');
-    video.srcObject = screenStream;
-    video.autoplay = true;
-    video.muted = true;
-    video.playsInline = true;
-    video.play().catch(() => {});
+    let cancelled = false;
+    let timerId: ReturnType<typeof setInterval> | null = null;
+    let video: HTMLVideoElement | null = null;
+    let canvas: HTMLCanvasElement | null = null;
+    let ctx: CanvasRenderingContext2D | null = null;
 
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d', { alpha: false });
-    let animId: number;
-    let lastSend = 0;
+    const startDelay = setTimeout(() => {
+      if (cancelled) return;
+      const stillNeedsFallback = peersRef.current.some(
+        (p) => p.id !== currentUserId && !rtcConnectedSetRef.current.has(p.id)
+      );
+      if (!stillNeedsFallback) return;
 
-    const captureAndSend = (now: number) => {
-      animId = requestAnimationFrame(captureAndSend);
-      if (now - lastSend < 33) return; // ~30 fps
-      if (!video.videoWidth || !video.videoHeight) return;
-      lastSend = now;
+      video = document.createElement('video');
+      video.srcObject = screenStream;
+      video.autoplay = true;
+      video.muted = true;
+      video.playsInline = true;
+      video.play().catch(() => {});
 
-      if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
-      }
-      if (ctx) {
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      canvas = document.createElement('canvas');
+      ctx = canvas.getContext('2d', { alpha: false });
+      wasSendingScreenRef.current = true;
+
+      timerId = setInterval(() => {
+        if (cancelled || !video || !canvas || !ctx) return;
+        const needsNow = peersRef.current.some(
+          (p) => p.id !== currentUserId && !rtcConnectedSetRef.current.has(p.id)
+        );
+        if (!needsNow) return;
+        if (!video.videoWidth || !video.videoHeight) return;
+
+        const maxW = 960;
+        const scale = Math.min(1, maxW / video.videoWidth);
+        const targetW = Math.max(2, Math.round(video.videoWidth * scale));
+        const targetH = Math.max(2, Math.round(video.videoHeight * scale));
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+
+        ctx.drawImage(video, 0, 0, targetW, targetH);
         try {
-          const frame = canvas.toDataURL('image/jpeg', 0.8);
+          const frame = canvas.toDataURL('image/jpeg', 0.6);
           sendMediaPacket({
             type: 'MEDIA_FRAME',
             fromUserId: currentUserId,
             streamType: 'screen',
             frame,
-            width: canvas.width,
-            height: canvas.height,
+            width: targetW,
+            height: targetH,
             ts: Date.now(),
           });
         } catch {}
-      }
-    };
-
-    animId = requestAnimationFrame(captureAndSend);
+      }, 220); // ~4.5 FPS lightweight fallback
+    }, 2500);
 
     return () => {
-      cancelAnimationFrame(animId);
-      try { video.srcObject = null; } catch {}
-      sendMediaPacket({
-        type: 'MEDIA_STOP',
-        fromUserId: currentUserId,
-        streamType: 'screen',
-        ts: Date.now(),
-      });
+      cancelled = true;
+      clearTimeout(startDelay);
+      if (timerId) clearInterval(timerId);
+      if (video) {
+        try { video.srcObject = null; } catch {}
+      }
+      if (wasSendingScreenRef.current) {
+        wasSendingScreenRef.current = false;
+        sendMediaPacket({
+          type: 'MEDIA_STOP',
+          fromUserId: currentUserId,
+          streamType: 'screen',
+          ts: Date.now(),
+        });
+      }
     };
-  }, [currentUserId, isInVideo, isScreenSharing, screenStream, sendMediaPacket]);
+  }, [currentUserId, shouldFallbackBroadcast, isScreenSharing, screenStream, sendMediaPacket]);
 
   // Teardown when user leaves video room completely
   useEffect(() => {

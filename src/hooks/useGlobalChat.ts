@@ -212,14 +212,15 @@ export function useGlobalChat({
     setActiveNotification(null);
   }, []);
 
-  // Sync user profile with server when user connects or profile attributes change
+  // Sync user profile with server when user connects or identity/profile attributes change
+  // (Channel switches are sent via updateUser to avoid duplicate REGISTER_USER join storms)
   useEffect(() => {
-    const userKey = `${currentUser.id}:${currentUser.username}:${currentUser.avatar_color}:${currentUser.avatar_url}:${(currentUser as any).current_channel}`;
+    const userKey = `${currentUser.id}:${currentUser.username}:${currentUser.avatar_color}:${currentUser.avatar_url}`;
     if (isConnected && registeredKeyRef.current !== userKey) {
       registeredKeyRef.current = userKey;
       registerUser(currentUser);
     }
-  }, [isConnected, currentUser.id, currentUser.username, currentUser.avatar_color, currentUser.avatar_url, (currentUser as any).current_channel, registerUser]);
+  }, [isConnected, currentUser.id, currentUser.username, currentUser.avatar_color, currentUser.avatar_url, registerUser]);
 
   // Message notifications: Only trigger for NEW messages sent during the active session!
   // Prevents historical messages sent an hour ago from triggering sounds or toasts when entering the site.
@@ -600,21 +601,34 @@ export function useGlobalChat({
     sendMediaPacket: chat.sendMediaPacket,
     setMediaPacketHandler: chat.setMediaPacketHandler,
     peers: activePeers,
+    rtcConnectedPeerIds: rtc.connectedPeerIds,
   });
 
   const remoteCameraStreams = useMemo(() => {
-    return {
+    const merged: Record<string, MediaStream> = {
       ...instantMedia.remoteCameraStreams,
       ...rtc.remoteCameraStreams,
     };
-  }, [instantMedia.remoteCameraStreams, rtc.remoteCameraStreams]);
+    for (const p of activePeers) {
+      if (p && p.has_video === false && merged[p.id]) {
+        delete merged[p.id];
+      }
+    }
+    return merged;
+  }, [instantMedia.remoteCameraStreams, rtc.remoteCameraStreams, activePeers]);
 
   const remoteScreenStreams = useMemo(() => {
-    return {
+    const merged: Record<string, MediaStream> = {
       ...instantMedia.remoteScreenStreams,
       ...rtc.remoteScreenStreams,
     };
-  }, [instantMedia.remoteScreenStreams, rtc.remoteScreenStreams]);
+    for (const p of activePeers) {
+      if (p && p.is_screen_sharing === false && merged[p.id]) {
+        delete merged[p.id];
+      }
+    }
+    return merged;
+  }, [instantMedia.remoteScreenStreams, rtc.remoteScreenStreams, activePeers]);
 
   const remoteScreenAudioStreams = useMemo(() => {
     return {
@@ -649,7 +663,7 @@ export function useGlobalChat({
     }
   }, [isDeafened, isInVideo]);
 
-  // Real-time Voice Activity Detection (Speaking detection)
+  // Real-time DSP Voice Activity Detection: instant speech onset with keyboard/click/transient rejection
   useEffect(() => {
     if (!localAudioStream || isMuted || isDeafened || !isInVideo) {
       if (isSpeakingRef.current) {
@@ -661,65 +675,177 @@ export function useGlobalChat({
     }
 
     let audioCtx: AudioContext | null = null;
+    let highpass: BiquadFilterNode | null = null;
     let analyser: AnalyserNode | null = null;
     let source: MediaStreamAudioSourceNode | null = null;
-    let animId: number | null = null;
-    let silenceTimer: any = null;
+    let timerId: number | null = null;
 
     try {
       const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioContextClass) return;
       audioCtx = new AudioContextClass();
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+
+      // Remove sub-vocal rumble (AC hum, desk thumps, breath plosives)
+      highpass = audioCtx.createBiquadFilter();
+      highpass.type = 'highpass';
+      highpass.frequency.value = 110;
+      highpass.Q.value = 0.7;
+
       analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = 0.4;
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.2;
+
       source = audioCtx.createMediaStreamSource(localAudioStream);
-      source.connect(analyser);
+      source.connect(highpass);
+      highpass.connect(analyser);
 
-      const dataArray = new Uint8Array(analyser.frequencyBinCount);
+      const sampleRate = audioCtx.sampleRate || 48000;
+      const binHz = sampleRate / analyser.fftSize;
+      const freqData = new Float32Array(analyser.frequencyBinCount);
+      const timeData = new Float32Array(analyser.fftSize);
 
-      const checkVolume = () => {
-        if (!analyser) return;
-        analyser.getByteFrequencyData(dataArray);
+      const binForHz = (hz: number) =>
+        Math.max(1, Math.min(freqData.length - 1, Math.round(hz / binHz)));
+
+      const lowStart = binForHz(80);
+      const lowEnd = binForHz(180);
+      const speechStart = binForHz(240);
+      const speechEnd = binForHz(2900);
+      const midVoiceStart = binForHz(300);
+      const midVoiceEnd = binForHz(1400);
+      const clickStart = binForHz(3600);
+      const clickEnd = binForHz(11000);
+
+      // Adaptive noise floor (tracks quiet background; adapts up very slowly)
+      let noiseFloorRms = 0.008;
+      let prevSpeechEnergy = 0;
+      let consecutiveSpeechFrames = 0;
+      let lastSpeechAt = 0;
+      let clickLockoutUntil = 0;
+
+      const linearBandEnergy = (from: number, to: number): number => {
         let sum = 0;
-        for (let i = 0; i < dataArray.length; i++) {
-          sum += dataArray[i];
+        let count = 0;
+        for (let i = from; i <= to; i++) {
+          // Convert dBFS (-100..0) to linear amplitude
+          const db = freqData[i];
+          const amp = db > -120 ? Math.pow(10, db / 20) : 0;
+          sum += amp * amp;
+          count++;
         }
-        const avg = sum / dataArray.length;
-        const nowSpeaking = avg > 14;
+        return count > 0 ? Math.sqrt(sum / count) : 0;
+      };
 
-        if (nowSpeaking) {
-          if (silenceTimer) {
-            clearTimeout(silenceTimer);
-            silenceTimer = null;
+      const checkSpeech = () => {
+        if (!analyser || !audioCtx) return;
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+          return;
+        }
+
+        analyser.getFloatTimeDomainData(timeData);
+        analyser.getFloatFrequencyData(freqData);
+
+        let sumSq = 0;
+        let peak = 0;
+        let zeroCrossings = 0;
+        let prevSample = timeData[0] || 0;
+        for (let i = 0; i < timeData.length; i++) {
+          const s = timeData[i];
+          const abs = s < 0 ? -s : s;
+          if (abs > peak) peak = abs;
+          sumSq += s * s;
+          if ((s >= 0 && prevSample < 0) || (s < 0 && prevSample >= 0)) {
+            zeroCrossings++;
           }
-          if (!isSpeakingRef.current) {
+          prevSample = s;
+        }
+        const rms = Math.sqrt(sumSq / timeData.length);
+        const zcr = zeroCrossings / timeData.length;
+        const crestFactor = rms > 0.0001 ? peak / rms : 0;
+
+        const lowEnergy = linearBandEnergy(lowStart, lowEnd);
+        const speechEnergy = linearBandEnergy(speechStart, speechEnd);
+        const midVoiceEnergy = linearBandEnergy(midVoiceStart, midVoiceEnd);
+        const clickEnergy = linearBandEnergy(clickStart, clickEnd);
+        const now = performance.now();
+
+        // Detect sharp impulsive transients typical of mechanical keyboards, mouse clicks, and desk taps
+        const suddenJump = prevSpeechEnergy > 0.0005 ? speechEnergy / prevSpeechEnergy : speechEnergy / 0.004;
+        const clickDominant = clickEnergy > speechEnergy * 0.68 && midVoiceEnergy < speechEnergy * 0.72;
+        const highCrestImpulse = crestFactor > 5.4 && suddenJump > 2.8;
+        const broadbandClick = zcr > 0.24 && clickEnergy > midVoiceEnergy * 0.55;
+        const isKeyboardOrTransient =
+          clickDominant ||
+          (highCrestImpulse && clickEnergy > midVoiceEnergy * 0.32) ||
+          (broadbandClick && !isSpeakingRef.current);
+
+        if (isKeyboardOrTransient && rms > noiseFloorRms * 1.6) {
+          // Short blanking window keeps rapid typing from lighting up the speaking ring
+          clickLockoutUntil = now + 130;
+          consecutiveSpeechFrames = 0;
+        }
+
+        const speechFloor = Math.max(0.011, noiseFloorRms * 2.15);
+        const hasEnoughVolume = rms > speechFloor && speechEnergy > 0.0065;
+        const speechDominatesRumble = speechEnergy > lowEnergy * 0.75 || midVoiceEnergy > lowEnergy * 0.65;
+        const speechDominatesClicks = speechEnergy > clickEnergy * 1.18 || (midVoiceEnergy > clickEnergy * 1.1 && zcr < 0.22);
+        const speechZcrValid = zcr >= 0.012 && zcr <= 0.27;
+        const sustainedVowelBody = midVoiceEnergy > 0.0038;
+
+        const frameLooksLikeSpeech =
+          now >= clickLockoutUntil &&
+          hasEnoughVolume &&
+          speechDominatesRumble &&
+          speechDominatesClicks &&
+          speechZcrValid &&
+          sustainedVowelBody &&
+          !isKeyboardOrTransient;
+
+        // Smoothly update adaptive noise floor only when clearly not speaking
+        if (!frameLooksLikeSpeech && !isSpeakingRef.current) {
+          if (rms < noiseFloorRms) {
+            noiseFloorRms = noiseFloorRms * 0.9 + rms * 0.1;
+          } else if (rms < noiseFloorRms * 2.0 && !isKeyboardOrTransient) {
+            noiseFloorRms = Math.min(0.028, noiseFloorRms * 0.992 + rms * 0.008);
+          }
+        }
+
+        prevSpeechEnergy = prevSpeechEnergy * 0.35 + speechEnergy * 0.65;
+
+        if (frameLooksLikeSpeech) {
+          consecutiveSpeechFrames++;
+          lastSpeechAt = now;
+          // 2 consecutive 25ms frames (~50ms) = feels instant while rejecting single clicks/pops
+          if (!isSpeakingRef.current && consecutiveSpeechFrames >= 2) {
             isSpeakingRef.current = true;
             setIsSpeaking(true);
             updateUserRef.current({ is_speaking: true });
           }
-        } else if (isSpeakingRef.current && !silenceTimer) {
-          silenceTimer = setTimeout(() => {
-            if (isSpeakingRef.current) {
-              isSpeakingRef.current = false;
-              setIsSpeaking(false);
-              updateUserRef.current({ is_speaking: false });
-            }
-            silenceTimer = null;
-          }, 350);
+        } else {
+          consecutiveSpeechFrames = 0;
+          // 280ms natural hangover so brief gaps between words never flicker
+          if (isSpeakingRef.current && now - lastSpeechAt >= 280) {
+            isSpeakingRef.current = false;
+            setIsSpeaking(false);
+            updateUserRef.current({ is_speaking: false });
+          }
         }
       };
 
-      checkVolume();
-      animId = window.setInterval(checkVolume, 100);
+      checkSpeech();
+      timerId = window.setInterval(checkSpeech, 25);
     } catch (err) {
       console.warn('[useGlobalChat] VAD setup warning:', err);
     }
 
     return () => {
-      if (animId) clearInterval(animId);
-      if (silenceTimer) clearTimeout(silenceTimer);
+      if (timerId !== null) clearInterval(timerId);
       if (source) { try { source.disconnect(); } catch {} }
+      if (highpass) { try { highpass.disconnect(); } catch {} }
       if (analyser) { try { analyser.disconnect(); } catch {} }
       if (audioCtx && audioCtx.state !== 'closed') { try { audioCtx.close(); } catch {} }
       if (isSpeakingRef.current) {

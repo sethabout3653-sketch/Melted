@@ -8,10 +8,10 @@ import {
   Check,
   Clock,
   Crown,
+  Info,
   Megaphone,
   PauseCircle,
   ShieldAlert,
-  Sparkles,
   Trophy,
   Vote,
   X,
@@ -94,7 +94,7 @@ const STYLE_THEMES = {
     border: 'border-emerald-500/35',
     bg: 'bg-[#0d1915]/95 text-white',
     badge: 'bg-emerald-500/20 text-emerald-300',
-    icon: Sparkles,
+    icon: Info,
   },
 };
 
@@ -179,7 +179,7 @@ export const ModerationOverlay: React.FC<ModerationOverlayProps> = ({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -14, scale: 0.96 }}
                 transition={{ duration: 0.22, ease: smoothEase }}
-                className={`pointer-events-auto rounded-2xl border ${theme.border} ${theme.bg} backdrop-blur-2xl shadow-2xl p-4`}
+                className={`pointer-events-auto rounded-2xl border ${theme.border} ${theme.bg} shadow-xl p-4`}
               >
                 <div className="flex items-start gap-3">
                   <div className={`w-9 h-9 rounded-xl ${theme.badge} flex items-center justify-center shrink-0 mt-0.5`}>
@@ -230,7 +230,7 @@ export const ModerationOverlay: React.FC<ModerationOverlayProps> = ({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 10, scale: 0.94 }}
               onClick={onReopenVotePopup}
-              className="pointer-events-auto press inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#111726]/95 border border-sky-400/35 text-white shadow-2xl backdrop-blur-xl text-xs font-semibold cursor-pointer"
+              className="pointer-events-auto press frost-modal-dark inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl border border-sky-400/35 text-white text-xs font-semibold cursor-pointer"
             >
               <Vote className="w-4 h-4 text-sky-400" />
               <span>Live Vote Open ({rawActiveVote.totalVotes})</span>
@@ -243,11 +243,11 @@ export const ModerationOverlay: React.FC<ModerationOverlayProps> = ({
           {activeVote && activeVote.status === 'active' && (
             <motion.div
               key={activeVote.id}
-              initial={{ opacity: 0, y: 18, scale: 0.96 }}
+              initial={{ opacity: 0, y: 14, scale: 0.965 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 14, scale: 0.96 }}
-              transition={{ duration: 0.22, ease: smoothEase }}
-              className="pointer-events-auto w-full rounded-2xl border border-sky-400/35 bg-[#0f1420]/96 text-white backdrop-blur-2xl shadow-2xl p-4 space-y-3"
+              exit={{ opacity: 0, y: 10, scale: 0.97 }}
+              transition={{ duration: 0.2, ease: smoothEase }}
+              className="pointer-events-auto frost-modal-dark w-full rounded-3xl border border-sky-400/35 text-white p-4 space-y-3"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -255,8 +255,8 @@ export const ModerationOverlay: React.FC<ModerationOverlayProps> = ({
                     <Vote className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-sky-300">
-                      Live Vote · by {activeVote.createdBy}
+                    <div className="text-[11px] font-medium text-sky-300">
+                      Live vote · by {activeVote.createdBy}
                     </div>
                     <h3 className="text-sm font-semibold text-white leading-snug">
                       {activeVote.question}
@@ -286,7 +286,7 @@ export const ModerationOverlay: React.FC<ModerationOverlayProps> = ({
                       type="button"
                       disabled={hasVoted || Boolean(votingOptionId)}
                       onClick={() => void handleVoteClick(activeVote.id, opt.id)}
-                      className={`relative w-full text-left overflow-hidden rounded-xl border px-3 py-2.5 transition-all ${
+                      className={`press relative w-full text-left overflow-hidden rounded-xl border px-3 py-2.5 transition-colors ${
                         picked
                           ? 'border-sky-400 bg-sky-500/20 text-white'
                           : hasVoted
@@ -296,10 +296,10 @@ export const ModerationOverlay: React.FC<ModerationOverlayProps> = ({
                     >
                       {hasVoted && (
                         <div
-                          className={`absolute inset-y-0 left-0 transition-all duration-300 ${
+                          className={`absolute inset-y-0 left-0 w-full origin-left transition-transform duration-300 ${
                             picked ? 'bg-sky-400/25' : 'bg-white/[0.07]'
                           }`}
-                          style={{ width: `${pct}%` }}
+                          style={{ transform: `scaleX(${pct / 100})` }}
                         />
                       )}
                       <div className="relative z-10 flex items-center justify-between gap-2 text-xs font-medium">
@@ -346,7 +346,7 @@ export const ModerationOverlay: React.FC<ModerationOverlayProps> = ({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 14, scale: 0.96 }}
               transition={{ duration: 0.22, ease: smoothEase }}
-              className="pointer-events-auto w-full rounded-2xl border border-amber-400/40 bg-[#15130d]/96 text-white backdrop-blur-2xl shadow-2xl p-4 space-y-3"
+              className="pointer-events-auto w-full rounded-2xl border border-amber-400/40 bg-[#17140e] text-white shadow-2xl p-4 space-y-3"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -354,10 +354,10 @@ export const ModerationOverlay: React.FC<ModerationOverlayProps> = ({
                     <Trophy className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-300">
+                    <div className="text-[11px] font-medium text-amber-300">
                       {voteResultOverlay.endedReason === 'all_voted'
-                        ? 'Everyone Voted · Results'
-                        : 'Vote Results'}
+                        ? 'Everyone voted · Results'
+                        : 'Vote results'}
                     </div>
                     <h3 className="text-sm font-semibold text-white leading-snug">
                       {voteResultOverlay.question}
@@ -424,11 +424,11 @@ export const ModerationOverlay: React.FC<ModerationOverlayProps> = ({
           {silentNotifications.map((sn) => (
             <motion.div
               key={sn.id}
-              initial={{ opacity: 0, x: 24, scale: 0.96 }}
+              initial={{ opacity: 0, x: 18, scale: 0.97 }}
               animate={{ opacity: 1, x: 0, scale: 1 }}
-              exit={{ opacity: 0, x: 20, scale: 0.96 }}
-              transition={{ duration: 0.2, ease: smoothEase }}
-              className="pointer-events-auto w-full rounded-2xl border border-white/12 bg-[#12151e]/94 text-white backdrop-blur-2xl shadow-xl p-3.5"
+              exit={{ opacity: 0, x: 14, scale: 0.97 }}
+              transition={{ duration: 0.18, ease: smoothEase }}
+              className="pointer-events-auto frost-modal-dark w-full rounded-2xl border border-white/12 text-white p-3.5"
             >
               <div className="flex items-start gap-2.5">
                 <div className="w-7 h-7 rounded-lg bg-white/[0.08] text-slate-300 flex items-center justify-center shrink-0 mt-0.5">
@@ -466,7 +466,7 @@ export const ModerationOverlay: React.FC<ModerationOverlayProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[2147483644] bg-[#090b10]/94 backdrop-blur-2xl flex items-center justify-center p-6 text-white"
+            className="fixed inset-0 z-[2147483644] bg-[#0a0c10]/96 flex items-center justify-center p-6 text-white"
           >
             <div className="max-w-md w-full rounded-3xl border border-white/10 bg-[#121621] p-7 text-center space-y-4 shadow-2xl">
               <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-300 flex items-center justify-center mx-auto">
@@ -487,7 +487,7 @@ export const ModerationOverlay: React.FC<ModerationOverlayProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[2147483645] bg-black/75 backdrop-blur-xl flex items-center justify-center p-5 text-white"
+            className="fixed inset-0 z-[2147483645] bg-black/80 flex items-center justify-center p-5 text-white"
           >
             <motion.div
               initial={{ scale: 0.94, opacity: 0 }}
@@ -522,7 +522,7 @@ export const ModerationOverlay: React.FC<ModerationOverlayProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[2147483646] bg-[#0a0709]/97 backdrop-blur-2xl flex items-center justify-center p-6 text-white"
+            className="fixed inset-0 z-[2147483646] bg-[#0a0709]/98 flex items-center justify-center p-6 text-white"
           >
             <div className="max-w-md w-full rounded-3xl border border-rose-500/35 bg-[#161014] p-7 text-center space-y-4 shadow-2xl">
               <div className="w-13 h-13 rounded-2xl bg-rose-500/15 text-rose-400 flex items-center justify-center mx-auto">

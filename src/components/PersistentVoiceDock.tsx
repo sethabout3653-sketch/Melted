@@ -71,7 +71,7 @@ const MiniStreamTile: React.FC<MiniStreamTileProps> = React.memo(({ stream, labe
       <div className="absolute inset-x-0 bottom-0 px-2 py-1 bg-gradient-to-t from-black/85 to-transparent flex items-center justify-between gap-1 pointer-events-none">
         <span className="text-[10px] font-bold text-white truncate">{label}</span>
         {badge && (
-          <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-[var(--brand-blue)] text-white shrink-0">
+          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--brand-blue)] text-white shrink-0">
             {badge}
           </span>
         )}
@@ -143,12 +143,12 @@ const DockFullscreenOverlay: React.FC<{
         type="button"
         onClick={onClose}
         aria-label="Exit fullscreen"
-        className="absolute top-4 right-4 z-20 flex items-center gap-2 px-3.5 py-2 rounded-xl border border-white/20 bg-slate-950/80 hover:bg-slate-800 text-white text-xs font-bold shadow-xl backdrop-blur-md transition cursor-pointer"
+        className="press absolute top-4 right-4 z-20 flex items-center gap-2 px-3.5 py-2 rounded-xl border border-white/20 bg-black/80 hover:bg-black/95 text-white text-xs font-semibold shadow-xl transition-colors cursor-pointer"
       >
         <Minimize2 className="w-4 h-4" />
-        <span>Exit Fullscreen</span>
+        <span>Exit fullscreen</span>
       </button>
-      <div className="absolute bottom-4 left-4 z-20 px-3.5 py-2 rounded-xl bg-slate-950/80 border border-white/10 text-white text-xs sm:text-sm font-extrabold backdrop-blur-md shadow-xl pointer-events-none">
+      <div className="absolute bottom-4 left-4 z-20 px-3.5 py-2 rounded-xl bg-black/80 border border-white/10 text-white text-xs sm:text-sm font-semibold shadow-lg pointer-events-none">
         {label}
       </div>
     </div>,
@@ -273,19 +273,20 @@ export const PersistentVoiceDock: React.FC<PersistentVoiceDockProps> = ({
       <motion.div
         initial={{ opacity: 0, y: 12, scale: 0.95 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
-        className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] lg:bottom-5 right-3 sm:right-5 z-[1000000] flex items-center gap-1.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200 dark:border-white/15 rounded-full px-3 py-2 shadow-2xl"
+        transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+        className="frost-bar fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-5 right-3 sm:right-5 z-[450] flex items-center gap-2 rounded-full px-3 py-1.5 shadow-xl shadow-black/15 dark:shadow-black/50"
       >
-        <span className={`w-2.5 h-2.5 rounded-full ${globalChat.isSpeaking ? 'bg-emerald-500 animate-pulse' : 'bg-[var(--brand-blue)]'}`} />
+        <span className={`w-2 h-2 rounded-full shrink-0 ${globalChat.isSpeaking ? 'bg-emerald-500' : 'bg-[var(--brand-blue)]'}`} />
         <button
           type="button"
           onClick={() => setIsMinimized(false)}
-          className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5 cursor-pointer pr-1"
+          className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5 cursor-pointer pr-1 whitespace-nowrap"
           title="Expand voice controls"
         >
-          <span>Voice ({voicePeerCount})</span>
+          <span>Voice · {voicePeerCount}</span>
           {hasAnyVideo && (
-            <span className="px-1.5 py-0.5 rounded-full bg-[var(--brand-blue)]/15 text-[var(--brand-blue)] text-[10px] font-black">
-              {previewTiles.length} Cam/Live
+            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              · {previewTiles.length} live
             </span>
           )}
           <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
@@ -304,9 +305,10 @@ export const PersistentVoiceDock: React.FC<PersistentVoiceDockProps> = ({
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] lg:bottom-5 left-1/2 -translate-x-1/2 z-[1000000] w-[calc(100vw-1rem)] max-w-lg flex flex-col gap-2"
+      initial={{ opacity: 0, y: 16, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+      className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-5 left-1/2 -translate-x-1/2 z-[450] w-[calc(100vw-1rem)] max-w-lg flex flex-col gap-2"
     >
       <AnimatePresence>
         {activeError && activeError !== dismissedError && (
@@ -314,7 +316,7 @@ export const PersistentVoiceDock: React.FC<PersistentVoiceDockProps> = ({
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 8 }}
-            className="bg-amber-50 dark:bg-amber-950/95 border border-amber-300 dark:border-amber-500/40 text-amber-900 dark:text-amber-100 rounded-xl px-3 py-2 text-xs flex items-center gap-2 shadow-xl backdrop-blur-md"
+            className="bg-amber-50 dark:bg-[#1e180c] border border-amber-300/80 dark:border-amber-500/35 text-amber-900 dark:text-amber-100 rounded-xl px-3 py-2 text-xs flex items-center gap-2 shadow-xl"
           >
             <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
             <span className="flex-1 min-w-0 truncate">{activeError}</span>
@@ -336,12 +338,12 @@ export const PersistentVoiceDock: React.FC<PersistentVoiceDockProps> = ({
             initial={{ opacity: 0, y: 12, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.97 }}
-            className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200 dark:border-white/15 rounded-2xl p-2.5 shadow-2xl"
+            className="bg-white dark:bg-[#141417] rounded-2xl p-2.5 shadow-xl shadow-black/15 dark:shadow-black/50"
           >
             <div className="flex items-center justify-between px-1 pb-2">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                 <Video className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
-                Active Streams ({previewTiles.length})
+                Active streams ({previewTiles.length})
               </span>
               <div className="flex items-center gap-1">
                 <button
@@ -377,16 +379,16 @@ export const PersistentVoiceDock: React.FC<PersistentVoiceDockProps> = ({
         )}
       </AnimatePresence>
 
-      <div className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200 dark:border-white/15 rounded-2xl px-2.5 sm:px-3.5 py-2 flex items-center justify-between gap-2 shadow-2xl">
-        <div className="flex items-center gap-2 pr-2 border-r border-slate-200 dark:border-white/10 min-w-0">
+      <div className="bg-white dark:bg-[#141417] rounded-2xl px-2.5 sm:px-3.5 py-2 flex items-center justify-between gap-2 shadow-xl shadow-black/15 dark:shadow-black/50">
+        <div className="flex items-center gap-2 pr-2 min-w-0">
           <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-colors ${globalChat.isSpeaking ? 'bg-emerald-500' : 'bg-[var(--brand-blue)]'}`}>
             <Mic className="w-4 h-4 text-white" />
           </div>
           <div className="flex flex-col min-w-0">
-            <span className="text-[10px] font-black text-slate-900 dark:text-white uppercase tracking-tight">
+            <span className="text-xs font-semibold text-slate-900 dark:text-white leading-tight">
               General Voice
             </span>
-            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold truncate">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
               {voicePeerCount} connected{globalChat.isScreenSharing ? ' · Sharing' : globalChat.isVideoEnabled ? ' · Cam' : ''}
             </span>
           </div>
@@ -403,7 +405,7 @@ export const PersistentVoiceDock: React.FC<PersistentVoiceDockProps> = ({
             aria-label={globalChat.isMuted ? 'Unmute microphone' : 'Mute microphone'}
             aria-pressed={!globalChat.isMuted}
             title={globalChat.isMuted ? 'Unmute' : 'Mute'}
-            className={`min-w-[34px] min-h-[34px] flex items-center justify-center rounded-xl transition-all cursor-pointer ${
+            className={`press min-w-[34px] min-h-[34px] flex items-center justify-center rounded-xl transition-colors cursor-pointer ${
               globalChat.isMuted
                 ? 'bg-red-500/15 text-red-500 hover:bg-red-500/25'
                 : 'bg-slate-100 text-slate-600 hover:text-slate-900 hover:bg-slate-200 dark:bg-white/5 dark:text-slate-300 dark:hover:text-white dark:hover:bg-white/10'
@@ -418,7 +420,7 @@ export const PersistentVoiceDock: React.FC<PersistentVoiceDockProps> = ({
             aria-label={globalChat.isVideoEnabled ? 'Turn camera off' : 'Turn camera on'}
             aria-pressed={globalChat.isVideoEnabled}
             title={globalChat.isVideoEnabled ? 'Turn Camera Off' : 'Turn Camera On'}
-            className={`min-w-[34px] min-h-[34px] flex items-center justify-center rounded-xl transition-all cursor-pointer ${
+            className={`press min-w-[34px] min-h-[34px] flex items-center justify-center rounded-xl transition-colors cursor-pointer ${
               globalChat.isVideoEnabled
                 ? 'bg-[var(--brand-blue)]/20 text-[var(--brand-blue)]'
                 : 'bg-slate-100 text-slate-600 hover:text-slate-900 hover:bg-slate-200 dark:bg-white/5 dark:text-slate-300 dark:hover:text-white dark:hover:bg-white/10'
@@ -433,7 +435,7 @@ export const PersistentVoiceDock: React.FC<PersistentVoiceDockProps> = ({
             aria-label={globalChat.isScreenSharing ? 'Stop screen sharing' : 'Share screen'}
             aria-pressed={globalChat.isScreenSharing}
             title={globalChat.isScreenSharing ? 'Stop Sharing' : 'Share Screen'}
-            className={`min-w-[34px] min-h-[34px] flex items-center justify-center rounded-xl transition-all cursor-pointer ${
+            className={`press min-w-[34px] min-h-[34px] flex items-center justify-center rounded-xl transition-colors cursor-pointer ${
               globalChat.isScreenSharing
                 ? 'bg-[var(--brand-blue)]/20 text-[var(--brand-blue)]'
                 : 'bg-slate-100 text-slate-600 hover:text-slate-900 hover:bg-slate-200 dark:bg-white/5 dark:text-slate-300 dark:hover:text-white dark:hover:bg-white/10'
@@ -448,7 +450,7 @@ export const PersistentVoiceDock: React.FC<PersistentVoiceDockProps> = ({
             aria-label={globalChat.isDeafened ? 'Undeafen audio' : 'Deafen audio'}
             aria-pressed={globalChat.isDeafened}
             title={globalChat.isDeafened ? 'Undeafen' : 'Deafen'}
-            className={`min-w-[34px] min-h-[34px] flex items-center justify-center rounded-xl transition-all cursor-pointer ${
+            className={`press min-w-[34px] min-h-[34px] flex items-center justify-center rounded-xl transition-colors cursor-pointer ${
               globalChat.isDeafened
                 ? 'bg-red-500/15 text-red-500 hover:bg-red-500/25'
                 : 'bg-slate-100 text-slate-600 hover:text-slate-900 hover:bg-slate-200 dark:bg-white/5 dark:text-slate-300 dark:hover:text-white dark:hover:bg-white/10'
@@ -464,14 +466,14 @@ export const PersistentVoiceDock: React.FC<PersistentVoiceDockProps> = ({
               aria-label={isPreviewExpanded ? 'Hide video preview' : 'Show video preview'}
               aria-pressed={isPreviewExpanded}
               title="Toggle Video Preview"
-              className={`min-w-[34px] min-h-[34px] px-2 flex items-center justify-center gap-1 rounded-xl text-[10px] font-extrabold transition-all cursor-pointer ${
+              className={`press min-w-[34px] min-h-[34px] px-2 flex items-center justify-center gap-1 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                 isPreviewExpanded
                   ? 'bg-[var(--brand-blue)] text-white'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-200 dark:hover:bg-white/15'
               }`}
             >
               <Video className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{previewTiles.length}</span>
+              <span className="hidden sm:inline tabular-nums">{previewTiles.length}</span>
             </button>
           )}
 
@@ -479,8 +481,8 @@ export const PersistentVoiceDock: React.FC<PersistentVoiceDockProps> = ({
             type="button"
             onClick={() => globalChat.stopVoiceChannel()}
             aria-label="Leave voice channel"
-            title="Disconnect Voice"
-            className="min-w-[34px] min-h-[34px] flex items-center justify-center bg-red-600 hover:bg-red-500 text-white rounded-xl transition-all shadow-md shadow-red-600/20 cursor-pointer"
+            title="Leave voice"
+            className="press min-w-[34px] min-h-[34px] flex items-center justify-center bg-red-600 hover:bg-red-500 text-white rounded-xl transition-colors cursor-pointer"
           >
             <PhoneOff className="w-4 h-4" />
           </button>
@@ -488,7 +490,7 @@ export const PersistentVoiceDock: React.FC<PersistentVoiceDockProps> = ({
           <button
             type="button"
             onClick={onMaximizeToVoice}
-            className="px-2.5 sm:px-3 py-2 bg-[var(--brand-blue)] hover:bg-[var(--brand-blue-hover)] text-white text-[10px] font-black rounded-xl uppercase tracking-tight transition-all flex items-center gap-1 shadow-md cursor-pointer"
+            className="press px-2.5 sm:px-3 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 text-xs font-semibold rounded-xl transition-colors flex items-center gap-1 cursor-pointer"
             title="Open General Voice"
           >
             <Maximize2 className="w-3.5 h-3.5" />

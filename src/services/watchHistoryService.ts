@@ -9,6 +9,8 @@ import { getEffectiveUserId } from './favoritesService';
 export interface WatchProgressItem {
   id: string; // e.g. "movie-12345" or "tv-12345-1-1"
   tmdbId: string | number;
+  imdbId?: string | null;
+  logoPath?: string | null;
   mediaType: 'movie' | 'tv';
   title: string;
   posterPath: string | null;
@@ -82,14 +84,24 @@ function normalizeItem(raw: any): WatchProgressItem | null {
   if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(currentTime) || currentTime < 0) {
     return null;
   }
+  const posterPath = raw.posterPath ? String(raw.posterPath) : null;
+  const backdropPath = raw.backdropPath ? String(raw.backdropPath) : null;
+  const artCombined = `${posterPath || ''} ${backdropPath || ''}`;
+  const extractedImdb = (artCombined.match(/\b(tt\d{5,12})\b/i) || [])[1]?.toLowerCase() || null;
+  const imdbId = raw.imdbId && /^tt\d{4,12}$/i.test(String(raw.imdbId))
+    ? String(raw.imdbId).toLowerCase()
+    : extractedImdb;
+  const logoPath = raw.logoPath ? String(raw.logoPath) : null;
   const progress = Math.min(100, Math.max(0, Math.round((currentTime / duration) * 100)));
   return {
     id,
     tmdbId: String(baseTmdbId),
+    ...(imdbId ? { imdbId } : {}),
+    ...(logoPath ? { logoPath } : {}),
     mediaType,
     title: String(raw.title || 'Untitled'),
-    posterPath: raw.posterPath ? String(raw.posterPath) : null,
-    backdropPath: raw.backdropPath ? String(raw.backdropPath) : null,
+    posterPath,
+    backdropPath,
     ...(mediaType === 'tv' ? { season, episode } : {}),
     currentTime: Math.floor(currentTime),
     duration: Math.floor(duration),
@@ -343,6 +355,8 @@ export const watchHistoryService = {
   saveProgress(
     media: {
       id: string | number;
+      imdb_id?: string | null;
+      logo_path?: string | null;
       media_type?: string;
       title?: string;
       name?: string;
@@ -409,9 +423,16 @@ export const watchHistoryService = {
       if (mediaType === 'tv') {
         const removed = { ...readRemovedIds() };
         delete removed[id];
+        const extractedImdb =
+          (media.imdb_id && /^tt\d{4,12}$/i.test(media.imdb_id) ? media.imdb_id.toLowerCase() : null) ||
+          existingItem?.imdbId ||
+          (`${media.poster_path || ''} ${media.backdrop_path || ''}`.match(/\b(tt\d{5,12})\b/i) || [])[1]?.toLowerCase() ||
+          null;
         const newItem: WatchProgressItem = {
           id,
           tmdbId: String(media.id),
+          ...(extractedImdb ? { imdbId: extractedImdb } : {}),
+          ...(media.logo_path || existingItem?.logoPath ? { logoPath: media.logo_path || existingItem?.logoPath } : {}),
           mediaType: 'tv',
           title: media.title || media.name || existingItem?.title || 'Untitled',
           posterPath: media.poster_path || existingItem?.posterPath || null,
@@ -466,9 +487,16 @@ export const watchHistoryService = {
     const removed = { ...readRemovedIds() };
     delete removed[id];
 
+    const extractedImdb =
+      (media.imdb_id && /^tt\d{4,12}$/i.test(media.imdb_id) ? media.imdb_id.toLowerCase() : null) ||
+      existingItem?.imdbId ||
+      (`${media.poster_path || ''} ${media.backdrop_path || ''}`.match(/\b(tt\d{5,12})\b/i) || [])[1]?.toLowerCase() ||
+      null;
     const newItem: WatchProgressItem = {
       id,
       tmdbId: String(media.id),
+      ...(extractedImdb ? { imdbId: extractedImdb } : {}),
+      ...(media.logo_path || existingItem?.logoPath ? { logoPath: media.logo_path || existingItem?.logoPath } : {}),
       mediaType,
       title: media.title || media.name || existingItem?.title || 'Untitled',
       posterPath: media.poster_path || existingItem?.posterPath || null,

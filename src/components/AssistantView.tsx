@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import type { AppTab } from './AppSidebar';
 import { LiveVoiceOverlay } from './LiveVoiceOverlay';
+import { BorderBeam } from './magicui/border-beam';
 import { autoFormatCodeBlocks } from '../utils/assistantCodeFormat';
 import {
   ASSISTANT_VOICE_OPTIONS,
@@ -94,7 +95,7 @@ const CodeBlock: React.FC<{ children?: React.ReactNode; className?: string }> = 
   return (
     <div className="my-3 rounded-xl overflow-hidden border border-slate-200/80 dark:border-white/[0.1] bg-[#0d1117] text-slate-100 shadow-sm">
       <div className="flex items-center justify-between px-3 py-1.5 bg-white/[0.04] border-b border-white/[0.07]">
-        <span className="text-[11px] font-mono uppercase tracking-wide text-slate-400">{label}</span>
+        <span className="text-xs font-medium text-slate-400">{label}</span>
         <button
           type="button"
           onClick={() => {
@@ -255,10 +256,11 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
       window.clearTimeout(delayTimerRef.current);
       delayTimerRef.current = null;
     }
+    stopMessageSpeech();
     setStreamingText('');
     setSearchingQueries(null);
     setIsThinking(false);
-  }, []);
+  }, [stopMessageSpeech]);
 
   const openLiveVoice = useCallback(() => {
     stopGeneration();
@@ -321,14 +323,39 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
       setIsThinking(true);
       setStreamingText('');
       setSearchingQueries(null);
+      setTtsError(null);
+      stopMessageSpeech();
       const controller = new AbortController();
       abortRef.current = controller;
+
+      const botMsgId = createId();
+      let liveSpeechPlayer: StreamingSpeechPlayer | null = null;
+      if (settings.autoSpeak) {
+        const player = new StreamingSpeechPlayer({
+          voiceId: settings.voiceId,
+          rate: 6,
+          onSpeakingChange: (speaking) => {
+            if (msgPlayerRef.current === player) {
+              setSpeakingMsgId(speaking ? botMsgId : null);
+            }
+          },
+          onError: (errMsg) => {
+            if (msgPlayerRef.current === player) {
+              setTtsError(errMsg);
+              setSpeakingMsgId(null);
+            }
+          },
+        });
+        msgPlayerRef.current = player;
+        liveSpeechPlayer = player;
+      }
 
       try {
         const result = await generateAssistantReply(text, priorMessages, settings, memory, controller.signal, {
           onDelta: (partial) => {
             if (!controller.signal.aborted) {
               setStreamingText(partial);
+              liveSpeechPlayer?.pushFullText(partial);
             }
           },
           onSearching: (queries) => {
@@ -337,14 +364,20 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
             }
           },
         });
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) {
+          liveSpeechPlayer?.dispose();
+          if (liveSpeechPlayer && msgPlayerRef.current === liveSpeechPlayer) {
+            msgPlayerRef.current = null;
+          }
+          return;
+        }
 
         if (result.updatedMemory) {
           setMemory(result.updatedMemory);
         }
 
         const botMsg: AssistantMessage = {
-          id: createId(),
+          id: botMsgId,
           role: 'assistant',
           content: result.content,
           createdAt: Date.now(),
@@ -362,7 +395,13 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
             .map((t) => (t.id === targetId ? { ...t, messages: [...nextHistory, botMsg], updatedAt: Date.now() } : t))
             .sort((a, b) => b.updatedAt - a.updatedAt)
         );
+        liveSpeechPlayer?.flush(result.content);
       } catch (err: any) {
+        if (liveSpeechPlayer && msgPlayerRef.current === liveSpeechPlayer) {
+          liveSpeechPlayer.dispose();
+          msgPlayerRef.current = null;
+          setSpeakingMsgId(null);
+        }
         if (err?.name !== 'AbortError') {
           const detail = typeof err?.message === 'string' && err.message.trim() ? err.message.trim() : '';
           const errMsg: AssistantMessage = {
@@ -386,7 +425,7 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
         setIsThinking(false);
       }
     },
-    [activeThreadId, isThinking, memory, settings, threads]
+    [activeThreadId, isThinking, memory, settings, stopMessageSpeech, threads]
   );
 
   const handleRegenerate = useCallback(
@@ -415,11 +454,11 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
 
   const threadListContent = (
     <div className="flex flex-col h-full">
-      <div className="p-3 flex items-center justify-between gap-2 border-b border-slate-200/70 dark:border-white/[0.07]">
+      <div className="p-3 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={startNewChat}
-          className="press flex-1 flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 text-[13px] font-semibold transition-colors cursor-pointer"
+          className="press flex-1 flex items-center justify-center gap-2 px-3.5 py-2 rounded-full bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-[13px] font-semibold transition-colors cursor-pointer"
         >
           <Plus className="w-4 h-4 shrink-0" />
           <span>New chat</span>
@@ -428,7 +467,7 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
           type="button"
           onClick={() => setSidebarOpen(false)}
           aria-label="Close history"
-          className="lg:hidden p-2 rounded-xl text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/[0.07] cursor-pointer"
+          className="lg:hidden p-2 rounded-full text-zinc-500 hover:bg-black/[0.05] dark:text-zinc-400 dark:hover:bg-white/[0.07] cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
@@ -442,10 +481,10 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
             return (
               <div
                 key={t.id}
-                className={`group flex items-center gap-1 rounded-xl px-2.5 py-2 transition-colors cursor-pointer ${
+                className={`group flex items-center gap-1 rounded-full px-3 py-2 transition-colors cursor-pointer ${
                   active
-                    ? 'bg-slate-900/[0.07] dark:bg-white/[0.09] text-slate-950 dark:text-white font-medium'
-                    : 'text-slate-600 hover:bg-slate-900/[0.04] dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-slate-200'
+                    ? 'bg-black/[0.065] dark:bg-white/[0.09] text-zinc-950 dark:text-white font-medium'
+                    : 'text-zinc-600 hover:bg-black/[0.04] dark:text-zinc-400 dark:hover:bg-white/[0.05] dark:hover:text-zinc-200'
                 }`}
                 onClick={() => {
                   stopGeneration();
@@ -461,7 +500,7 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                     deleteThread(t.id);
                   }}
                   aria-label="Delete chat"
-                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-md text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition-all cursor-pointer"
+                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-md text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition-[opacity,color,background-color] cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -476,7 +515,7 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
   return (
     <div className="flex-1 flex min-h-0 h-full w-full relative overflow-hidden">
       {/* Desktop Chat History Rail */}
-      <aside className="hidden xl:flex flex-col w-[240px] shrink-0 border-r border-slate-200/70 dark:border-white/[0.07] bg-white/55 dark:bg-[#0d0f14]/65 backdrop-blur-xl">
+      <aside className="hidden xl:flex flex-col w-[240px] shrink-0 bg-[#f9f9fb] dark:bg-[#0c0c0e]">
         {threadListContent}
       </aside>
 
@@ -490,13 +529,13 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
             transition={{ duration: 0.16, ease: smoothEase }}
             className="xl:hidden fixed inset-0 z-[200]"
           >
-            <div onClick={() => setSidebarOpen(false)} className="absolute inset-0 bg-black/50 backdrop-blur-[2px]" />
+            <div onClick={() => setSidebarOpen(false)} className="absolute inset-0 bg-black/55" />
             <motion.aside
               initial={{ x: '-100%' }}
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
               transition={gentleSpring}
-              className="absolute inset-y-0 left-0 w-72 max-w-[85vw] bg-white dark:bg-[#111319] border-r border-slate-200/70 dark:border-white/[0.08] shadow-2xl"
+              className="absolute inset-y-0 left-0 w-72 max-w-[85vw] bg-[#f9f9fb] dark:bg-[#0c0c0e] shadow-2xl"
             >
               {threadListContent}
             </motion.aside>
@@ -505,9 +544,9 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
       </AnimatePresence>
 
       {/* Main Conversation Column */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full bg-white dark:bg-[#09090b]">
         {/* Top Bar */}
-        <header className="h-14 shrink-0 px-3 sm:px-5 flex items-center justify-between gap-3 border-b border-slate-200/70 dark:border-white/[0.07] bg-white/60 dark:bg-[#0b0d11]/60 backdrop-blur-xl">
+        <header className="h-14 shrink-0 px-4 sm:px-6 flex items-center justify-between gap-3 bg-white dark:bg-[#09090b]">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -533,9 +572,33 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
           <div className="flex items-center gap-1.5 shrink-0" ref={settingsRef}>
             <button
               type="button"
+              onClick={() => {
+                if (speakingMsgId) {
+                  stopMessageSpeech();
+                  return;
+                }
+                setSettings((prev) => ({ ...prev, autoSpeak: !prev.autoSpeak }));
+                setTtsError(null);
+              }}
+              aria-label={speakingMsgId ? 'Stop speaking' : settings.autoSpeak ? 'Mute auto-speak' : 'Enable auto-speak'}
+              title={speakingMsgId ? 'Stop speaking' : settings.autoSpeak ? 'Auto-speak on' : 'Auto-speak off'}
+              className={`press w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+                speakingMsgId || settings.autoSpeak
+                  ? 'bg-[var(--brand-blue)]/15 text-[var(--brand-blue)] hover:bg-[var(--brand-blue)]/25'
+                  : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/[0.07]'
+              }`}
+            >
+              {settings.autoSpeak || speakingMsgId ? (
+                <Volume2 className="w-4 h-4" />
+              ) : (
+                <VolumeX className="w-4 h-4" />
+              )}
+            </button>
+            <button
+              type="button"
               onClick={openLiveVoice}
               aria-label="Start live voice chat"
-              className="press h-9 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="press h-9 px-4 rounded-full bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <AudioLines className="w-3.5 h-3.5" />
               <span>Live Voice</span>
@@ -570,7 +633,7 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: 4, scale: 0.97 }}
                     transition={{ duration: 0.16, ease: smoothEase }}
-                    className="absolute right-0 top-11 w-72 p-4 rounded-2xl bg-white dark:bg-[#161922] border border-slate-200/80 dark:border-white/[0.1] shadow-2xl z-50 space-y-4"
+                    className="frost-popover absolute right-0 top-11 w-80 p-4 rounded-2xl z-50 space-y-4"
                   >
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
@@ -652,30 +715,41 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                     </div>
 
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
-                        Speaking voice
-                      </label>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                          Speaking voice ({ASSISTANT_VOICE_OPTIONS.length})
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setSettings((prev) => ({ ...prev, autoSpeak: !prev.autoSpeak }))}
+                          className={`text-[11px] font-medium px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                            settings.autoSpeak
+                              ? 'bg-[var(--brand-blue)]/15 text-[var(--brand-blue)]'
+                              : 'bg-slate-100 dark:bg-white/[0.06] text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {settings.autoSpeak ? 'Auto-speak on' : 'Auto-speak off'}
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5 max-h-64 overflow-y-auto pr-0.5">
                         {ASSISTANT_VOICE_OPTIONS.map((v) => (
                           <button
                             key={v.id}
                             type="button"
                             onClick={() => {
-                              const newName = v.id === 'cartman' ? 'Eric Cartman' : 'J.A.R.V.I.S.';
                               setSettings((prev) => ({
                                 ...prev,
                                 voiceId: v.id as AssistantVoiceId,
-                                name: prev.name === 'J.A.R.V.I.S.' || prev.name === 'Eric Cartman' ? newName : prev.name,
                               }));
                             }}
                             title={v.vibe}
-                            className={`p-2.5 rounded-xl text-left transition-all cursor-pointer border ${
+                            className={`p-2 rounded-xl text-left transition-colors cursor-pointer border ${
                               settings.voiceId === v.id
                                 ? 'bg-[var(--brand-blue)] text-white border-transparent shadow-sm'
                                 : 'bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 border-slate-200/60 dark:border-white/[0.06] hover:bg-slate-200/70 dark:hover:bg-white/[0.1]'
                             }`}
                           >
-                            <div className="text-xs font-semibold">{v.label}</div>
+                            <div className="text-xs font-semibold truncate">{v.label}</div>
                             <div className={`text-[10.5px] truncate mt-0.5 ${settings.voiceId === v.id ? 'text-white/80' : 'text-slate-500 dark:text-slate-400'}`}>
                               {v.vibe}
                             </div>
@@ -1008,14 +1082,15 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
         </div>
 
         {/* Composer */}
-        <div className="shrink-0 px-3 sm:px-6 pb-4 pt-2 bg-gradient-to-t from-white/80 dark:from-[#0b0d11]/85 to-transparent">
+        <div className="shrink-0 px-4 sm:px-6 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-5 pt-2 bg-gradient-to-t from-white dark:from-[#09090b] to-transparent">
           <form
             onSubmit={(e) => {
               e.preventDefault();
               void sendMessage(input);
             }}
-            className="max-w-3xl mx-auto flex items-end gap-2 p-2 pl-4 rounded-2xl border border-slate-200/90 dark:border-white/[0.1] bg-white dark:bg-[#141720] shadow-lg shadow-slate-900/[0.04] dark:shadow-black/30 focus-within:border-[var(--brand-blue)]/70 transition-colors"
+            className="relative max-w-3xl mx-auto flex items-end gap-2 p-1.5 pl-5 rounded-full frost-control overflow-hidden transition-colors"
           >
+            <BorderBeam size={110} duration={11} borderWidth={1.1} />
             <textarea
               ref={textareaRef}
               rows={1}
@@ -1035,7 +1110,7 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                 type="button"
                 onClick={stopGeneration}
                 aria-label="Stop"
-                className="press w-10 h-10 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 flex items-center justify-center shrink-0 cursor-pointer"
+                className="press w-10 h-10 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 flex items-center justify-center shrink-0 cursor-pointer"
               >
                 <Square className="w-3.5 h-3.5 fill-current" />
               </button>
@@ -1043,7 +1118,7 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
               <button
                 type="submit"
                 aria-label="Send message"
-                className="press w-10 h-10 rounded-xl bg-[var(--brand-blue)] text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                className="press w-10 h-10 rounded-full bg-[var(--brand-blue)] text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               >
                 <ArrowUp className="w-4 h-4 stroke-[2.5]" />
               </button>

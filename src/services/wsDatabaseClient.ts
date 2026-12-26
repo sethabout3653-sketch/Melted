@@ -122,6 +122,11 @@ function toPersistedMessage(msg: DbMessage): DbMessage {
   return rest;
 }
 
+const IS_CLIENT_PERF_LITE =
+  typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite');
+const MAX_CHAT_MESSAGES_CLIENT = IS_CLIENT_PERF_LITE ? 90 : 300;
+const FIRESTORE_SNAPSHOT_LIMIT = IS_CLIENT_PERF_LITE ? 60 : 200;
+
 function mergeMessages(
   existing: DbMessage[],
   incoming: DbMessage[],
@@ -141,7 +146,10 @@ function mergeMessages(
     }
   });
 
-  return Array.from(map.values()).sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+  const sorted = Array.from(map.values()).sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+  return sorted.length > MAX_CHAT_MESSAGES_CLIENT
+    ? sorted.slice(sorted.length - MAX_CHAT_MESSAGES_CLIENT)
+    : sorted;
 }
 
 function resolveApiUrl(path: string): string {
@@ -242,6 +250,8 @@ export function useWebSocketDatabase(currentUser: {
   const sessionBootTimeRef = useRef<number>(Date.now());
   const lastHttpSyncAtRef = useRef<number>(0);
   const lastWsRxAtRef = useRef<number>(Date.now());
+  const lastUsersVersionRef = useRef<number>(-1);
+  const lastJoinEventAtRef = useRef<Map<string, number>>(new Map());
 
   const currentUserRef = useRef(currentUser);
   currentUserRef.current = currentUser;
@@ -316,9 +326,52 @@ export function useWebSocketDatabase(currentUser: {
       (u) => u && u.id !== me.id && !replacedUserIdsRef.current.has(u.id)
     );
     const next = deduplicateUsers([me, ...others], me.id);
-    setUsers(next);
+    setUsers((prev) => {
+      if (prev.length === next.length) {
+        let same = true;
+        for (let i = 0; i < next.length; i++) {
+          const a = prev[i];
+          const b = next[i];
+          if (
+            !a ||
+            !b ||
+            a.id !== b.id ||
+            a.username !== b.username ||
+            a.avatar_url !== b.avatar_url ||
+            a.avatar_color !== b.avatar_color ||
+            a.current_channel !== b.current_channel ||
+            a.activity !== b.activity ||
+            Boolean(a.is_speaking) !== Boolean(b.is_speaking) ||
+            Boolean(a.is_muted) !== Boolean(b.is_muted) ||
+            Boolean(a.is_deafened) !== Boolean(b.is_deafened) ||
+            Boolean(a.has_video) !== Boolean(b.has_video) ||
+            Boolean(a.is_screen_sharing) !== Boolean(b.is_screen_sharing)
+          ) {
+            same = false;
+            break;
+          }
+        }
+        if (same) return prev;
+      }
+      return next;
+    });
     return next;
   }, []);
+
+  const applyServerUsers = useCallback(
+    (incoming: DbUser[], version?: number, forceReset = false) => {
+      if (!Array.isArray(incoming)) return;
+      if (typeof version === 'number') {
+        if (!forceReset && version < lastUsersVersionRef.current) {
+          return;
+        }
+        lastUsersVersionRef.current = version;
+      }
+      serverUsersRef.current = incoming;
+      publishUsers();
+    },
+    [publishUsers]
+  );
 
   // --- Firebase Listeners (ONLY saves & syncs persisted chat messages and deletions) ---
   useEffect(() => {
@@ -343,17 +396,29 @@ export function useWebSocketDatabase(currentUser: {
         setIsFirebaseActive(true);
 
         // 1. Messages (Authoritative chat persistence across all channels with 0ms cache-latency compensation)
-        const msgQuery = query(collection(db, 'messages'), orderBy('created_at', 'desc'), limit(200));
+        const msgQuery = query(collection(db, 'messages'), orderBy('created_at', 'desc'), limit(FIRESTORE_SNAPSHOT_LIMIT));
         unsubscribeMessages = onSnapshot(
           msgQuery,
-          { includeMetadataChanges: true },
+          { includeMetadataChanges: !IS_CLIENT_PERF_LITE },
           (snapshot) => {
             const incoming: DbMessage[] = [];
-            snapshot.forEach((msgDoc) => incoming.push(msgDoc.data() as DbMessage));
+            let oldestCreatedAt = Infinity;
+            snapshot.forEach((msgDoc) => {
+              const data = msgDoc.data() as DbMessage;
+              incoming.push(data);
+              const ts = Number(data?.created_at || 0);
+              if (ts > 0 && ts < oldestCreatedAt) oldestCreatedAt = ts;
+            });
 
+            // Only treat a removed doc as deleted if it was inside the active top window
+            // (prevents old messages sliding off the tail from being falsely added to deletedIdsRef)
             snapshot.docChanges().forEach((change) => {
               if (change.type === 'removed') {
-                deletedIdsRef.current.add(change.doc.id);
+                const removedData = change.doc.data() as Partial<DbMessage>;
+                const removedTs = Number(removedData?.created_at || 0);
+                if (snapshot.size < FIRESTORE_SNAPSHOT_LIMIT || (removedTs > 0 && removedTs >= oldestCreatedAt)) {
+                  deletedIdsRef.current.add(change.doc.id);
+                }
               }
             });
 
@@ -365,10 +430,11 @@ export function useWebSocketDatabase(currentUser: {
           }
         );
 
-        // 2. Shared Tombstones (Permanent Deletion Sync with 0ms metadata change)
+        // 2. Shared Tombstones (Bounded recent deletions sync with 0ms metadata change)
+        const deletionsQuery = query(collection(db, 'deletions'), orderBy('deleted_at', 'desc'), limit(FIRESTORE_SNAPSHOT_LIMIT));
         unsubscribeDeletions = onSnapshot(
-          collection(db, 'deletions'),
-          { includeMetadataChanges: true },
+          deletionsQuery,
+          { includeMetadataChanges: !IS_CLIENT_PERF_LITE },
           (snapshot) => {
             const newlyDeleted: string[] = [];
             snapshot.docChanges().forEach((change) => {
@@ -395,10 +461,18 @@ export function useWebSocketDatabase(currentUser: {
       }
     };
 
-    setupFirebase();
+    const bootTimer = IS_CLIENT_PERF_LITE
+      ? window.setTimeout(() => {
+          if (!cancelled) setupFirebase();
+        }, 1600)
+      : null;
+    if (!IS_CLIENT_PERF_LITE) {
+      setupFirebase();
+    }
 
     return () => {
       cancelled = true;
+      if (bootTimer !== null) window.clearTimeout(bootTimer);
       if (unsubscribeMessages) unsubscribeMessages();
       if (unsubscribeDeletions) unsubscribeDeletions();
     };
@@ -499,86 +573,104 @@ export function useWebSocketDatabase(currentUser: {
     };
   }, [publishUsers]);
 
-  // HTTP Fallback Polling Loop (ONLY for users presence & RTC signals — never touches chat messages)
-  const fetchHttpSync = useCallback(async () => {
+  // HTTP Fallback Polling Loop (ONLY runs when WebSocket is disconnected, plus explicit catch-up)
+  const fetchPendingHttpSignals = useCallback(async () => {
     try {
       const u = currentUserRef.current;
-      const wsOpen = isTransportConnected();
-      if (!wsOpen) {
-        const res = await apiFetch('/api/ws-db/snapshot');
-        if (res.ok) {
-          const data = await res.json();
-          if (data.success) {
-            setIsHttpSyncActive(true);
-            if (Array.isArray(data.users)) {
-              serverUsersRef.current = data.users;
-              publishUsers();
+      if (!u?.id) return;
+      const sigRes = await apiFetch(`/api/ws-db/signals/${encodeURIComponent(u.id)}`, { cache: 'no-store' });
+      if (!sigRes.ok) return;
+      const sigData = await sigRes.json();
+      const now = Date.now();
+      if (sigData.success && Array.isArray(sigData.signals)) {
+        sigData.signals.forEach((s: any) => {
+          const sigTs = Number(s?.timestamp || 0);
+          if (sigTs && (sigTs < sessionBootTimeRef.current - 3000 || now - sigTs > 25000)) {
+            return;
+          }
+          if (s.targetUserId === u.id && s.fromUserId !== u.id) {
+            const sigKey = s.sigId || s.id;
+            if (sigKey && processedRtcSignalsRef.current.has(sigKey)) return;
+            if (sigKey) {
+              processedRtcSignalsRef.current.add(sigKey);
+              if (processedRtcSignalsRef.current.size > 300) {
+                const [first] = processedRtcSignalsRef.current;
+                processedRtcSignalsRef.current.delete(first);
+              }
+            }
+            if (s.type === 'RTC_SIGNAL' && onRtcSignalRef.current) {
+              onRtcSignalRef.current(s.fromUserId, s.signal);
+            }
+          }
+        });
+      }
+    } catch {}
+  }, []);
+
+  const fetchHttpSync = useCallback(
+    async (forceSnapshot = false) => {
+      try {
+        const wsOpen = isTransportConnected();
+        if (!wsOpen || forceSnapshot) {
+          const res = await apiFetch('/api/ws-db/snapshot', { cache: 'no-store' });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.success) {
+              setIsHttpSyncActive(true);
+              if (Array.isArray(data.users)) {
+                applyServerUsers(data.users, typeof data.version === 'number' ? data.version : undefined, false);
+              }
             }
           }
         }
 
-        apiFetch('/api/ws-db/register', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user: activeUserStateRef.current }),
-        }).catch(() => {});
-      }
-
-      const sigRes = await apiFetch(`/api/ws-db/signals/${encodeURIComponent(u.id)}`);
-      if (sigRes.ok) {
-        const sigData = await sigRes.json();
-        const now = Date.now();
-        if (sigData.success && Array.isArray(sigData.signals)) {
-          sigData.signals.forEach((s: any) => {
-            const sigTs = Number(s?.timestamp || 0);
-            if (sigTs && (sigTs < sessionBootTimeRef.current - 3000 || now - sigTs > 20000)) {
-              return;
-            }
-            if (s.targetUserId === u.id && s.fromUserId !== u.id) {
-              const sigKey = s.sigId || s.id;
-              if (!processedRtcSignalsRef.current.has(sigKey)) {
-                processedRtcSignalsRef.current.add(sigKey);
-                if (processedRtcSignalsRef.current.size > 200) {
-                  const [first] = processedRtcSignalsRef.current;
-                  processedRtcSignalsRef.current.delete(first);
-                }
-                if (s.type === 'RTC_SIGNAL' && onRtcSignalRef.current) onRtcSignalRef.current(s.fromUserId, s.signal);
-              }
-            }
-          });
+        if (!wsOpen) {
+          apiFetch('/api/ws-db/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ user: activeUserStateRef.current }),
+          }).catch(() => {});
+          await fetchPendingHttpSignals();
         }
-      }
-    } catch {}
-  }, [publishUsers, isTransportConnected]);
+      } catch {}
+    },
+    [applyServerUsers, isTransportConnected, fetchPendingHttpSignals]
+  );
 
-  // Immediate presence disconnect when window/tab is closed
+  // Immediate presence disconnect when window/tab is closed (multi-tab safe)
   useEffect(() => {
     const handleLeave = () => {
       const uId = currentUserRef.current.id;
       if (!uId) return;
+      let sentViaSocket = false;
       try {
         if (rawWsRef.current && rawWsRef.current.readyState === WebSocket.OPEN) {
           rawWsRef.current.send(JSON.stringify({ type: 'USER_DISCONNECT', userId: uId }));
           rawWsRef.current.close();
+          sentViaSocket = true;
         }
         if (socketRef.current?.connected) {
           socketRef.current.emit('message', { type: 'USER_DISCONNECT', userId: uId });
           socketRef.current.disconnect();
+          sentViaSocket = true;
         }
       } catch {}
-      try {
-        const payload = JSON.stringify({ id: uId });
-        if (navigator.sendBeacon) {
-          navigator.sendBeacon(resolveApiUrl('/api/ws-db/leave'), new Blob([payload], { type: 'application/json' }));
-        } else {
-          apiFetch('/api/ws-db/leave', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: payload,
-            keepalive: true,
-          }).catch(() => {});
-        }
-      } catch {}
+      // Only fire REST leave beacon when no socket could send USER_DISCONNECT (server also checks multi-tab active sockets)
+      if (!sentViaSocket) {
+        try {
+          const payload = JSON.stringify({ id: uId });
+          if (navigator.sendBeacon) {
+            navigator.sendBeacon(resolveApiUrl('/api/ws-db/leave'), new Blob([payload], { type: 'application/json' }));
+          } else {
+            apiFetch('/api/ws-db/leave', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: payload,
+              keepalive: true,
+            }).catch(() => {});
+          }
+        } catch {}
+      }
     };
 
     window.addEventListener('beforeunload', handleLeave);
@@ -627,16 +719,18 @@ export function useWebSocketDatabase(currentUser: {
             setMessages((prev) => prev.filter((m) => m && !deletedIdsRef.current.has(m.id)));
           }
           if (Array.isArray(msg.tables?.users)) {
-            serverUsersRef.current = msg.tables.users;
-            publishUsers();
+            applyServerUsers(
+              msg.tables.users,
+              typeof msg.usersVersion === 'number' ? msg.usersVersion : undefined,
+              true
+            );
           }
           if (Array.isArray(msg.tables?.messages)) {
             setMessages((prev) => mergeMessages(prev, msg.tables.messages, deletedIdsRef.current));
           }
         } else if (msg.type === 'DB_SYNC') {
           if (msg.table === 'users' && Array.isArray(msg.data)) {
-            serverUsersRef.current = msg.data;
-            publishUsers();
+            applyServerUsers(msg.data, typeof msg.version === 'number' ? msg.version : undefined, false);
           } else if (msg.table === 'messages' && Array.isArray(msg.data)) {
             setMessages((prev) => mergeMessages(prev, msg.data, deletedIdsRef.current));
           }
@@ -658,22 +752,34 @@ export function useWebSocketDatabase(currentUser: {
         } else if (msg.type === 'RTC_SIGNAL') {
           if (msg.targetUserId === currentUserRef.current.id && msg.fromUserId !== currentUserRef.current.id) {
             const isVolatileAudio = msg.signal?.type === 'ws-audio';
+            const sigTs = Number(msg.timestamp || 0);
+            if (!isVolatileAudio && sigTs && Date.now() - sigTs > 25000) {
+              return;
+            }
             if (!isVolatileAudio && msg.sigId) {
               if (processedRtcSignalsRef.current.has(msg.sigId)) return;
               processedRtcSignalsRef.current.add(msg.sigId);
-              if (processedRtcSignalsRef.current.size > 200) {
+              if (processedRtcSignalsRef.current.size > 300) {
                 const [first] = processedRtcSignalsRef.current;
                 processedRtcSignalsRef.current.delete(first);
               }
             }
             if (onRtcSignalRef.current) onRtcSignalRef.current(msg.fromUserId, msg.signal);
           }
-        } else if (msg.type === 'USER_JOINED_MEDIA') {
-          if (onUserJoinedMediaRef.current) onUserJoinedMediaRef.current(msg.userId, msg.channel);
-        } else if (msg.type === 'RTC_PRESENCE') {
-          // RTC presence broadcast mirrors the media-join event so remote peers start WebRTC
-          if (onUserJoinedMediaRef.current) onUserJoinedMediaRef.current(msg.userId, msg.channel);
+        } else if (msg.type === 'USER_JOINED_MEDIA' || msg.type === 'RTC_PRESENCE') {
+          const uid = msg.userId;
+          if (uid && onUserJoinedMediaRef.current) {
+            const now = Date.now();
+            const lastAt = lastJoinEventAtRef.current.get(uid) || 0;
+            if (now - lastAt > 800) {
+              lastJoinEventAtRef.current.set(uid, now);
+              onUserJoinedMediaRef.current(uid, msg.channel);
+            }
+          }
         } else if (msg.type === 'USER_LEFT_MEDIA') {
+          if (msg.userId) {
+            lastJoinEventAtRef.current.delete(msg.userId);
+          }
           if (onUserLeftMediaRef.current) onUserLeftMediaRef.current(msg.userId, msg.channel);
         } else if (msg.type === 'MOD_EVENT') {
           if (typeof window !== 'undefined') {
@@ -693,10 +799,41 @@ export function useWebSocketDatabase(currentUser: {
         }
       } catch {}
     },
-    [publishUsers, sendTransportMessage]
+    [applyServerUsers, sendTransportMessage]
   );
 
   const flushOutgoingQueue = useCallback(() => {
+    if (outgoingQueueRef.current.length === 0) return;
+    // Coalesce stale REGISTER_USER and SQL_UPDATE entries so reconnecting never replays old mute/channel states
+    const coalesced: any[] = [];
+    let latestRegisterIdx = -1;
+    const latestUpdateIdxByUser = new Map<string, number>();
+
+    for (const item of outgoingQueueRef.current) {
+      if (!item) continue;
+      if (item.type === 'REGISTER_USER') {
+        if (latestRegisterIdx >= 0) {
+          coalesced[latestRegisterIdx] = null;
+        }
+        latestRegisterIdx = coalesced.length;
+        coalesced.push(item);
+      } else if (item.type === 'SQL_UPDATE' && item.table === 'users' && item.id) {
+        const prevIdx = latestUpdateIdxByUser.get(item.id);
+        if (prevIdx !== undefined && coalesced[prevIdx]) {
+          coalesced[prevIdx] = {
+            ...coalesced[prevIdx],
+            set: { ...(coalesced[prevIdx].set || {}), ...(item.set || {}) },
+          };
+        } else {
+          latestUpdateIdxByUser.set(item.id, coalesced.length);
+          coalesced.push(item);
+        }
+      } else {
+        coalesced.push(item);
+      }
+    }
+
+    outgoingQueueRef.current = coalesced.filter(Boolean);
     while (outgoingQueueRef.current.length > 0) {
       const item = outgoingQueueRef.current[0];
       if (!item) {
@@ -731,6 +868,7 @@ export function useWebSocketDatabase(currentUser: {
       startHeartbeat();
       socket.emit('message', { type: 'REGISTER_USER', user: activeUserStateRef.current });
       flushOutgoingQueue();
+      void fetchPendingHttpSignals();
     });
 
     socket.on('message', handleIncomingMessage);
@@ -745,7 +883,7 @@ export function useWebSocketDatabase(currentUser: {
       }
       if (reason === 'io server disconnect' && !isUnmountedRef.current) socket.connect();
     });
-  }, [startHeartbeat, stopHeartbeat, handleIncomingMessage, flushOutgoingQueue, isTransportConnected]);
+  }, [startHeartbeat, stopHeartbeat, handleIncomingMessage, flushOutgoingQueue, isTransportConnected, fetchPendingHttpSignals]);
 
   const connect = useCallback(() => {
     if (isUnmountedRef.current) return;
@@ -801,6 +939,7 @@ export function useWebSocketDatabase(currentUser: {
         startHeartbeat();
         sendTransportMessage({ type: 'REGISTER_USER', user: activeUserStateRef.current });
         flushOutgoingQueue();
+        void fetchPendingHttpSignals();
       };
 
       ws.onmessage = (event) => {
@@ -844,32 +983,58 @@ export function useWebSocketDatabase(currentUser: {
     } catch {
       connectSocketIoFallback();
     }
-  }, [startHeartbeat, stopHeartbeat, handleIncomingMessage, flushOutgoingQueue, sendTransportMessage, isTransportConnected, connectSocketIoFallback]);
+  }, [startHeartbeat, stopHeartbeat, handleIncomingMessage, flushOutgoingQueue, sendTransportMessage, isTransportConnected, connectSocketIoFallback, fetchPendingHttpSignals]);
 
   useEffect(() => {
     isUnmountedRef.current = false;
     lastHttpSyncAtRef.current = Date.now();
-    fetchHttpSync();
-    connect();
+    const pollMs = IS_CLIENT_PERF_LITE ? 3500 : 900;
+    const bootConnectTimer = IS_CLIENT_PERF_LITE
+      ? window.setTimeout(() => {
+          if (isUnmountedRef.current) return;
+          void fetchHttpSync(true);
+          connect();
+        }, 1200)
+      : null;
+
+    if (!IS_CLIENT_PERF_LITE) {
+      void fetchHttpSync(true);
+      connect();
+    }
+
     httpSyncIntervalRef.current = setInterval(() => {
       const wsOpen = isTransportConnected();
       // Skip HTTP fallback polling while WebSocket is live so Cloudflare Durable Object can hibernate
       if (wsOpen) return;
       const now = Date.now();
-      if (now - lastHttpSyncAtRef.current >= 600) {
+      if (now - lastHttpSyncAtRef.current >= pollMs) {
         lastHttpSyncAtRef.current = now;
-        fetchHttpSync();
+        void fetchHttpSync(false);
       }
-    }, 600);
+    }, pollMs);
     const handleOnline = () => {
       lastHttpSyncAtRef.current = Date.now();
-      fetchHttpSync();
+      void fetchHttpSync(true);
       connect();
     };
+    const handleVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (isTransportConnected()) {
+        // Probe socket liveness right after waking from background/sleep
+        sendTransportMessage({ type: 'PING' });
+        void fetchPendingHttpSignals();
+      } else {
+        void fetchHttpSync(true);
+        connect();
+      }
+    };
     window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       isUnmountedRef.current = true;
+      if (bootConnectTimer !== null) window.clearTimeout(bootConnectTimer);
       window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibility);
       stopHeartbeat();
       if (httpSyncIntervalRef.current) clearInterval(httpSyncIntervalRef.current);
       if (wsReconnectTimerRef.current) clearTimeout(wsReconnectTimerRef.current);
@@ -881,7 +1046,7 @@ export function useWebSocketDatabase(currentUser: {
       socketRef.current?.disconnect();
       socketRef.current = null;
     };
-  }, [connect, stopHeartbeat, fetchHttpSync, isTransportConnected]);
+  }, [connect, stopHeartbeat, fetchHttpSync, isTransportConnected, sendTransportMessage, fetchPendingHttpSignals]);
 
   // --- Mutators (Users & Signaling -> WebSockets ONLY; Chat Messages -> WebSocket live relay + Firebase persistence ONLY) ---
 
@@ -1180,18 +1345,22 @@ export function useWebSocketDatabase(currentUser: {
       };
       Object.assign(activeUserStateRef.current, dbUser);
 
-      // WebSocket / REST relay
-      safeSend({ type: 'REGISTER_USER', user: dbUser, replacesUserId });
-      apiFetch('/api/ws-db/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user: dbUser, replacesUserId }),
-      }).catch(() => {});
+      // Send over WS when connected; only use REST fallback when WS is down to avoid duplicate joins/races
+      if (sendTransportMessage({ type: 'REGISTER_USER', user: dbUser, replacesUserId })) {
+        // Sent immediately over live WebSocket
+      } else {
+        safeSend({ type: 'REGISTER_USER', user: dbUser, replacesUserId });
+        apiFetch('/api/ws-db/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user: dbUser, replacesUserId }),
+        }).catch(() => {});
+      }
 
       const next = publishUsers();
       broadcastChannelRef.current?.postMessage({ type: 'SYNC_USERS', users: next });
     },
-    [safeSend, publishUsers]
+    [safeSend, sendTransportMessage, publishUsers]
   );
 
   const sendRtcSignal = useCallback((targetUserId: string, signal: any) => {

@@ -228,7 +228,7 @@ export async function resolveNumericTmdbId(type: 'movie' | 'tv', rawId: string):
 // In-flight dedupe: parallel provider wrappers (VixSrc + 2Embed + captions)
 // would otherwise each spend a subrequest on the same TMDB lookup.
 const imdbInflight = new Map<string, Promise<string | null>>();
-async function resolveImdbIdFromTmdb(type: 'movie' | 'tv', tmdbId: string): Promise<string | null> {
+export async function resolveImdbIdFromTmdb(type: 'movie' | 'tv', tmdbId: string): Promise<string | null> {
   const clean = String(tmdbId || '').trim();
   if (/^tt\d+$/i.test(clean)) return clean.toLowerCase();
   const key = `${type}:${clean}`;
@@ -1611,19 +1611,63 @@ const SUB_LANG_LABELS: Record<string, string> = {
 
 const captionCache = new Map<string, { at: number; captions: MovieCaption[] }>();
 
+async function resolveImdbIdByTitle(type: 'movie' | 'tv', title: string): Promise<string | null> {
+  const cleanTitle = title.trim();
+  if (!cleanTitle) return null;
+  const order: Array<'series' | 'movie'> = type === 'tv' ? ['series', 'movie'] : ['movie', 'series'];
+  for (const kind of order) {
+    try {
+      const resp = await fetch(
+        `https://v3-cinemeta.strem.io/catalog/${kind}/top/search=${encodeURIComponent(cleanTitle)}.json`,
+        { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(5000) }
+      );
+      if (!resp.ok) continue;
+      const data = (await resp.json()) as { metas?: Array<{ id?: string; name?: string }> };
+      const metas = Array.isArray(data?.metas) ? data.metas : [];
+      const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      const targetNorm = norm(cleanTitle);
+      const exact = metas.find((m) => m?.id && /^tt\d+$/i.test(m.id) && norm(m.name || '') === targetNorm);
+      if (exact?.id) return exact.id.toLowerCase();
+      const firstValid = metas.find((m) => m?.id && /^tt\d+$/i.test(m.id));
+      if (firstValid?.id) return firstValid.id.toLowerCase();
+    } catch {
+      // try next kind
+    }
+  }
+  return null;
+}
+
 export async function scrapeMovieCaptions(
   type: 'movie' | 'tv',
   tmdbId: string,
   season?: number | string,
-  episode?: number | string
+  episode?: number | string,
+  extra?: { imdbId?: string | null; title?: string | null }
 ): Promise<MovieCaption[]> {
-  const cleanId = String(tmdbId).trim();
-  const cacheKey = `${type}:${cleanId}:${season ?? ''}:${episode ?? ''}`;
+  const cleanId = String(tmdbId || '').trim();
+  const explicitImdb = extra?.imdbId && /^tt\d+$/i.test(extra.imdbId.trim()) ? extra.imdbId.trim().toLowerCase() : null;
+  const cleanTitle = (extra?.title || '').trim();
+  const cacheKey = `${type}:${explicitImdb || cleanId}:${cleanTitle.toLowerCase()}:${season ?? ''}:${episode ?? ''}`;
   const hit = captionCache.get(cacheKey);
-  if (hit && Date.now() - hit.at < CACHE_TTL) return hit.captions;
+  if (hit && Date.now() - hit.at < (hit.captions.length > 0 ? CACHE_TTL : 15_000)) return hit.captions;
 
-  const imdbId = await resolveImdbIdFromTmdb(type, cleanId);
-  if (!imdbId) return [];
+  let imdbId: string | null = explicitImdb;
+  if (!imdbId && /^tt\d+$/i.test(cleanId)) {
+    imdbId = cleanId.toLowerCase();
+  }
+  if (!imdbId && /^\d+$/.test(cleanId)) {
+    imdbId = await resolveImdbIdFromTmdb(type, cleanId);
+  }
+  if (!imdbId && cleanTitle) {
+    imdbId = await resolveImdbIdByTitle(type, cleanTitle);
+  }
+  if (!imdbId && /^\d+$/.test(cleanId)) {
+    imdbId = await resolveImdbIdFromTmdb(type === 'tv' ? 'movie' : 'tv', cleanId);
+  }
+  if (!imdbId) {
+    captionCache.set(cacheKey, { at: Date.now(), captions: [] });
+    return [];
+  }
 
   const target =
     type === 'tv'
@@ -1651,24 +1695,123 @@ export async function scrapeMovieCaptions(
       });
       const normalizeCode = (c: unknown) => String(c || 'und').trim().toLowerCase();
       const isEnCode = (c: string) => c === 'eng' || c === 'en';
-      const englishFiltered = filtered.filter((item) => {
-        const code = normalizeCode(item.lang);
-        return isEnCode(code) || (code === 'und' && /\benglish\b/i.test(String(item.subtitleFileName || '')));
+
+      const scoreSub = (item: Record<string, any>) => {
+        let score = 0;
+        const fmt = String(item?.releaseFormat || '').toLowerCase();
+        const fname = String(item?.subtitleFileName || '').toLowerCase();
+        const rName = String(item?.movieReleaseName || '').toLowerCase();
+        const group = String(item?.releaseGroup || '').toLowerCase();
+        const allText = `${fmt} ${fname} ${rName} ${group}`;
+
+        // Online streaming servers (FlixHQ, VidLink, UpCloud, etc.) serve WEB-DL/streaming rips, NOT 50GB uncompressed BluRay ISOs.
+        // Strongly boost clean WEB-DL retail releases (+130) so they rank #1 over BluRay (+40) and eliminate the 10-25s opening fanfare offset.
+        if (/\b(web[-._]?dl|webrip|web|amzn|nf|netflix|dsnp|disney\+?|atvp|hmax|max|pcok|hulu|it\b|itunes)\b/i.test(allText)) {
+          score += 135;
+        }
+        if (/\b(bluray|blu[-._]?ray|bdrip|brrip|remux|hdrip)\b/i.test(allText)) {
+          score += 40;
+        }
+        // Standard film / streaming frame rate avoids PAL 4% timing drift
+        const fps = Number(item?.fpsMilli || 0);
+        if (fps === 23976 || fps === 24000) {
+          score += 25;
+        } else if (fps === 25000 || fps === 29970) {
+          score -= 25;
+        }
+        // Exact TV episode match prevents wrong-episode captions
+        if (type === 'tv') {
+          const sNum = Number(season || 1);
+          const eNum = Number(episode || 1);
+          const sPad = String(sNum).padStart(2, '0');
+          const ePad = String(eNum).padStart(2, '0');
+          const epExactRe = new RegExp(`(?:s0?${sNum}e${ePad}|s${sPad}e${ePad}|\\b${sNum}x${ePad}\\b)`, 'i');
+          if (epExactRe.test(allText)) {
+            score += 45;
+          }
+          if (Number(item?.season) === sNum && Number(item?.episode) === eNum) {
+            score += 25;
+          }
+        }
+        // Slight preference for full dialogue over sparse SDH-only? Keep slight boost for CC/SDH completeness
+        if (/\b(sdh|cc|hi)\b/i.test(allText)) {
+          score += 4;
+        }
+        // CRITICAL: Heavily penalize forced (foreign-only) tracks so movies don't appear missing subtitles
+        if (/\b(forced|foreign[\s._-]*only|signs[\s._-]*only|non[\s._-]*english)\b/i.test(allText)) {
+          score -= 220;
+        }
+        // Heavily penalize multi-disc split files (CD1/CD2 only cover half a movie!)
+        if (/\b(cd\s*[12]|disc\s*[12]|disk\s*[12]|part\s*[12]|pt\.?\s*[12])\b/i.test(allText)) {
+          score -= 180;
+        }
+        // Heavily penalize CAM / TS / screener / trailer / sample releases (wildly wrong timing)
+        if (/\b(cam|hdcam|telesync|hdts|ts|tc|telecine|workprint|dvdscr|screener|trailer|sample|teaser)\b/i.test(allText)) {
+          score -= 160;
+        }
+        // Penalize hearing-impaired machine/auto-translated tags if better retail tracks exist
+        if (/\b(auto[-._]?translat|machine|mt\b|google[\s._-]?translat)\b/i.test(allText)) {
+          score -= 140;
+        }
+        // Penalize extended/director's/unrated cuts slightly unless no theatrical match
+        if (/\b(extended|director'?s[\s._-]*cut|unrated|redux|special[\s._-]*edition|theatrical[\s._-]*cut)\b/i.test(allText)) {
+          score -= 8;
+        }
+        // Prefer subtitles from UTF-8 retail sources and actual .srt/.vtt filenames
+        if (/\.(srt|vtt)(\?|$)/i.test(fname)) {
+          score += 8;
+        }
+        if (/\.txt(\?|$)/i.test(fname)) {
+          score -= 30;
+        }
+        return score;
+      };
+
+      const sorted = [...filtered].sort((a, b) => {
+        const aEn = isEnCode(normalizeCode(a.lang)) ? 1 : 0;
+        const bEn = isEnCode(normalizeCode(b.lang)) ? 1 : 0;
+        if (aEn !== bEn) return bEn - aEn;
+        return scoreSub(b) - scoreSub(a);
       });
+
       const langCounts = new Map<string, number>();
-      for (const item of englishFiltered) {
+      for (const item of sorted) {
         const code = normalizeCode(item.lang);
         const baseName = isEnCode(code) ? 'English' : SUB_LANG_LABELS[code] || code.toUpperCase();
         langCounts.set(baseName, (langCounts.get(baseName) || 0) + 1);
       }
       const seenPerLang = new Map<string, number>();
-      captions = englishFiltered.map((item, idx) => {
+      captions = sorted.map((item, idx) => {
         const code = normalizeCode(item.lang);
         const baseName = isEnCode(code) ? 'English' : SUB_LANG_LABELS[code] || code.toUpperCase();
+        const fmt = String(item?.releaseFormat || '').trim();
+        const allMeta = `${item?.subtitleFileName || ''} ${item?.movieReleaseName || ''} ${item?.releaseGroup || ''}`;
+        const isSdh = /\b(sdh|cc)\b/i.test(allMeta);
+        const isForced = /\b(forced|foreign[\s._-]*only|signs[\s._-]*only)\b/i.test(allMeta);
+
+        let labelTag = '';
+        if (isForced) {
+          labelTag = 'Forced';
+        } else if (/web[-._]?dl|webrip|amzn|dsnp|atvp|hmax|nf\b/i.test(allMeta)) {
+          labelTag = 'WEB-DL';
+        } else if (/bluray|blu[-._]?ray|bdrip|brrip|remux/i.test(allMeta)) {
+          labelTag = 'BluRay';
+        } else if (fmt && !/^(cam|ts|telesync|hdcam)$/i.test(fmt)) {
+          labelTag = fmt;
+        }
+
+        const tagStr = [labelTag, isSdh && !isForced ? 'CC' : ''].filter(Boolean).join(' · ');
         const totalForLang = langCounts.get(baseName) || 1;
         const ordinal = (seenPerLang.get(baseName) || 0) + 1;
         seenPerLang.set(baseName, ordinal);
-        const label = totalForLang > 1 ? `${baseName} #${ordinal}` : baseName;
+
+        let label = baseName;
+        if (tagStr) {
+          label = `${baseName} (${tagStr}${totalForLang > 1 ? ` #${ordinal}` : ''})`;
+        } else if (totalForLang > 1) {
+          label = `${baseName} #${ordinal}`;
+        }
+
         const releaseParts = [item.releaseFormat, item.releaseGroup].filter((x) => typeof x === 'string' && x.trim());
         const release = releaseParts.join(' · ') || (typeof item.subtitleFileName === 'string' ? item.subtitleFileName : undefined);
         return {
@@ -1686,67 +1829,130 @@ export async function scrapeMovieCaptions(
   return captions;
 }
 
-function normalizeSrtTimestamp(raw: string): string {
-  const clean = raw.trim().replace(/\s+/g, '');
-  const m = clean.match(/^(?:(\d{1,2}):)?(\d{1,2}):(\d{1,2})(?:\.(\d{1,3}))?$/);
-  if (!m) return clean;
-  const hh = (m[1] ?? '00').padStart(2, '0');
-  const mm = m[2].padStart(2, '0');
-  const ss = m[3].padStart(2, '0');
-  const ms = (m[4] ?? '000').padEnd(3, '0');
-  return `${hh}:${mm}:${ss}.${ms}`;
+const SUB_SPAM_RE =
+  /(?:opensubtitles\.org|opensubtitles\.com|subscene\.com|yts\.mx|yify|addic7ed\.com|podnapisi\.net|subdl\.com|advertise your product|support us and become vip|become a vip member|please rate this subtitle|synced?\s*(?:&|and)?\s*corrected by|resynch?(?:ed)? by|subtitles? by|captions? by|encoded by|downloaded from|www\.[a-z0-9-]+\.[a-z]{2,})/i;
+
+function isSubtitleSpamLine(text: string): boolean {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (!flat) return true;
+  // Only drop watermark/ad cues, never real dialogue containing a website mention inside a long scene
+  return flat.length <= 160 && SUB_SPAM_RE.test(flat);
 }
 
-export function convertSubtitleTextToVtt(rawText: string): string {
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&nbsp;|&#160;/gi, ' ')
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : '';
+    });
+}
+
+function parseTimestampToSeconds(raw: string): number | null {
+  const clean = raw.trim().replace(/\s+/g, '').replace(',', '.');
+  const m = clean.match(/^(?:(\d{1,2}):)?(\d{1,2}):(\d{1,2})(?:\.(\d{1,3}))?$/);
+  if (!m) return null;
+  const hh = parseInt(m[1] ?? '0', 10);
+  const mm = parseInt(m[2], 10);
+  const ss = parseInt(m[3], 10);
+  const ms = parseInt((m[4] ?? '0').padEnd(3, '0'), 10);
+  if ([hh, mm, ss, ms].some((n) => Number.isNaN(n))) return null;
+  return hh * 3600 + mm * 60 + ss + ms / 1000;
+}
+
+function formatSecondsToVtt(totalSec: number): string {
+  const clamped = Math.max(0, totalSec);
+  const totalMs = Math.round(clamped * 1000);
+  const hh = Math.floor(totalMs / 3600000);
+  const mm = Math.floor((totalMs % 3600000) / 60000);
+  const ss = Math.floor((totalMs % 60000) / 1000);
+  const ms = totalMs % 1000;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+}
+
+function cleanCuePayload(raw: string): string {
+  const stripped = raw
+    .replace(/\{[^}]*\}/g, '')
+    .replace(/\\N/gi, '\n')
+    .replace(/\\n/gi, '\n')
+    .replace(/<\/?(?:font|span|b|i|u|c|v|ruby|rt|lang)[^>]*>/gi, '')
+    .replace(/<\d{2}:\d{2}(?::\d{2})?[.,]\d{3}>/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+  return decodeHtmlEntities(stripped)
+    .split('\n')
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n')
+    .trim();
+}
+
+export function convertSubtitleTextToVtt(rawText: string, offsetSec = 0): string {
   const clean = rawText.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
   if (!clean) return 'WEBVTT\n\n';
-  if (/^WEBVTT\b/i.test(clean)) return clean + '\n';
+
+  const shift = Number.isFinite(offsetSec) ? offsetSec : 0;
+  const parsedCues: Array<{ start: number; end: number; settings: string; text: string }> = [];
 
   if (clean.includes('[Events]') && /^Dialogue:/m.test(clean)) {
-    const cues: string[] = ['WEBVTT', ''];
     for (const line of clean.split('\n')) {
       if (!line.startsWith('Dialogue:')) continue;
       const parts = line.slice(9).split(',');
       if (parts.length < 10) continue;
-      const start = normalizeSrtTimestamp(parts[1]);
-      const end = normalizeSrtTimestamp(parts[2]);
-      const text = parts
-        .slice(9)
-        .join(',')
-        .replace(/\{[^}]*\}/g, '')
-        .replace(/\\N/gi, '\n')
-        .replace(/\\n/gi, '\n')
-        .trim();
-      if (text) cues.push(`${start} --> ${end}\n${text}\n`);
+      const start = parseTimestampToSeconds(parts[1]);
+      const end = parseTimestampToSeconds(parts[2]);
+      if (start === null || end === null) continue;
+      const sShifted = Math.max(0, start + shift);
+      const eShifted = Math.max(0, end + shift);
+      if (eShifted <= sShifted) continue;
+      const text = cleanCuePayload(parts.slice(9).join(','));
+      if (!text || isSubtitleSpamLine(text)) continue;
+      parsedCues.push({ start: sShifted, end: eShifted, settings: '', text });
     }
-    return cues.join('\n');
+  } else {
+    const body = clean.replace(/^WEBVTT[^\n]*\n+/i, '');
+    const blocks = body.split(/\n{2,}/);
+    const timingRe =
+      /^(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}|\d{1,2}:\d{2}[,.]\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}|\d{1,2}:\d{2}[,.]\d{1,3})(.*)$/;
+
+    for (const block of blocks) {
+      const lines = block.split('\n').map((l) => l.trimEnd());
+      const firstLine = (lines[0] || '').trim();
+      if (/^(?:NOTE|STYLE|REGION)\b/i.test(firstLine)) continue;
+      let idx = 0;
+      while (idx < lines.length && (/^\d+$/.test(lines[idx].trim()) || (!timingRe.test(lines[idx].trim()) && idx === 0 && lines.length > 1 && timingRe.test(lines[1].trim())))) {
+        idx++;
+      }
+      if (idx >= lines.length) continue;
+      const match = lines[idx].trim().match(timingRe);
+      if (!match) continue;
+      const start = parseTimestampToSeconds(match[1]);
+      const end = parseTimestampToSeconds(match[2]);
+      if (start === null || end === null) continue;
+      const sShifted = Math.max(0, start + shift);
+      const eShifted = Math.max(0, end + shift);
+      if (eShifted <= sShifted) continue;
+      const settings = match[3]?.trim() ? ' ' + match[3].trim() : '';
+      const payload = cleanCuePayload(lines.slice(idx + 1).join('\n'));
+      if (!payload || isSubtitleSpamLine(payload)) continue;
+      parsedCues.push({ start: sShifted, end: eShifted, settings, text: payload });
+    }
   }
 
-  const blocks = clean.split(/\n{2,}/);
+  parsedCues.sort((a, b) => a.start - b.start || a.end - b.end);
+
   const out: string[] = ['WEBVTT', ''];
-  const timingRe =
-    /^(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}|\d{1,2}:\d{2}[,.]\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}|\d{1,2}:\d{2}:\d{2}[,.]\d{1,3})(.*)$/;
-
-  for (const block of blocks) {
-    const lines = block.split('\n').map((l) => l.trimEnd());
-    let idx = 0;
-    while (idx < lines.length && /^\d+$/.test(lines[idx].trim())) idx++;
-    if (idx >= lines.length) continue;
-    const match = lines[idx].trim().match(timingRe);
-    if (!match) continue;
-    const start = normalizeSrtTimestamp(match[1]);
-    const end = normalizeSrtTimestamp(match[2]);
-    const settings = match[3]?.trim() ? ' ' + match[3].trim() : '';
-    const payload = lines
-      .slice(idx + 1)
-      .join('\n')
-      .replace(/\{\\an?\d+\}/gi, '')
-      .replace(/<\/?(?:font|span)[^>]*>/gi, '')
-      .trim();
-    if (!payload) continue;
-    out.push(`${start} --> ${end}${settings}\n${payload}\n`);
+  for (const c of parsedCues) {
+    out.push(`${formatSecondsToVtt(c.start)} --> ${formatSecondsToVtt(c.end)}${c.settings}\n${c.text}\n`);
   }
-
   return out.join('\n');
 }
 
@@ -1763,6 +1969,8 @@ export async function handleMovieCaptionProxy(request: Request): Promise<Respons
 
   const reqUrl = new URL(request.url);
   const targetUrl = (reqUrl.searchParams.get('url') || '').trim();
+  const rawOffset = reqUrl.searchParams.get('offset');
+  const offsetSec = rawOffset ? Math.max(-600, Math.min(600, parseFloat(rawOffset) || 0)) : 0;
   if (!targetUrl) {
     return new Response('WEBVTT\n\n', {
       status: 400,
@@ -1801,7 +2009,7 @@ export async function handleMovieCaptionProxy(request: Request): Promise<Respons
     if (/^<!doctype/i.test(trimmed) || /^<html/i.test(trimmed)) {
       return new Response('Invalid subtitle response', { status: 502, headers: corsHeaders });
     }
-    const vtt = convertSubtitleTextToVtt(text);
+    const vtt = convertSubtitleTextToVtt(text, offsetSec);
     return new Response(vtt, {
       status: 200,
       headers: {

@@ -10,6 +10,21 @@ interface UserAvatarProps {
   fallbackText?: string;
 }
 
+function getReadableInitialsColor(bg?: string): string {
+  if (!bg || !bg.startsWith('#')) return '#ffffff';
+  let hex = bg.slice(1).trim();
+  if (hex.length === 3) {
+    hex = hex.split('').map((c) => c + c).join('');
+  }
+  if (hex.length !== 6) return '#ffffff';
+  const r = parseInt(hex.slice(0, 2), 16);
+  const g = parseInt(hex.slice(2, 4), 16);
+  const b = parseInt(hex.slice(4, 6), 16);
+  if ([r, g, b].some((v) => Number.isNaN(v))) return '#ffffff';
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.68 ? '#0f172a' : '#ffffff';
+}
+
 export const UserAvatar: React.FC<UserAvatarProps> = ({
   username = 'Player',
   avatarColor = 'var(--brand-blue)',
@@ -21,25 +36,24 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
 }) => {
   const [hasError, setHasError] = useState(false);
 
-  // Reset error state whenever avatarUrl changes
   useEffect(() => {
     setHasError(false);
   }, [avatarUrl]);
 
   const cleanUrl = avatarUrl && typeof avatarUrl === 'string' ? avatarUrl.trim() : '';
   const initials = fallbackText || (username || 'P').slice(0, 2).toUpperCase();
+  const fgColor = getReadableInitialsColor(avatarColor);
 
   if (cleanUrl && !hasError) {
     return (
-      <div 
-        className={`${sizeClass} rounded-2xl overflow-hidden shrink-0 border border-black/10 dark:border-white/10 bg-slate-200 dark:bg-slate-900 shadow-sm relative ${className}`}
+      <div
+        className={`${sizeClass} rounded-xl overflow-hidden shrink-0 border border-black/10 dark:border-white/10 bg-slate-200 dark:bg-[#13161d] relative ${className}`}
       >
-        <img 
-          src={cleanUrl} 
-          alt={alt || username} 
+        <img
+          src={cleanUrl}
+          alt={alt || username}
           className="w-full h-full object-cover select-none"
           onError={() => {
-            console.warn(`[UserAvatar] Avatar failed to load for ${username}: ${cleanUrl.slice(0, 50)}...`);
             setHasError(true);
           }}
           loading="eager"
@@ -48,11 +62,10 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
     );
   }
 
-  // Graceful, stylish colored initials fallback
   return (
-    <div 
-      className={`${sizeClass} rounded-2xl font-extrabold flex items-center justify-center shrink-0 shadow-sm text-black select-none ${className}`}
-      style={{ backgroundColor: avatarColor || 'var(--brand-blue)' }}
+    <div
+      className={`${sizeClass} rounded-xl font-semibold flex items-center justify-center shrink-0 select-none ${className}`}
+      style={{ backgroundColor: avatarColor || 'var(--brand-blue)', color: fgColor }}
       title={username}
     >
       {initials}

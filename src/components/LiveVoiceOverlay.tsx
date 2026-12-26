@@ -641,7 +641,7 @@ export const LiveVoiceOverlay: React.FC<LiveVoiceOverlayProps> = ({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2, ease: smoothEase }}
-      className="absolute inset-0 z-[120] flex flex-col bg-white/95 dark:bg-[#0b0d12]/96 backdrop-blur-2xl select-none"
+      className="absolute inset-0 z-[120] flex flex-col bg-white dark:bg-[#0b0d12] select-none"
     >
       {/* Top Bar */}
       <div className="shrink-0 h-16 px-4 sm:px-6 flex items-center justify-between gap-3">
@@ -654,7 +654,7 @@ export const LiveVoiceOverlay: React.FC<LiveVoiceOverlayProps> = ({
               {settings.name} · Live Voice
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              {currentVoice.label} · Real Voice
+              {currentVoice.label}
             </div>
           </div>
         </div>
@@ -678,7 +678,7 @@ export const LiveVoiceOverlay: React.FC<LiveVoiceOverlayProps> = ({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 4, scale: 0.97 }}
                 transition={{ duration: 0.14, ease: smoothEase }}
-                className="absolute right-0 top-10 w-56 p-1.5 rounded-2xl bg-white dark:bg-[#161922] border border-slate-200/80 dark:border-white/[0.1] shadow-2xl z-30"
+                className="absolute right-0 top-10 w-64 max-h-80 overflow-y-auto p-1.5 rounded-2xl bg-white dark:bg-[#161922] border border-slate-200/80 dark:border-white/[0.1] shadow-2xl z-30"
               >
                 {ASSISTANT_VOICE_OPTIONS.map((v) => {
                   const active = v.id === settings.voiceId;

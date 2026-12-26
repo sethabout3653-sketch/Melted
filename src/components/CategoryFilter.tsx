@@ -1,8 +1,10 @@
-import React from 'react';
-import { LayoutGroup, motion } from 'motion/react';
-import { ArrowUpDown, Shuffle } from 'lucide-react';
+import React, { useState } from 'react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
+import { ArrowUpDown, Grid3x3, LayoutGrid, Shuffle } from 'lucide-react';
 import { GameCategory } from '../types/game';
-import { snappySpring } from '../utils/animations';
+import { frostIconSwap, snappySpring } from '../utils/animations';
+
+export type GridDensity = 'comfortable' | 'compact';
 
 interface CategoryFilterProps {
   selectedCategory: GameCategory;
@@ -11,6 +13,8 @@ interface CategoryFilterProps {
   onSortChange: (sort: 'popular' | 'alpha-asc' | 'alpha-desc' | 'random') => void;
   onReshuffle?: () => void;
   categoryCounts: Record<GameCategory, number>;
+  density?: GridDensity;
+  onDensityChange?: (d: GridDensity) => void;
 }
 
 const CATEGORIES: { id: GameCategory; label: string }[] = [
@@ -34,20 +38,29 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = React.memo(({
   onSortChange,
   onReshuffle,
   categoryCounts,
+  density = 'comfortable',
+  onDensityChange,
 }) => {
+  const [shuffleKey, setShuffleKey] = useState(0);
+
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (e.deltaY !== 0) {
       e.currentTarget.scrollLeft += e.deltaY;
     }
   };
 
+  const handleReshuffleClick = () => {
+    setShuffleKey((k) => k + 1);
+    onReshuffle?.();
+  };
+
   return (
-    <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 py-2 border-b border-slate-200/70 dark:border-white/[0.07]">
-      {/* Category Tabs with smooth spring highlight */}
+    <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+      {/* Segmented frosted pill dock with calm, high-contrast sliding capsule */}
       <LayoutGroup id="game-category-tabs">
         <div
           onWheel={handleWheel}
-          className="flex overflow-x-auto pb-1 sm:pb-0 scrollbar-none touch-pan-x sm:flex-wrap items-center gap-1 flex-1 min-w-0"
+          className="frost-popover flex overflow-x-auto scrollbar-none touch-pan-x items-center gap-0.5 p-1 rounded-2xl flex-1 min-w-0"
         >
           {CATEGORIES.map((cat) => {
             const isSelected = selectedCategory === cat.id;
@@ -60,65 +73,94 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = React.memo(({
                 key={cat.id}
                 type="button"
                 onClick={() => onSelectCategory(cat.id)}
-                className={`press relative flex items-center gap-1.5 cursor-pointer min-h-[36px] py-1.5 px-3 rounded-xl text-[13.5px] font-medium whitespace-nowrap shrink-0 transition-colors duration-150 ${
+                className={`relative flex items-center gap-1.5 cursor-pointer px-3.5 py-1.5 rounded-xl text-[13px] whitespace-nowrap shrink-0 transition-colors duration-150 ${
                   isSelected
-                    ? 'text-slate-950 dark:text-white font-semibold'
-                    : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                    ? 'text-white dark:text-zinc-950 font-semibold'
+                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white font-medium'
                 }`}
               >
                 {isSelected && (
                   <motion.span
-                    layoutId="game-category-active"
+                    layoutId="game-category-pill"
                     transition={snappySpring}
-                    className="pointer-events-none absolute inset-0 rounded-xl bg-slate-900/[0.075] dark:bg-white/[0.1]"
+                    className="pointer-events-none absolute inset-0 rounded-xl bg-zinc-900 dark:bg-white shadow-sm"
                   />
                 )}
                 <span className="relative z-10">{cat.label}</span>
-                <span
-                  className={`relative z-10 text-xs tabular-nums ${
-                    isSelected
-                      ? 'text-[var(--brand-blue)] font-semibold'
-                      : 'text-slate-400 dark:text-slate-500'
-                  }`}
-                >
-                  {count}
-                </span>
               </button>
             );
           })}
         </div>
       </LayoutGroup>
 
-      {/* Sort Selector */}
-      <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
-        <span className="text-xs font-medium text-slate-400 dark:text-slate-500">Order</span>
-        <div className="flex items-center gap-1.5">
-          <div className="relative">
-            <select
-              value={sortBy}
-              onChange={(e) => onSortChange(e.target.value as any)}
-              aria-label="Sort games"
-              className="appearance-none bg-slate-100/90 hover:bg-slate-200/60 dark:bg-white/[0.05] dark:hover:bg-white/[0.08] text-slate-800 dark:text-slate-100 font-medium pl-3.5 pr-8 py-1.5 rounded-xl border border-slate-200/80 dark:border-white/[0.08] focus:border-[var(--brand-blue)]/70 focus:outline-none cursor-pointer text-[13px] transition-colors duration-150 min-h-[36px]"
-            >
-              <option value="random" className="bg-white dark:bg-[#171a22] text-slate-900 dark:text-white">Shuffled</option>
-              <option value="popular" className="bg-white dark:bg-[#171a22] text-slate-900 dark:text-white">Popular</option>
-              <option value="alpha-asc" className="bg-white dark:bg-[#171a22] text-slate-900 dark:text-white">A to Z</option>
-              <option value="alpha-desc" className="bg-white dark:bg-[#171a22] text-slate-900 dark:text-white">Z to A</option>
-            </select>
-            <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          </div>
-          {sortBy === 'random' && onReshuffle && (
-            <button
-              type="button"
-              onClick={onReshuffle}
-              title="Shuffle again"
-              aria-label="Shuffle game order"
-              className="press flex items-center justify-center w-9 h-9 rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-100/90 hover:bg-slate-200/60 dark:bg-white/[0.05] dark:hover:bg-white/[0.08] text-slate-600 hover:text-[var(--brand-blue)] dark:text-slate-300 dark:hover:text-white cursor-pointer transition-colors"
-            >
-              <Shuffle className="w-3.5 h-3.5" />
-            </button>
-          )}
+      {/* Sort, Shuffle & Grid Density controls */}
+      <div className="flex items-center justify-end gap-1.5 shrink-0">
+        <div className="relative">
+          <select
+            value={sortBy}
+            onChange={(e) => onSortChange(e.target.value as any)}
+            aria-label="Sort games"
+            className="frost-popover appearance-none text-[var(--foreground)] font-medium pl-3.5 pr-8 py-2 rounded-2xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-blue)]/30 cursor-pointer text-[13px] min-h-[38px]"
+          >
+            <option value="random" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">Shuffled</option>
+            <option value="popular" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">Popular</option>
+            <option value="alpha-asc" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">A to Z</option>
+            <option value="alpha-desc" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">Z to A</option>
+          </select>
+          <ArrowUpDown className="w-3.5 h-3.5 text-[var(--muted-foreground)] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
         </div>
+        {sortBy === 'random' && onReshuffle && (
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.9 }}
+            whileHover={{ y: -1 }}
+            transition={snappySpring}
+            onClick={handleReshuffleClick}
+            title="Shuffle again"
+            aria-label="Shuffle game order"
+            className="frost-popover flex items-center justify-center w-[38px] h-[38px] rounded-2xl text-zinc-700 hover:text-[var(--foreground)] dark:text-zinc-300 cursor-pointer transition-colors"
+          >
+            <Shuffle key={shuffleKey} className={`w-3.5 h-3.5 ${shuffleKey > 0 ? 'frost-spin-once' : ''}`} />
+          </motion.button>
+        )}
+        {onDensityChange && (
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.9 }}
+            whileHover={{ y: -1 }}
+            transition={snappySpring}
+            onClick={() => onDensityChange(density === 'compact' ? 'comfortable' : 'compact')}
+            title={density === 'compact' ? 'Switch to comfortable grid' : 'Switch to compact grid'}
+            aria-label="Toggle grid density"
+            className="frost-popover hidden sm:flex items-center justify-center w-[38px] h-[38px] rounded-2xl text-zinc-700 hover:text-[var(--foreground)] dark:text-zinc-300 cursor-pointer transition-colors"
+          >
+            <AnimatePresence mode="wait" initial={false}>
+              {density === 'compact' ? (
+                <motion.span
+                  key="grid-comfortable"
+                  variants={frostIconSwap}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                  className="flex items-center justify-center"
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                </motion.span>
+              ) : (
+                <motion.span
+                  key="grid-compact"
+                  variants={frostIconSwap}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                  className="flex items-center justify-center"
+                >
+                  <Grid3x3 className="w-3.5 h-3.5" />
+                </motion.span>
+              )}
+            </AnimatePresence>
+          </motion.button>
+        )}
       </div>
     </div>
   );

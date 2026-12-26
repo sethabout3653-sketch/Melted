@@ -1,6 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import Hls from 'hls.js';
+import { popoverVariants } from '../utils/animations';
+import {
+  SubtitleAudioSyncEngine,
+  buildSubtitleSyncStorageKey,
+  loadSavedSubtitleOffset,
+  saveSubtitleOffset,
+} from '../services/subtitleAudioSync';
 import {
   Play,
   Pause,
@@ -22,8 +30,19 @@ import {
   Sliders,
   Tv,
   Server,
+  Clock,
+  Keyboard,
+  Moon,
+  PictureInPicture2,
 } from 'lucide-react';
-import { TMDBMedia, TMDBEpisode, tmdbService, IMAGE_BASE_URL } from '../services/tmdbService';
+import {
+  WatchmodeMedia,
+  WatchmodeEpisode,
+  watchmodeService,
+  handleWatchmodeImgError,
+  getTitleReleaseAvailability,
+  TitleReleaseAvailability,
+} from '../services/watchmodeService';
 import { watchHistoryService } from '../services/watchHistoryService';
 import { detectPreroll, PrerollConfig } from '../services/prerollService';
 import { fetchSkipSegments, type MediaSkipSegments } from '../services/skipSegmentsService';
@@ -49,14 +68,14 @@ export interface ResolvedMovieStream {
 }
 
 interface CustomMoviePlayerProps {
-  media: TMDBMedia;
+  media: WatchmodeMedia;
   isTV: boolean;
   providerHint?: string;
   season?: number;
   episode?: number;
   totalSeasons?: number;
   episodeCount?: number;
-  seasons?: TMDBMedia['seasons'];
+  seasons?: WatchmodeMedia['seasons'];
   skipPreroll?: boolean;
   prerollsEnabled?: boolean;
   initialResumeTime?: number;
@@ -251,14 +270,52 @@ function friendlyLoadingCopy(phase: 'pstream' | 'fallback' | 'player', elapsedSe
   return { headline: 'Thanks for waiting', sub: 'We’re still trying — some titles just need extra time.' };
 }
 
+const CLIENT_SUB_SPAM_RE =
+  /(?:opensubtitles\.org|opensubtitles\.com|subscene\.com|yts\.mx|yify|addic7ed\.com|podnapisi\.net|subdl\.com|advertise your product|support us and become vip|become a vip member|please rate this subtitle|synced?\s*(?:&|and)?\s*corrected by|resynch?(?:ed)? by|subtitles? by|captions? by|encoded by|downloaded from|www\.[a-z0-9-]+\.[a-z]{2,})/i;
+
+function decodeCaptionEntities(input: string): string {
+  return input
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&nbsp;|&#160;/gi, ' ')
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : '';
+    });
+}
+
+function cleanCaptionText(raw: string): string {
+  return decodeCaptionEntities(
+    raw
+      .replace(/\{[^}]*\}/g, '')
+      .replace(/\\N/gi, '\n')
+      .replace(/\\n/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+  )
+    .split('\n')
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n')
+    .trim();
+}
+
 function parseVttCues(vttText: string): ParsedCue[] {
   const clean = vttText.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
   const blocks = clean.split(/\n{2,}/);
   const cues: ParsedCue[] = [];
-  const timeRegex = /^(\d{1,2}:)?(\d{2}):(\d{2})[.,](\d{3})\s*-->\s*(\d{1,2}:)?(\d{2}):(\d{2})[.,](\d{3})/;
+  const timeRegex = /^(\d{1,2}:)?(\d{2}):(\d{2})[.,](\d{1,3})\s*-->\s*(\d{1,2}:)?(\d{2}):(\d{2})[.,](\d{1,3})/;
 
   for (const block of blocks) {
     const lines = block.split('\n').map((l) => l.trim());
+    if (lines.length === 0 || /^(?:NOTE|STYLE|REGION)\b/i.test(lines[0])) continue;
     let timeIndex = 0;
     while (timeIndex < lines.length && /^\d+$/.test(lines[timeIndex])) timeIndex++;
     if (timeIndex >= lines.length) continue;
@@ -270,23 +327,124 @@ function parseVttCues(vttText: string): ParsedCue[] {
       const h = hrs ? parseInt(hrs.replace(':', ''), 10) : 0;
       const min = parseInt(mins, 10);
       const s = parseInt(secs, 10);
-      const milli = parseInt(ms, 10);
+      const milli = parseInt(ms.padEnd(3, '0'), 10);
       return h * 3600 + min * 60 + s + milli / 1000;
     };
 
     const start = parsePart(m[1], m[2], m[3], m[4]);
     const end = parsePart(m[5], m[6], m[7], m[8]);
-    const text = lines
-      .slice(timeIndex + 1)
-      .join('\n')
-      .replace(/<[^>]+>/g, '')
-      .trim();
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+    const text = cleanCaptionText(lines.slice(timeIndex + 1).join('\n'));
+    if (!text) continue;
+    const flat = text.replace(/\s+/g, ' ');
+    if (flat.length <= 160 && CLIENT_SUB_SPAM_RE.test(flat)) continue;
 
-    if (text) {
-      cues.push({ start, end, text });
+    cues.push({ start, end, text });
+  }
+  cues.sort((a, b) => a.start - b.start || a.end - b.end);
+  return cues;
+}
+
+function getActiveCueTextAtTime(cues: ParsedCue[], effectiveTime: number): string | null {
+  if (cues.length === 0) return null;
+  // Binary search for the rightmost cue with start <= effectiveTime
+  let lo = 0;
+  let hi = cues.length - 1;
+  let idx = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (cues[mid].start <= effectiveTime) {
+      idx = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
     }
   }
-  return cues;
+  if (idx < 0) return null;
+
+  // Strict [start, end) check prevents back-to-back cues (e.g. 2ms gap) from stacking on top of each other
+  const active: ParsedCue[] = [];
+  for (let i = idx; i >= 0 && effectiveTime - cues[i].start <= 10; i--) {
+    if (effectiveTime >= cues[i].start && effectiveTime < cues[i].end) {
+      active.unshift(cues[i]);
+    }
+  }
+  if (active.length === 0) return null;
+
+  // Only keep the latest cue, plus any genuine simultaneous cue starting within 0.15s of it
+  const latestCue = active[active.length - 1];
+  const primaryGroup = active.filter((c) => Math.abs(c.start - latestCue.start) <= 0.15);
+
+  const rawLines: string[] = [];
+  for (const cue of primaryGroup) {
+    for (const rawLine of cue.text.split('\n')) {
+      const trimmed = rawLine.trim();
+      if (trimmed) rawLines.push(trimmed);
+    }
+  }
+  const deduped = deduplicateLiveCueLines(rawLines);
+  return deduped.length > 0 ? deduped.slice(-3).join('\n') : null;
+}
+
+function deduplicateLiveCueLines(lines: string[]): string[] {
+  const result: string[] = [];
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const last = result[result.length - 1];
+    if (last) {
+      if (last === trimmed) continue;
+      // Drop earlier partial line if the newer rolling cue extends it
+      if (trimmed.toLowerCase().startsWith(last.toLowerCase()) && trimmed.length > last.length) {
+        result[result.length - 1] = trimmed;
+        continue;
+      }
+      if (last.toLowerCase().includes(trimmed.toLowerCase())) continue;
+    }
+    if (!result.includes(trimmed)) result.push(trimmed);
+  }
+  return result.slice(-3);
+}
+
+function mergeUniqueCaptions(
+  existing: MovieCaption[],
+  incoming: MovieCaption[],
+  replaceHls = false
+): MovieCaption[] {
+  const base = replaceHls ? existing.filter((c) => c.source !== 'hls') : existing;
+  const hlsIncoming = replaceHls ? incoming : [];
+  const otherIncoming = replaceHls ? [] : incoming;
+
+  const out: MovieCaption[] = [];
+  const seenUrls = new Set<string>();
+  const seenIds = new Set<string>();
+
+  const pushUnique = (cap: MovieCaption) => {
+    if (!cap || !cap.url) return;
+    if (seenUrls.has(cap.url)) return;
+    seenUrls.add(cap.url);
+
+    let uniqueId = String(cap.id || cap.url);
+    if (seenIds.has(uniqueId)) {
+      let suffix = 2;
+      while (seenIds.has(`${uniqueId}__${suffix}`)) {
+        suffix++;
+      }
+      uniqueId = `${uniqueId}__${suffix}`;
+    }
+    seenIds.add(uniqueId);
+    out.push(uniqueId === cap.id ? cap : { ...cap, id: uniqueId });
+  };
+
+  if (replaceHls) {
+    for (const c of hlsIncoming) pushUnique(c);
+    for (const c of base) pushUnique(c);
+  } else {
+    for (const c of base) pushUnique(c);
+    for (const c of otherIncoming) pushUnique(c);
+  }
+
+  return out;
 }
 
 export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
@@ -314,28 +472,27 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const playingEpisodeKeyRef = useRef<string>('');
 
   // ---------- Preroll State & Engine ----------
-  const [enrichedMedia, setEnrichedMedia] = useState<TMDBMedia>(media);
+  const [enrichedMedia, setEnrichedMedia] = useState<WatchmodeMedia>(media);
   useEffect(() => {
     setEnrichedMedia(media);
     let cancelled = false;
     const mType: 'movie' | 'tv' = isTV ? 'tv' : 'movie';
-    const fetcher = isTV ? tmdbService.getTVDetails(media.id) : tmdbService.getMovieDetails(media.id);
+    const fetcher = isTV ? watchmodeService.getTVDetails(media.id) : watchmodeService.getMovieDetails(media.id);
     fetcher.then((details) => {
       if (cancelled) return;
       if (details) {
         setEnrichedMedia((prev) => ({
           ...prev,
           ...details,
-          poster_path: prev.poster_path || details.poster_path,
-          backdrop_path:
-            prev.backdrop_path && prev.backdrop_path !== prev.poster_path
-              ? prev.backdrop_path
-              : details.backdrop_path || prev.backdrop_path,
+          poster_path: details.poster_path || prev.poster_path,
+          backdrop_path: details.backdrop_path || details.poster_path || prev.backdrop_path,
+          provider_artwork_url: null,
+          provider_artwork_source: null,
           sources: Array.isArray(details.sources) && details.sources.length > 0 ? details.sources : prev.sources,
         }));
       }
       if (!details?.sources?.length) {
-        tmdbService.getTitleSources(media.id, mType).then((srcs) => {
+        watchmodeService.getTitleSources(media.id, mType).then((srcs) => {
           if (!cancelled && Array.isArray(srcs) && srcs.length > 0) {
             setEnrichedMedia((prev) => ({ ...prev, sources: srcs }));
           }
@@ -343,7 +500,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       }
     }).catch(() => {
       if (cancelled) return;
-      tmdbService.getTitleSources(media.id, mType).then((srcs) => {
+      watchmodeService.getTitleSources(media.id, mType).then((srcs) => {
         if (!cancelled && Array.isArray(srcs) && srcs.length > 0) {
           setEnrichedMedia((prev) => ({ ...prev, sources: srcs }));
         }
@@ -354,10 +511,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
   const effectiveSkipPreroll = skipPreroll || !prerollsEnabled;
 
-  const activePreroll = useMemo(() => {
-    if (!prerollsEnabled) return null;
-    return detectPreroll(enrichedMedia, providerHint);
-  }, [enrichedMedia, providerHint, prerollsEnabled]);
+  const activePreroll: PrerollConfig | null = useMemo<PrerollConfig | null>(() => {
+    return null;
+  }, []);
   const activePrerollRef = useRef<PrerollConfig | null>(activePreroll);
   activePrerollRef.current = activePreroll;
 
@@ -484,9 +640,38 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const [playbackRate, setPlaybackRate] = useState(1);
   const [showControls, setShowControls] = useState(true);
   const controlsTimeoutRef = useRef<number | null>(null);
+  const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+  const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
+  const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (sleepRemainingSec === null) return;
+    if (sleepRemainingSec <= 0) {
+      setSleepRemainingSec(null);
+      if (videoRef.current && !videoRef.current.paused) {
+        videoRef.current.pause();
+        setIsPlaying(false);
+      }
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setSleepRemainingSec((prev) => (prev === null ? null : prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(id);
+  }, [sleepRemainingSec]);
+
+  const formatSleepTimer = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  };
 
   // Stream status & automatic failover
   const [status, setStatus] = useState<'loading' | 'playing' | 'error'>('loading');
+  const [releaseGate, setReleaseGate] = useState<TitleReleaseAvailability | null>(() => {
+    const init = getTitleReleaseAvailability(media, media.sources);
+    return init.unavailable ? init : null;
+  });
 
   const finishPreroll = useCallback(() => {
     const wasActive = isPrerollActiveRef.current;
@@ -496,6 +681,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     if (prerollVideoRef.current) {
       try {
         prerollVideoRef.current.pause();
+        prerollVideoRef.current.removeAttribute('src');
+        prerollVideoRef.current.load();
       } catch {}
     }
     if (!wasActive) {
@@ -581,6 +768,17 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const [captionFontSize, setCaptionFontSize] = useState<'small' | 'medium' | 'large'>('medium');
   const preferredSubtitleLangRef = useRef<string | null>(null);
 
+  // Automatic subtitle timing offset (real-time audio speech alignment + preroll adaptation)
+  const [subtitleOffset, setSubtitleOffset] = useState<number>(0);
+  const subtitleOffsetRef = useRef<number>(0);
+  subtitleOffsetRef.current = subtitleOffset;
+  const selectedCaptionIdRef = useRef<string>('off');
+  selectedCaptionIdRef.current = selectedCaptionId;
+  const failedCaptionIdsRef = useRef<Set<string>>(new Set());
+  const subtitleSyncEngineRef = useRef<SubtitleAudioSyncEngine | null>(null);
+  const [syncToast, setSyncToast] = useState<string | null>(null);
+  const syncToastTimeoutRef = useRef<number | null>(null);
+
   // Menus & Dialogs
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const [showCaptionsMenu, setShowCaptionsMenu] = useState(false);
@@ -631,12 +829,60 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const lastHlsStartLoadAtRef = useRef<number>(0);
   const effectiveDurationRef = useRef<number>(0);
 
-  const [fetchedSeasons, setFetchedSeasons] = useState<NonNullable<TMDBMedia['seasons']>>([]);
-  const [activeSeasonEpisodes, setActiveSeasonEpisodes] = useState<TMDBEpisode[]>([]);
-  const [seasonEpisodes, setSeasonEpisodes] = useState<TMDBEpisode[]>([]);
+  const [fetchedSeasons, setFetchedSeasons] = useState<NonNullable<WatchmodeMedia['seasons']>>([]);
+  const [activeSeasonEpisodes, setActiveSeasonEpisodes] = useState<WatchmodeEpisode[]>([]);
+  const [seasonEpisodes, setSeasonEpisodes] = useState<WatchmodeEpisode[]>([]);
   const [modalSeason, setModalSeason] = useState<number>(season);
   const [loadingSeasonEpisodes, setLoadingSeasonEpisodes] = useState(false);
   const [showEpisodesModal, setShowEpisodesModal] = useState(false);
+
+  const subtitleSyncStorageKey = useMemo(
+    () =>
+      buildSubtitleSyncStorageKey(
+        media.id,
+        isTV,
+        season,
+        episode,
+        streams[currentStreamIndex]?.provider || providerHint || 'auto'
+      ),
+    [media.id, isTV, season, episode, streams, currentStreamIndex, providerHint]
+  );
+
+  const nudgeSubtitleOffset = useCallback((deltaSec: number) => {
+    setSubtitleOffset((prev) => {
+      const next = Math.round((prev + deltaSec) * 20) / 20; // 0.05s precision
+      subtitleOffsetRef.current = next;
+      saveSubtitleOffset(subtitleSyncStorageKey, next);
+      subtitleSyncEngineRef.current?.setCurrentOffset(next);
+      setSyncToast(`Subtitle Sync: ${next > 0 ? `+${next.toFixed(1)}s (Delayed)` : next < 0 ? `${next.toFixed(1)}s (Earlier)` : '0.0s (Normal)'}`);
+      if (syncToastTimeoutRef.current) window.clearTimeout(syncToastTimeoutRef.current);
+      syncToastTimeoutRef.current = window.setTimeout(() => setSyncToast(null), 1800);
+      return next;
+    });
+  }, [subtitleSyncStorageKey]);
+
+  const resetSubtitleOffset = useCallback(() => {
+    setSubtitleOffset(0);
+    subtitleOffsetRef.current = 0;
+    saveSubtitleOffset(subtitleSyncStorageKey, 0);
+    subtitleSyncEngineRef.current?.setCurrentOffset(0);
+    setSyncToast('Subtitle Sync: Reset (0.0s)');
+    if (syncToastTimeoutRef.current) window.clearTimeout(syncToastTimeoutRef.current);
+    syncToastTimeoutRef.current = window.setTimeout(() => setSyncToast(null), 1800);
+  }, [subtitleSyncStorageKey]);
+
+  // Reset failed caption cache & restore saved offset when switching stream/episode
+  useEffect(() => {
+    failedCaptionIdsRef.current.clear();
+    const saved = loadSavedSubtitleOffset(subtitleSyncStorageKey);
+    if (saved !== null) {
+      setSubtitleOffset(saved);
+      subtitleSyncEngineRef.current?.setCurrentOffset(saved);
+    } else {
+      setSubtitleOffset(0);
+      subtitleSyncEngineRef.current?.setCurrentOffset(0);
+    }
+  }, [subtitleSyncStorageKey]);
 
   useEffect(() => {
     setModalSeason(season);
@@ -649,7 +895,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       return;
     }
     let cancelled = false;
-    tmdbService.getTVDetails(media.id)
+    watchmodeService.getTVDetails(media.id)
       .then((details) => {
         if (!cancelled && details?.seasons) {
           setFetchedSeasons(
@@ -666,7 +912,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   useEffect(() => {
     if (!isTV) return;
     let cancelled = false;
-    tmdbService.getTVSeason(media.id, season)
+    watchmodeService.getTVSeason(media.id, season)
       .then((res) => {
         if (!cancelled) setActiveSeasonEpisodes(res?.episodes || []);
       })
@@ -682,7 +928,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     if (!isTV) return;
     let cancelled = false;
     setLoadingSeasonEpisodes(true);
-    tmdbService.getTVSeason(media.id, modalSeason)
+    watchmodeService.getTVSeason(media.id, modalSeason)
       .then((res) => {
         if (!cancelled) {
           setSeasonEpisodes(res?.episodes || []);
@@ -801,8 +1047,57 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           e.preventDefault();
           toggleCaptionsQuick();
           break;
+        case 'z':
+          e.preventDefault();
+          nudgeSubtitleOffset(e.shiftKey ? 0.1 : 0.5);
+          break;
+        case 'x':
+          e.preventDefault();
+          nudgeSubtitleOffset(e.shiftKey ? -0.1 : -0.5);
+          break;
+        case '?':
+          e.preventDefault();
+          setShowShortcutsModal((prev) => !prev);
+          break;
+        case '[': {
+          e.preventDefault();
+          const steps = [0.5, 0.75, 1, 1.25, 1.5, 2];
+          const idx = steps.indexOf(playbackRate);
+          const next = steps[Math.max(0, (idx === -1 ? 2 : idx) - 1)];
+          setPlaybackRate(next);
+          if (videoRef.current) videoRef.current.playbackRate = next;
+          break;
+        }
+        case ']': {
+          e.preventDefault();
+          const steps = [0.5, 0.75, 1, 1.25, 1.5, 2];
+          const idx = steps.indexOf(playbackRate);
+          const next = steps[Math.min(steps.length - 1, (idx === -1 ? 2 : idx) + 1)];
+          setPlaybackRate(next);
+          if (videoRef.current) videoRef.current.playbackRate = next;
+          break;
+        }
+        case '0':
+        case '1':
+        case '2':
+        case '3':
+        case '4':
+        case '5':
+        case '6':
+        case '7':
+        case '8':
+        case '9': {
+          const v = videoRef.current;
+          if (v && Number.isFinite(v.duration) && v.duration > 0) {
+            e.preventDefault();
+            v.currentTime = (Number(e.key) / 10) * v.duration;
+          }
+          break;
+        }
         case 'escape':
-          if (showSettingsMenu || showCaptionsMenu || showServersMenu) {
+          if (showShortcutsModal || sleepMenuOpen || showSettingsMenu || showCaptionsMenu || showServersMenu) {
+            setShowShortcutsModal(false);
+            setSleepMenuOpen(false);
             setShowSettingsMenu(false);
             setShowCaptionsMenu(false);
             setShowServersMenu(false);
@@ -822,40 +1117,55 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   // ---------- Load Subtitles from Engine (Per Episode & Synchronized) ----------
   useEffect(() => {
     let cancelled = false;
-    // Reset previous episode subtitle cues and list immediately
+    // Reset previous episode subtitle cues immediately, keeping any HLS embedded tracks for the active stream
     setCaptionCues([]);
     setActiveCueText(null);
-    setCaptionsList([]);
+    setCaptionsList((prev) => prev.filter((c) => c.source === 'hls'));
+
+    const resolvedImdb = enrichedMedia.imdb_id || media.imdb_id || null;
+    const resolvedTmdb = enrichedMedia.tmdb_id || media.tmdb_id || null;
+    const subTargetId = String(resolvedImdb || resolvedTmdb || media.id || '').trim();
+    const subParams = new URLSearchParams();
+    if (resolvedImdb) subParams.set('imdb', String(resolvedImdb));
+    const subTitle = enrichedMedia.title || enrichedMedia.name || media.title || media.name || title || '';
+    if (subTitle) subParams.set('title', subTitle);
+    const subQs = subParams.toString() ? `?${subParams.toString()}` : '';
 
     const subUrl = isTV
-      ? `/api/movie-server/subtitles/tv/${media.id}/${season}/${episode}`
-      : `/api/movie-server/subtitles/movie/${media.id}`;
+      ? `/api/movie-server/subtitles/tv/${encodeURIComponent(subTargetId)}/${season}/${episode}${subQs}`
+      : `/api/movie-server/subtitles/movie/${encodeURIComponent(subTargetId)}${subQs}`;
 
     fetch(subUrl)
       .then((r) => (r.ok ? r.json() : { captions: [] }))
       .then((data: { captions?: MovieCaption[] }) => {
         if (cancelled) return;
         const rawApiCaps = Array.isArray(data.captions) ? data.captions : [];
-        const apiCaps = rawApiCaps.filter(
+        const englishApiCaps = rawApiCaps.filter(
           (c) => /^(en|eng|english)$/i.test(c.lang || '') || /\benglish\b/i.test(c.label || '')
         );
-        setCaptionsList(apiCaps);
+        const apiCaps = englishApiCaps.length > 0 ? englishApiCaps : rawApiCaps;
 
-        // Auto-rebind to English captions for the new episode
-        if (preferredSubtitleLangRef.current && preferredSubtitleLangRef.current !== 'off') {
-          const match = apiCaps[0];
-          if (match) {
-            setSelectedCaptionId(match.id);
-          } else {
-            setSelectedCaptionId('off');
+        let nextCaptionToSelect: string | null = null;
+        setCaptionsList((prev) => {
+          const hlsTracks = prev.filter((c) => c.source === 'hls');
+          const merged = mergeUniqueCaptions(hlsTracks, apiCaps);
+
+          const currId = selectedCaptionIdRef.current;
+          // Auto-rebind accurately (prefers stream-synced HLS tracks first, then top-ranked retail WEB-DL/BluRay)
+          if (preferredSubtitleLangRef.current && preferredSubtitleLangRef.current !== 'off') {
+            const preferred = merged.find((c) => c.source === 'hls' && !/forced/i.test(c.label)) || merged[0];
+            nextCaptionToSelect = preferred ? preferred.id : 'off';
+          } else if (currId !== 'off') {
+            const stillExists = merged.some((c) => c.id === currId);
+            if (!stillExists) {
+              const preferred = merged.find((c) => c.source === 'hls' && !/forced/i.test(c.label)) || merged[0];
+              nextCaptionToSelect = preferred ? preferred.id : 'off';
+            }
           }
-        } else if (selectedCaptionId !== 'off') {
-          const match = apiCaps[0];
-          if (match) {
-            setSelectedCaptionId(match.id);
-          } else {
-            setSelectedCaptionId('off');
-          }
+          return merged;
+        });
+        if (nextCaptionToSelect !== null) {
+          setSelectedCaptionId(nextCaptionToSelect);
         }
       })
       .catch(() => {});
@@ -863,7 +1173,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [media.id, isTV, season, episode]);
+  }, [media.id, media.imdb_id, media.tmdb_id, enrichedMedia.imdb_id, enrichedMedia.tmdb_id, enrichedMedia.title, enrichedMedia.name, title, isTV, season, episode]);
 
   // ---------- Flush Watch Progress on Refresh / Tab Hide / Close ----------
   const flushLatestProgressNow = useCallback(() => {
@@ -1019,6 +1329,19 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       lastSavedTime.current = 0;
     }
 
+    const syncGate = getTitleReleaseAvailability(media, media.sources);
+    if (syncGate.unavailable) {
+      window.clearTimeout(fetchTimeout);
+      window.clearInterval(elapsedInterval);
+      setReleaseGate(syncGate);
+      stopPrerollPlayback();
+      stopCurrentPlayback();
+      setStatus('error');
+      setStatusMessage(syncGate.message);
+      return;
+    }
+    setReleaseGate(null);
+
     if (scanMode === 'auto') {
       streamsRef.current = [];
       setStreams([]);
@@ -1070,9 +1393,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         }
         if (extraCaps.length) {
           setCaptionsList((prev) => {
-            const seen = new Set(prev.map((c) => c.url));
-            const fresh = extraCaps.filter((c) => !seen.has(c.url));
-            return [...prev, ...fresh];
+            const merged = mergeUniqueCaptions(extraCaps, prev);
+            if (preferredSubtitleLangRef.current && preferredSubtitleLangRef.current !== 'off') {
+              const bestStream = extraCaps.find((c) => !/forced/i.test(c.label || '')) || extraCaps[0];
+              if (bestStream && selectedCaptionIdRef.current === 'off') {
+                setSelectedCaptionId(bestStream.id);
+              }
+            }
+            return merged;
           });
         }
       };
@@ -1318,6 +1646,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       ];
       if (!jobs.length) return false;
 
+      const pretty = (id: string) => getPrettyServerName(id);
+
       // Seed all servers immediately into serverAttempts so the user sees the full roster without delay
       setServerAttempts((prev) => {
         const existingMap = new Map(prev.map((item) => [item.id, item]));
@@ -1353,7 +1683,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           try { c.abort(); } catch {}
         });
       };
-      const pretty = (id: string) => getPrettyServerName(id);
 
       const runJob = async (pid: string, phase: 'pstream' | 'fallback', perJobTimeoutMs: number) => {
         if (cancelled) return;
@@ -1541,8 +1870,33 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       }
     };
 
-    runProviderJobs()
-      .then((responded) => (responded ? undefined : runSseStream()))
+    const verifyReleaseBeforeScan = async (): Promise<boolean> => {
+      if (Array.isArray(media.sources)) return true;
+      try {
+        const det = isTV
+          ? await watchmodeService.getTVDetails(media.id)
+          : await watchmodeService.getMovieDetails(media.id);
+        if (cancelled) return false;
+        if (det) {
+          const gate = getTitleReleaseAvailability(det, det.sources);
+          if (gate.unavailable) {
+            setReleaseGate(gate);
+            stopPrerollPlayback();
+            stopCurrentPlayback();
+            setStatus('error');
+            setStatusMessage(gate.message);
+            return false;
+          }
+        }
+      } catch {}
+      return !cancelled;
+    };
+
+    verifyReleaseBeforeScan()
+      .then((allowed) => {
+        if (!allowed || cancelled) return undefined;
+        return runProviderJobs().then((responded) => (responded ? undefined : runSseStream()));
+      })
       .catch(async (err) => {
         if (cancelled || err?.name === 'AbortError') return;
         // Separated jobs unreachable — legacy all-in-one SSE scan, then JSON.
@@ -1735,27 +2089,119 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     };
     armStallTimer();
 
-    // Mid-playback stall watchdog: playback started but the CDN stopped
-    // feeding the decoder (currentTime frozen + readyState low) — fail
-    // over to the next server only if NOT actively seeking / recovering a big jump.
+    // Mid-playback stall watchdog + fast seek recovery:
+    // Ensures far scrubber jumps never stay frozen on video.seeking === true across keyframes.
     let lastProgressAt = Date.now();
     let lastSeenTime = 0;
+    let seekRecoveryTimer: number | null = null;
+    let seekSecondaryTimer: number | null = null;
+    let seekMaxResetTimer: number | null = null;
+
+    const clearSeekRecoveryTimers = () => {
+      if (seekRecoveryTimer !== null) {
+        clearTimeout(seekRecoveryTimer);
+        seekRecoveryTimer = null;
+      }
+      if (seekSecondaryTimer !== null) {
+        clearTimeout(seekSecondaryTimer);
+        seekSecondaryTimer = null;
+      }
+      if (seekMaxResetTimer !== null) {
+        clearTimeout(seekMaxResetTimer);
+        seekMaxResetTimer = null;
+      }
+    };
+
+    const tryUnstickSeekOrBuffer = () => {
+      if (cancelled || video.ended || isPrerollActiveRef.current) return;
+      const cur = video.currentTime;
+      // Nudge past tiny keyframe/PTS gaps up to 3.5s ahead if buffered exists just beyond cur
+      if (video.buffered && video.buffered.length > 0) {
+        for (let i = 0; i < video.buffered.length; i++) {
+          const start = video.buffered.start(i);
+          const end = video.buffered.end(i);
+          if (start > cur && start - cur <= 3.5) {
+            try {
+              video.currentTime = start + 0.04;
+              if (!hasUserPausedRef.current) safelyPlayVideo();
+            } catch {}
+            return;
+          }
+          if (cur >= start - 0.1 && cur < end - 0.25 && !hasUserPausedRef.current) {
+            safelyPlayVideo();
+            return;
+          }
+        }
+      }
+      // If unbuffered at seek target, force HLS to flush queue and load target segment
+      if (hlsRef.current && Date.now() - lastHlsStartLoadAtRef.current > 900) {
+        lastHlsStartLoadAtRef.current = Date.now();
+        try {
+          hlsRef.current.stopLoad();
+          hlsRef.current.startLoad(cur > 0 ? cur : -1);
+          if (!hasUserPausedRef.current) safelyPlayVideo();
+        } catch {}
+      }
+    };
+
     const onTimeUpdate = () => {
-      if (Math.abs(video.currentTime - lastSeenTime) > 0.05) {
+      if (Math.abs(video.currentTime - lastSeenTime) > 0.04) {
         lastSeenTime = video.currentTime;
         lastProgressAt = Date.now();
+        if (!video.seeking && isSeekingMainRef.current) {
+          isSeekingMainRef.current = false;
+          clearSeekRecoveryTimers();
+        }
       }
     };
     const onSeekingMain = () => {
       isSeekingMainRef.current = true;
       lastSeekAtRef.current = Date.now();
       lastProgressAt = Date.now();
+      subtitleSyncEngineRef.current?.resumeIfNeeded();
+      clearSeekRecoveryTimers();
+      // Pause preview HLS contention while main stream seeks
+      if (previewHlsRef.current) {
+        try { previewHlsRef.current.stopLoad(); } catch {}
+      }
+      // Fast kick if browser sits stuck in seeking waiting for a distant keyframe/TCP stall
+      seekRecoveryTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        if (video.seeking || video.readyState < 3) {
+          tryUnstickSeekOrBuffer();
+        }
+      }, 1100);
+      seekSecondaryTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        if (video.seeking || video.readyState < 3) {
+          isSeekingMainRef.current = false;
+          tryUnstickSeekOrBuffer();
+        }
+      }, 2800);
+      seekMaxResetTimer = window.setTimeout(() => {
+        if (!cancelled) {
+          isSeekingMainRef.current = false;
+        }
+      }, 4500);
+    };
+    const onWaitingMain = () => {
+      if (cancelled || isPrerollActiveRef.current) return;
+      if (seekRecoveryTimer === null) {
+        seekRecoveryTimer = window.setTimeout(() => {
+          seekRecoveryTimer = null;
+          if (!cancelled && !video.paused && video.readyState < 3) {
+            tryUnstickSeekOrBuffer();
+          }
+        }, 1400);
+      }
     };
     video.addEventListener('timeupdate', onTimeUpdate);
     video.addEventListener('seeking', onSeekingMain);
+    video.addEventListener('waiting', onWaitingMain);
+    video.addEventListener('stalled', onWaitingMain);
     const stallWatchdog = window.setInterval(() => {
       if (cancelled || !streamStarted || video.paused || video.ended) return;
-      if (video.seeking || isSeekingMainRef.current || Date.now() - lastSeekAtRef.current < 25_000) {
+      if (video.seeking || isSeekingMainRef.current || Date.now() - lastSeekAtRef.current < 16_000) {
         return;
       }
       if (Date.now() - lastProgressAt > 18_000 && video.readyState < 3) {
@@ -1862,6 +2308,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if (video.videoHeight > 0) {
         setDetectedHeight(video.videoHeight);
       }
+      subtitleSyncEngineRef.current?.resumeIfNeeded();
       tryApplyDesiredSeek();
       ensureInitialContinueWatchingEntry();
     };
@@ -1883,8 +2330,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     const onSeeked = () => {
       if (cancelled) return;
       isSeekingMainRef.current = false;
+      clearSeekRecoveryTimers();
       lastProgressAt = Date.now();
       tryApplyDesiredSeek();
+      if (!hasUserPausedRef.current && video.paused && !isPrerollActiveRef.current) {
+        safelyPlayVideo();
+      }
     };
 
     const onNativeError = () => {
@@ -1894,6 +2345,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       failoverToNext();
     };
 
+    const onPlayEvent = () => { if (!isPrerollActiveRef.current) setIsPlaying(true); };
+    const onPauseEvent = () => { if (!isPrerollActiveRef.current) setIsPlaying(false); };
+    video.addEventListener('play', onPlayEvent);
+    video.addEventListener('pause', onPauseEvent);
     video.addEventListener('playing', onPlaying);
     video.addEventListener('canplay', onCanPlay);
     video.addEventListener('seeked', onSeeked);
@@ -1910,19 +2365,21 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     if (stream.type === 'hls') {
 
       if (Hls.isSupported()) {
+        const isLite = typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite');
         const hls = new Hls({
           enableWorker: true,
           lowLatencyMode: false,
-          startFragPrefetch: true,
-          backBufferLength: 90,
-          maxBufferLength: 120,
-          maxMaxBufferLength: 240,
+          startFragPrefetch: !isLite,
+          backBufferLength: isLite ? 10 : 28,
+          maxBufferLength: isLite ? 18 : 42,
+          maxMaxBufferLength: isLite ? 32 : 84,
           maxBufferHole: 2.5,
-          nudgeMaxRetry: 8,
-          fragLoadingTimeOut: 30000,
-          fragLoadingMaxRetry: 10,
-          fragLoadingRetryDelay: 500,
-          fragLoadingMaxRetryTimeout: 15000,
+          nudgeMaxRetry: 12,
+          nudgeOffset: 0.15,
+          fragLoadingTimeOut: 12000,
+          fragLoadingMaxRetry: 8,
+          fragLoadingRetryDelay: 350,
+          fragLoadingMaxRetryTimeout: 8000,
           startPosition: desiredResume && desiredResume > 5 ? desiredResume : -1,
           // Fast dead-server detection before playback starts: a blocked
           // manifest should fail over in seconds, not after 6x20s retries.
@@ -1930,7 +2387,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           manifestLoadingMaxRetry: 2,
           levelLoadingTimeOut: 12000,
           levelLoadingMaxRetry: 3,
-        });
+          enableCEA708Captions: true,
+          enableWebVTT: true,
+          enableIMSC1: true,
+          renderTextTracksNatively: true,
+          subtitleDisplay: false,
+        } as any);
         hlsRef.current = hls;
         hls.loadSource(proxied);
         hls.attachMedia(video);
@@ -2001,21 +2463,30 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
         hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_ev, data) => {
           if (cancelled) return;
+          hls.subtitleDisplay = false;
           if (Array.isArray(data.subtitleTracks) && data.subtitleTracks.length > 0) {
             const hlsSubs: MovieCaption[] = data.subtitleTracks
-              .map((t, idx) => ({
-                id: `hls-sub-${idx}`,
-                url: t.url || `hls-track-${idx}`,
-                label: t.name || t.lang || `English #${idx + 1}`,
-                lang: t.lang || 'und',
-                source: 'hls',
-              }))
+              .map((t, idx) => {
+                const rawName = (t.name || t.lang || `English #${idx + 1}`).trim();
+                const isForced = /\b(forced|foreign)\b/i.test(rawName);
+                return {
+                  id: `hls-sub-${idx}`,
+                  url: t.url || `hls-track-${idx}`,
+                  label: /english|eng/i.test(rawName) ? rawName : `English (${rawName})`,
+                  lang: t.lang || 'en',
+                  release: isForced ? 'Stream Synced · Forced' : 'Stream Synced (Best Timing)',
+                  source: 'hls',
+                };
+              })
               .filter((c) => /^(en|eng|english)$/i.test(c.lang) || /\benglish\b/i.test(c.label));
-            setCaptionsList((prev) => {
-              const known = new Set(prev.map((c) => c.url));
-              const extra = hlsSubs.filter((c) => !known.has(c.url));
-              return [...prev, ...extra];
-            });
+            if (hlsSubs.length > 0) {
+              setCaptionsList((prev) => mergeUniqueCaptions(prev, hlsSubs, true));
+              const bestHls = hlsSubs.find((c) => !/forced/i.test(c.release || '')) || hlsSubs[0];
+              if (bestHls) {
+                preferredSubtitleLangRef.current = 'en';
+                setSelectedCaptionId((curr) => (curr === 'off' || curr.startsWith('hls-sub-') ? bestHls.id : curr));
+              }
+            }
           }
         });
 
@@ -2037,9 +2508,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR ||
               data.details === Hls.ErrorDetails.BUFFER_NUDGE_ON_STALL
             ) {
-              // While the user just scrubbed to a distant point, never call startLoad()
-              // in a loop (which aborts the in-flight segment download for the seek target).
-              if (video.seeking || isSeekingMainRef.current) {
+              // Avoid aborting an active segment fetch inside the first 900ms after seek
+              if ((video.seeking || isSeekingMainRef.current) && Date.now() - lastSeekAtRef.current < 900) {
                 return;
               }
               const cur = video.currentTime;
@@ -2048,31 +2518,33 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 for (let i = 0; i < video.buffered.length; i++) {
                   const start = video.buffered.start(i);
                   const end = video.buffered.end(i);
-                  if (start > cur && start - cur <= 0.8) {
+                  if (start > cur && start - cur <= 2.2) {
                     try {
-                      video.currentTime = start + 0.05;
-                      safelyPlayVideo();
+                      video.currentTime = start + 0.04;
+                      if (!hasUserPausedRef.current) safelyPlayVideo();
                     } catch {}
                     foundGap = true;
                     break;
                   }
-                  if (cur >= start && cur < end - 0.5) {
-                    safelyPlayVideo();
+                  if (cur >= start && cur < end - 0.35) {
+                    if (!hasUserPausedRef.current) safelyPlayVideo();
                     foundGap = true;
                     break;
                   }
                 }
-                if (!foundGap && hlsRef.current && Date.now() - lastHlsStartLoadAtRef.current > 2500) {
+                if (!foundGap && hlsRef.current && Date.now() - lastHlsStartLoadAtRef.current > 1200) {
                   lastHlsStartLoadAtRef.current = Date.now();
                   try {
+                    hlsRef.current.stopLoad();
                     hlsRef.current.startLoad(cur);
                   } catch {}
                 }
-              } else if (hlsRef.current && Date.now() - lastHlsStartLoadAtRef.current > 2500) {
+              } else if (hlsRef.current && Date.now() - lastHlsStartLoadAtRef.current > 1200) {
                 lastHlsStartLoadAtRef.current = Date.now();
                 try {
+                  hlsRef.current.stopLoad();
                   hlsRef.current.startLoad(cur > 0 ? cur : -1);
-                  safelyPlayVideo();
+                  if (!hasUserPausedRef.current) safelyPlayVideo();
                 } catch {}
               }
             }
@@ -2143,8 +2615,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     return () => {
       cancelled = true;
+      clearSeekRecoveryTimers();
       window.clearInterval(stallWatchdog);
       video.removeEventListener('timeupdate', onTimeUpdate);
+      video.removeEventListener('seeking', onSeekingMain);
+      video.removeEventListener('waiting', onWaitingMain);
+      video.removeEventListener('stalled', onWaitingMain);
       if (stallTimer) clearTimeout(stallTimer);
       // Save live video position BEFORE stopCurrentPlayback resets video.currentTime to 0
       if (
@@ -2165,6 +2641,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           };
         }
       }
+      video.removeEventListener('play', onPlayEvent);
+      video.removeEventListener('pause', onPauseEvent);
       video.removeEventListener('playing', onPlaying);
       video.removeEventListener('canplay', onCanPlay);
       video.removeEventListener('seeked', onSeeked);
@@ -2175,6 +2653,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
   // ---------- Load Selected Caption File ----------
   useEffect(() => {
+    const video = videoRef.current;
+    if (video?.textTracks) {
+      for (let i = 0; i < video.textTracks.length; i++) {
+        video.textTracks[i].mode = 'disabled';
+      }
+    }
+
     if (selectedCaptionId === 'off') {
       setCaptionCues([]);
       setActiveCueText(null);
@@ -2182,14 +2667,19 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       return;
     }
 
-    // If it's an HLS embedded track
+    // If it's an HLS embedded track (already synced to the exact stream PTS including any embedded preroll!)
     if (selectedCaptionId.startsWith('hls-sub-')) {
       const idx = parseInt(selectedCaptionId.replace('hls-sub-', ''), 10);
-      if (hlsRef.current) hlsRef.current.subtitleTrack = idx;
+      if (hlsRef.current) {
+        hlsRef.current.subtitleDisplay = false;
+        hlsRef.current.subtitleTrack = Number.isFinite(idx) ? idx : -1;
+      }
       setCaptionCues([]);
       setActiveCueText(null);
       return;
     }
+
+    if (hlsRef.current) hlsRef.current.subtitleTrack = -1;
 
     const caption = captionsList.find((c) => c.id === selectedCaptionId);
     if (!caption || !caption.url) return;
@@ -2200,18 +2690,245 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     fetch(vttProxyUrl)
       .then((r) => (r.ok ? r.text() : ''))
       .then((text) => {
-        if (cancelled || !text) return;
-        const cues = parseVttCues(text);
+        if (cancelled) return;
+        const cues = text ? parseVttCues(text) : [];
+        if (cues.length === 0) {
+          // Mark empty/broken caption file and silently fall back to the next best working track
+          failedCaptionIdsRef.current.add(caption.id);
+          const fallback = captionsList.find(
+            (c) => c.id !== caption.id && !failedCaptionIdsRef.current.has(c.id)
+          );
+          if (fallback) {
+            setSelectedCaptionId(fallback.id);
+            return;
+          }
+          setCaptionCues([]);
+          return;
+        }
         setCaptionCues(cues);
       })
       .catch(() => {
-        if (!cancelled) setCaptionCues([]);
+        if (cancelled) return;
+        failedCaptionIdsRef.current.add(caption.id);
+        const fallback = captionsList.find(
+          (c) => c.id !== caption.id && !failedCaptionIdsRef.current.has(c.id)
+        );
+        if (fallback) {
+          setSelectedCaptionId(fallback.id);
+        } else {
+          setCaptionCues([]);
+        }
       });
 
     return () => {
       cancelled = true;
     };
   }, [selectedCaptionId, captionsList]);
+
+  // ---------- Behind-the-Scenes Real-Time Audio Speech/Music Subtitle Auto-Sync ----------
+  useEffect(() => {
+    const engine = subtitleSyncEngineRef.current || new SubtitleAudioSyncEngine();
+    subtitleSyncEngineRef.current = engine;
+    return () => {
+      engine.dispose();
+      subtitleSyncEngineRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const engine = subtitleSyncEngineRef.current;
+    if (!engine) return;
+    engine.resetHistory();
+    engine.setCurrentOffset(subtitleOffsetRef.current);
+  }, [subtitleSyncStorageKey]);
+
+  useEffect(() => {
+    const engine = subtitleSyncEngineRef.current;
+    if (!engine) return;
+    engine.setCues(captionCues);
+    engine.setCurrentOffset(subtitleOffsetRef.current);
+  }, [captionCues]);
+
+  useEffect(() => {
+    subtitleSyncEngineRef.current?.setCurrentOffset(subtitleOffset);
+  }, [subtitleOffset]);
+
+  useEffect(() => {
+    const engine = subtitleSyncEngineRef.current;
+    const video = videoRef.current;
+    if (!engine || !video) return;
+    if (selectedCaptionId === 'off' || selectedCaptionId.startsWith('hls-sub-') || isPrerollActive) {
+      return;
+    }
+
+    const intervalMs = typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite') ? 110 : 55;
+    const timer = window.setInterval(() => {
+      const stats = engine.sample(video);
+
+      if (captionCues.length >= 3 && stats.audioActive && !video.paused && !video.muted) {
+        const result = engine.computeBestOffset();
+        if (result) {
+          setSubtitleOffset((prev) => {
+            if (Math.abs(result.offset - prev) < 0.02) return prev;
+            saveSubtitleOffset(subtitleSyncStorageKey, result.offset);
+            return result.offset;
+          });
+        }
+      }
+    }, intervalMs);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [selectedCaptionId, captionCues, isPrerollActive, subtitleSyncStorageKey]);
+
+  // ---------- High-Precision 0 ms Display-Frame Caption Sync (External + Embedded HLS + Offset) ----------
+  const syncActiveMovieCue = useCallback(() => {
+    if (isPrerollActiveRef.current || selectedCaptionId === 'off') {
+      setActiveCueText(null);
+      return;
+    }
+    const video = videoRef.current;
+    if (!video) return;
+
+    if (selectedCaptionId.startsWith('hls-sub-')) {
+      const tracks = video.textTracks;
+      if (!tracks || tracks.length === 0) {
+        setActiveCueText(null);
+        return;
+      }
+      const targetIdx = parseInt(selectedCaptionId.replace('hls-sub-', ''), 10);
+      const selectedCap = captionsList.find((c) => c.id === selectedCaptionId);
+      let activeLines: string[] = [];
+
+      // Find the matching textTrack by label/lang or fallback to active index
+      let matchedTrack: TextTrack | null = null;
+      if (selectedCap) {
+        for (let i = 0; i < tracks.length; i++) {
+          const t = tracks[i];
+          const tLang = (t.language || '').toLowerCase();
+          const tLabel = (t.label || '').toLowerCase();
+          const cLabel = (selectedCap.label || '').toLowerCase();
+          if (tLabel && (cLabel.includes(tLabel) || tLabel.includes(cLabel))) {
+            matchedTrack = t;
+            break;
+          }
+          if (!matchedTrack && (tLang.startsWith('en') || tLabel.includes('english'))) {
+            matchedTrack = t;
+          }
+        }
+      }
+      if (!matchedTrack && Number.isFinite(targetIdx) && tracks[targetIdx]) {
+        matchedTrack = tracks[targetIdx];
+      }
+      if (!matchedTrack) matchedTrack = tracks[0] || null;
+
+      for (let i = 0; i < tracks.length; i++) {
+        if (tracks[i] === matchedTrack) {
+          if (tracks[i].mode !== 'hidden') tracks[i].mode = 'hidden';
+        } else if (tracks[i].mode !== 'disabled') {
+          tracks[i].mode = 'disabled';
+        }
+      }
+
+      if (matchedTrack && matchedTrack.activeCues && matchedTrack.activeCues.length > 0) {
+        const rawLines: string[] = [];
+        for (let j = 0; j < matchedTrack.activeCues.length; j++) {
+          const cue = matchedTrack.activeCues[j] as VTTCue;
+          const cleaned = cleanCaptionText(cue.text || '');
+          if (cleaned) {
+            for (const line of cleaned.split('\n')) {
+              if (line.trim()) rawLines.push(line.trim());
+            }
+          }
+        }
+        activeLines = deduplicateLiveCueLines(rawLines);
+      }
+      const combined = activeLines.join('\n') || null;
+      setActiveCueText((prev) => (prev === combined ? prev : combined));
+      return;
+    }
+
+    if (captionCues.length > 0) {
+      const effectiveTime = video.currentTime - subtitleOffsetRef.current;
+      const nextText = getActiveCueTextAtTime(captionCues, effectiveTime);
+      setActiveCueText((prev) => (prev === nextText ? prev : nextText));
+    } else {
+      setActiveCueText(null);
+    }
+  }, [selectedCaptionId, captionCues, captionsList]);
+
+  // Continuous requestAnimationFrame 0 ms sync loop + instant seek/offset updates (no React re-render unless text changes)
+  useEffect(() => {
+    syncActiveMovieCue();
+    if (selectedCaptionId === 'off' || isPrerollActive) return;
+
+    let rafId: number | null = null;
+    const video = videoRef.current;
+    const tick = () => {
+      syncActiveMovieCue();
+      if (video && !video.paused && !video.ended) {
+        rafId = window.requestAnimationFrame(tick);
+      } else {
+        rafId = null;
+      }
+    };
+    const startRaf = () => {
+      if (rafId === null && video && !video.paused && !video.ended) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+    const stopRaf = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
+
+    if (video) {
+      startRaf();
+      video.addEventListener('play', startRaf);
+      video.addEventListener('playing', startRaf);
+      video.addEventListener('pause', stopRaf);
+      video.addEventListener('ended', stopRaf);
+      video.addEventListener('seeking', syncActiveMovieCue);
+      video.addEventListener('seeked', syncActiveMovieCue);
+      video.addEventListener('ratechange', syncActiveMovieCue);
+    }
+
+    const tracks = video?.textTracks;
+    const attach = () => {
+      if (!tracks) return;
+      for (let i = 0; i < tracks.length; i++) {
+        tracks[i].removeEventListener('cuechange', syncActiveMovieCue);
+        tracks[i].addEventListener('cuechange', syncActiveMovieCue);
+      }
+    };
+    attach();
+    if (tracks) {
+      tracks.addEventListener('addtrack', attach);
+      tracks.addEventListener('change', syncActiveMovieCue);
+    }
+    return () => {
+      stopRaf();
+      if (video) {
+        video.removeEventListener('play', startRaf);
+        video.removeEventListener('playing', startRaf);
+        video.removeEventListener('pause', stopRaf);
+        video.removeEventListener('ended', stopRaf);
+        video.removeEventListener('seeking', syncActiveMovieCue);
+        video.removeEventListener('seeked', syncActiveMovieCue);
+        video.removeEventListener('ratechange', syncActiveMovieCue);
+      }
+      if (tracks) {
+        tracks.removeEventListener('addtrack', attach);
+        tracks.removeEventListener('change', syncActiveMovieCue);
+        for (let i = 0; i < tracks.length; i++) {
+          tracks[i].removeEventListener('cuechange', syncActiveMovieCue);
+        }
+      }
+    };
+  }, [syncActiveMovieCue, selectedCaptionId, isPrerollActive, subtitleOffset]);
 
   // ---------- Sync Current Time with Caption Cues & Continue Watching ----------
   const handleTimeUpdate = () => {
@@ -2228,13 +2945,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       setCurrentTime(cur);
     }
 
-    // Sync active subtitle cue
-    if (captionCues.length > 0) {
-      const active = captionCues.find((c) => cur >= c.start && cur <= c.end);
-      setActiveCueText(active ? active.text : null);
-    } else if (activeCueText) {
-      setActiveCueText(null);
-    }
+    // Keep subtitles tightly locked to video time
+    syncActiveMovieCue();
 
     // Never overwrite saved Continue Watching progress while still seeking to resume point or mid-scrub
     if (!initialResumeHandled.current || isScrubbingRef.current) {
@@ -2367,9 +3079,45 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     lastSeekAtRef.current = now;
     isSeekingMainRef.current = true;
     setCurrentTime(nextPos);
+    if (previewHlsRef.current) {
+      try { previewHlsRef.current.stopLoad(); } catch {}
+    }
+    let inBuffered = false;
+    try {
+      for (let i = 0; i < video.buffered.length; i++) {
+        if (nextPos >= video.buffered.start(i) - 0.5 && nextPos <= video.buffered.end(i) + 0.5) {
+          inBuffered = true;
+          break;
+        }
+      }
+    } catch {}
     try {
       video.currentTime = nextPos;
     } catch {}
+    if (!inBuffered && hlsRef.current) {
+      window.setTimeout(() => {
+        if (!videoRef.current || !hlsRef.current) return;
+        const v = videoRef.current;
+        if (Math.abs(v.currentTime - nextPos) > 15) return;
+        let hasBuf = false;
+        try {
+          for (let i = 0; i < v.buffered.length; i++) {
+            if (nextPos >= v.buffered.start(i) - 0.5 && nextPos <= v.buffered.end(i) + 0.5) {
+              hasBuf = true;
+              break;
+            }
+          }
+        } catch {}
+        if (!hasBuf && (v.seeking || v.readyState < 3)) {
+          lastHlsStartLoadAtRef.current = Date.now();
+          try {
+            hlsRef.current.stopLoad();
+            hlsRef.current.startLoad(nextPos);
+            if (!hasUserPausedRef.current && v.paused) void v.play().catch(() => {});
+          } catch {}
+        }
+      }, 280);
+    }
 
     if (activeDur > 0 && nextPos >= 5) {
       lastSavedTime.current = nextPos;
@@ -2478,6 +3226,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       setSelectedCaptionId('off');
       preferredSubtitleLangRef.current = 'off';
     } else if (captionsList.length > 0) {
+      subtitleSyncEngineRef.current?.resumeIfNeeded();
       const en =
         captionsList.find((c) => /^(en|eng|english)$/i.test(c.lang || '') || /english/i.test(c.label || '')) ||
         captionsList[0];
@@ -2539,13 +3288,24 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     setShowSettingsMenu(false);
   };
 
-  // ---------- Timeline Scrubbing (Commit seek cleanly on release to prevent HLS seek disconnects) ----------
-  const handleTimelineMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+  // ---------- Timeline Scrubbing (Pointer-based release seek + clean far-jump HLS recovery) ----------
+  const handleTimelinePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (isPrerollActiveRef.current) return;
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
     const totalDur = effectiveDurationRef.current || duration;
     if (!totalDur || !isFinite(totalDur)) return;
+    e.preventDefault();
     const rect = e.currentTarget.getBoundingClientRect();
     let latestTarget = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * totalDur;
+
+    // Immediately quiet hover/warm preview requests so scrubbing has full network/decoder priority
+    if (hoverSeekTimerRef.current) {
+      window.clearTimeout(hoverSeekTimerRef.current);
+      hoverSeekTimerRef.current = null;
+    }
+    if (previewHlsRef.current) {
+      try { previewHlsRef.current.stopLoad(); } catch {}
+    }
 
     isScrubbingRef.current = true;
     setIsScrubbing(true);
@@ -2553,7 +3313,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     setHoverPosition(Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * 100);
     setHoverTime(latestTarget);
 
-    const onMouseMove = (moveEvent: MouseEvent) => {
+    const onPointerMove = (moveEvent: PointerEvent) => {
       const p = Math.max(0, Math.min(1, (moveEvent.clientX - rect.left) / rect.width));
       latestTarget = p * totalDur;
       setCurrentTime(latestTarget);
@@ -2561,11 +3321,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       setHoverTime(latestTarget);
     };
 
-    const onMouseUp = () => {
+    const commitScrubSeek = () => {
+      if (!isScrubbingRef.current) return;
       isScrubbingRef.current = false;
       setIsScrubbing(false);
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', commitScrubSeek);
+      window.removeEventListener('pointercancel', commitScrubSeek);
 
       const video = videoRef.current;
       if (video) {
@@ -2576,31 +3338,52 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         lastManualSeekRef.current = { time: latestTarget, at: now };
         lastSeekAtRef.current = now;
         isSeekingMainRef.current = true;
+        if (previewHlsRef.current) {
+          try { previewHlsRef.current.stopLoad(); } catch {}
+        }
+
+        let inBuffered = false;
+        try {
+          for (let i = 0; i < video.buffered.length; i++) {
+            if (latestTarget >= video.buffered.start(i) - 0.5 && latestTarget <= video.buffered.end(i) + 0.5) {
+              inBuffered = true;
+              break;
+            }
+          }
+        } catch {}
+
         try {
           video.currentTime = latestTarget;
         } catch {}
-        // Let HLS.js handle the native seeking event cleanly; only nudge startLoad if the target
-        // still lacks any buffer 800ms later (avoids canceling HLS.js's own seek segment fetch).
-        window.setTimeout(() => {
-          if (!videoRef.current || !hlsRef.current) return;
-          const v = videoRef.current;
-          if (v.seeking || Date.now() - lastHlsStartLoadAtRef.current < 1500) return;
-          let inBuffered = false;
-          try {
-            for (let i = 0; i < v.buffered.length; i++) {
-              if (latestTarget >= v.buffered.start(i) - 0.5 && latestTarget <= v.buffered.end(i) + 0.5) {
-                inBuffered = true;
-                break;
-              }
-            }
-          } catch {}
-          if (!inBuffered) {
-            lastHlsStartLoadAtRef.current = Date.now();
+
+        // For far/unbuffered jumps, actively flush stale HLS queue and start fetching target segment
+        if (!inBuffered && hlsRef.current) {
+          window.setTimeout(() => {
+            if (!videoRef.current || !hlsRef.current) return;
+            const v = videoRef.current;
+            if (lastSeekAtRef.current !== now) return;
+            let nowBuffered = false;
             try {
-              hlsRef.current.startLoad(latestTarget);
+              for (let i = 0; i < v.buffered.length; i++) {
+                if (latestTarget >= v.buffered.start(i) - 0.5 && latestTarget <= v.buffered.end(i) + 0.5) {
+                  nowBuffered = true;
+                  break;
+                }
+              }
             } catch {}
-          }
-        }, 800);
+            if (!nowBuffered && (v.seeking || v.readyState < 3)) {
+              lastHlsStartLoadAtRef.current = Date.now();
+              try {
+                hlsRef.current.stopLoad();
+                hlsRef.current.startLoad(latestTarget);
+                if (!hasUserPausedRef.current && v.paused) void v.play().catch(() => {});
+              } catch {}
+            }
+          }, 260);
+        } else if (!hasUserPausedRef.current && video.paused) {
+          void video.play().catch(() => {});
+        }
+
         if (totalDur > 0 && latestTarget >= 5) {
           lastSavedTime.current = latestTarget;
           watchHistoryService.saveProgress(media, latestTarget, totalDur, isTV, season, episode, {
@@ -2610,8 +3393,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       }
     };
 
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', commitScrubSeek);
+    window.addEventListener('pointercancel', commitScrubSeek);
   };
 
   const handleTimelineMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -2627,15 +3411,15 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     : null;
 
   const toImgUrl = (p: string | null | undefined) =>
-    !p ? null : p.startsWith('http') ? p : `${IMAGE_BASE_URL}/w300${p}`;
+    !p || (!/^https?:\/\//i.test(p) && !p.startsWith('/api/watchmode/artwork') && !p.startsWith('/assets/')) ? null : p;
 
   // Soft blurred backdrop for the loading screen
-  const loadingBackdropPath = enrichedMedia.backdrop_path || media.backdrop_path || enrichedMedia.poster_path || media.poster_path;
-  const loadingBackdropUrl = loadingBackdropPath
-    ? loadingBackdropPath.startsWith('http')
-      ? loadingBackdropPath
-      : `${IMAGE_BASE_URL}/w780${loadingBackdropPath}`
-    : null;
+  const loadingBackdropUrl =
+    toImgUrl(enrichedMedia.backdrop_path) ||
+    toImgUrl(media.backdrop_path) ||
+    toImgUrl(enrichedMedia.poster_path) ||
+    toImgUrl(media.poster_path) ||
+    null;
   const loadingCopy = friendlyLoadingCopy(connectionPhase, searchElapsedSec);
   const unavailableSourceCount = serverAttempts.filter((a) => a.state === 'unavailable').length;
 
@@ -2706,8 +3490,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       previewSeekWatchdogRef.current = null;
     }
 
+    const isLite = typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite');
     const activeStreamType = currentStream?.type;
-    if (!pv || !activeStreamUrl || !activeStreamType || status !== 'playing') {
+    // Only bind lightweight lowest-bitrate HLS preview decoder; avoid duplicating single-file MP4 downloads
+    // which saturate CDN range sockets and freeze main seeks.
+    if (isLite || !pv || !activeStreamUrl || activeStreamType !== 'hls' || !Hls.isSupported() || status !== 'playing') {
       if (pv) {
         try {
           pv.removeAttribute('src');
@@ -2810,20 +3597,27 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     const warmQueue: number[] = [];
     let warmStarted = false;
-    const scheduleNextWarm = (delayMs = 350) => {
+    const scheduleNextWarm = (delayMs = 900) => {
       if (cancelled || !warmQueue.length) return;
       if (warmTimer) window.clearTimeout(warmTimer);
       warmTimer = window.setTimeout(() => {
         if (cancelled) return;
-        if (hoverPositionRef.current !== null || previewSeekingRef.current || isSeekingMainRef.current) {
-          scheduleNextWarm(700);
+        const mainVid = videoRef.current;
+        if (
+          hoverPositionRef.current !== null ||
+          previewSeekingRef.current ||
+          isSeekingMainRef.current ||
+          isScrubbingRef.current ||
+          (mainVid && (mainVid.seeking || mainVid.readyState < 3))
+        ) {
+          scheduleNextWarm(1200);
           return;
         }
         const nextTime = warmQueue.shift();
         if (nextTime === undefined) return;
         const b = getBucket(nextTime);
         if (thumbnailCacheRef.current.has(b)) {
-          scheduleNextWarm(30);
+          scheduleNextWarm(60);
           return;
         }
         try {
@@ -2839,7 +3633,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         } catch {
           isWarmSeekRef.current = false;
           previewSeekingRef.current = false;
-          scheduleNextWarm(500);
+          scheduleNextWarm(900);
         }
       }, delayMs);
     };
@@ -2912,11 +3706,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       }
       if (!warmStarted && pv.duration && isFinite(pv.duration) && pv.duration > 30) {
         warmStarted = true;
-        for (let i = 1; i <= 35; i++) {
-          const frac = i / 36;
+        for (let i = 1; i <= 12; i++) {
+          const frac = i / 13;
           warmQueue.push(Math.max(1, Math.min(pv.duration - 1, pv.duration * frac)));
         }
-        scheduleNextWarm(350);
+        scheduleNextWarm(1500);
       }
       if (previewTargetTimeRef.current !== null) {
         const target = previewTargetTimeRef.current;
@@ -2929,54 +3723,49 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     pv.addEventListener('loadedmetadata', onLoadedMetadata);
     pv.addEventListener('loadeddata', onLoadedData);
 
-    if (activeStreamType === 'hls' && Hls.isSupported()) {
-      const phls = new Hls({
-        enableWorker: true,
-        maxBufferLength: 2,
-        maxMaxBufferLength: 6,
-        backBufferLength: 180,
-        startLevel: 0,
-        autoStartLoad: false,
-        startFragPrefetch: true,
-        fragLoadingTimeOut: 9000,
-        manifestLoadingTimeOut: 9000,
-        fragLoadingMaxRetry: 3,
-      });
-      previewHlsRef.current = phls;
-      phls.on(Hls.Events.MANIFEST_PARSED, (_ev, data) => {
-        if (cancelled) return;
-        if (data.levels && data.levels.length > 0) {
-          let lowestIdx = 0;
-          let lowestScore = Number.MAX_SAFE_INTEGER;
-          data.levels.forEach((l, i) => {
-            const score = (l.height || 0) * 1_000_000 + (l.bitrate || 0);
-            if (score > 0 && score < lowestScore) {
-              lowestScore = score;
-              lowestIdx = i;
-            }
-          });
-          phls.currentLevel = lowestIdx;
-          phls.loadLevel = lowestIdx;
-        }
-        const initialTarget = previewTargetTimeRef.current !== null ? previewTargetTimeRef.current : 0;
-        lastPreviewHlsJumpRef.current = initialTarget;
-        phls.startLoad(initialTarget);
-      });
-      phls.on(Hls.Events.ERROR, (_ev, data) => {
-        if (cancelled) return;
-        if (data.fatal && data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          try { phls.recoverMediaError(); } catch {}
-        } else if (data.fatal && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          const jump = previewTargetTimeRef.current ?? -1;
-          try { phls.startLoad(jump); } catch {}
-        }
-      });
-      phls.loadSource(proxied);
-      phls.attachMedia(pv);
-    } else {
-      pv.src = proxied;
-      pv.load();
-    }
+    const phls = new Hls({
+      enableWorker: true,
+      maxBufferLength: 2,
+      maxMaxBufferLength: 5,
+      backBufferLength: 60,
+      startLevel: 0,
+      autoStartLoad: false,
+      startFragPrefetch: false,
+      fragLoadingTimeOut: 8000,
+      manifestLoadingTimeOut: 8000,
+      fragLoadingMaxRetry: 2,
+    });
+    previewHlsRef.current = phls;
+    phls.on(Hls.Events.MANIFEST_PARSED, (_ev, data) => {
+      if (cancelled) return;
+      if (data.levels && data.levels.length > 0) {
+        let lowestIdx = 0;
+        let lowestScore = Number.MAX_SAFE_INTEGER;
+        data.levels.forEach((l, i) => {
+          const score = (l.height || 0) * 1_000_000 + (l.bitrate || 0);
+          if (score > 0 && score < lowestScore) {
+            lowestScore = score;
+            lowestIdx = i;
+          }
+        });
+        phls.currentLevel = lowestIdx;
+        phls.loadLevel = lowestIdx;
+      }
+      const initialTarget = previewTargetTimeRef.current !== null ? previewTargetTimeRef.current : 0;
+      lastPreviewHlsJumpRef.current = initialTarget;
+      phls.startLoad(initialTarget);
+    });
+    phls.on(Hls.Events.ERROR, (_ev, data) => {
+      if (cancelled) return;
+      if (data.fatal && data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+        try { phls.recoverMediaError(); } catch {}
+      } else if (data.fatal && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+        const jump = previewTargetTimeRef.current ?? -1;
+        try { phls.startLoad(jump); } catch {}
+      }
+    });
+    phls.loadSource(proxied);
+    phls.attachMedia(pv);
 
     return () => {
       cancelled = true;
@@ -3265,9 +4054,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
   // Shared look & feel for floating menus and round icon buttons
   const menuSurface =
-    'bg-neutral-900/90 border border-white/10 rounded-2xl shadow-2xl shadow-black/60 backdrop-blur-xl text-sm text-white';
+    'bg-neutral-900/95 border border-white/10 rounded-2xl shadow-2xl shadow-black/60 text-sm text-white';
   const iconBtn =
-    'w-10 h-10 rounded-full hover:bg-white/15 active:scale-95 text-white/90 hover:text-white flex items-center justify-center transition-all cursor-pointer';
+    'w-10 h-10 rounded-full hover:bg-white/15 active:scale-95 text-white/90 hover:text-white flex items-center justify-center transition-[background-color,color,transform] duration-150 cursor-pointer';
 
   const shouldHideMovieCursor =
     status === 'playing' && isPlaying && !showControls && !isDraggingVolume && !isScrubbing;
@@ -3291,7 +4080,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     >
       {/* 1. Top Header Bar */}
       <div
-        className={`absolute top-0 inset-x-0 z-40 bg-gradient-to-b from-black/80 via-black/40 to-transparent px-4 sm:px-6 py-4 pt-[max(1rem,env(safe-area-inset-top))] flex items-center justify-between gap-4 transition-all duration-300 ${
+        className={`absolute top-0 inset-x-0 z-40 bg-gradient-to-b from-black/80 via-black/40 to-transparent px-4 sm:px-6 py-4 pt-[max(1rem,env(safe-area-inset-top))] flex items-center justify-between gap-4 transition-[opacity,transform] duration-250 ${
           (status !== 'playing' && !isPrerollActive) || showControls || (isPrerollActive ? !isPrerollPlaying : !isPlaying)
             ? 'opacity-100 translate-y-0 pointer-events-auto'
             : 'opacity-0 -translate-y-2 pointer-events-none'
@@ -3305,7 +4094,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               onClose();
             }}
             aria-label="Go back"
-            className="w-10 h-10 rounded-full bg-black/40 hover:bg-white/20 backdrop-blur-md active:scale-95 text-white flex items-center justify-center transition-all cursor-pointer shrink-0"
+            className="w-10 h-10 rounded-full bg-black/55 hover:bg-black/75 active:scale-95 text-white flex items-center justify-center transition-[background-color,transform] duration-150 cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
@@ -3343,7 +4132,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 disabled={season === (resolvedSeasons[0]?.season_number || 1) && episode === 1}
                 aria-label="Previous episode"
                 title="Previous episode"
-                className="w-10 h-10 rounded-full bg-black/40 hover:bg-white/20 backdrop-blur-md disabled:opacity-30 disabled:hover:bg-black/40 text-white flex items-center justify-center cursor-pointer transition-all"
+                className="w-10 h-10 rounded-full bg-black/55 hover:bg-black/75 disabled:opacity-30 disabled:hover:bg-black/55 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
                 <SkipBack className="w-4 h-4" />
               </button>
@@ -3351,7 +4140,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               <button
                 type="button"
                 onClick={() => setShowEpisodesModal(true)}
-                className="h-10 px-4 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-sm font-medium text-white flex items-center gap-2 cursor-pointer transition-all"
+                className="press h-10 px-4 rounded-full bg-black/55 hover:bg-black/75 text-sm font-medium text-white flex items-center gap-2 cursor-pointer transition-colors"
               >
                 <Tv className="w-4 h-4" />
                 <span>Episodes</span>
@@ -3376,7 +4165,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 disabled={season === resolvedTotalSeasons && episode >= resolvedEpisodeCount}
                 aria-label="Next episode"
                 title="Next episode"
-                className="w-10 h-10 rounded-full bg-black/40 hover:bg-white/20 backdrop-blur-md disabled:opacity-30 disabled:hover:bg-black/40 text-white flex items-center justify-center cursor-pointer transition-all"
+                className="w-10 h-10 rounded-full bg-black/55 hover:bg-black/75 disabled:opacity-30 disabled:hover:bg-black/55 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
                 <SkipForward className="w-4 h-4" />
               </button>
@@ -3390,6 +4179,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         <video
           ref={videoRef}
           playsInline
+          x-webkit-airplay="allow"
           onTimeUpdate={handleTimeUpdate}
           onProgress={handleProgress}
           onLoadedMetadata={handleLoadedMetadata}
@@ -3405,6 +4195,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             }
             hasUserPausedRef.current = false;
             setIsPlaying(true);
+            subtitleSyncEngineRef.current?.resumeIfNeeded();
           }}
           onPause={handlePause}
           onEnded={() => {
@@ -3473,7 +4264,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                       prerollVideoRef.current.muted = false;
                     }
                   }}
-                  className="w-9 h-9 rounded-full bg-black/45 hover:bg-black/70 text-white/90 border border-white/15 backdrop-blur-sm flex items-center justify-center cursor-pointer transition-colors"
+                  className="press w-9 h-9 rounded-full bg-black/60 hover:bg-black/80 text-white/90 border border-white/15 flex items-center justify-center cursor-pointer transition-colors"
                 >
                   <VolumeX className="w-4 h-4" />
                 </button>
@@ -3482,15 +4273,17 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           </div>
         )}
 
-        {/* Off-screen low-res preview video element (full decode geometry so Chromium never skips keyframe decoding) */}
-        <video
-          ref={previewVideoRef}
-          muted
-          playsInline
-          preload="auto"
-          crossOrigin="anonymous"
-          className="fixed bottom-0 right-0 w-[160px] h-[90px] opacity-[0.001] pointer-events-none -z-50"
-        />
+        {/* Off-screen low-res preview video element (skipped on Echo Show / perf-lite to save decoder + RAM) */}
+        {!(typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite')) && (
+          <video
+            ref={previewVideoRef}
+            muted
+            playsInline
+            preload="auto"
+            crossOrigin="anonymous"
+            className="fixed bottom-0 right-0 w-[160px] h-[90px] opacity-[0.001] pointer-events-none -z-50"
+          />
+        )}
 
         {/* Friendly loading screen */}
         {status === 'loading' && !isPrerollActive && (
@@ -3500,6 +4293,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 src={loadingBackdropUrl}
                 alt=""
                 aria-hidden="true"
+                referrerPolicy="no-referrer"
+                onError={(e) => handleWatchmodeImgError(e, loadingBackdropUrl)}
                 className="absolute inset-0 w-full h-full object-cover opacity-30 blur-2xl scale-110"
               />
             )}
@@ -3530,35 +4325,49 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
         {/* Source switch banner (while switching mid-playback) */}
         {switchingServerLabel && status === 'playing' && (
-          <div className="absolute top-20 left-1/2 -translate-x-1/2 z-30 bg-black/70 rounded-full pl-3.5 pr-4 py-2 flex items-center gap-2.5 text-sm text-white shadow-xl backdrop-blur-md pointer-events-none">
+          <div className="absolute top-20 left-1/2 -translate-x-1/2 z-30 bg-black/80 rounded-full pl-3.5 pr-4 py-2 flex items-center gap-2.5 text-sm text-white shadow-xl pointer-events-none">
             <span className="w-4 h-4 rounded-full border-2 border-white/25 border-t-white animate-spin shrink-0" />
             <span className="whitespace-nowrap">{switchingServerLabel}</span>
           </div>
         )}
 
-        {/* Error Screen with Retry */}
+        {/* Error / Unreleased Gate Screen */}
         {status === 'error' && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/90 gap-5 px-6 text-center z-20">
-            <div className="w-16 h-16 rounded-full bg-white/10 flex items-center justify-center">
-              <AlertCircle className="w-8 h-8 text-white/80" />
+            <div
+              className={`w-16 h-16 rounded-full flex items-center justify-center ${
+                releaseGate?.unavailable ? 'bg-amber-500/15 border border-amber-400/30' : 'bg-white/10'
+              }`}
+            >
+              {releaseGate?.unavailable ? (
+                <Clock className="w-8 h-8 text-amber-300" />
+              ) : (
+                <AlertCircle className="w-8 h-8 text-white/80" />
+              )}
             </div>
-            <div className="space-y-1.5 max-w-sm">
-              <h2 className="text-xl font-semibold text-white">Couldn’t start playback</h2>
-              <p className="text-sm sm:text-base text-white/65 leading-relaxed">{statusMessage}</p>
+            <div className="space-y-1.5 max-w-md">
+              <h2 className="text-xl font-semibold text-white">
+                {releaseGate?.unavailable ? releaseGate.message : 'Couldn’t start playback'}
+              </h2>
+              <p className="text-sm sm:text-base text-white/65 leading-relaxed">
+                {releaseGate?.unavailable ? releaseGate.subMessage : statusMessage}
+              </p>
             </div>
             <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setScanMode('auto');
-                  setRetryCount((c) => c + 1);
-                }}
-                className="press inline-flex items-center gap-2 rounded-full bg-[var(--brand-blue)] px-6 h-11 text-sm font-semibold text-white hover:bg-[var(--brand-blue-hover)] transition-all cursor-pointer shadow-lg whitespace-nowrap shrink-0"
-              >
-                <RotateCw className="w-4 h-4" />
-                Try again
-              </button>
+              {!releaseGate?.unavailable && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setScanMode('auto');
+                    setRetryCount((c) => c + 1);
+                  }}
+                  className="press inline-flex items-center gap-2 rounded-full bg-[var(--brand-blue)] px-6 h-11 text-sm font-semibold text-white hover:bg-[var(--brand-blue-hover)] transition-colors cursor-pointer shadow-lg whitespace-nowrap shrink-0"
+                >
+                  <RotateCw className="w-4 h-4" />
+                  Try again
+                </button>
+              )}
               <button
                 type="button"
                 onClick={(e) => {
@@ -3566,7 +4375,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   flushLatestProgressNow();
                   onClose();
                 }}
-                className="inline-flex items-center rounded-full bg-white/10 hover:bg-white/20 px-6 h-11 text-sm font-medium text-white transition-all cursor-pointer whitespace-nowrap shrink-0"
+                className="press inline-flex items-center rounded-full bg-white/15 hover:bg-white/25 px-6 h-11 text-sm font-medium text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 Go back
               </button>
@@ -3574,18 +4383,18 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           </div>
         )}
 
-        {/* Subtitle cues */}
-        {activeCueText && (
+        {/* Subtitle cues (never rendered during the app's own preroll intro) */}
+        {!isPrerollActive && activeCueText && (
           <div
-            className={`absolute inset-x-4 sm:inset-x-12 z-30 flex justify-center pointer-events-none transition-all duration-200 ${
+            className={`absolute inset-x-4 sm:inset-x-12 z-30 flex justify-center pointer-events-none transition-[bottom] duration-200 ${
               showControls ? 'bottom-28 sm:bottom-24' : 'bottom-10 sm:bottom-12'
             }`}
           >
             <div
-              className={`max-w-3xl text-center bg-black/70 text-white font-medium rounded-xl px-4 py-1.5 leading-snug ${
+              className={`max-w-3xl text-center bg-black/75 text-white font-medium rounded-xl px-4 py-1.5 leading-snug whitespace-pre-line ${
                 captionFontSize === 'small' ? 'text-xs sm:text-sm' : captionFontSize === 'large' ? 'text-lg sm:text-2xl' : 'text-sm sm:text-lg'
               }`}
-              style={{ textShadow: '0 1px 3px rgba(0,0,0,0.8)' }}
+              style={{ textShadow: '0 1px 4px rgba(0,0,0,0.95)' }}
             >
               {activeCueText}
             </div>
@@ -3594,7 +4403,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
         {/* Resumed Progress Toast */}
         {resumeToast && (
-          <div className="absolute top-20 left-4 sm:left-6 z-40 bg-black/70 rounded-2xl pl-4 pr-3 py-2.5 flex items-center gap-3 text-sm text-white shadow-xl backdrop-blur-md">
+          <div className="absolute top-20 left-4 sm:left-6 z-40 bg-black/80 rounded-2xl pl-4 pr-3 py-2.5 flex items-center gap-3 text-sm text-white shadow-xl">
             <span>Picking up at {formatTime(resumeToast.time)}</span>
             <button
               type="button"
@@ -3619,10 +4428,18 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           </div>
         )}
 
+        {/* Subtitle Sync Offset Feedback Toast */}
+        {syncToast && (
+          <div className="absolute top-20 left-1/2 -translate-x-1/2 z-40 bg-black/85 backdrop-blur-md rounded-full px-4 py-2 border border-white/20 text-xs font-semibold text-amber-300 shadow-2xl flex items-center gap-2 pointer-events-none animate-in fade-in zoom-in-95 duration-150">
+            <Subtitles className="w-3.5 h-3.5 text-white/80" />
+            <span>{syncToast}</span>
+          </div>
+        )}
+
         {/* Skip Intro / Skip Recap / Skip Credits & Auto-Play Next Episode (never shown during preroll) */}
         {!isPrerollActive && status === 'playing' && (creditsCountdown !== null && canGoNextEpisode ? (
           <div
-            className={`absolute right-4 sm:right-6 z-40 flex items-center gap-2 rounded-2xl bg-black/80 border border-white/15 pl-4 pr-2.5 py-2 backdrop-blur-md shadow-2xl transition-all duration-200 ${
+            className={`absolute right-4 sm:right-6 z-40 flex items-center gap-2 rounded-2xl bg-black/85 border border-white/15 pl-4 pr-2.5 py-2 shadow-2xl transition-[bottom] duration-200 ${
               showControls ? 'bottom-28 sm:bottom-24' : 'bottom-8 sm:bottom-10'
             }`}
             onClick={(e) => e.stopPropagation()}
@@ -3665,7 +4482,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 lastManualSeekRef.current = { time: maxTarget, at: Date.now() };
               }
             }}
-            className={`absolute right-4 sm:right-6 z-40 inline-flex items-center gap-2 rounded-xl bg-white/95 hover:bg-white text-black px-4 py-2.5 text-xs sm:text-sm font-bold shadow-2xl transition-all duration-200 cursor-pointer ${
+            className={`press absolute right-4 sm:right-6 z-40 inline-flex items-center gap-2 rounded-xl bg-white/95 hover:bg-white text-black px-4 py-2.5 text-xs sm:text-sm font-semibold shadow-2xl transition-[bottom,background-color] duration-200 cursor-pointer ${
               showControls ? 'bottom-28 sm:bottom-24' : 'bottom-8 sm:bottom-10'
             }`}
           >
@@ -3690,7 +4507,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         {/* Timeline Scrubber */}
         <div
           className="relative w-full h-5 flex items-center cursor-pointer group touch-none"
-          onMouseDown={handleTimelineMouseDown}
+          onPointerDown={handleTimelinePointerDown}
           onMouseMove={handleTimelineMouseMove}
           onMouseLeave={() => setHoverPosition(null)}
           onWheel={(e) => {
@@ -3722,6 +4539,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                     <img
                       src={previewBackdropUrl}
                       alt=""
+                      referrerPolicy="no-referrer"
+                      onError={(e) => handleWatchmodeImgError(e, previewBackdropUrl)}
                       className="absolute inset-0 w-full h-full object-cover opacity-85 transition-transform duration-150"
                       style={{
                         objectPosition: `${panProgress}% center`,
@@ -3754,15 +4573,15 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           )}
 
           {/* Rail Background */}
-          <div className="w-full h-1 group-hover:h-1.5 bg-white/25 rounded-full overflow-hidden transition-all duration-150 relative">
+          <div className="w-full h-1 group-hover:h-1.5 bg-white/25 rounded-full overflow-hidden transition-[height] duration-150 relative">
             {/* Buffered Bar */}
             <div
-              className="absolute top-0 bottom-0 left-0 bg-white/30 rounded-full transition-all duration-200"
+              className="absolute top-0 bottom-0 left-0 bg-white/30 rounded-full transition-[width] duration-200"
               style={{ width: `${bufferedPercent}%` }}
             />
             {/* Active Progress Bar */}
             <div
-              className="absolute top-0 bottom-0 left-0 bg-[var(--brand-blue)] rounded-full transition-all duration-75"
+              className="absolute top-0 bottom-0 left-0 bg-[var(--brand-blue)] rounded-full transition-[width] duration-75"
               style={{ width: `${progressPercent}%` }}
             />
           </div>
@@ -3784,7 +4603,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               type="button"
               onClick={togglePlay}
               aria-label={(isPrerollActive ? isPrerollPlaying : isPlaying) ? 'Pause' : 'Play'}
-              className="w-11 h-11 rounded-full bg-white text-black hover:bg-white/90 active:scale-95 flex items-center justify-center transition-all cursor-pointer shadow-lg"
+              className="w-11 h-11 rounded-full bg-white text-black hover:bg-white/90 active:scale-95 flex items-center justify-center transition-[background-color,transform] duration-150 cursor-pointer shadow-lg"
             >
               {(isPrerollActive ? isPrerollPlaying : isPlaying) ? (
                 <Pause className="w-5 h-5 fill-current" />
@@ -3920,7 +4739,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   }}
                   aria-label="Choose a source"
                   title="Choose a source"
-                  className={`h-10 px-3 rounded-full flex items-center gap-2 transition-all cursor-pointer text-sm font-medium whitespace-nowrap shrink-0 ${
+                  className={`press h-10 px-3 rounded-full flex items-center gap-2 transition-colors cursor-pointer text-sm font-medium whitespace-nowrap shrink-0 ${
                     showServersMenu ? 'bg-white/20 text-white' : 'hover:bg-white/15 text-white/90 hover:text-white'
                   }`}
                 >
@@ -3928,8 +4747,16 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   <span className="hidden md:inline max-w-[160px] truncate">{formatNormalSourceName(streams[currentStreamIndex])}</span>
                 </button>
 
+                <AnimatePresence>
                 {showServersMenu && (
-                  <div className={`absolute bottom-14 right-0 w-72 max-h-96 p-2 flex flex-col z-50 overflow-hidden ${menuSurface}`}>
+                  <motion.div
+                    key="player-servers-menu"
+                    variants={popoverVariants}
+                    initial="hidden"
+                    animate="visible"
+                    exit="exit"
+                    className={`absolute bottom-14 right-0 w-72 max-h-96 p-2 flex flex-col z-50 overflow-hidden origin-bottom-right ${menuSurface}`}
+                  >
                     <div className="flex items-center justify-between px-3 pt-2 pb-2">
                       <div>
                         <p className="font-semibold">Sources</p>
@@ -3981,8 +4808,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                         );
                       })}
                     </div>
-                  </div>
+                  </motion.div>
                 )}
+                </AnimatePresence>
               </div>
             )}
 
@@ -3997,7 +4825,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 }}
                 aria-label="Subtitles"
                 title="Subtitles (C)"
-                className={`w-10 h-10 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+                className={`press w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                   selectedCaptionId !== 'off'
                     ? 'bg-white text-black'
                     : showCaptionsMenu
@@ -4008,11 +4836,19 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 <Subtitles className="w-[18px] h-[18px]" />
               </button>
 
+              <AnimatePresence>
               {showCaptionsMenu && (
-                <div className={`absolute bottom-14 right-0 w-72 max-h-80 p-2 flex flex-col z-50 overflow-hidden ${menuSurface}`}>
-                  <div className="flex items-center justify-between px-3 pt-2 pb-2">
-                    <span className="font-semibold">Subtitles</span>
-                    <div className="flex items-center gap-1 bg-white/10 rounded-full p-0.5">
+                <motion.div
+                  key="player-captions-menu"
+                  variants={popoverVariants}
+                  initial="hidden"
+                  animate="visible"
+                  exit="exit"
+                  className={`absolute bottom-14 right-0 w-72 max-h-[24rem] p-2.5 flex flex-col z-50 overflow-hidden origin-bottom-right ${menuSurface}`}
+                >
+                  <div className="flex items-center justify-between px-2 pt-1 pb-2">
+                    <span className="text-xs font-semibold text-white">Subtitles</span>
+                    <div className="flex items-center gap-0.5 bg-white/10 rounded-full p-0.5">
                       {(['small', 'medium', 'large'] as const).map((s) => (
                         <button
                           key={s}
@@ -4020,8 +4856,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                           onClick={() => setCaptionFontSize(s)}
                           aria-label={`${s} text`}
                           title={`${s[0].toUpperCase()}${s.slice(1)} text`}
-                          className={`w-7 h-7 rounded-full flex items-center justify-center font-semibold cursor-pointer transition-colors ${
-                            s === 'small' ? 'text-[11px]' : s === 'medium' ? 'text-[13px]' : 'text-[16px]'
+                          className={`w-6 h-6 rounded-full flex items-center justify-center font-semibold cursor-pointer transition-colors ${
+                            s === 'small' ? 'text-[10px]' : s === 'medium' ? 'text-[12px]' : 'text-[15px]'
                           } ${captionFontSize === s ? 'bg-white text-black' : 'text-white/70 hover:text-white'}`}
                         >
                           A
@@ -4029,6 +4865,62 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                       ))}
                     </div>
                   </div>
+
+                  {selectedCaptionId !== 'off' && (
+                    <div className="mx-1 mb-2 p-2 rounded-xl bg-white/[0.07] border border-white/10 space-y-1.5 shrink-0">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-medium text-white/80">Timing Sync</span>
+                        <span className={`font-semibold ${subtitleOffset !== 0 ? 'text-amber-300' : 'text-white/60'}`}>
+                          {subtitleOffset > 0 ? `+${subtitleOffset.toFixed(1)}s (Delayed)` : subtitleOffset < 0 ? `${subtitleOffset.toFixed(1)}s (Earlier)` : '0.0s (In Sync)'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => nudgeSubtitleOffset(-1.0)}
+                          className="flex-1 py-1 px-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-medium text-white transition-colors cursor-pointer text-center"
+                          title="Advance subtitles 1.0s"
+                        >
+                          -1.0s
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => nudgeSubtitleOffset(-0.5)}
+                          className="flex-1 py-1 px-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-medium text-white transition-colors cursor-pointer text-center"
+                          title="Advance subtitles 0.5s"
+                        >
+                          -0.5s
+                        </button>
+                        <button
+                          type="button"
+                          onClick={resetSubtitleOffset}
+                          className="py-1 px-2 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-medium text-white/70 hover:text-white transition-colors cursor-pointer"
+                          title="Reset offset to 0.0s"
+                        >
+                          Reset
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => nudgeSubtitleOffset(0.5)}
+                          className="flex-1 py-1 px-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-medium text-white transition-colors cursor-pointer text-center"
+                          title="Delay subtitles +0.5s (use if playing too early)"
+                        >
+                          +0.5s
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => nudgeSubtitleOffset(1.0)}
+                          className="flex-1 py-1 px-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-medium text-white transition-colors cursor-pointer text-center"
+                          title="Delay subtitles +1.0s (use if playing too early)"
+                        >
+                          +1.0s
+                        </button>
+                      </div>
+                      <p className="text-[10px] text-white/40 text-center">
+                        Press Z to delay (+0.5s) · X to advance (-0.5s)
+                      </p>
+                    </div>
+                  )}
 
                   <div className="flex-1 overflow-y-auto space-y-0.5 pr-1 scrollbar-thin">
                     <button
@@ -4051,6 +4943,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                         key={cap.id}
                         type="button"
                         onClick={() => {
+                          subtitleSyncEngineRef.current?.resumeIfNeeded();
                           setSelectedCaptionId(cap.id);
                           preferredSubtitleLangRef.current = cap.lang || 'en';
                           setShowCaptionsMenu(false);
@@ -4061,7 +4954,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                       >
                         <div className="min-w-0 pr-2">
                           <p className="truncate">{cap.label}</p>
-                          {cap.release && <p className="text-[11px] text-white/45 font-normal truncate">{cap.release}</p>}
+                          {cap.release && (
+                            <p className={`text-[11px] font-normal truncate ${cap.source === 'hls' ? 'text-sky-300' : 'text-white/45'}`}>
+                              {cap.release}
+                            </p>
+                          )}
                         </div>
                         {selectedCaptionId === cap.id && <Check className="w-4 h-4 shrink-0 text-[var(--brand-blue)]" />}
                       </button>
@@ -4073,8 +4970,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                       </div>
                     )}
                   </div>
-                </div>
+                </motion.div>
               )}
+              </AnimatePresence>
             </div>
 
             {/* Quality / Speed Settings Button & Menu */}
@@ -4088,15 +4986,23 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 }}
                 aria-label="Quality and speed"
                 title="Quality and speed"
-                className={`w-10 h-10 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+                className={`press w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                   showSettingsMenu ? 'bg-white/20 text-white' : 'hover:bg-white/15 text-white/90 hover:text-white'
                 }`}
               >
                 <Settings className="w-[18px] h-[18px]" />
               </button>
 
+              <AnimatePresence>
               {showSettingsMenu && (
-                <div className={`absolute bottom-14 right-0 w-64 p-4 flex flex-col z-50 ${menuSurface}`}>
+                <motion.div
+                  key="player-settings-menu"
+                  variants={popoverVariants}
+                  initial="hidden"
+                  animate="visible"
+                  exit="exit"
+                  className={`absolute bottom-14 right-0 w-64 p-4 flex flex-col z-50 origin-bottom-right ${menuSurface}`}
+                >
                   <div className="font-semibold flex items-center gap-2">
                     <Sliders className="w-4 h-4 text-white/60" />
                     <span>Quality &amp; speed</span>
@@ -4157,9 +5063,94 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                       )}
                     </div>
                   </div>
-                </div>
+                </motion.div>
               )}
+              </AnimatePresence>
             </div>
+
+            {/* Sleep Timer */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowSettingsMenu(false);
+                  setShowCaptionsMenu(false);
+                  setShowServersMenu(false);
+                  setSleepMenuOpen((v) => !v);
+                }}
+                aria-label="Sleep timer"
+                title={sleepRemainingSec !== null ? `Sleep timer: ${formatSleepTimer(sleepRemainingSec)}` : 'Sleep timer'}
+                className={`press h-10 rounded-full flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                  sleepRemainingSec !== null
+                    ? 'px-3 bg-[var(--brand-blue)] text-white text-xs font-semibold tabular-nums'
+                    : 'w-10 hover:bg-white/15 text-white/90 hover:text-white'
+                }`}
+              >
+                <Moon className="w-[17px] h-[17px]" />
+                {sleepRemainingSec !== null && <span>{formatSleepTimer(sleepRemainingSec)}</span>}
+              </button>
+              <AnimatePresence>
+              {sleepMenuOpen && (
+                <motion.div
+                  key="player-sleep-menu"
+                  variants={popoverVariants}
+                  initial="hidden"
+                  animate="visible"
+                  exit="exit"
+                  onClick={(e) => e.stopPropagation()}
+                  className="frost-popover absolute bottom-13 right-0 w-44 rounded-2xl bg-neutral-950/90 border border-white/12 p-1.5 shadow-2xl text-sm z-40 origin-bottom-right"
+                >
+                  <div className="px-3 py-1.5 text-[11px] font-medium text-white/50">
+                    Sleep timer
+                  </div>
+                  {[
+                    { label: 'Off', min: null },
+                    { label: '15 min', min: 15 },
+                    { label: '30 min', min: 30 },
+                    { label: '60 min', min: 60 },
+                    { label: '90 min', min: 90 },
+                  ].map((opt) => {
+                    const active = opt.min === null ? sleepRemainingSec === null : false;
+                    return (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        onClick={() => {
+                          setSleepRemainingSec(opt.min === null ? null : opt.min * 60);
+                          setSleepMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                          active ? 'bg-white/15 text-white font-medium' : 'text-white/80 hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        {active && <Check className="w-3.5 h-3.5 text-[var(--brand-blue)]" />}
+                      </button>
+                    );
+                  })}
+                </motion.div>
+              )}
+              </AnimatePresence>
+            </div>
+
+            {/* Keyboard Shortcuts Guide */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowSettingsMenu(false);
+                setShowCaptionsMenu(false);
+                setShowServersMenu(false);
+                setSleepMenuOpen(false);
+                setShowShortcutsModal((v) => !v);
+              }}
+              aria-label="Keyboard shortcuts"
+              title="Keyboard shortcuts (?)"
+              className="press hidden sm:flex w-10 h-10 rounded-full items-center justify-center hover:bg-white/15 text-white/90 hover:text-white transition-colors cursor-pointer"
+            >
+              <Keyboard className="w-[18px] h-[18px]" />
+            </button>
 
             {/* Picture-in-Picture */}
             {document.pictureInPictureEnabled && (
@@ -4178,10 +5169,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 title="Picture-in-picture"
                 className={iconBtn}
               >
-                <svg className="w-[18px] h-[18px] fill-none stroke-current" viewBox="0 0 24 24" strokeWidth="2">
-                  <rect x="2" y="3" width="20" height="14" rx="2" />
-                  <rect x="12" y="9" width="8" height="6" rx="1" fill="currentColor" fillOpacity="0.3" />
-                </svg>
+                <PictureInPicture2 className="w-[18px] h-[18px]" />
               </button>
             )}
 
@@ -4199,14 +5187,62 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         </div>
       </div>
 
+      {/* Keyboard Shortcuts Overlay */}
+      {showShortcutsModal && createPortal(
+        <div
+          className="fixed inset-0 z-[9999999] bg-black/75 flex items-center justify-center p-4"
+          onClick={() => setShowShortcutsModal(false)}
+        >
+          <div
+            className="frost-modal-dark frost-float-in w-full max-w-md rounded-3xl p-6 text-white space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-semibold tracking-tight">Player shortcuts</h3>
+              <button
+                type="button"
+                onClick={() => setShowShortcutsModal(false)}
+                aria-label="Close shortcuts"
+                className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center text-white/70 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-2 text-sm">
+              {[
+                ['Space / K', 'Play or pause'],
+                ['← / J', 'Back 10 seconds'],
+                ['→ / L', 'Forward 10 seconds'],
+                ['↑ / ↓', 'Volume up / down'],
+                ['[ / ]', 'Slower / faster speed'],
+                ['0 – 9', 'Jump to 0% – 90%'],
+                ['M', 'Mute or unmute'],
+                ['C', 'Toggle subtitles'],
+                ['Z / X', 'Delay / advance subtitles (0.5s)'],
+                ['F', 'Fullscreen'],
+                ['?', 'Show or hide shortcuts'],
+              ].map(([key, label]) => (
+                <div key={key} className="flex items-center justify-between py-1.5 border-b border-white/[0.06] last:border-0">
+                  <span className="text-white/75">{label}</span>
+                  <kbd className="px-2 py-0.5 rounded-lg bg-white/10 border border-white/15 text-xs font-mono text-white">
+                    {key}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
       {/* Episodes Picker Modal */}
       {showEpisodesModal && createPortal(
         <div
-          className="fixed inset-0 z-[9999999] bg-black/75 backdrop-blur-md flex items-center justify-center p-4 sm:p-8"
+          className="fixed inset-0 z-[9999999] bg-black/80 flex items-center justify-center p-4 sm:p-8"
           onClick={() => setShowEpisodesModal(false)}
         >
           <div
-            className="bg-neutral-900 border border-white/10 rounded-3xl w-full max-w-3xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden text-white"
+            className="frost-modal-dark frost-float-in rounded-3xl w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden text-white"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-5 sm:px-7 pt-5 sm:pt-6 pb-4 flex flex-wrap items-center justify-between gap-3">
@@ -4250,19 +5286,22 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                       onSelectSeasonEpisode?.(modalSeason, ep.episode_number);
                       setShowEpisodesModal(false);
                     }}
-                    className={`press w-full text-left rounded-2xl p-2.5 sm:p-3 flex flex-col sm:flex-row items-start sm:items-center gap-3 sm:gap-4 transition-all cursor-pointer ${
+                    className={`press w-full text-left rounded-2xl p-2.5 sm:p-3 flex flex-col sm:flex-row items-start sm:items-center gap-3 sm:gap-4 transition-colors cursor-pointer ${
                       isCurrent
                         ? 'bg-white/10 ring-1 ring-white/25'
                         : 'hover:bg-white/[0.07]'
                     }`}
                   >
                     <div className="relative w-full sm:w-40 aspect-video rounded-xl bg-neutral-800 overflow-hidden shrink-0">
-                      {ep.still_path ? (
+                      {toImgUrl(ep.still_path) ? (
                         <img
-                          src={ep.still_path.startsWith('http') ? ep.still_path : `${IMAGE_BASE_URL}/w300${ep.still_path}`}
+                          src={toImgUrl(ep.still_path)!}
                           alt=""
                           className="w-full h-full object-cover"
                           loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => handleWatchmodeImgError(e, ep.still_path)}
                         />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center text-white/35 text-xs">

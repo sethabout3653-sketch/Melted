@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { 
   Type, 
   Upload, 
@@ -10,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useFontConfig } from '../hooks/useFontConfig';
 import { FontPresetId, ModernCleanBodyFont, ModernCleanHeadingWeight } from '../services/fontStorage';
+import { frostInlineReveal, popSpring } from '../utils/animations';
 
 interface FontSettingsSectionProps {
   className?: string;
@@ -82,20 +84,28 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
         <button
           type="button"
           onClick={() => updateFontConfig({ preset: 'default' })}
-          className={`p-3 rounded-2xl border text-left transition-all cursor-pointer relative flex flex-col justify-between ${
+          className={`press p-3 rounded-xl border text-left transition-colors cursor-pointer relative flex flex-col justify-between ${
             fontConfig.preset === 'default'
-              ? 'border-cyan-500 bg-blue-50/60 dark:bg-blue-900/30 text-blue-900 dark:text-white shadow-sm ring-1 ring-cyan-400'
-              : 'border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+              ? 'border-[var(--brand-blue)]/70 bg-slate-900/[0.04] dark:bg-white/[0.06] text-slate-900 dark:text-white'
+              : 'border-slate-200/80 dark:border-white/[0.08] bg-slate-50/70 dark:bg-white/[0.02] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/[0.16]'
           }`}
         >
-          {fontConfig.preset === 'default' && (
-            <div className="absolute top-2 right-2 w-4 h-4 rounded-sm bg-cyan-500 text-white flex items-center justify-center">
-              <Check className="w-2.5 h-2.5 stroke-[3]" />
-            </div>
-          )}
+          <AnimatePresence>
+            {fontConfig.preset === 'default' && (
+              <motion.div
+                initial={{ scale: 0, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 0, opacity: 0 }}
+                transition={popSpring}
+                className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full bg-[var(--brand-blue)] text-white flex items-center justify-center"
+              >
+                <Check className="w-2.5 h-2.5 stroke-[3]" />
+              </motion.div>
+            )}
+          </AnimatePresence>
           <div>
-            <div className="text-xs font-bold">Google Sans (Default)</div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Google Sans Official</div>
+            <div className="text-xs font-semibold pr-5">Google Sans (Default)</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Official Google Sans</div>
           </div>
           <div className="mt-2 text-[10px] font-mono text-slate-400 dark:text-slate-500">Google Fonts</div>
         </button>
@@ -104,24 +114,32 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
         <button
           type="button"
           onClick={() => updateFontConfig({ preset: 'modern-clean' })}
-          className={`p-3 rounded-2xl border text-left transition-all cursor-pointer relative flex flex-col justify-between ${
+          className={`press p-3 rounded-xl border text-left transition-colors cursor-pointer relative flex flex-col justify-between ${
             fontConfig.preset === 'modern-clean'
-              ? 'border-cyan-500 bg-blue-50/60 dark:bg-blue-900/30 text-blue-900 dark:text-white shadow-sm ring-1 ring-cyan-400'
-              : 'border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+              ? 'border-[var(--brand-blue)]/70 bg-slate-900/[0.04] dark:bg-white/[0.06] text-slate-900 dark:text-white'
+              : 'border-slate-200/80 dark:border-white/[0.08] bg-slate-50/70 dark:bg-white/[0.02] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/[0.16]'
           }`}
         >
-          {fontConfig.preset === 'modern-clean' && (
-            <div className="absolute top-2 right-2 w-4 h-4 rounded-sm bg-cyan-500 text-white flex items-center justify-center">
-              <Check className="w-2.5 h-2.5 stroke-[3]" />
-            </div>
-          )}
+          <AnimatePresence>
+            {fontConfig.preset === 'modern-clean' && (
+              <motion.div
+                initial={{ scale: 0, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 0, opacity: 0 }}
+                transition={popSpring}
+                className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full bg-[var(--brand-blue)] text-white flex items-center justify-center"
+              >
+                <Check className="w-2.5 h-2.5 stroke-[3]" />
+              </motion.div>
+            )}
+          </AnimatePresence>
           <div>
-            <div className="text-xs font-bold tracking-tight">
+            <div className="text-xs font-semibold tracking-tight pr-5">
               Modern &amp; Clean
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Outfit &amp; DM / Inter</div>
           </div>
-          <div className="mt-2 text-[10px] font-medium text-[var(--brand-blue)]">Bold headings</div>
+          <div className="mt-2 text-[10px] font-medium text-slate-500 dark:text-slate-400">Bold headings</div>
         </button>
 
         {/* Preset 3: Custom Font File (.ttf / .otf) */}
@@ -134,24 +152,32 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
               fontFileInputRef.current?.click();
             }
           }}
-          className={`p-3 rounded-2xl border text-left transition-all cursor-pointer relative flex flex-col justify-between ${
+          className={`press p-3 rounded-xl border text-left transition-colors cursor-pointer relative flex flex-col justify-between ${
             fontConfig.preset === 'custom'
-              ? 'border-cyan-500 bg-blue-50/60 dark:bg-blue-900/30 text-blue-900 dark:text-white shadow-sm ring-1 ring-cyan-400'
-              : 'border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+              ? 'border-[var(--brand-blue)]/70 bg-slate-900/[0.04] dark:bg-white/[0.06] text-slate-900 dark:text-white'
+              : 'border-slate-200/80 dark:border-white/[0.08] bg-slate-50/70 dark:bg-white/[0.02] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/[0.16]'
           }`}
         >
-          {fontConfig.preset === 'custom' && (
-            <div className="absolute top-2 right-2 w-4 h-4 rounded-sm bg-cyan-500 text-white flex items-center justify-center">
-              <Check className="w-2.5 h-2.5 stroke-[3]" />
-            </div>
-          )}
+          <AnimatePresence>
+            {fontConfig.preset === 'custom' && (
+              <motion.div
+                initial={{ scale: 0, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 0, opacity: 0 }}
+                transition={popSpring}
+                className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full bg-[var(--brand-blue)] text-white flex items-center justify-center"
+              >
+                <Check className="w-2.5 h-2.5 stroke-[3]" />
+              </motion.div>
+            )}
+          </AnimatePresence>
           <div>
-            <div className="text-xs font-bold">Custom File</div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-[100px]">
+            <div className="text-xs font-semibold pr-5">Custom File</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-[120px]">
               {fontConfig.customFontName || '.ttf / .otf file'}
             </div>
           </div>
-          <div className="mt-2 text-[10px] text-slate-400 dark:text-slate-500">Your Own Font</div>
+          <div className="mt-2 text-[10px] text-slate-400 dark:text-slate-500">Your own font</div>
         </button>
       </div>
 
@@ -165,26 +191,34 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
       />
 
       {/* Options when Modern & Clean is active */}
+      <AnimatePresence initial={false}>
       {fontConfig.preset === 'modern-clean' && (
-        <div className="p-3.5 bg-slate-50 dark:bg-slate-950/80 rounded-2xl border border-slate-200/80 dark:border-slate-800 space-y-3 animate-in fade-in duration-200">
+        <motion.div
+          key="modern-clean-opts"
+          variants={frostInlineReveal}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          className="p-3.5 bg-slate-50/80 dark:bg-white/[0.03] rounded-xl border border-slate-200/80 dark:border-white/[0.08] space-y-3"
+        >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div>
-              <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block">
+              <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 block">
                 Body Font
               </span>
               <span className="text-[10px] text-slate-400 dark:text-slate-500">
                 Primary body and UI label font
               </span>
             </div>
-            <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-800">
+            <div className="flex flex-wrap items-center gap-1 bg-white dark:bg-black/30 p-1 rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
               {(['google-sans', 'plus-jakarta', 'inter', 'dm-sans'] as ModernCleanBodyFont[]).map((f) => (
                 <button
                   key={f}
                   type="button"
                   onClick={() => updateFontConfig({ modernCleanBody: f })}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  className={`press px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                     fontConfig.modernCleanBody === f
-                      ? 'bg-cyan-500 text-white shadow-sm'
+                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
@@ -194,24 +228,24 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2.5 border-t border-slate-200/60 dark:border-slate-800/80">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2.5 border-t border-slate-200/70 dark:border-white/[0.07]">
             <div>
-              <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block">
+              <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 block">
                 Outfit Heading Weight
               </span>
               <span className="text-[10px] text-slate-400 dark:text-slate-500">
-                Bold (700) or extra punchy Black (900)
+                Bold (700) or heavier Black (900)
               </span>
             </div>
-            <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-1 bg-white dark:bg-black/30 p-1 rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
               {(['700', '900'] as ModernCleanHeadingWeight[]).map((w) => (
                 <button
                   key={w}
                   type="button"
                   onClick={() => updateFontConfig({ modernCleanWeight: w })}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  className={`press px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                     fontConfig.modernCleanWeight === w
-                      ? 'bg-cyan-500 text-white shadow-sm'
+                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
@@ -220,23 +254,32 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
               ))}
             </div>
           </div>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Options when Custom Font is active or selected */}
+      <AnimatePresence initial={false}>
       {(fontConfig.preset === 'custom' || fontConfig.customFontName) && (
-        <div className="p-3.5 bg-slate-50 dark:bg-slate-950/80 rounded-2xl border border-slate-200/80 dark:border-slate-800 space-y-3 animate-in fade-in duration-200">
+        <motion.div
+          key="custom-font-opts"
+          variants={frostInlineReveal}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          className="p-3.5 bg-slate-50/80 dark:bg-white/[0.03] rounded-xl border border-slate-200/80 dark:border-white/[0.08] space-y-3"
+        >
           <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-blue-50 dark:bg-blue-900/40 border border-blue-200 dark:border-blue-800 flex items-center justify-center shrink-0 text-cyan-500 dark:text-cyan-300">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-slate-200/70 dark:bg-white/[0.08] border border-slate-200/80 dark:border-white/[0.08] flex items-center justify-center shrink-0 text-slate-700 dark:text-slate-200">
                 <FileText className="w-4 h-4" />
               </div>
               <div className="min-w-0">
-                <div className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
                   {fontConfig.customFontName || 'Custom Font File'}
                 </div>
-                <div className="text-[10px] text-slate-400 dark:text-slate-500 uppercase tracking-wider">
-                  {fontConfig.customFontFormat === 'opentype' ? 'OTF Font' : 'TTF Font'}
+                <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                  {fontConfig.customFontFormat === 'opentype' ? 'OTF font' : 'TTF font'}
                 </div>
               </div>
             </div>
@@ -246,15 +289,16 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
                 type="button"
                 onClick={() => fontFileInputRef.current?.click()}
                 disabled={isApplying}
-                className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-300 transition-colors cursor-pointer flex items-center gap-1.5 shadow-sm"
+                className="press px-3 py-1.5 rounded-lg bg-white dark:bg-white/[0.06] border border-slate-200/80 dark:border-white/[0.1] hover:bg-slate-100 dark:hover:bg-white/[0.1] text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer flex items-center gap-1.5"
               >
                 <Upload className="w-3.5 h-3.5" />
-                <span>Upload Different File</span>
+                <span>Replace file</span>
               </button>
             </div>
           </div>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Direct Custom Upload Action button if not yet uploaded */}
       {!fontConfig.customFontName && fontConfig.preset !== 'custom' && (
@@ -262,7 +306,7 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
           type="button"
           onClick={() => fontFileInputRef.current?.click()}
           disabled={isApplying}
-          className="w-full py-2.5 px-4 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 hover:border-cyan-400 dark:hover:border-cyan-400 bg-slate-50/50 dark:bg-slate-900/40 text-slate-600 dark:text-slate-400 hover:text-cyan-500 dark:hover:text-cyan-300 transition-colors cursor-pointer flex items-center justify-center gap-2 text-xs font-bold"
+          className="press w-full py-2.5 px-4 rounded-xl border border-dashed border-slate-300 dark:border-white/[0.15] hover:border-[var(--brand-blue)] bg-slate-50/50 dark:bg-white/[0.02] text-slate-600 dark:text-slate-300 hover:text-[var(--brand-blue)] transition-colors cursor-pointer flex items-center justify-center gap-2 text-xs font-semibold"
         >
           <Upload className="w-3.5 h-3.5" />
           <span>Upload Custom .TTF or .OTF Font File</span>
@@ -270,18 +314,34 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
       )}
 
       {/* Error & Success Messages */}
+      <AnimatePresence initial={false}>
       {uploadError && (
-        <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 text-xs text-rose-600 dark:text-rose-400 flex items-center gap-2">
+        <motion.div
+          key="font-upload-error"
+          variants={frostInlineReveal}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 text-xs text-rose-600 dark:text-rose-400 flex items-center gap-2"
+        >
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{uploadError}</span>
-        </div>
+        </motion.div>
       )}
       {successMessage && (
-        <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-2">
+        <motion.div
+          key="font-upload-success"
+          variants={frostInlineReveal}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-2"
+        >
           <Check className="w-4 h-4 shrink-0" />
           <span>{successMessage}</span>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Live Font & Math Preview Box */}
       <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
@@ -298,7 +358,7 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
 
         {/* Heading Preview */}
         <div 
-          className="text-base text-slate-900 dark:text-white transition-all"
+          className="text-base text-slate-900 dark:text-white"
           style={{
             fontFamily: 'var(--app-font-heading)',
             fontWeight: 'var(--app-font-heading-weight)',
@@ -309,7 +369,7 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
 
         {/* Body Text Preview */}
         <p 
-          className="text-xs text-slate-600 dark:text-slate-300 transition-all leading-relaxed"
+          className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed"
           style={{ fontFamily: 'var(--app-font-family)' }}
         >
           The quick brown fox jumps over the lazy dog. 0123456789.

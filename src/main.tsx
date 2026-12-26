@@ -115,7 +115,11 @@ async function autoCleanScramjet(version: string): Promise<boolean> {
     window.localStorage.setItem(KEY, version);
   } catch {}
 
-  if (hadStaleSw || hadStaleCaches) {
+  const isPerfLite =
+    typeof document !== 'undefined' &&
+    document.documentElement.classList.contains('perf-lite');
+
+  if ((hadStaleSw || hadStaleCaches) && !isPerfLite) {
     window.location.reload();
     return true;
   }
@@ -123,13 +127,15 @@ async function autoCleanScramjet(version: string): Promise<boolean> {
   return false;
 }
 
-// Self-healing bundle update: if the deployed index.html references newer
-// hashed assets than this page loaded (stale service-worker/HTTP cache),
-// reload once onto the fresh bundle. Touches no storage or cookies.
+// Self-healing bundle update: disabled auto-reload on low-memory/Echo Show/Chromebook
+// devices to prevent random mid-session restarts when caches are evicted.
 function initBundleAutoUpdate(): void {
   if (typeof window === 'undefined') return;
+  const isPerfLite = document.documentElement.classList.contains('perf-lite');
+  if (isPerfLite) return;
   const KEY = 'frost_bundle_last_reload';
   const check = async (): Promise<void> => {
+    if (document.hidden) return;
     try {
       const res = await fetch('/index.html?__v=' + Date.now(), { cache: 'no-store' });
       if (!res.ok) return;
@@ -143,25 +149,28 @@ function initBundleAutoUpdate(): void {
       );
       const stale = [...remote].some((p) => !local.has(p));
       if (!stale) return;
+      // Never force-reload while user is actively viewing media or playing a game
+      if (document.fullscreenElement || document.querySelector('iframe[data-frosthub-embed="true"]')) return;
       const last = Number(sessionStorage.getItem(KEY) || '0');
-      if (Date.now() - last < 120_000) return;
+      if (Date.now() - last < 300_000) return;
       sessionStorage.setItem(KEY, String(Date.now()));
       window.location.reload();
     } catch {}
   };
-  window.setTimeout(() => void check(), 15_000);
-  window.setInterval(() => void check(), 120_000);
+  window.setTimeout(() => void check(), 30_000);
+  window.setInterval(() => void check(), 300_000);
 }
 initBundleAutoUpdate();
 
-// Keep-alive ping every 70 seconds so the hosted server stays warm and responsive.
+// Keep-alive ping so the hosted server stays warm without draining low-power devices when hidden.
 function initKeepAlivePing(): void {
   if (typeof window === 'undefined') return;
-  const INTERVAL_MS = 70 * 1000;
+  const INTERVAL_MS = 90 * 1000;
   let lastPing = 0;
   const ping = () => {
+    if (document.hidden) return;
     const now = Date.now();
-    if (now - lastPing < 30_000) return;
+    if (now - lastPing < 45_000) return;
     lastPing = now;
     fetch('/api/health', { cache: 'no-store', keepalive: true }).catch(() => {});
   };

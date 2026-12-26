@@ -8,24 +8,35 @@ import {
   Lock,
   LogOut,
   LucideIcon,
+  Menu,
   MessageCircle,
   MessageSquare,
   Moon,
+  MoreHorizontal,
   Music,
   Palette,
+  Search,
   Shield,
   Shuffle,
   Sliders,
   Sun,
   Tv,
+  User,
   UserCog,
   X,
-  ChevronUp,
 } from 'lucide-react';
 import { FrostHubLogo } from './FrostHubLogo';
+import { DeviceStatusWidget } from './DeviceStatusWidget';
 import type { FrostedAccountSession } from '../services/frostedAuthService';
 import type { UserRank } from '../services/moderationClient';
-import { snappySpring, smoothEase } from '../utils/animations';
+import {
+  snappySpring,
+  popoverVariants,
+  frostSheetVariants,
+  modalBackdropVariants,
+  frostIconSwap,
+} from '../utils/animations';
+import { Separator } from './ui/separator';
 
 export type AppTab = 'games' | 'chat' | 'movies' | 'tv' | 'music' | 'assistant' | 'mod' | 'ranks';
 
@@ -41,6 +52,7 @@ export interface NavigationProps {
   onToggleTheme: () => void;
   onOpenThemeSelector: () => void;
   onOpenStartupConfig: () => void;
+  onOpenCommandPalette?: () => void;
   disabledTabs?: AppTab[];
   lockedTabs?: AppTab[];
   frostedAccount?: FrostedAccountSession | null;
@@ -52,407 +64,732 @@ export interface NavigationProps {
   userRank?: UserRank;
 }
 
-const ALL_NAV_ITEMS: { id: AppTab; label: string; icon: LucideIcon; modOnly?: boolean; adminOnly?: boolean }[] = [
-  { id: 'games', label: 'Games', icon: Gamepad2 },
-  { id: 'movies', label: 'Movies', icon: Film },
-  { id: 'music', label: 'Music', icon: Music },
-  { id: 'tv', label: 'Live TV', icon: Tv },
-  { id: 'chat', label: 'Community', icon: MessageSquare },
-  { id: 'assistant', label: 'Assistant', icon: MessageCircle },
-  { id: 'mod', label: 'Mod Panel', icon: Shield, modOnly: true },
-  { id: 'ranks', label: 'Ranks & Roles', icon: UserCog, adminOnly: true },
-];
-
-interface NavLinksProps extends NavigationProps {
-  onNavigate?: () => void;
-  layoutGroupId: string;
+interface NavItemConfig {
+  id: AppTab;
+  label: string;
+  shortLabel: string;
+  icon: LucideIcon;
+  modOnly?: boolean;
+  adminOnly?: boolean;
 }
 
-const NavLinks: React.FC<NavLinksProps> = ({
-  currentTab,
-  onTabChange,
-  onlineCount,
-  onNavigate,
-  layoutGroupId,
-  disabledTabs = [],
-  lockedTabs = [],
+const ALL_NAV_ITEMS: NavItemConfig[] = [
+  { id: 'games', label: 'Games', shortLabel: 'Games', icon: Gamepad2 },
+  { id: 'movies', label: 'Movies', shortLabel: 'Movies', icon: Film },
+  { id: 'music', label: 'Music', shortLabel: 'Music', icon: Music },
+  { id: 'tv', label: 'Live TV', shortLabel: 'TV', icon: Tv },
+  { id: 'chat', label: 'Community', shortLabel: 'Chat', icon: MessageSquare },
+  { id: 'assistant', label: 'Assistant', shortLabel: 'Assistant', icon: MessageCircle },
+  { id: 'mod', label: 'Mod', shortLabel: 'Mod', icon: Shield, modOnly: true },
+  { id: 'ranks', label: 'Ranks', shortLabel: 'Ranks', icon: UserCog, adminOnly: true },
+];
+
+const MOBILE_PRIMARY_IDS: AppTab[] = ['games', 'movies', 'music', 'tv', 'chat'];
+
+function getVisibleNavItems(
+  disabledTabs: AppTab[] = [],
   isModerator = false,
   isAdmin = false,
-  isHeadAdmin = false,
-}) => {
-  const [hoveredId, setHoveredId] = useState<AppTab | null>(null);
-  const activeNavItems = ALL_NAV_ITEMS.filter((item) => {
+  isHeadAdmin = false
+): NavItemConfig[] {
+  return ALL_NAV_ITEMS.filter((item) => {
     if (item.adminOnly) return isAdmin || isHeadAdmin;
     if (item.modOnly) return isModerator || isAdmin || isHeadAdmin;
     return !disabledTabs.includes(item.id);
   });
+}
 
-  return (
-    <LayoutGroup id={layoutGroupId}>
-      <nav
-        aria-label="Main navigation"
-        onMouseLeave={() => setHoveredId(null)}
-        className="flex flex-col gap-0.5"
-      >
-        {activeNavItems.map(({ id, label, icon: Icon }) => {
-          const isActive = currentTab === id;
-          const isHovered = hoveredId === id && !isActive;
+function getRankLabel(userRank?: UserRank): string | null {
+  if (userRank === 'head_admin') return 'Head admin';
+  if (userRank === 'admin') return 'Admin';
+  if (userRank === 'moderator') return 'Mod';
+  if (userRank === 'peasant') return 'Member';
+  return null;
+}
 
-          return (
-            <button
-              key={id}
-              type="button"
-              onMouseEnter={() => setHoveredId(id)}
-              onClick={() => {
-                onTabChange(id);
-                onNavigate?.();
-              }}
-              aria-current={isActive ? 'page' : undefined}
-              className={`group relative flex items-center gap-3 w-full px-3.5 py-2.5 rounded-xl text-[14.5px] font-medium transition-colors duration-150 active:scale-[0.98] cursor-pointer whitespace-nowrap ${
-                isActive
-                  ? 'text-slate-950 dark:text-white font-semibold'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
-              }`}
-            >
-              <AnimatePresence>
-                {isHovered && (
-                  <motion.span
-                    layoutId="sidebar-hover-pill"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={snappySpring}
-                    className="pointer-events-none absolute inset-0 rounded-xl bg-slate-900/[0.045] dark:bg-white/[0.05]"
-                  />
-                )}
-              </AnimatePresence>
-              {isActive && (
-                <motion.span
-                  layoutId="sidebar-active-pill"
-                  transition={snappySpring}
-                  className="pointer-events-none absolute inset-0 rounded-xl bg-slate-900/[0.065] dark:bg-white/[0.085]"
-                />
-              )}
-              <Icon
-                className={`relative z-10 w-[18px] h-[18px] shrink-0 transition-colors duration-150 ${
-                  isActive
-                    ? 'text-[var(--brand-blue)]'
-                    : 'text-slate-400 group-hover:text-slate-600 dark:text-slate-500 dark:group-hover:text-slate-300'
-                }`}
-              />
-              <span className="relative z-10 flex-1 text-left truncate">
-                {id === 'mod' && (isHeadAdmin || isAdmin) ? 'Admin Mod' : label}
-              </span>
-              {lockedTabs.includes(id) && (isModerator || isAdmin || isHeadAdmin) && (
-                <Lock
-                  className="relative z-10 w-3.5 h-3.5 text-amber-500/80 shrink-0"
-                  aria-label="Locked for non-staff"
-                />
-              )}
-              {id === 'chat' && onlineCount > 0 && (
-                <span className="relative z-10 text-xs font-medium text-slate-400 dark:text-slate-500 tabular-nums">
-                  {onlineCount}
-                </span>
-              )}
-              {(id === 'mod' || id === 'ranks') && isHeadAdmin && (
-                <Crown className="relative z-10 w-3.5 h-3.5 text-amber-500 shrink-0" />
-              )}
-            </button>
-          );
-        })}
-      </nav>
-    </LayoutGroup>
-  );
-};
+/**
+ * Unified Desktop Top Navigation Bar (64px sticky single row, 3 clean zones).
+ * Replaces the bulky left sidebar so every tab shares identical chrome.
+ */
+export const DesktopTopBar: React.FC<NavigationProps> = (props) => {
+  const {
+    currentTab,
+    onTabChange,
+    onGoHome,
+    onlineCount,
+    showFavoritesOnly,
+    onToggleFavoritesOnly,
+    onRandomGame,
+    theme,
+    onToggleTheme,
+    onOpenThemeSelector,
+    onOpenStartupConfig,
+    onOpenCommandPalette,
+    disabledTabs = [],
+    lockedTabs = [],
+    frostedAccount,
+    onOpenAuthModal,
+    onFrostedSignOut,
+    isModerator = false,
+    isAdmin = false,
+    isHeadAdmin = false,
+    userRank,
+  } = props;
 
-const AccountSection: React.FC<NavigationProps & { onNavigate?: () => void }> = ({
-  frostedAccount,
-  onOpenAuthModal,
-  onFrostedSignOut,
-  onNavigate,
-  userRank,
-}) => {
   const [menuOpen, setMenuOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!menuOpen) return;
     const onOutside = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
       }
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
     document.addEventListener('mousedown', onOutside);
-    return () => document.removeEventListener('mousedown', onOutside);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [menuOpen]);
 
+  const navItems = getVisibleNavItems(disabledTabs, isModerator, isAdmin, isHeadAdmin);
+  const rankLabel = getRankLabel(userRank);
+
   return (
-    <div ref={wrapRef} className="mb-2 relative">
-      {frostedAccount ? (
-        <div className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.05] transition-colors">
+    <header className="hidden lg:flex h-[74px] shrink-0 sticky top-0 z-50 px-6 xl:px-10 items-center pointer-events-none">
+      <div className="max-w-[1440px] mx-auto w-full flex items-center justify-between gap-4">
+        {/* Left: Frosted Brand Chip */}
+        <button
+          type="button"
+          onClick={onGoHome}
+          aria-label="Go to Frosted home"
+          className="frost-popover press pointer-events-auto cursor-pointer shrink-0 whitespace-nowrap h-11 px-4 rounded-full flex items-center focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-blue)]"
+        >
+          <FrostHubLogo size="sm" />
+        </button>
+
+        {/* Center: Floating Glass Pill Navigation Dock (Lucide + sliding active pill) */}
+        <LayoutGroup id="desktop-topbar-nav">
+          <nav
+            aria-label="Main navigation"
+            className="frost-popover pointer-events-auto flex items-center gap-1 p-1.5 rounded-full overflow-x-auto scrollbar-none"
+          >
+            {navItems.map(({ id, label, icon: Icon }) => {
+              const isActive = currentTab === id;
+              const isLocked = lockedTabs.includes(id) && (isModerator || isAdmin || isHeadAdmin);
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => onTabChange(id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`relative h-9 px-3.5 rounded-full flex items-center gap-2 text-[13px] whitespace-nowrap shrink-0 transition-colors duration-200 cursor-pointer ${
+                    isActive
+                      ? 'text-white dark:text-zinc-950 font-semibold'
+                      : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white font-medium'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="desktop-topbar-pill"
+                      transition={snappySpring}
+                      className="absolute inset-0 rounded-full bg-zinc-900 dark:bg-white shadow-sm"
+                    />
+                  )}
+                  <Icon className="relative z-10 w-3.5 h-3.5 shrink-0" />
+                  <span className="relative z-10">{id === 'mod' && (isHeadAdmin || isAdmin) ? 'Admin' : label}</span>
+                  {id === 'chat' && onlineCount > 0 && (
+                    <span
+                      className={`relative z-10 text-[11px] font-medium tabular-nums ${
+                        isActive ? 'text-white/75 dark:text-zinc-600' : 'text-[var(--muted-foreground)]'
+                      }`}
+                    >
+                      {onlineCount}
+                    </span>
+                  )}
+                  {isLocked && (
+                    <Lock className="relative z-10 w-3 h-3 text-amber-500 shrink-0" aria-label="Locked for non-staff" />
+                  )}
+                  {(id === 'mod' || id === 'ranks') && isHeadAdmin && (
+                    <Crown className="relative z-10 w-3 h-3 text-amber-500 shrink-0" />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </LayoutGroup>
+
+        {/* Right: Floating Frosted Utility & Account Cluster */}
+        <div
+          ref={menuRef}
+          className="frost-popover pointer-events-auto relative flex items-center gap-1 h-11 p-1.5 rounded-full shrink-0"
+        >
+          {onOpenCommandPalette && (
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              title="Quick jump (Ctrl/⌘ K)"
+              aria-label="Open quick switcher"
+              className="press flex items-center gap-1.5 h-8 px-2.5 rounded-full text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06] dark:text-zinc-300 dark:hover:text-white dark:hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline text-[11px] font-medium text-zinc-400 dark:text-zinc-500">⌘K</span>
+            </button>
+          )}
+          <DeviceStatusWidget />
+          {!frostedAccount && (
+            <button
+              type="button"
+              onClick={() => onOpenAuthModal?.('login')}
+              className="frost-shine-btn press h-8 px-4 rounded-full bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-100 text-white dark:text-zinc-950 text-[12.5px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Sign in
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setMenuOpen((v) => !v)}
+            aria-label="Open account and settings menu"
             aria-haspopup="menu"
             aria-expanded={menuOpen}
-            className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+            className="press flex items-center justify-center h-8 w-8 rounded-full hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors cursor-pointer shrink-0"
           >
-            {frostedAccount.avatarUrl ? (
-              <img
-                src={frostedAccount.avatarUrl}
-                alt={frostedAccount.displayName || frostedAccount.username}
-                className="w-8 h-8 rounded-full object-cover shrink-0 border border-black/10 dark:border-white/10"
-              />
+            {frostedAccount ? (
+              frostedAccount.avatarUrl ? (
+                <img
+                  src={frostedAccount.avatarUrl}
+                  alt={frostedAccount.displayName || frostedAccount.username}
+                  className="w-8 h-8 rounded-full object-cover shrink-0 ring-2 ring-[var(--brand-blue)]/40"
+                />
+              ) : (
+                <div
+                  className="w-8 h-8 rounded-full text-white flex items-center justify-center text-xs font-semibold shrink-0 ring-2 ring-white/25"
+                  style={{ backgroundColor: frostedAccount.avatarColor || 'var(--brand-blue)' }}
+                >
+                  {(frostedAccount.displayName || frostedAccount.username).charAt(0).toUpperCase()}
+                </div>
+              )
             ) : (
-              <div
-                className="w-8 h-8 rounded-full text-white flex items-center justify-center text-xs font-semibold shrink-0 shadow-xs"
-                style={{ backgroundColor: frostedAccount.avatarColor || 'var(--brand-blue)' }}
-              >
-                {(frostedAccount.displayName || frostedAccount.username).charAt(0).toUpperCase()}
+              <div className="w-8 h-8 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-zinc-700 dark:text-zinc-200 flex items-center justify-center shrink-0">
+                <Menu className="w-4 h-4" />
               </div>
             )}
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="text-[13px] font-semibold text-slate-900 dark:text-white truncate leading-tight">
-                  {frostedAccount.displayName || frostedAccount.username}
-                </span>
-                {userRank === 'head_admin' && (
-                  <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-300 text-[9.5px] font-bold shrink-0">
-                    HEAD ADMIN
-                  </span>
-                )}
-                {userRank === 'admin' && (
-                  <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 text-[9.5px] font-bold shrink-0">
-                    ADMIN
-                  </span>
-                )}
-                {userRank === 'moderator' && (
-                  <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-300 text-[9.5px] font-bold shrink-0">
-                    MOD
-                  </span>
-                )}
-                {userRank === 'peasant' && (
-                  <span className="px-1.5 py-0.5 rounded bg-stone-500/15 text-stone-500 dark:text-stone-400 text-[9.5px] font-bold shrink-0">
-                    PEASANT
-                  </span>
-                )}
-              </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5">
-                @{frostedAccount.username}
-              </div>
-            </div>
-            <ChevronUp
-              className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-200 ${
-                menuOpen ? 'rotate-180' : ''
-              }`}
-            />
           </button>
+
           <AnimatePresence>
             {menuOpen && (
               <motion.div
                 role="menu"
-                initial={{ opacity: 0, y: 6, scale: 0.97 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 4, scale: 0.97 }}
-                transition={{ duration: 0.16, ease: smoothEase }}
-                className="absolute bottom-full left-0 right-0 mb-2 p-1.5 rounded-xl bg-white dark:bg-[#171a22] border border-slate-200/80 dark:border-white/10 shadow-xl z-20"
+                variants={popoverVariants}
+                initial="hidden"
+                animate="visible"
+                exit="exit"
+                className="frost-popover absolute top-full right-0 mt-2.5 w-60 p-2 rounded-2xl z-[60] origin-top-right"
               >
-                <div className="px-2.5 py-1.5 text-[11px] text-slate-400 dark:text-slate-500 truncate">
-                  {frostedAccount.displayName ? `${frostedAccount.displayName} (@${frostedAccount.username})` : `@${frostedAccount.username}`}
-                </div>
-                <button
-                  type="button"
-                  role="menuitem"
+                {frostedAccount && (
+                  <div className="px-3 py-2.5 mb-1 border-b border-black/[0.06] dark:border-white/[0.06]">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-[13px] font-semibold text-zinc-950 dark:text-white truncate">
+                        {frostedAccount.displayName || frostedAccount.username}
+                      </span>
+                      {rankLabel && (
+                        <span className="text-[11px] font-medium text-zinc-400 dark:text-zinc-500 shrink-0">
+                          · {rankLabel}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                      @{frostedAccount.username}
+                    </div>
+                  </div>
+                )}
+
+                <MenuRow
+                  icon={Heart}
+                  label="Saved games"
+                  active={showFavoritesOnly}
                   onClick={() => {
+                    onToggleFavoritesOnly();
                     setMenuOpen(false);
-                    onOpenAuthModal?.('login');
-                    onNavigate?.();
                   }}
-                  className="w-full text-left px-2.5 py-2 rounded-lg text-[13px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
-                >
-                  Switch account
-                </button>
-                {onFrostedSignOut && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onFrostedSignOut();
-                      onNavigate?.();
-                    }}
-                    className="w-full text-left px-2.5 py-2 rounded-lg text-[13px] font-medium text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer flex items-center gap-2"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>Sign out</span>
-                  </button>
+                />
+                <MenuRow
+                  icon={Shuffle}
+                  label="Random game"
+                  onClick={() => {
+                    onRandomGame();
+                    setMenuOpen(false);
+                  }}
+                />
+                <Separator className="my-1.5" />
+                <MenuRow
+                  icon={theme === 'dark' ? Sun : Moon}
+                  iconKey={theme}
+                  label={theme === 'dark' ? 'Light mode' : 'Dark mode'}
+                  onClick={onToggleTheme}
+                />
+                <MenuRow
+                  icon={Palette}
+                  label="Appearance"
+                  onClick={() => {
+                    onOpenThemeSelector();
+                    setMenuOpen(false);
+                  }}
+                />
+                <MenuRow
+                  icon={Sliders}
+                  label="Preferences"
+                  onClick={() => {
+                    onOpenStartupConfig();
+                    setMenuOpen(false);
+                  }}
+                />
+
+                {frostedAccount && (
+                  <>
+                    <Separator className="my-1.5" />
+                    <MenuRow
+                      icon={User}
+                      label="Switch account"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenAuthModal?.('login');
+                      }}
+                    />
+                    {onFrostedSignOut && (
+                      <MenuRow
+                        icon={LogOut}
+                        label="Sign out"
+                        danger
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onFrostedSignOut();
+                        }}
+                      />
+                    )}
+                  </>
                 )}
               </motion.div>
             )}
           </AnimatePresence>
         </div>
-      ) : (
-        <button
-          type="button"
-          onClick={() => {
-            onOpenAuthModal?.('login');
-            onNavigate?.();
-          }}
-          className="press flex items-center justify-center gap-2 w-full px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 text-[13px] font-semibold transition-colors cursor-pointer"
-        >
-          <span>Sign in</span>
-        </button>
-      )}
-    </div>
+      </div>
+    </header>
   );
 };
 
-interface UtilityButtonProps {
+interface MenuRowProps {
   icon: LucideIcon;
+  iconKey?: string;
   label: string;
   onClick: () => void;
   active?: boolean;
+  danger?: boolean;
 }
 
-const UtilityButton: React.FC<UtilityButtonProps> = ({ icon: Icon, label, onClick, active }) => (
+const MenuRow: React.FC<MenuRowProps> = ({ icon: Icon, iconKey, label, onClick, active, danger }) => (
   <button
     type="button"
+    role="menuitem"
     onClick={onClick}
-    aria-pressed={active}
-    className={`press group flex items-center gap-3 w-full px-3.5 py-2 rounded-xl text-[13.5px] font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap ${
-      active
-        ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
-        : 'text-slate-500 hover:bg-slate-900/[0.045] hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.05] dark:hover:text-slate-100'
+    className={`press group/row w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-[background-color,color,transform] duration-150 cursor-pointer whitespace-nowrap ${
+      danger
+        ? 'text-rose-500 hover:bg-rose-500/10'
+        : active
+          ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+          : 'text-zinc-700 hover:bg-black/[0.05] hover:text-zinc-950 dark:text-zinc-200 dark:hover:bg-white/[0.08] dark:hover:text-white'
     }`}
   >
-    <Icon
-      className={`w-4 h-4 shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-105 ${
-        active ? 'fill-current' : ''
-      }`}
-    />
+    <span className="w-4 h-4 flex items-center justify-center shrink-0 transition-transform duration-200 group-hover/row:scale-110">
+      {iconKey ? (
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.span
+            key={iconKey}
+            variants={frostIconSwap}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            className="flex items-center justify-center"
+          >
+            <Icon className={`w-4 h-4 ${active ? 'fill-current' : ''}`} />
+          </motion.span>
+        </AnimatePresence>
+      ) : (
+        <Icon className={`w-4 h-4 ${active ? 'fill-current' : ''}`} />
+      )}
+    </span>
     <span className="truncate">{label}</span>
   </button>
 );
 
-const UtilityActions: React.FC<NavigationProps & { onNavigate?: () => void }> = ({
-  showFavoritesOnly,
-  onToggleFavoritesOnly,
-  onRandomGame,
-  theme,
-  onToggleTheme,
-  onOpenThemeSelector,
-  onOpenStartupConfig,
-  onNavigate,
+/**
+ * Slim Mobile Top Bar (56px sticky). Keeps brand and menu trigger consistent across every tab.
+ */
+export const MobileTopBar: React.FC<NavigationProps & { onOpenMenu: () => void }> = ({
+  onGoHome,
+  frostedAccount,
+  onOpenMenu,
 }) => (
-  <div className="flex flex-col gap-0.5">
-    <UtilityButton
-      icon={Shuffle}
-      label="Random game"
-      onClick={() => {
-        onRandomGame();
-        onNavigate?.();
-      }}
-    />
-    <UtilityButton icon={Heart} label="Saved" active={showFavoritesOnly} onClick={onToggleFavoritesOnly} />
-    <UtilityButton
-      icon={theme === 'dark' ? Sun : Moon}
-      label={theme === 'dark' ? 'Light mode' : 'Dark mode'}
-      onClick={onToggleTheme}
-    />
-    <UtilityButton
-      icon={Palette}
-      label="Appearance"
-      onClick={() => {
-        onOpenThemeSelector();
-        onNavigate?.();
-      }}
-    />
-    <UtilityButton
-      icon={Sliders}
-      label="Preferences"
-      onClick={() => {
-        onOpenStartupConfig();
-        onNavigate?.();
-      }}
-    />
-  </div>
-);
+  <header className="frost-bar lg:hidden h-14 shrink-0 sticky top-0 z-50 px-4 flex items-center justify-between gap-3 transition-colors duration-200">
+    <button
+      type="button"
+      onClick={onGoHome}
+      aria-label="Go to Frosted home"
+      className="press shrink-0 cursor-pointer rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-blue)]"
+    >
+      <FrostHubLogo size="sm" />
+    </button>
 
-export const AppSidebar: React.FC<NavigationProps> = (props) => (
-  <aside
-    aria-label="Sidebar"
-    className="hidden lg:flex flex-col w-[232px] shrink-0 h-full border-r border-slate-200/70 dark:border-white/[0.07] bg-white/80 dark:bg-[#0e1015]/85 backdrop-blur-xl transition-colors duration-200"
-  >
-    <div className="h-[4rem] flex items-center px-5 shrink-0">
+    <div className="flex items-center gap-1 shrink-0">
+      <DeviceStatusWidget />
       <button
         type="button"
-        onClick={props.onGoHome}
-        aria-label="Go to Frosted home"
-        className="press cursor-pointer rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-blue)]"
+        onClick={onOpenMenu}
+        aria-label="Open menu"
+        className="press min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-full text-zinc-700 hover:bg-black/[0.05] dark:text-zinc-200 dark:hover:bg-white/[0.07] cursor-pointer touch-manipulation shrink-0"
       >
-        <FrostHubLogo size="md" />
+        {frostedAccount ? (
+          frostedAccount.avatarUrl ? (
+            <img
+              src={frostedAccount.avatarUrl}
+              alt={frostedAccount.displayName || frostedAccount.username}
+              className="w-8 h-8 rounded-full object-cover"
+            />
+          ) : (
+            <div
+              className="w-8 h-8 rounded-full text-white flex items-center justify-center text-xs font-semibold"
+              style={{ backgroundColor: frostedAccount.avatarColor || 'var(--brand-blue)' }}
+            >
+              {(frostedAccount.displayName || frostedAccount.username).charAt(0).toUpperCase()}
+            </div>
+          )
+        ) : (
+          <Menu className="w-5 h-5" />
+        )}
       </button>
     </div>
-    <div className="flex-1 overflow-y-auto px-3 py-2">
-      <NavLinks {...props} layoutGroupId="desktop-sidebar-nav" />
-    </div>
-    <div className="px-3 py-3 border-t border-slate-200/70 dark:border-white/[0.07] space-y-1">
-      <UtilityActions {...props} />
-      <div className="pt-2 mt-1 border-t border-slate-200/60 dark:border-white/[0.06]">
-        <AccountSection {...props} />
-      </div>
-    </div>
-  </aside>
+  </header>
 );
+
+/**
+ * Persistent Mobile Bottom Tab Bar (56px + safe-area).
+ * Natural thumb-zone navigation matching modern mobile apps.
+ */
+export const MobileBottomNav: React.FC<NavigationProps & { onOpenMenu: () => void }> = ({
+  currentTab,
+  onTabChange,
+  onOpenMenu,
+  disabledTabs = [],
+  isModerator = false,
+  isAdmin = false,
+  isHeadAdmin = false,
+}) => {
+  const allVisible = getVisibleNavItems(disabledTabs, isModerator, isAdmin, isHeadAdmin);
+  const primaryItems = allVisible
+    .filter((item) => MOBILE_PRIMARY_IDS.includes(item.id))
+    .slice(0, 4);
+  const remainingItems = allVisible.filter((item) => !primaryItems.some((p) => p.id === item.id));
+  const useMoreSlot = remainingItems.length > 1;
+  const displayedItems = useMoreSlot ? primaryItems : [...primaryItems, ...remainingItems].slice(0, 5);
+  const isMoreActive = useMoreSlot && remainingItems.some((item) => item.id === currentTab);
+
+  return (
+    <nav
+      aria-label="Mobile navigation"
+      className="frost-bottom-bar lg:hidden fixed bottom-0 inset-x-0 z-[400] pb-[env(safe-area-inset-bottom)] transition-colors duration-200"
+    >
+      <LayoutGroup id="mobile-bottom-nav">
+        <div
+          className="grid h-[56px] items-stretch"
+          style={{ gridTemplateColumns: `repeat(${displayedItems.length + (useMoreSlot ? 1 : 0)}, minmax(0, 1fr))` }}
+        >
+          {displayedItems.map(({ id, shortLabel, icon: Icon }) => {
+            const active = currentTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => onTabChange(id)}
+                aria-current={active ? 'page' : undefined}
+                className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] cursor-pointer touch-manipulation transition-colors ${
+                  active
+                    ? 'text-[var(--brand-blue)]'
+                    : 'text-zinc-500 dark:text-zinc-400 active:text-zinc-900 dark:active:text-white'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="mobile-bottom-active"
+                    transition={snappySpring}
+                    className="absolute top-0 w-8 h-[2.5px] rounded-full bg-[var(--brand-blue)] shadow-[0_0_10px_var(--brand-blue-glow)]"
+                  />
+                )}
+                <Icon className="w-[20px] h-[20px] shrink-0" />
+                <span className={`text-[10.5px] leading-tight tracking-tight truncate max-w-full px-1 ${active ? 'font-semibold' : 'font-medium'}`}>
+                  {shortLabel}
+                </span>
+              </button>
+            );
+          })}
+
+          {useMoreSlot && (
+            <button
+              type="button"
+              onClick={onOpenMenu}
+              aria-label="More tabs and settings"
+              className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] cursor-pointer touch-manipulation transition-colors ${
+                isMoreActive
+                  ? 'text-[var(--brand-blue)]'
+                  : 'text-zinc-500 dark:text-zinc-400 active:text-zinc-900 dark:active:text-white'
+              }`}
+            >
+              {isMoreActive && (
+                <motion.span
+                  layoutId="mobile-bottom-active"
+                  transition={snappySpring}
+                  className="absolute top-0 w-7 h-[2px] rounded-full bg-[var(--brand-blue)]"
+                />
+              )}
+              <MoreHorizontal className="w-[20px] h-[20px] shrink-0" />
+              <span className={`text-[10.5px] leading-tight tracking-tight ${isMoreActive ? 'font-semibold' : 'font-medium'}`}>
+                More
+              </span>
+            </button>
+          )}
+        </div>
+      </LayoutGroup>
+    </nav>
+  );
+};
 
 interface MobileMenuProps extends NavigationProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
-export const MobileMenu: React.FC<MobileMenuProps> = ({ isOpen, onClose, ...nav }) => (
-  <AnimatePresence>
-    {isOpen && (
-      <motion.div
-        className="lg:hidden fixed inset-0 z-[500]"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: 0.2, ease: smoothEase }}
-      >
-        <div aria-hidden="true" onClick={onClose} className="absolute inset-0 bg-black/55 backdrop-blur-[2px]" />
-        <motion.aside
-          role="dialog"
-          aria-modal="true"
-          aria-label="Menu"
-          initial={{ x: '-100%' }}
-          animate={{ x: 0 }}
-          exit={{ x: '-100%' }}
-          transition={{ type: 'spring', stiffness: 420, damping: 38, mass: 0.85 }}
-          className="absolute inset-y-0 left-0 w-72 max-w-[85vw] flex flex-col bg-white dark:bg-[#111319] shadow-2xl border-r border-slate-200/70 dark:border-white/[0.08]"
+/**
+ * Clean Mobile Bottom Sheet for secondary destinations, utilities, and account actions.
+ */
+export const MobileMenu: React.FC<MobileMenuProps> = ({ isOpen, onClose, ...nav }) => {
+  const {
+    currentTab,
+    onTabChange,
+    showFavoritesOnly,
+    onToggleFavoritesOnly,
+    onRandomGame,
+    theme,
+    onToggleTheme,
+    onOpenThemeSelector,
+    onOpenStartupConfig,
+    disabledTabs = [],
+    lockedTabs = [],
+    frostedAccount,
+    onOpenAuthModal,
+    onFrostedSignOut,
+    isModerator = false,
+    isAdmin = false,
+    isHeadAdmin = false,
+    userRank,
+  } = nav;
+
+  const navItems = getVisibleNavItems(disabledTabs, isModerator, isAdmin, isHeadAdmin);
+  const rankLabel = getRankLabel(userRank);
+
+  return (
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          className="lg:hidden fixed inset-0 z-[500] flex items-end"
+          variants={modalBackdropVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
         >
-          <div className="h-14 flex items-center justify-between px-4 border-b border-slate-200/70 dark:border-white/[0.07] shrink-0">
-            <FrostHubLogo size="sm" />
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close menu"
-              className="press p-2 rounded-xl text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/[0.06] cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-          <div className="flex-1 overflow-y-auto px-3 py-3">
-            <NavLinks {...nav} onNavigate={onClose} layoutGroupId="mobile-drawer-nav" />
-          </div>
-          <div className="px-3 py-3 border-t border-slate-200/70 dark:border-white/[0.07] pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-1">
-            <UtilityActions {...nav} onNavigate={onClose} />
-            <div className="pt-2 mt-1 border-t border-slate-200/60 dark:border-white/[0.06]">
-              <AccountSection {...nav} onNavigate={onClose} />
+          <div aria-hidden="true" onClick={onClose} className="absolute inset-0 bg-black/55" />
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Menu"
+            variants={frostSheetVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            className="frost-modal relative w-full max-h-[85dvh] flex flex-col rounded-t-3xl overflow-hidden pb-[max(1rem,env(safe-area-inset-bottom))]"
+          >
+            {/* Grab handle */}
+            <div className="pt-3 pb-1 flex justify-center shrink-0">
+              <div className="w-10 h-1 rounded-full bg-black/15 dark:bg-white/20" />
             </div>
-          </div>
-        </motion.aside>
-      </motion.div>
-    )}
-  </AnimatePresence>
-);
+
+            {/* Header */}
+            <div className="px-5 py-2 flex items-center justify-between shrink-0">
+              {frostedAccount ? (
+                <div className="flex items-center gap-3 min-w-0">
+                  {frostedAccount.avatarUrl ? (
+                    <img
+                      src={frostedAccount.avatarUrl}
+                      alt={frostedAccount.displayName || frostedAccount.username}
+                      className="w-10 h-10 rounded-full object-cover shrink-0"
+                    />
+                  ) : (
+                    <div
+                      className="w-10 h-10 rounded-full text-white flex items-center justify-center text-sm font-semibold shrink-0"
+                      style={{ backgroundColor: frostedAccount.avatarColor || 'var(--brand-blue)' }}
+                    >
+                      {(frostedAccount.displayName || frostedAccount.username).charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-[15px] font-semibold text-zinc-950 dark:text-white truncate">
+                        {frostedAccount.displayName || frostedAccount.username}
+                      </span>
+                      {rankLabel && (
+                        <span className="text-xs font-medium text-zinc-400 dark:text-zinc-500 shrink-0">
+                          · {rankLabel}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                      @{frostedAccount.username}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <FrostHubLogo size="sm" />
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close menu"
+                className="press min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-full text-zinc-500 hover:bg-black/[0.05] dark:text-zinc-400 dark:hover:bg-white/[0.07] cursor-pointer shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Scrollable sheet body */}
+            <div className="flex-1 overflow-y-auto px-4 py-2 space-y-5">
+              {/* All destinations */}
+              <div className="grid grid-cols-2 gap-2">
+                {navItems.map(({ id, label, icon: Icon }) => {
+                  const active = currentTab === id;
+                  const isLocked = lockedTabs.includes(id) && (isModerator || isAdmin || isHeadAdmin);
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        onTabChange(id);
+                        onClose();
+                      }}
+                      className={`press flex items-center gap-2.5 min-h-[48px] px-3.5 rounded-2xl text-[14px] font-medium transition-colors cursor-pointer text-left ${
+                        active
+                          ? 'bg-[var(--brand-blue)]/12 text-[var(--brand-blue)] font-semibold'
+                          : 'bg-black/[0.035] dark:bg-white/[0.045] text-zinc-800 dark:text-zinc-100'
+                      }`}
+                    >
+                      <Icon className="w-[18px] h-[18px] shrink-0" />
+                      <span className="truncate flex-1">{id === 'mod' && (isHeadAdmin || isAdmin) ? 'Admin Mod' : label}</span>
+                      {isLocked && <Lock className="w-3.5 h-3.5 text-amber-500/80 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Utilities */}
+              <div className="space-y-1">
+                <MenuRow
+                  icon={Heart}
+                  label="Saved games"
+                  active={showFavoritesOnly}
+                  onClick={() => {
+                    onToggleFavoritesOnly();
+                    onClose();
+                  }}
+                />
+                <MenuRow
+                  icon={Shuffle}
+                  label="Random game"
+                  onClick={() => {
+                    onRandomGame();
+                    onClose();
+                  }}
+                />
+                <MenuRow
+                  icon={theme === 'dark' ? Sun : Moon}
+                  iconKey={theme}
+                  label={theme === 'dark' ? 'Light mode' : 'Dark mode'}
+                  onClick={onToggleTheme}
+                />
+                <MenuRow
+                  icon={Palette}
+                  label="Appearance"
+                  onClick={() => {
+                    onOpenThemeSelector();
+                    onClose();
+                  }}
+                />
+                <MenuRow
+                  icon={Sliders}
+                  label="Preferences"
+                  onClick={() => {
+                    onOpenStartupConfig();
+                    onClose();
+                  }}
+                />
+              </div>
+
+              {/* Account actions */}
+              <div className="pt-1">
+                {frostedAccount ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenAuthModal?.('login');
+                      }}
+                      className="press flex-1 min-h-[46px] rounded-full bg-black/[0.05] dark:bg-white/[0.07] text-zinc-900 dark:text-white text-[14px] font-medium cursor-pointer"
+                    >
+                      Switch account
+                    </button>
+                    {onFrostedSignOut && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onFrostedSignOut();
+                        }}
+                        className="press min-h-[46px] px-5 rounded-full bg-rose-500/10 text-rose-500 text-[14px] font-medium flex items-center gap-2 cursor-pointer"
+                      >
+                        <LogOut className="w-4 h-4" />
+                        <span>Sign out</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenAuthModal?.('login');
+                    }}
+                    className="press w-full min-h-[48px] rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 text-[14px] font-semibold cursor-pointer"
+                  >
+                    Sign in
+                  </button>
+                )}
+              </div>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};

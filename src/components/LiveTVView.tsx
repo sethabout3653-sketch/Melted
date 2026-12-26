@@ -1,7 +1,9 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { LayoutGroup, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import Hls from 'hls.js';
-import { snappySpring } from '../utils/animations';
+import { frostIconSwap, frostInlineReveal, gentleSpring, popoverVariants, snappySpring } from '../utils/animations';
+import { NumberTicker } from './magicui/number-ticker';
+import { AnimatedShinyText } from './magicui/animated-shiny-text';
 import {
   Tv,
   Search,
@@ -28,6 +30,9 @@ import {
   subscribeToFavorites,
   toggleChannelFavorite,
 } from '../services/favoritesService';
+import { SubtitleAudioSyncEngine, type AudioSceneMode } from '../services/subtitleAudioSync';
+
+const LIVE_MUSIC_CUE_RE = /[♪♫♬]|\b(?:music|singing|instrumental|song|score)\b/i;
 
 const EXTRA_CATEGORIES = [
   'All',
@@ -308,7 +313,9 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
   const [captionsEnabled, setCaptionsEnabled] = useState(false);
   const [activeCaptions, setActiveCaptions] = useState<string[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
-  const [visibleCount, setVisibleCount] = useState<number>(80);
+  const [visibleCount, setVisibleCount] = useState<number>(() =>
+    typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite') ? 36 : 80
+  );
   const [isGuideVisible, setIsGuideVisible] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [numberBuffer, setNumberBuffer] = useState('');
@@ -380,6 +387,14 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
   const qualityMenuRef = useRef<HTMLDivElement>(null);
   const captionsEnabledRef = useRef(captionsEnabled);
   captionsEnabledRef.current = captionsEnabled;
+  const audioSyncEngineRef = useRef<SubtitleAudioSyncEngine | null>(null);
+  const [liveAudioScene, setLiveAudioScene] = useState<AudioSceneMode>('idle');
+  const liveAudioSceneRef = useRef<AudioSceneMode>('idle');
+  liveAudioSceneRef.current = liveAudioScene;
+  const lastCueKeyRef = useRef<string>('');
+  const lastCueChangeAtRef = useRef<number>(0);
+  const noSpeechSinceRef = useRef<number | null>(null);
+  const speechWithoutCueSinceRef = useRef<number | null>(null);
 
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
 
@@ -421,51 +436,104 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, [showQualityMenu]);
 
+  const decodeLiveCaptionEntities = (input: string): string =>
+    input
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&nbsp;|&#160;/gi, ' ')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&quot;/gi, '"')
+      .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+        const code = parseInt(hex, 16);
+        return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : '';
+      })
+      .replace(/&#(\d+);/g, (_m, dec) => {
+        const code = parseInt(dec, 10);
+        return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : '';
+      });
+
   const pickBestCaptionIndex = <T,>(
     items: ArrayLike<T>,
     getLang: (item: T) => string,
-    getLabel: (item: T) => string
+    getLabel: (item: T) => string,
+    hasCues?: (item: T) => boolean
   ): number => {
     if (!items || items.length === 0) return -1;
+    let bestIdx = -1;
+    let bestScore = -Infinity;
+
     for (let i = 0; i < items.length; i++) {
-      const lang = getLang(items[i]).toLowerCase();
-      const label = getLabel(items[i]).toLowerCase();
-      if (lang.startsWith('en') || label.includes('english') || label.includes('eng')) {
-        return i;
+      const item = items[i];
+      const lang = getLang(item).toLowerCase().trim();
+      const label = getLabel(item).toLowerCase().trim();
+      const baseLang = lang.split(/[-_]/)[0];
+      let score = 0;
+
+      if (baseLang === 'en' || baseLang === 'eng' || /\b(english|eng)\b/i.test(label)) {
+        score += 120;
+      } else if (isForeignLangTag(lang, label)) {
+        score -= 240;
+      }
+
+      if (/\b(cc\s*1|service\s*1|main|default|primary)\b/i.test(label)) {
+        score += 45;
+      }
+      if (/\b(cc\s*[234]|service\s*[234]|sap|alt(?:ernate)?)\b/i.test(label)) {
+        score -= 60;
+      }
+      if (/\b(forced|foreign[\s_-]*only|commentary|description|descriptive|visually\s*impaired|dvs)\b/i.test(label)) {
+        score -= 90;
+      }
+      if (hasCues && hasCues(item)) {
+        score += 35;
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
       }
     }
-    for (let i = 0; i < items.length; i++) {
-      const lang = getLang(items[i]).toLowerCase();
-      const label = getLabel(items[i]).toLowerCase();
-      if (!isForeignLangTag(lang, label)) {
-        return i;
-      }
-    }
-    return 0;
+
+    return bestIdx >= 0 ? bestIdx : 0;
   };
 
   const extractCueLines = (track: TextTrack): string[] => {
     const cues = track.activeCues;
     if (!cues || cues.length === 0) return [];
-    const lines: string[] = [];
+    const rawLines: string[] = [];
     for (let i = 0; i < cues.length; i++) {
       const cue = cues[i] as VTTCue;
       const raw = (cue.text || '').trim();
       if (!raw) continue;
-      const cleaned = raw
-        .replace(/<[^>]+>/g, '')
-        .replace(/&amp;/g, '&')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&nbsp;/g, ' ')
-        .replace(/&#39;/g, "'")
-        .replace(/&quot;/g, '"')
-        .trim();
-      if (cleaned && !lines.includes(cleaned)) {
-        lines.push(cleaned);
+      const cleaned = decodeLiveCaptionEntities(
+        raw
+          .replace(/\{[^}]*\}/g, '')
+          .replace(/<[^>]+>/g, '')
+          .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+      );
+      for (const part of cleaned.split(/\r?\n/)) {
+        const line = part.replace(/\s+/g, ' ').trim();
+        if (line) rawLines.push(line);
       }
     }
-    return lines;
+    // Deduplicate rolling CEA-608/708 caption updates (replace shorter prefix with extended live sentence)
+    const deduped: string[] = [];
+    for (const line of rawLines) {
+      const last = deduped[deduped.length - 1];
+      if (last) {
+        if (last === line) continue;
+        if (line.toLowerCase().startsWith(last.toLowerCase()) && line.length > last.length) {
+          deduped[deduped.length - 1] = line;
+          continue;
+        }
+        if (last.toLowerCase().includes(line.toLowerCase())) continue;
+      }
+      if (!deduped.includes(line)) {
+        deduped.push(line);
+      }
+    }
+    return deduped.slice(-3);
   };
 
   const syncCaptions = useCallback((hlsInstance: Hls | null, videoEl: HTMLVideoElement | null, enabled: boolean) => {
@@ -475,7 +543,8 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
         const bestSubIdx = pickBestCaptionIndex(
           hlsInstance.subtitleTracks,
           (t) => t.lang || '',
-          (t) => t.name || ''
+          (t) => t.name || '',
+          (t) => Boolean((t as any).default)
         );
         const targetTrack = enabled && bestSubIdx !== -1 ? bestSubIdx : -1;
         if (hlsInstance.subtitleTrack !== targetTrack) {
@@ -485,7 +554,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
     }
 
     if (!videoEl) {
-      setActiveCaptions([]);
+      setActiveCaptions((prev) => (prev.length === 0 ? prev : []));
       return;
     }
 
@@ -498,32 +567,78 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
           }
         }
       }
-      setActiveCaptions([]);
+      setActiveCaptions((prev) => (prev.length === 0 ? prev : []));
       return;
     }
+
+    const hasAnyActiveCue = Array.from({ length: tracks.length }, (_, i) => (tracks[i].activeCues?.length || 0) > 0).some(Boolean);
+    const audioScene = liveAudioSceneRef.current;
+    const now = Date.now();
+    // If real-time audio detects live speech while captions have been empty for >1.8s, force-probe all non-foreign tracks
+    const speechStarved =
+      audioScene === 'speech' &&
+      speechWithoutCueSinceRef.current !== null &&
+      now - speechWithoutCueSinceRef.current > 1800;
 
     const bestIdx = pickBestCaptionIndex(
       tracks,
       (t) => t.language || '',
-      (t) => t.label || ''
+      (t) => t.label || '',
+      (t) => (t.activeCues?.length || 0) > 0 || (t.cues?.length || 0) > 0
     );
 
-    const collectedLines: string[] = [];
+    let collectedLines: string[] = [];
     for (let i = 0; i < tracks.length; i++) {
       const track = tracks[i];
-      if (i === bestIdx) {
+      const lang = (track.language || '').toLowerCase();
+      const label = (track.label || '').toLowerCase();
+      const shouldProbe = (!hasAnyActiveCue || speechStarved) && !isForeignLangTag(lang, label);
+      if (i === bestIdx || shouldProbe) {
         if (track.mode !== 'hidden') {
           track.mode = 'hidden';
         }
-        const lines = extractCueLines(track);
-        lines.forEach((l) => {
-          if (!collectedLines.includes(l)) collectedLines.push(l);
-        });
+        if ((i === bestIdx || collectedLines.length === 0) && collectedLines.length === 0) {
+          const lines = extractCueLines(track);
+          if (lines.length > 0) {
+            collectedLines = lines;
+          }
+        }
       } else if (track.mode !== 'disabled') {
         track.mode = 'disabled';
       }
     }
-    setActiveCaptions(collectedLines);
+
+    let nextLines = collectedLines.slice(-2);
+    const nextKey = nextLines.join('\n');
+
+    if (nextLines.length > 0) {
+      speechWithoutCueSinceRef.current = null;
+      if (nextKey !== lastCueKeyRef.current) {
+        lastCueKeyRef.current = nextKey;
+        lastCueChangeAtRef.current = now;
+      } else {
+        // Gracefully clear stale dialogue stuck on screen during sustained music or silence breaks
+        const isMusicCue = LIVE_MUSIC_CUE_RE.test(nextKey);
+        const quietLongEnough = noSpeechSinceRef.current !== null && now - noSpeechSinceRef.current > 3500;
+        const staleLongEnough = now - lastCueChangeAtRef.current > 4000;
+        if (!isMusicCue && (audioScene === 'music' || audioScene === 'silence') && quietLongEnough && staleLongEnough) {
+          nextLines = [];
+        }
+      }
+    } else if (audioScene === 'speech') {
+      if (speechWithoutCueSinceRef.current === null) {
+        speechWithoutCueSinceRef.current = now;
+      }
+    } else {
+      speechWithoutCueSinceRef.current = null;
+    }
+
+    setActiveCaptions((prev) => {
+      if (prev.length === nextLines.length && prev.every((v, idx) => v === nextLines[idx])) {
+        return prev;
+      }
+      return nextLines;
+    });
   }, []);
 
   const [randomizedChannels, setRandomizedChannels] = useState<TVChannel[]>(() => TV_CHANNELS);
@@ -548,10 +663,24 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
     return { byId, byNumber };
   }, []);
 
+  const scheduleCursorHide = useCallback(() => {
+    if (cursorTimerRef.current !== null) clearTimeout(cursorTimerRef.current);
+    if (showQualityMenu) return;
+    cursorTimerRef.current = window.setTimeout(() => setCursorHidden(true), 3000);
+  }, [showQualityMenu]);
+
   const handlePlayerPointerMove = useCallback(() => {
     setCursorHidden(false);
-    if (cursorTimerRef.current !== null) clearTimeout(cursorTimerRef.current);
-    cursorTimerRef.current = window.setTimeout(() => setCursorHidden(true), 3000);
+    scheduleCursorHide();
+  }, [scheduleCursorHide]);
+
+  const handlePlayerPointerLeave = useCallback(() => {
+    if (document.fullscreenElement) return;
+    if (cursorTimerRef.current !== null) {
+      clearTimeout(cursorTimerRef.current);
+      cursorTimerRef.current = null;
+    }
+    setCursorHidden(false);
   }, []);
 
   useEffect(() => {
@@ -579,8 +708,62 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
   }, []);
 
   useEffect(() => {
+    const shouldHideCustomCursor =
+      Boolean(selectedChannel) &&
+      cursorHidden &&
+      !showQualityMenu &&
+      !(isSearchFocused && !isFullscreen);
+    document.documentElement.dataset.livetvCursorHidden = shouldHideCustomCursor ? 'true' : 'false';
+  }, [selectedChannel, cursorHidden, showQualityMenu, isSearchFocused, isFullscreen]);
+
+  useEffect(() => {
+    if (showQualityMenu) {
+      setCursorHidden(false);
+      if (cursorTimerRef.current !== null) {
+        clearTimeout(cursorTimerRef.current);
+        cursorTimerRef.current = null;
+      }
+    }
+  }, [showQualityMenu]);
+
+  useEffect(() => {
+    if (!cursorHidden) return;
+    const handleWakeInteraction = (e: Event) => {
+      setCursorHidden(false);
+      if (cursorTimerRef.current !== null) {
+        clearTimeout(cursorTimerRef.current);
+        cursorTimerRef.current = null;
+      }
+      const playerEl = containerRef.current;
+      if (playerEl && e.target instanceof Node && playerEl.contains(e.target) && !showQualityMenu) {
+        cursorTimerRef.current = window.setTimeout(() => setCursorHidden(true), 3000);
+      }
+    };
+    window.addEventListener('pointermove', handleWakeInteraction, { passive: true, capture: true });
+    window.addEventListener('mousemove', handleWakeInteraction, { passive: true, capture: true });
+    window.addEventListener('pointerdown', handleWakeInteraction, { passive: true, capture: true });
+    window.addEventListener('mousedown', handleWakeInteraction, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener('pointermove', handleWakeInteraction, { capture: true } as any);
+      window.removeEventListener('mousemove', handleWakeInteraction, { capture: true } as any);
+      window.removeEventListener('pointerdown', handleWakeInteraction, { capture: true } as any);
+      window.removeEventListener('mousedown', handleWakeInteraction, { capture: true } as any);
+    };
+  }, [cursorHidden, showQualityMenu]);
+
+  useEffect(() => {
+    if (isFullscreen && selectedChannel) {
+      setCursorHidden(false);
+      scheduleCursorHide();
+    } else if (!isFullscreen) {
+      setCursorHidden(false);
+    }
+  }, [isFullscreen, selectedChannel, scheduleCursorHide]);
+
+  useEffect(() => {
     return () => {
       if (cursorTimerRef.current !== null) clearTimeout(cursorTimerRef.current);
+      delete document.documentElement.dataset.livetvCursorHidden;
     };
   }, []);
 
@@ -792,6 +975,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
         setIsPlaying(true);
         setPlaybackError(null);
         stuckTicks = 0;
+        audioSyncEngineRef.current?.resumeIfNeeded();
       };
 
       video.addEventListener('canplay', onCanPlay);
@@ -799,15 +983,16 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
       video.addEventListener('playing', onPlaying);
 
       if (Hls.isSupported()) {
+        const isLite = typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite');
         const hls = new Hls({
           enableWorker: true,
           lowLatencyMode: false,
-          liveSyncDurationCount: 8,
-          liveMaxLatencyDurationCount: 20,
+          liveSyncDurationCount: isLite ? 4 : 8,
+          liveMaxLatencyDurationCount: isLite ? 10 : 20,
           maxLiveSyncPlaybackRate: 1.0,
-          maxBufferLength: 45,
-          maxMaxBufferLength: 90,
-          backBufferLength: 30,
+          maxBufferLength: isLite ? 15 : 45,
+          maxMaxBufferLength: isLite ? 30 : 90,
+          backBufferLength: isLite ? 10 : 30,
           highBufferWatchdogPeriod: 2,
           nudgeMaxRetry: 6,
           fragLoadingMaxRetry: 3,
@@ -896,7 +1081,9 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
           }
         });
         hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, selectEnglishSubtitleTrack);
+        hls.on(Hls.Events.SUBTITLE_TRACK_SWITCH, selectEnglishSubtitleTrack);
         hls.on(Hls.Events.CUES_PARSED, selectEnglishSubtitleTrack);
+        hls.on(Hls.Events.FRAG_CHANGED, selectEnglishSubtitleTrack);
 
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
           if (isCancelled) return;
@@ -1088,10 +1275,21 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
       tracks.addEventListener('change', onCueChange);
     }
 
-    const pollTimer = captionsEnabled ? window.setInterval(onCueChange, 400) : null;
+    let rafId: number | null = null;
+    if (captionsEnabled) {
+      const tick = () => {
+        onCueChange();
+        if (captionsEnabledRef.current) {
+          rafId = window.requestAnimationFrame(tick);
+        } else {
+          rafId = null;
+        }
+      };
+      rafId = window.requestAnimationFrame(tick);
+    }
 
     return () => {
-      if (pollTimer) clearInterval(pollTimer);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       if (tracks) {
         tracks.removeEventListener('addtrack', attachTrackListeners);
         tracks.removeEventListener('change', onCueChange);
@@ -1101,6 +1299,61 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
       }
     };
   }, [captionsEnabled, selectedChannel, syncCaptions]);
+
+  // Behind-the-scenes real-time audio speech/music/silence detection for Live TV captions
+  useEffect(() => {
+    const engine = audioSyncEngineRef.current || new SubtitleAudioSyncEngine();
+    audioSyncEngineRef.current = engine;
+    return () => {
+      engine.dispose();
+      audioSyncEngineRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const engine = audioSyncEngineRef.current;
+    engine?.resetHistory();
+    lastCueKeyRef.current = '';
+    lastCueChangeAtRef.current = 0;
+    noSpeechSinceRef.current = null;
+    speechWithoutCueSinceRef.current = null;
+    setLiveAudioScene('idle');
+
+    if (!captionsEnabled || !selectedChannel) return;
+    const video = videoRef.current;
+    if (!engine || !video) return;
+
+    const intervalMs =
+      typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite')
+        ? 140
+        : 65;
+
+    const timer = window.setInterval(() => {
+      const stats = engine.sample(video);
+      setLiveAudioScene((prev) => (prev === stats.mode ? prev : stats.mode));
+
+      const now = Date.now();
+      if (stats.mode === 'music' || stats.mode === 'silence') {
+        if (noSpeechSinceRef.current === null) {
+          noSpeechSinceRef.current = now;
+        }
+      } else {
+        noSpeechSinceRef.current = null;
+      }
+
+      if (stats.mode === 'speech' && lastCueKeyRef.current === '') {
+        if (speechWithoutCueSinceRef.current === null) {
+          speechWithoutCueSinceRef.current = now;
+        }
+      } else if (stats.mode !== 'speech') {
+        speechWithoutCueSinceRef.current = null;
+      }
+    }, intervalMs);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [captionsEnabled, selectedChannel]);
 
   useEffect(() => {
     if (videoRef.current) {
@@ -1114,7 +1367,13 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
   };
 
   const handleToggleCaptions = () => {
-    setCaptionsEnabled((prev) => !prev);
+    setCaptionsEnabled((prev) => {
+      const next = !prev;
+      if (next) {
+        audioSyncEngineRef.current?.resumeIfNeeded();
+      }
+      return next;
+    });
   };
 
   const toggleFullscreen = () => {
@@ -1184,14 +1443,14 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
   const clockLabel = formatEpgTime(clockNow.getTime());
 
   return (
-    <div className="flex flex-col h-full min-h-0 flex-1 bg-[#f8f9fa] dark:bg-[var(--brand-navy-bg)] text-slate-900 dark:text-white overflow-hidden transition-colors">
-      {/* Guide Header */}
-      <div className="flex items-stretch bg-white/85 dark:bg-[#0e1015]/90 backdrop-blur-xl border-b border-slate-200/70 dark:border-white/[0.07] shrink-0 transition-colors">
+    <div className="flex flex-col h-full min-h-0 flex-1 bg-transparent text-zinc-900 dark:text-white overflow-hidden transition-colors pb-[calc(56px+env(safe-area-inset-bottom))] lg:pb-0">
+      {/* Frosted Guide Category Header */}
+      <div className="flex items-stretch frost-bar shrink-0 transition-colors">
         {isGuideVisible ? (
           <LayoutGroup id="livetv-category-tabs">
             <div
               onWheel={handleCategoryWheel}
-              className="flex items-center gap-1 overflow-x-auto no-scrollbar flex-1 min-w-0 px-3 py-2"
+              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-1 min-w-0 px-4 py-2.5"
             >
               {categories.map((cat) => {
                 const isSelected = selectedCategory === cat;
@@ -1200,23 +1459,23 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                     key={cat}
                     type="button"
                     onClick={() => setSelectedCategory(cat)}
-                    className={`press relative px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-colors duration-150 cursor-pointer shrink-0 ${
+                    className={`relative px-3.5 py-1.5 rounded-full text-[13px] whitespace-nowrap transition-colors duration-150 cursor-pointer shrink-0 ${
                       isSelected
-                        ? 'text-slate-950 dark:text-white font-semibold'
-                        : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                        ? 'text-white dark:text-zinc-950 font-semibold'
+                        : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-300 dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.07] font-medium'
                     }`}
                   >
                     {isSelected && (
                       <motion.span
                         layoutId="livetv-cat-active"
                         transition={snappySpring}
-                        className="pointer-events-none absolute inset-0 rounded-xl bg-slate-900/[0.08] dark:bg-white/[0.11]"
+                        className="pointer-events-none absolute inset-0 rounded-full bg-zinc-900 dark:bg-white shadow-sm"
                       />
                     )}
                     <span className="relative z-10">
                       {cat}
                       {cat === 'Favorites' && favoriteIds.length > 0 && (
-                        <span className="ml-1 text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+                        <span className={`ml-1.5 text-[11px] tabular-nums ${isSelected ? 'text-white/75 dark:text-zinc-600' : 'text-zinc-400 dark:text-zinc-500'}`}>
                           {favoriteIds.length}
                         </span>
                       )}
@@ -1255,27 +1514,42 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
           </div>
         )}
 
-        <div className="hidden md:flex items-center px-4 text-xs font-medium tabular-nums text-slate-500 dark:text-slate-400 border-l border-slate-200/70 dark:border-white/[0.07] shrink-0">
+        <div className="hidden md:flex items-center px-4 text-xs font-medium tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0">
           {clockLabel}
         </div>
 
         <button
           type="button"
           onClick={() => setIsGuideVisible((prev) => !prev)}
-          className="flex items-center gap-1.5 px-4 border-l border-slate-200/80 dark:border-white/[0.07] text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-white/[0.05] transition-colors cursor-pointer shrink-0"
+          className="flex items-center gap-1.5 px-4 text-[12px] font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.05] transition-colors cursor-pointer shrink-0"
           title={isGuideVisible ? 'Hide channel guide' : 'Show channel guide'}
         >
-          {isGuideVisible ? (
-            <>
-              <PanelRightClose className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
-              <span>Hide guide</span>
-            </>
-          ) : (
-            <>
-              <PanelRightOpen className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
-              <span>Show guide</span>
-            </>
-          )}
+          <AnimatePresence mode="wait" initial={false}>
+            {isGuideVisible ? (
+              <motion.span
+                key="guide-close-icon"
+                variants={frostIconSwap}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className="flex items-center justify-center"
+              >
+                <PanelRightClose className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
+              </motion.span>
+            ) : (
+              <motion.span
+                key="guide-open-icon"
+                variants={frostIconSwap}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className="flex items-center justify-center"
+              >
+                <PanelRightOpen className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
+              </motion.span>
+            )}
+          </AnimatePresence>
+          <span>{isGuideVisible ? 'Hide guide' : 'Show guide'}</span>
         </button>
       </div>
 
@@ -1285,7 +1559,9 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
         <div
           ref={containerRef}
           onPointerMove={handlePlayerPointerMove}
-          className={`relative w-full lg:aspect-auto lg:flex-1 bg-[#05070c] flex flex-col justify-between overflow-hidden select-none group/player transition-all duration-200 ${
+          onPointerDown={handlePlayerPointerMove}
+          onPointerLeave={handlePlayerPointerLeave}
+          className={`relative w-full lg:aspect-auto lg:flex-1 bg-[#05070c] flex flex-col justify-between overflow-hidden select-none group/player ${
             isSearchFocused && !isFullscreen
               ? 'h-0 min-h-0 opacity-0 pointer-events-none lg:h-auto lg:opacity-100 lg:pointer-events-auto lg:shrink'
               : 'aspect-video shrink-0 lg:shrink opacity-100'
@@ -1293,37 +1569,57 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
             cursorHidden ? 'cursor-none [&_*]:!cursor-none' : ''
           }`}
         >
-          {numberBuffer && (
-            <div className="absolute top-4 right-4 z-30 px-4 py-2 rounded-lg bg-black/85 border border-[var(--brand-blue)] text-2xl font-extrabold tabular-nums tracking-widest text-white pointer-events-none">
-              {numberBuffer}
-            </div>
-          )}
+          <AnimatePresence>
+            {numberBuffer && (
+              <motion.div
+                key="channel-number-buffer"
+                variants={frostInlineReveal}
+                initial="hidden"
+                animate="visible"
+                exit="exit"
+                className="absolute top-4 right-4 z-30 px-4 py-2 rounded-lg bg-black/85 border border-[var(--brand-blue)] text-2xl font-semibold tabular-nums tracking-wider text-white pointer-events-none"
+              >
+                {numberBuffer}
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {selectedChannel ? (
             <>
               <video
                 ref={videoRef}
                 playsInline
+                x-webkit-airplay="allow"
                 className="w-full h-full object-contain bg-white dark:bg-black"
               />
 
               {/* Custom Captions Overlay */}
-              {captionsEnabled && activeCaptions.length > 0 && (
-                <div className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 z-20 max-w-[85%] flex flex-col items-center gap-1 text-center">
-                  {activeCaptions.map((line, i) => (
-                    <span
-                      key={i}
-                      className="px-3 py-1 rounded bg-black/80 text-white text-sm sm:text-base font-medium leading-snug shadow-lg"
-                    >
-                      {line}
-                    </span>
-                  ))}
-                </div>
-              )}
+              <AnimatePresence>
+                {captionsEnabled && activeCaptions.length > 0 && (
+                  <motion.div
+                    key="live-tv-captions"
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 4 }}
+                    transition={{ duration: 0.14 }}
+                    className="pointer-events-none absolute bottom-16 sm:bottom-20 left-1/2 -translate-x-1/2 z-20 max-w-[85%] flex flex-col items-center gap-1 text-center"
+                  >
+                    {activeCaptions.map((line, i) => (
+                      <span
+                        key={i}
+                        className="px-3 py-1 rounded-md bg-black/82 text-white text-sm sm:text-base font-medium leading-snug shadow-lg whitespace-pre-line"
+                        style={{ textShadow: '0 1px 4px rgba(0,0,0,0.95)' }}
+                      >
+                        {line}
+                      </span>
+                    ))}
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               {/* Loading Spinner Overlay */}
               {isLoading && !playbackError && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center bg-white/60 dark:bg-black/50 backdrop-blur-[2px] z-10 pointer-events-none">
+                <div className="absolute inset-0 flex flex-col items-center justify-center bg-white/75 dark:bg-black/65 z-10 pointer-events-none">
                   <div className="w-10 h-10 border-2 border-[var(--brand-blue)] border-t-transparent rounded-full animate-spin mb-3" />
                   <p className="text-xs font-semibold text-slate-700 dark:text-slate-200 tracking-wide">
                     Getting {selectedChannel.name} ready...
@@ -1332,35 +1628,44 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
               )}
 
               {/* Playback Error Overlay */}
-              {playbackError && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#0b0e14]/95 z-20 p-6 text-center">
-                  <AlertCircle className="w-10 h-10 text-amber-400 mb-3" />
-                  <p className="text-sm font-bold text-white mb-1">{selectedChannel.name}</p>
-                  <p className="text-xs text-slate-400 max-w-md mb-4">{playbackError}</p>
-                  <div className="flex items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={handleRetryStream}
-                      className="px-4 py-2 rounded-lg bg-[var(--brand-blue)] hover:bg-blue-600 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <RotateCw className="w-3.5 h-3.5" />
-                      <span>Try again</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => stepChannel(1)}
-                      className="px-4 py-2 rounded-lg bg-[#1a1e2b] hover:bg-[#252b3b] border border-slate-700 text-slate-200 text-xs font-bold transition-colors cursor-pointer"
-                    >
-                      Next channel
-                    </button>
-                  </div>
-                </div>
-              )}
+              <AnimatePresence>
+                {playbackError && (
+                  <motion.div
+                    key="tv-playback-error"
+                    initial={{ opacity: 0, scale: 0.98 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.98 }}
+                    transition={gentleSpring}
+                    className="absolute inset-0 flex flex-col items-center justify-center bg-[#0b0e14]/95 z-20 p-6 text-center"
+                  >
+                    <AlertCircle className="w-10 h-10 text-amber-400 mb-3" />
+                    <p className="text-sm font-bold text-white mb-1">{selectedChannel.name}</p>
+                    <p className="text-xs text-slate-400 max-w-md mb-4">{playbackError}</p>
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={handleRetryStream}
+                        className="press px-4 py-2 rounded-lg bg-[var(--brand-blue)] hover:bg-blue-600 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <RotateCw className="w-3.5 h-3.5" />
+                        <span>Try again</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => stepChannel(1)}
+                        className="press px-4 py-2 rounded-lg bg-[#1a1e2b] hover:bg-[#252b3b] border border-slate-700 text-slate-200 text-xs font-bold transition-colors cursor-pointer"
+                      >
+                        Next channel
+                      </button>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               {/* Channel Info Bar (Desktop overlay — clean translucent cinema header) */}
               {!isFullscreen && (
-                <div className="hidden lg:flex absolute top-0 inset-x-0 z-20 items-center gap-3.5 px-5 py-3 bg-gradient-to-b from-black/85 via-black/60 to-transparent">
-                    <div className="w-12 h-10 shrink-0 rounded-xl bg-white/10 border border-white/15 backdrop-blur-md p-1.5 flex items-center justify-center overflow-hidden">
+                <div className="hidden lg:flex absolute top-0 inset-x-0 z-20 items-center gap-3.5 px-5 py-3 bg-gradient-to-b from-black/80 via-black/45 to-transparent">
+                    <div className="w-11 h-9 shrink-0 rounded-xl bg-black/45 p-1.5 flex items-center justify-center overflow-hidden">
                       <ChannelLogo logo={selectedChannel.logo} name={selectedChannel.name} forceDark />
                     </div>
                     <div className="min-w-0 flex-1 flex flex-col justify-center">
@@ -1410,7 +1715,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                     <button
                       type="button"
                       onClick={() => toggleFavorite(selectedChannel.id)}
-                      className={`p-2 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-md border border-white/10 transition-colors cursor-pointer shrink-0 ${
+                      className={`p-2 rounded-xl bg-black/55 hover:bg-black/75 border border-white/10 transition-colors cursor-pointer shrink-0 ${
                         favoriteSet.has(selectedChannel.id) ? 'text-amber-400' : 'text-white/75 hover:text-amber-300'
                       }`}
                       title={favoriteSet.has(selectedChannel.id) ? 'Remove favorite' : 'Favorite channel'}
@@ -1429,7 +1734,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                   <button
                     type="button"
                     onClick={toggleMute}
-                    className="min-w-[38px] min-h-[38px] flex items-center justify-center p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white backdrop-blur-md border border-white/10 transition-colors cursor-pointer"
+                    className="min-w-[38px] min-h-[38px] flex items-center justify-center p-2 rounded-xl bg-black/55 hover:bg-black/75 text-white border border-white/10 transition-colors cursor-pointer"
                     title={isMuted ? 'Unmute (M)' : 'Mute (M)'}
                   >
                     {isMuted || volume === 0 ? (
@@ -1458,7 +1763,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                   <button
                     type="button"
                     onClick={handleRetryStream}
-                    className="min-w-[38px] min-h-[38px] flex items-center justify-center p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white backdrop-blur-md border border-white/10 transition-colors cursor-pointer"
+                    className="min-w-[38px] min-h-[38px] flex items-center justify-center p-2 rounded-xl bg-black/55 hover:bg-black/75 text-white border border-white/10 transition-colors cursor-pointer"
                     title="Try this channel again"
                   >
                     <RotateCw className="w-4 h-4" />
@@ -1470,12 +1775,20 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                   <button
                     type="button"
                     onClick={handleToggleCaptions}
-                    className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold transition-colors cursor-pointer border ${
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer border ${
                       captionsEnabled
                         ? 'bg-[var(--brand-blue)] border-[var(--brand-blue)] text-white'
-                        : 'bg-white/10 hover:bg-white/20 border-white/10 text-white backdrop-blur-md'
+                        : 'bg-black/55 hover:bg-black/75 border-white/10 text-white'
                     }`}
-                    title="Captions (C)"
+                    title={
+                      !captionsEnabled
+                        ? 'Captions (C)'
+                        : liveAudioScene === 'music'
+                          ? 'Captions on (C) · music'
+                          : liveAudioScene === 'speech'
+                            ? 'Captions on (C) · matching speech'
+                            : 'Captions on (C)'
+                    }
                   >
                     CC
                   </button>
@@ -1486,38 +1799,47 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                       <button
                         type="button"
                         onClick={() => setShowQualityMenu((prev) => !prev)}
-                        className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 backdrop-blur-md text-[11px] font-semibold text-white transition-colors cursor-pointer"
+                        className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-black/55 hover:bg-black/75 border border-white/10 text-[11px] font-semibold text-white transition-colors cursor-pointer"
                         title="Video quality"
                       >
                         <SlidersHorizontal className="w-3.5 h-3.5" />
                         <span>{currentQualityLabel}</span>
                       </button>
 
-                      {showQualityMenu && (
-                        <div className="absolute bottom-full right-0 mb-2 w-40 rounded-2xl bg-white dark:bg-[#111a2a] border border-slate-200 dark:border-white/10 shadow-2xl py-1.5 z-30 overflow-hidden">
-                          <button
-                            type="button"
-                            onClick={() => handleSelectQuality(-1)}
-                            className={`w-full px-3 py-1.5 text-left text-xs font-semibold hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer ${
-                              selectedQuality === -1 ? 'text-[var(--brand-blue)] font-bold' : 'text-slate-700 dark:text-slate-200'
-                            }`}
+                      <AnimatePresence>
+                        {showQualityMenu && (
+                          <motion.div
+                            key="tv-quality-popover"
+                            variants={popoverVariants}
+                            initial="hidden"
+                            animate="visible"
+                            exit="exit"
+                            className="frost-popover absolute bottom-full right-0 mb-2 w-40 rounded-xl py-1.5 z-30 overflow-hidden origin-bottom-right"
                           >
-                            Auto {activeHeight ? `(${activeHeight}p)` : ''}
-                          </button>
-                          {qualityLevels.map((lvl) => (
                             <button
-                              key={lvl.index}
                               type="button"
-                              onClick={() => handleSelectQuality(lvl.index)}
+                              onClick={() => handleSelectQuality(-1)}
                               className={`w-full px-3 py-1.5 text-left text-xs font-semibold hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer ${
-                                selectedQuality === lvl.index ? 'text-[var(--brand-blue)] font-bold' : 'text-slate-700 dark:text-slate-200'
+                                selectedQuality === -1 ? 'text-[var(--brand-blue)] font-bold' : 'text-slate-700 dark:text-slate-200'
                               }`}
                             >
-                              {lvl.label}
+                              Auto {activeHeight ? `(${activeHeight}p)` : ''}
                             </button>
-                          ))}
-                        </div>
-                      )}
+                            {qualityLevels.map((lvl) => (
+                              <button
+                                key={lvl.index}
+                                type="button"
+                                onClick={() => handleSelectQuality(lvl.index)}
+                                className={`w-full px-3 py-1.5 text-left text-xs font-semibold hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer ${
+                                  selectedQuality === lvl.index ? 'text-[var(--brand-blue)] font-bold' : 'text-slate-700 dark:text-slate-200'
+                                }`}
+                              >
+                                {lvl.label}
+                              </button>
+                            ))}
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
                     </div>
                   )}
 
@@ -1525,7 +1847,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                   <button
                     type="button"
                     onClick={toggleFullscreen}
-                    className="min-w-[38px] min-h-[38px] p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white backdrop-blur-md border border-white/10 transition-colors cursor-pointer"
+                    className="min-w-[38px] min-h-[38px] p-2 rounded-xl bg-black/55 hover:bg-black/75 text-white border border-white/10 transition-colors cursor-pointer"
                     title={isFullscreen ? 'Exit full screen (F)' : 'Full screen (F)'}
                   >
                     {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
@@ -1534,7 +1856,12 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
               </div>
             </>
           ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center p-6 sm:p-10 text-center bg-slate-50 dark:bg-[#0b0d13]">
+            <motion.div
+              initial={{ opacity: 0, y: 12, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={gentleSpring}
+              className="w-full h-full flex flex-col items-center justify-center p-6 sm:p-10 text-center bg-slate-50 dark:bg-[#0b0d13]"
+            >
               <div className="w-14 h-14 rounded-2xl bg-white dark:bg-white/[0.06] border border-slate-200/80 dark:border-white/[0.08] flex items-center justify-center mb-4">
                 <Tv className="w-6 h-6 text-slate-700 dark:text-slate-200" />
               </div>
@@ -1547,11 +1874,14 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
               {visibleChannels.length > 0 && (
                 <div className="mt-6 grid grid-cols-2 gap-2.5 w-full max-w-md">
                   {visibleChannels.slice(0, 4).map((ch) => (
-                    <button
+                    <motion.button
                       key={`quick-${ch.id}`}
                       type="button"
+                      whileHover={{ y: -2, scale: 1.015 }}
+                      whileTap={{ scale: 0.97 }}
+                      transition={snappySpring}
                       onClick={() => handleSelectChannel(ch)}
-                      className="press flex items-center gap-2.5 p-2.5 rounded-xl bg-white dark:bg-white/[0.04] hover:bg-slate-100 dark:hover:bg-white/[0.08] border border-slate-200/80 dark:border-white/[0.08] text-left transition-colors cursor-pointer"
+                      className="flex items-center gap-2.5 p-2.5 rounded-xl bg-white dark:bg-white/[0.04] hover:bg-slate-100 dark:hover:bg-white/[0.08] border border-slate-200/80 dark:border-white/[0.08] text-left transition-colors cursor-pointer"
                     >
                       <div className="w-9 h-8 shrink-0 rounded-lg bg-slate-100 dark:bg-white/[0.06] p-1 flex items-center justify-center overflow-hidden">
                         <ChannelLogo logo={ch.logo} name={ch.name} />
@@ -1559,17 +1889,17 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                       <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
                         {ch.name}
                       </span>
-                    </button>
+                    </motion.button>
                   ))}
                 </div>
               )}
-            </div>
+            </motion.div>
           )}
         </div>
 
         {/* Mobile / Tablet Compact Channel Info & Quick Switcher Below Video */}
         {selectedChannel && !isFullscreen && !isSearchFocused && (
-          <div className="lg:hidden bg-white dark:bg-[#0e1015] border-t border-slate-200/80 dark:border-white/[0.07] px-3.5 py-3 shrink-0">
+          <div className="lg:hidden bg-white dark:bg-[#0f1218] border-t border-slate-200/80 dark:border-white/[0.07] px-3.5 py-3 shrink-0">
             <div className="flex items-center gap-2.5">
               <div className="flex items-center justify-center min-w-[2.5rem] h-8 px-2 rounded-lg bg-slate-100 dark:bg-white/[0.08] text-[var(--brand-blue)] text-xs font-semibold tabular-nums shrink-0">
                 {selectedChannelNumber}
@@ -1638,15 +1968,16 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
 
         {/* Channel Guide Sidebar */}
         {isGuideVisible && (
-          <div className="w-full lg:w-[380px] xl:w-[410px] flex-1 lg:flex-initial min-h-0 bg-white dark:bg-[#0d0f15] border-t lg:border-t-0 lg:border-l border-slate-200/70 dark:border-white/[0.07] flex flex-col overflow-hidden transition-colors">
+          <div className="w-full lg:w-[380px] xl:w-[410px] flex-1 lg:flex-initial min-h-0 frost-glass border-t lg:border-t-0 lg:border-l border-slate-200/70 dark:border-white/[0.08] flex flex-col overflow-hidden transition-colors">
             {/* Search Header */}
-            <div className="px-4 pt-4 pb-3 border-b border-slate-200/70 dark:border-white/[0.07] shrink-0">
+            <div className="px-4 pt-4 pb-3 border-b border-slate-200/70 dark:border-white/[0.08] shrink-0">
               <div className="flex items-baseline justify-between gap-2 mb-3">
-                <h3 className="text-base font-semibold tracking-tight text-slate-900 dark:text-white">
-                  Channel guide
+                <h3 className="text-base font-semibold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
+                  <span>Channel guide</span>
+                  <AnimatedShinyText className="text-[11px] font-medium">Live</AnimatedShinyText>
                 </h3>
                 <span className="text-xs text-slate-400 dark:text-slate-500 tabular-nums">
-                  {filteredChannels.length.toLocaleString()} channels
+                  <NumberTicker value={filteredChannels.length} /> channels
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -1668,7 +1999,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
                     }}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search channels or shows..."
-                    className="w-full pl-10 pr-9 py-2.5 bg-slate-100/90 hover:bg-slate-200/60 focus:bg-white dark:bg-white/[0.05] dark:hover:bg-white/[0.07] dark:focus:bg-white/[0.08] border border-slate-200/80 dark:border-white/[0.08] focus:border-[var(--brand-blue)]/70 focus:ring-2 focus:ring-[var(--brand-blue)]/15 rounded-xl text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none transition-colors"
+                    className="frost-control w-full pl-10 pr-9 py-2.5 focus:border-[var(--brand-blue)]/70 focus:ring-2 focus:ring-[var(--brand-blue)]/25 rounded-2xl text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none transition-colors"
                   />
                   {searchQuery && (
                     <button

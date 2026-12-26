@@ -8,7 +8,7 @@ export function cleanSpeechText(raw: string): string {
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/https?:\/\/\S+/gi, '')
     .replace(/[#*_~>|]/g, ' ')
-    // Preserve expressive punctuation (! ? ... , — ') so ElevenLabs voices emote naturally
+    // Preserve expressive punctuation (! ? ... , — ') so voices emote naturally
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -21,10 +21,10 @@ interface QueuedSpeechItem {
 }
 
 /**
- * Real-time CanopyAI Orpheus-TTS sentence-streaming player.
+ * Real-time neural voice sentence-streaming player.
  * - First sentence streams directly (/api/assistant/tts) for minimal first-word latency.
  * - Subsequent sentences prefetch in parallel while current audio plays for zero-gap transitions.
- * - Strictly Orpheus TTS only — never falls back to browser/Microsoft speechSynthesis.
+ * - Uses real server-side neural voices — never falls back to fake robotic browser speechSynthesis.
  * - Exposes a live output amplitude level (0..1) via Web Audio AnalyserNode for voice orb animations.
  */
 export class StreamingSpeechPlayer {
@@ -267,14 +267,14 @@ export class StreamingSpeechPlayer {
       }
       const blob = await res.blob();
       if (this.stopped || blob.size < 100) {
-        return { url: null, error: 'Empty audio returned by Orpheus TTS.' };
+        return { url: null, error: 'Empty audio returned by voice service.' };
       }
       const url = URL.createObjectURL(blob);
       this.blobUrls.push(url);
       return { url };
     } catch (err: any) {
       if (err?.name === 'AbortError') return { url: null };
-      return { url: null, error: err?.message || 'Could not reach Orpheus TTS endpoint.' };
+      return { url: null, error: err?.message || 'Could not reach speech synthesis endpoint.' };
     }
   }
 

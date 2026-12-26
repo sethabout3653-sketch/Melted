@@ -1,5 +1,5 @@
 // Real intro, recap, and credits timestamp resolver
-// Combines IntroDB (api.introdb.app) and SkipDB (skipdb.tv) with TMDB->IMDb resolution.
+// Combines IntroDB (api.introdb.app) and SkipDB (skipdb.tv) with Watchmode->IMDb resolution.
 
 export interface SkipRange {
   start: number; // seconds
@@ -17,10 +17,6 @@ const EMPTY_SEGMENTS: MediaSkipSegments = {
   recap: null,
   credits: null,
 };
-
-const TMDB_API_KEY =
-  (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_TMDB_API_KEY) ||
-  'e378bd904d6b4952f9261f8f27882a9c';
 
 const imdbCache = new Map<string, string | null>();
 const segmentsCache = new Map<string, MediaSkipSegments>();
@@ -43,8 +39,8 @@ function fromMsRange(obj: any): SkipRange | null {
   return null;
 }
 
-async function resolveImdbId(tmdbOrImdbId: string | number, isTV: boolean): Promise<string | null> {
-  const raw = String(tmdbOrImdbId || '').trim();
+async function resolveImdbId(titleOrImdbId: string | number, isTV: boolean): Promise<string | null> {
+  const raw = String(titleOrImdbId || '').trim();
   if (!raw) return null;
   if (/^tt\d+$/i.test(raw)) return raw.toLowerCase();
 
@@ -52,9 +48,7 @@ async function resolveImdbId(tmdbOrImdbId: string | number, isTV: boolean): Prom
   if (imdbCache.has(cacheKey)) return imdbCache.get(cacheKey) ?? null;
 
   try {
-    const endpoint = isTV
-      ? `https://api.themoviedb.org/3/tv/${encodeURIComponent(raw)}/external_ids?api_key=${encodeURIComponent(TMDB_API_KEY)}`
-      : `https://api.themoviedb.org/3/movie/${encodeURIComponent(raw)}/external_ids?api_key=${encodeURIComponent(TMDB_API_KEY)}`;
+    const endpoint = `/api/watchmode/details/${encodeURIComponent(raw)}?type=${isTV ? 'tv' : 'movie'}&include_sources=0`;
     const r = await fetch(endpoint, { signal: AbortSignal.timeout(5000) });
     if (!r.ok) {
       imdbCache.set(cacheKey, null);

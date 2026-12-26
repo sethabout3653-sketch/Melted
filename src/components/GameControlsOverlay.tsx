@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { GameControlMapping } from '../services/gameControlsService';
 import { Gamepad2 } from 'lucide-react';
+import { gentleSpring } from '../utils/animations';
 
 interface GameControlsOverlayProps {
   controls: GameControlMapping;
@@ -157,11 +159,19 @@ export const GameControlsOverlay: React.FC<GameControlsOverlayProps> = ({
       </div>
 
       {/* On-Screen Virtual Gamepad / Custom UI Overlay */}
+      <AnimatePresence>
       {showMobileOverlay && (
-        <div className="absolute inset-x-0 bottom-0 z-25 pointer-events-none p-4 flex items-end justify-between select-none">
+        <motion.div
+          key="mobile-gamepad-overlay"
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: 16 }}
+          transition={gentleSpring}
+          className="absolute inset-x-0 bottom-0 z-25 pointer-events-none p-4 flex items-end justify-between select-none"
+        >
           
           {/* Left D-Pad / Movement Group */}
-          <div className="pointer-events-auto relative w-36 h-36 sm:w-44 sm:h-44 bg-black/40 backdrop-blur-xs rounded-full border border-white/15 flex items-center justify-center shadow-2xl">
+          <div className="pointer-events-auto relative w-36 h-36 sm:w-44 sm:h-44 bg-black/55 rounded-full border border-white/15 flex items-center justify-center shadow-2xl">
             {controls.layout === 'steering' ? (
               <>
                 <button
@@ -170,7 +180,7 @@ export const GameControlsOverlay: React.FC<GameControlsOverlayProps> = ({
                   onTouchEnd={(e) => handleTouchEnd('ArrowLeft', 'ArrowLeft', 'left', e)}
                   onMouseDown={(e) => handleTouchStart('ArrowLeft', 'ArrowLeft', 'left', e)}
                   onMouseUp={(e) => handleTouchEnd('ArrowLeft', 'ArrowLeft', 'left', e)}
-                  className={`absolute left-2 w-14 h-24 rounded-2xl flex items-center justify-center text-white font-black text-xs border border-white/20 transition-all ${
+                  className={`absolute left-2 w-14 h-24 rounded-2xl flex items-center justify-center text-white font-bold text-xs border border-white/20 transition-[background-color,transform] duration-100 ${
                     activeButtons['left'] ? 'bg-blue-600 scale-95' : 'bg-slate-900/80 active:bg-blue-600'
                   }`}
                 >
@@ -182,7 +192,7 @@ export const GameControlsOverlay: React.FC<GameControlsOverlayProps> = ({
                   onTouchEnd={(e) => handleTouchEnd('ArrowRight', 'ArrowRight', 'right', e)}
                   onMouseDown={(e) => handleTouchStart('ArrowRight', 'ArrowRight', 'right', e)}
                   onMouseUp={(e) => handleTouchEnd('ArrowRight', 'ArrowRight', 'right', e)}
-                  className={`absolute right-2 w-14 h-24 rounded-2xl flex items-center justify-center text-white font-black text-xs border border-white/20 transition-all ${
+                  className={`absolute right-2 w-14 h-24 rounded-2xl flex items-center justify-center text-white font-bold text-xs border border-white/20 transition-[background-color,transform] duration-100 ${
                     activeButtons['right'] ? 'bg-blue-600 scale-95' : 'bg-slate-900/80 active:bg-blue-600'
                   }`}
                 >
@@ -197,7 +207,7 @@ export const GameControlsOverlay: React.FC<GameControlsOverlayProps> = ({
                   onTouchEnd={(e) => handleTouchEnd('ArrowUp', 'ArrowUp', 'up', e)}
                   onMouseDown={(e) => handleTouchStart('ArrowUp', 'ArrowUp', 'up', e)}
                   onMouseUp={(e) => handleTouchEnd('ArrowUp', 'ArrowUp', 'up', e)}
-                  className={`absolute top-2 w-12 h-12 rounded-xl flex items-center justify-center text-white font-black text-sm border border-white/20 transition-all ${
+                  className={`absolute top-2 w-12 h-12 rounded-xl flex items-center justify-center text-white font-bold text-sm border border-white/20 transition-[background-color,transform] duration-100 ${
                     activeButtons['up'] ? 'bg-blue-600 scale-95' : 'bg-slate-900/80 active:bg-blue-600'
                   }`}
                 >
@@ -209,7 +219,7 @@ export const GameControlsOverlay: React.FC<GameControlsOverlayProps> = ({
                   onTouchEnd={(e) => handleTouchEnd('ArrowDown', 'ArrowDown', 'down', e)}
                   onMouseDown={(e) => handleTouchStart('ArrowDown', 'ArrowDown', 'down', e)}
                   onMouseUp={(e) => handleTouchEnd('ArrowDown', 'ArrowDown', 'down', e)}
-                  className={`absolute bottom-2 w-12 h-12 rounded-xl flex items-center justify-center text-white font-black text-sm border border-white/20 transition-all ${
+                  className={`absolute bottom-2 w-12 h-12 rounded-xl flex items-center justify-center text-white font-bold text-sm border border-white/20 transition-[background-color,transform] duration-100 ${
                     activeButtons['down'] ? 'bg-blue-600 scale-95' : 'bg-slate-900/80 active:bg-blue-600'
                   }`}
                 >
@@ -221,7 +231,7 @@ export const GameControlsOverlay: React.FC<GameControlsOverlayProps> = ({
                   onTouchEnd={(e) => handleTouchEnd('ArrowLeft', 'ArrowLeft', 'left', e)}
                   onMouseDown={(e) => handleTouchStart('ArrowLeft', 'ArrowLeft', 'left', e)}
                   onMouseUp={(e) => handleTouchEnd('ArrowLeft', 'ArrowLeft', 'left', e)}
-                  className={`absolute left-2 w-12 h-12 rounded-xl flex items-center justify-center text-white font-black text-sm border border-white/20 transition-all ${
+                  className={`absolute left-2 w-12 h-12 rounded-xl flex items-center justify-center text-white font-bold text-sm border border-white/20 transition-[background-color,transform] duration-100 ${
                     activeButtons['left'] ? 'bg-blue-600 scale-95' : 'bg-slate-900/80 active:bg-blue-600'
                   }`}
                 >
@@ -233,7 +243,7 @@ export const GameControlsOverlay: React.FC<GameControlsOverlayProps> = ({
                   onTouchEnd={(e) => handleTouchEnd('ArrowRight', 'ArrowRight', 'right', e)}
                   onMouseDown={(e) => handleTouchStart('ArrowRight', 'ArrowRight', 'right', e)}
                   onMouseUp={(e) => handleTouchEnd('ArrowRight', 'ArrowRight', 'right', e)}
-                  className={`absolute right-2 w-12 h-12 rounded-xl flex items-center justify-center text-white font-black text-sm border border-white/20 transition-all ${
+                  className={`absolute right-2 w-12 h-12 rounded-xl flex items-center justify-center text-white font-bold text-sm border border-white/20 transition-[background-color,transform] duration-100 ${
                     activeButtons['right'] ? 'bg-blue-600 scale-95' : 'bg-slate-900/80 active:bg-blue-600'
                   }`}
                 >
@@ -267,7 +277,7 @@ export const GameControlsOverlay: React.FC<GameControlsOverlayProps> = ({
                     onTouchEnd={(e) => handleTouchEnd(btn.key, btn.code, btn.id, e)}
                     onMouseDown={(e) => handleTouchStart(btn.key, btn.code, btn.id, e)}
                     onMouseUp={(e) => handleTouchEnd(btn.key, btn.code, btn.id, e)}
-                    className={`min-w-[60px] min-h-[52px] sm:min-w-[72px] sm:min-h-[64px] px-3 rounded-2xl ${bgClass} text-white font-black text-xs sm:text-sm shadow-xl border-2 border-white/30 flex items-center justify-center transition-all active:scale-90`}
+                    className={`min-w-[60px] min-h-[52px] sm:min-w-[72px] sm:min-h-[64px] px-3 rounded-2xl ${bgClass} text-white font-bold text-xs sm:text-sm shadow-xl border-2 border-white/25 flex items-center justify-center transition-[background-color,transform] duration-100 active:scale-90`}
                   >
                     {btn.label}
                   </button>
@@ -275,8 +285,9 @@ export const GameControlsOverlay: React.FC<GameControlsOverlayProps> = ({
               })}
           </div>
 
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </>
   );
 };

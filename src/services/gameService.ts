@@ -1,6 +1,4 @@
 import rawGamesData from '../data/gnMathGames.json';
-import rawUgsData from '../data/ugsGames.json';
-import rawCkvData from '../data/ckvGames.json';
 import luminBuiltinData from '../data/luminBuiltinGames.json';
 import { RawGame, GameItem, GameCategory, GameLibraryId } from '../types/game';
 import { resolveGameRating } from './gameRatingService';
@@ -601,9 +599,19 @@ export function transformUgsEntry(
   };
 }
 
+async function loadFallbackUgsData(): Promise<Array<{ name: string; url: string; img?: string }>> {
+  const mod = await import('../data/ugsGames.json');
+  return (mod.default || []) as Array<{ name: string; url: string; img?: string }>;
+}
+
+async function loadFallbackCkvData(): Promise<Array<{ name: string; url: string; img?: string }>> {
+  const mod = await import('../data/ckvGames.json');
+  return (mod.default || []) as Array<{ name: string; url: string; img?: string }>;
+}
+
 /**
  * Fetches the game list directly from raw.githack.com UGS index,
- * with fallback to jsDelivr and local bundled mirror.
+ * with fallback to jsDelivr and dynamically loaded bundled mirror.
  */
 export async function getUGSGames(): Promise<Array<{ name: string; url: string; img?: string }>> {
   try {
@@ -613,7 +621,7 @@ export async function getUGSGames(): Promise<Array<{ name: string; url: string; 
     if (Array.isArray(data) && data.length > 0) {
       return data;
     }
-    return rawUgsData as Array<{ name: string; url: string; img?: string }>;
+    return await loadFallbackUgsData();
   } catch (err) {
     try {
       const fallbackRes = await fetch('https://cdn.jsdelivr.net/gh/gmshelf/ugs@main/ugs.json', { signal: AbortSignal.timeout(6000) });
@@ -624,7 +632,7 @@ export async function getUGSGames(): Promise<Array<{ name: string; url: string; 
         }
       }
     } catch {}
-    return rawUgsData as Array<{ name: string; url: string; img?: string }>;
+    return await loadFallbackUgsData();
   }
 }
 
@@ -644,9 +652,9 @@ export async function getCKVGames(): Promise<Array<{ name: string; url: string; 
         img: `https://wanocapy.github.io/ChickenKingsVault/${m[2].trim().replace(/^\//, '')}`,
       }));
     }
-    return rawCkvData as Array<{ name: string; url: string; img?: string }>;
+    return await loadFallbackCkvData();
   } catch {
-    return rawCkvData as Array<{ name: string; url: string; img?: string }>;
+    return await loadFallbackCkvData();
   }
 }
 
@@ -923,47 +931,13 @@ export function getAllGames(): GameItem[] {
     };
   });
 
-  // 2. Shared cover lookup & cumulative canonical key set (GN-Math -> UGS -> CKV)
-  const coverLookupByName = new Map<string, string>();
-  const sharedExistingNames = new Set<string>(GN_MATH_EXCLUSIVE_NORMS);
-
   const builtInsWithRatings = BUILTIN_SCRAMJET_GAMES.map((g) => ({
     ...g,
     library: 'gn-math' as GameLibraryId,
     rating: g.rating || resolveGameRating(g.name),
   }));
 
-  for (const g of [...builtInsWithRatings, ...gnGames]) {
-    const norm = normalizeGameKey(g.name);
-    if (g.resolvedCover) {
-      coverLookupByName.set(norm, g.resolvedCover);
-    }
-    for (const k of getCanonicalGameKeys(g.name, g.url)) {
-      sharedExistingNames.add(k);
-    }
-  }
-
-  // 3. UGS library (excludes everything in GN-Math, keeping Deltarune)
-  const ugsGames: GameItem[] = [];
-  const ugsList = rawUgsData as Array<{ name: string; url: string; img?: string; category?: GameCategory }>;
-  for (let i = 0; i < ugsList.length; i++) {
-    const transformed = transformUgsEntry(ugsList[i], i, sharedExistingNames, coverLookupByName, 'ugs');
-    if (transformed) {
-      ugsGames.push(transformed);
-    }
-  }
-
-  // 4. CKV library (excludes everything in GN-Math and UGS)
-  const ckvGames: GameItem[] = [];
-  const ckvList = rawCkvData as Array<{ name: string; url: string; img?: string; category?: GameCategory }>;
-  for (let i = 0; i < ckvList.length; i++) {
-    const transformed = transformUgsEntry(ckvList[i], i + 20000, sharedExistingNames, coverLookupByName, 'ckv');
-    if (transformed) {
-      ckvGames.push(transformed);
-    }
-  }
-
-  return [...builtInsWithRatings, ...gnGames, ...ugsGames, ...ckvGames];
+  return [...builtInsWithRatings, ...gnGames];
 }
 
 export function deduplicateAcrossLibraries(games: GameItem[]): GameItem[] {

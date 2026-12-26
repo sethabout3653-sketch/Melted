@@ -116,16 +116,19 @@ function normalizeQualityLabel(q?: unknown): string | undefined {
 function normalizeCaptions(raw: any[] | undefined, sourceId: string): MovieCaption[] {
   if (!Array.isArray(raw)) return [];
   const out: MovieCaption[] = [];
-  for (let i = 0; i < raw.length && out.length < 16; i++) {
+  for (let i = 0; i < raw.length && out.length < 24; i++) {
     const c = raw[i];
-    if (!c?.url || !/^https?:\/\//i.test(String(c.url))) continue;
-    const label = String(c.language || c.label || c.lang || 'Caption');
+    const rawUrl = c?.url || c?.file;
+    if (!rawUrl || !/^https?:\/\//i.test(String(rawUrl))) continue;
+    const label = String(c.label || c.language || c.lang || c.name || 'English');
+    const isEnglish = /^(en|eng|english)$/i.test(String(c.lang || c.language || '').toLowerCase()) || /\benglish\b/i.test(label);
     out.push({
       id: String(c.id || `${sourceId}-cap-${i}`),
-      url: String(c.url),
-      label,
-      lang: String(c.lang || c.language || 'und').toLowerCase().slice(0, 3),
+      url: String(rawUrl),
+      label: isEnglish && !/\benglish\b/i.test(label) ? `English (${label})` : label,
+      lang: String(c.lang || c.language || (isEnglish ? 'en' : 'und')).toLowerCase().slice(0, 3),
       source: sourceId,
+      release: 'FlixHQ Stream Synced',
     });
   }
   return out;
@@ -169,7 +172,16 @@ function parseGenericPayload(
 ): MovieStream[] {
   if (!payload || typeof payload !== 'object') return [];
   const inner = payload.data?.stream ? payload.data.stream : payload.stream ? payload.stream : payload;
-  const captions = normalizeCaptions(payload.subtitles || inner.captions || payload.captions, providerId);
+  const rawSubsPool =
+    payload.tracks ||
+    payload.subtitles ||
+    inner.tracks ||
+    inner.subtitles ||
+    payload.captions ||
+    inner.captions ||
+    payload.data?.tracks ||
+    payload.data?.subtitles;
+  const captions = normalizeCaptions(rawSubsPool, providerId);
   const out: MovieStream[] = [];
 
   const pushIfValid = (rawUrl: unknown, q?: unknown, lang?: unknown, hdrs?: Record<string, any>, typeHint?: unknown, suffix?: string) => {

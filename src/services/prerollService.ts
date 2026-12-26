@@ -1,4 +1,4 @@
-import type { TMDBMedia } from './tmdbService';
+import type { WatchmodeMedia } from './watchmodeService';
 
 export interface PrerollConfig {
   id: string;
@@ -139,7 +139,7 @@ function matchProviderHint(hintRaw?: string): PrerollConfig | null {
   return null;
 }
 
-export function detectPreroll(media: TMDBMedia, providerHint?: string): PrerollConfig | null {
+export function detectPreroll(media: WatchmodeMedia, providerHint?: string): PrerollConfig | null {
   const title = (media.title || media.name || media.original_title || media.original_name || '').toLowerCase();
 
   // Watchmode returns networks as string[], while legacy TMDB returns Array<{ name?: string }>

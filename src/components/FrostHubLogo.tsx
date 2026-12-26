@@ -1,5 +1,70 @@
 import React from 'react';
 
+interface FrostedSnowflakeProps {
+  className?: string;
+  strokeWidthScale?: number;
+}
+
+const OUTER_ANGLES = [0, 60, 120, 180, 240, 300] as const;
+const INNER_ANGLES = [30, 90, 150, 210, 270, 330] as const;
+
+/**
+ * Geometric 6-fold hexagonal crystal snowflake mark.
+ * Uses pure currentColor strokes with exact 60° branch symmetry so it stays
+ * crisp from 16px favicon scale up to 96px+ boot screens.
+ */
+export const FrostedSnowflake: React.FC<FrostedSnowflakeProps> = ({
+  className = 'w-6 h-6',
+  strokeWidthScale = 1,
+}) => {
+  const sw = (base: number) => Number((base * strokeWidthScale).toFixed(2));
+
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 64 64"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      {/* Crisp hollow hexagonal crystal core */}
+      <polygon
+        points="32,26.2 37.02,29.1 37.02,34.9 32,37.8 26.98,34.9 26.98,29.1"
+        strokeWidth={sw(2.2)}
+      />
+
+      {/* Six primary dendrite arms with exact 60° chevron pairs */}
+      {OUTER_ANGLES.map((angle) => (
+        <g key={`arm-${angle}`} transform={`rotate(${angle} 32 32)`}>
+          {/* Main spine from hexagon vertex to tip */}
+          <line x1="32" y1="26.2" x2="32" y2="5.5" strokeWidth={sw(2.8)} />
+          {/* Inner wide chevron */}
+          <polyline points="24.2,15.5 32,20 39.8,15.5" strokeWidth={sw(2.15)} />
+          {/* Outer refined chevron */}
+          <polyline points="26.8,10.2 32,13.2 37.2,10.2" strokeWidth={sw(1.9)} />
+          {/* Tiny diamond facet near the upper tip */}
+          <polygon
+            points="32,4.4 33.4,6.4 32,8.4 30.6,6.4"
+            fill="currentColor"
+            stroke="none"
+          />
+        </g>
+      ))}
+
+      {/* Delicate mid-angle secondary spurs for balanced crystal silhouette */}
+      {INNER_ANGLES.map((angle) => (
+        <g key={`spur-${angle}`} transform={`rotate(${angle} 32 32)`}>
+          <line x1="32" y1="27" x2="32" y2="20" strokeWidth={sw(1.9)} />
+          <polyline points="29.2,22 32,23.6 34.8,22" strokeWidth={sw(1.6)} />
+        </g>
+      ))}
+    </svg>
+  );
+};
+
 interface FrostHubLogoProps {
   variant?: 'standard' | 'community';
   size?: 'sm' | 'md' | 'lg' | 'xl';
@@ -15,20 +80,24 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
 }) => {
   const sizeClasses = {
     sm: {
-      text: 'text-[17px] font-bold',
-      community: 'text-[10px] tracking-[0.26em] mt-0.5',
+      text: 'text-[17px] font-semibold',
+      icon: 'w-[18px] h-[18px]',
+      community: 'text-[11px] tracking-[0.06em] mt-0.5',
     },
     md: {
-      text: 'text-[22px] font-bold',
-      community: 'text-[11px] tracking-[0.28em] mt-0.5',
+      text: 'text-[21px] font-semibold',
+      icon: 'w-[21px] h-[21px]',
+      community: 'text-[11px] tracking-[0.08em] mt-0.5',
     },
     lg: {
-      text: 'text-3xl font-bold',
-      community: 'text-xs tracking-[0.3em] mt-1',
+      text: 'text-3xl font-semibold',
+      icon: 'w-7 h-7',
+      community: 'text-xs tracking-[0.08em] mt-1',
     },
     xl: {
-      text: 'text-4xl font-bold',
-      community: 'text-sm tracking-[0.32em] mt-1.5',
+      text: 'text-4xl font-semibold',
+      icon: 'w-9 h-9',
+      community: 'text-sm tracking-[0.08em] mt-1.5',
     },
   }[size];
 
@@ -39,57 +108,15 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
       style={{ fontFamily: 'var(--app-font-family)' }}
     >
       <div
-        className={`flex items-center gap-2 tracking-[-0.03em] leading-none ${sizeClasses.text}`}
+        className={`flex items-center gap-2 tracking-[-0.025em] leading-none ${sizeClasses.text}`}
         style={{ fontFamily: 'var(--app-font-heading)' }}
       >
-        <svg
-          className="shrink-0 text-[var(--brand-blue)] transition-transform duration-500 ease-[cubic-bezier(0.25, 0.46, 0.45, 0.94)] group-hover/logo:rotate-[360deg] group-hover/logo:scale-110"
-          viewBox="0 0 64 64"
-          width="0.95em"
-          height="0.95em"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="3.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          {/* Main snowflake with intricate design */}
-          <g>
-            {/* Outer branches */}
-            {[0, 60, 120, 180, 240, 300].map((angle) => (
-              <g key={`outer-${angle}`} transform={`rotate(${angle} 32 32)`}>
-                <line x1="32" y1="32" x2="32" y2="8" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                <line x1="32" y1="18" x2="26" y2="16" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                <line x1="32" y1="18" x2="38" y2="16" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-              </g>
-            ))}
-
-            {/* Inner branches */}
-            {[30, 90, 150, 210, 270, 330].map((angle) => (
-              <g key={`inner-${angle}`} transform={`rotate(${angle} 32 32)`}>
-                <line x1="32" y1="32" x2="32" y2="14" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-                <line x1="32" y1="22" x2="28" y2="21" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                <line x1="32" y1="22" x2="36" y2="21" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-              </g>
-            ))}
-
-            {/* Center glow circle */}
-            <circle cx="32" cy="32" r="4" fill="url(#frost-center-glow)" opacity="0.5">
-              <animate attributeName="opacity" values="0.3;0.8;0.3" dur="3s" repeatCount="indefinite" />
-            </circle>
-
-            {/* Gradient definitions */}
-            <defs>
-              <radialGradient id="frost-center-glow" cx="50%" cy="50%" r="50%" fx="50%" fy="50%">
-                <stop offset="0%" stopColor="currentColor" stopOpacity="0.6" />
-                <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-              </radialGradient>
-            </defs>
-          </g>
-        </svg>
+        <FrostedSnowflake
+          strokeWidthScale={1.08}
+          className={`shrink-0 text-slate-900 dark:text-white transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/logo:rotate-[60deg] group-hover/logo:scale-105 ${sizeClasses.icon}`}
+        />
         <span
-          className="frosthub-logo-text text-slate-900 dark:text-white tracking-[-0.03em] transition-colors font-bold"
+          className="frosthub-logo-text text-slate-900 dark:text-white tracking-[-0.025em] transition-colors font-semibold"
           style={{ fontFamily: 'var(--app-font-heading)' }}
         >
           Frosted
@@ -97,12 +124,12 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
       </div>
       {variant === 'community' && (
         <span
-          className={`frosthub-logo-community text-slate-500 dark:text-slate-400 lowercase font-medium ${sizeClasses.community}`}
+          className={`frosthub-logo-community text-slate-500 dark:text-slate-400 font-medium ${sizeClasses.community}`}
           style={{
             fontFamily: 'var(--app-font-family)',
           }}
         >
-          community
+          Community
         </span>
       )}
     </div>

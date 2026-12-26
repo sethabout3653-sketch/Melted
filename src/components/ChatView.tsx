@@ -43,6 +43,10 @@ import { UserAvatar } from './UserAvatar';
 import { processAvatarImage, persistAvatarUrl } from '../utils/avatarUtils';
 import { FontSettingsSection } from './FontSettingsSection';
 import { FrostHubLogo } from './FrostHubLogo';
+import { BorderBeam } from './magicui/border-beam';
+import { AnimatedShinyText } from './magicui/animated-shiny-text';
+import { NumberTicker } from './magicui/number-ticker';
+import { snappySpring } from '../utils/animations';
 
 interface ChatViewProps {
   globalChat: any;
@@ -154,7 +158,7 @@ const AudioAttachmentPlayer: React.FC<{
         <button
           type="button"
           onClick={togglePlay}
-          className="w-9 h-9 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-white flex items-center justify-center shrink-0 shadow-md shadow-cyan-500/30 transition-all cursor-pointer"
+          className="press w-9 h-9 rounded-xl bg-[var(--brand-blue)] hover:bg-[var(--brand-blue-hover)] text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
           title={isPlaying ? 'Pause' : 'Play'}
         >
           {isPlaying ? (
@@ -173,7 +177,7 @@ const AudioAttachmentPlayer: React.FC<{
             value={currentTime}
             onChange={handleSeek}
             disabled={!duration}
-            className="w-full h-1.5 bg-slate-200 dark:bg-[#1f1f2e] rounded-lg appearance-none cursor-pointer accent-[var(--brand-blue)] transition-all"
+            className="w-full h-1.5 bg-slate-200 dark:bg-[#1f1f2e] rounded-lg appearance-none cursor-pointer accent-[var(--brand-blue)]"
           />
           <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-zinc-400 font-mono">
             <span>{formatTime(currentTime)}</span>
@@ -359,6 +363,14 @@ const RemoteVideoPlayer: React.FC<{
         return;
       }
 
+      const hasUnmutedCamTrack = currentTracks.some((t: MediaStreamTrack) => t.readyState === 'live' && t.enabled && !t.muted);
+      if (!hasUnmutedCamTrack) {
+        confirmedLiveNonBlack = false;
+        setHasVideoFrame(false);
+        reportBlackState(true);
+        return;
+      }
+
       if (vid.videoWidth > 0 && vid.videoHeight > 0 && vid.readyState >= 2 && !vid.paused && !vid.ended) {
         if (confirmedLiveNonBlack) {
           reportBlackState(false);
@@ -418,7 +430,14 @@ const RemoteVideoPlayer: React.FC<{
         tryPlay();
       }
     };
+    const handleRemoveTrack = (e: MediaStreamTrackEvent) => {
+      if (e.track.kind === 'video') {
+        handleMuteOrEnd();
+        try { video.pause(); } catch {}
+      }
+    };
     stream.addEventListener('addtrack', handleAddTrack);
+    stream.addEventListener('removetrack', handleRemoveTrack);
 
     video.addEventListener('loadeddata', checkFrame);
     video.addEventListener('loadedmetadata', checkFrame);
@@ -429,6 +448,11 @@ const RemoteVideoPlayer: React.FC<{
 
     const freezeWatchdog = setInterval(() => {
       if (video) {
+        const hasLiveUnmuted = stream.getVideoTracks().some((t: MediaStreamTrack) => t.readyState === 'live' && t.enabled && !t.muted);
+        if (!hasLiveUnmuted) {
+          handleMuteOrEnd();
+          return;
+        }
         if (video.paused && video.srcObject) {
           video.play().catch(() => {});
         }
@@ -436,7 +460,7 @@ const RemoteVideoPlayer: React.FC<{
           checkFrame();
         }
       }
-    }, 1500);
+    }, 800);
 
     const onUserGesture = () => {
       tryPlay();
@@ -454,6 +478,7 @@ const RemoteVideoPlayer: React.FC<{
         t.removeEventListener('ended', handleMuteOrEnd);
       });
       stream.removeEventListener('addtrack', handleAddTrack);
+      stream.removeEventListener('removetrack', handleRemoveTrack);
       video.removeEventListener('loadeddata', checkFrame);
       video.removeEventListener('loadedmetadata', checkFrame);
       video.removeEventListener('canplay', checkFrame);
@@ -468,8 +493,13 @@ const RemoteVideoPlayer: React.FC<{
     };
   }, [stream, isScreen, reportBlackState]);
 
+  const canExpand = isScreen
+    ? Boolean(stream && hasVideoFrame)
+    : Boolean(stream && hasVideoFrame && !isBlack);
+
   const enterFullscreen = (e?: React.MouseEvent) => {
     e?.stopPropagation();
+    if (!canExpand) return;
     if (onToggleFullscreen) {
       onToggleFullscreen();
       return;
@@ -483,26 +513,28 @@ const RemoteVideoPlayer: React.FC<{
 
   return (
     <div 
-      onDoubleClick={enterFullscreen}
-      className="relative w-full h-full flex items-center justify-center overflow-hidden rounded-3xl bg-white dark:bg-slate-900 cursor-pointer"
+      onDoubleClick={canExpand ? enterFullscreen : undefined}
+      className={`relative w-full h-full flex items-center justify-center overflow-hidden rounded-2xl bg-slate-100 dark:bg-[#141720] ${canExpand ? 'cursor-pointer' : ''}`}
     >
-      {(isScreen || onToggleFullscreen) && (
+      {canExpand && (isScreen || onToggleFullscreen) && (
         <button
           type="button"
           onClick={enterFullscreen}
           aria-label={`View ${username} in fullscreen`}
           title={isScreen ? 'View shared screen fullscreen' : 'View camera fullscreen'}
-          className="absolute right-3 top-3 z-30 grid h-9 w-9 place-items-center rounded-xl border border-white/20 bg-slate-950/75 text-white shadow-lg transition hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 cursor-pointer"
+          className="absolute right-3 top-3 z-30 grid h-8 w-8 place-items-center rounded-lg border border-white/15 bg-black/65 text-white transition hover:bg-black/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-blue)] cursor-pointer"
         >
-          <Maximize2 className="h-4 w-4" aria-hidden="true" />
+          <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       )}
       {!isScreen && renderAvatar && user && (isBlack || !hasVideoFrame || !stream) && (
-        <div className="absolute inset-0 flex items-center justify-center bg-white dark:bg-slate-900 z-10 transition-opacity duration-200">
-          <div className="relative flex items-center justify-center">
-            <div className={`transition-all ${isSpeaking ? 'ring-4 ring-amber-500 rounded-2xl shadow-[0_0_30px_#f59e0b]' : ''}`}>
-              {renderAvatar(user, 'w-20 h-20 sm:w-28 sm:h-28 text-2xl sm:text-3xl')}
-            </div>
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-100 dark:bg-[#141720] z-10 transition-opacity duration-200">
+          <div className={`transition-shadow duration-150 rounded-full ${isSpeaking ? 'ring-2 ring-emerald-500 ring-offset-2 ring-offset-slate-100 dark:ring-offset-[#141720]' : ''}`}>
+            {renderAvatar(user, 'w-20 h-20 sm:w-24 sm:h-24 text-2xl sm:text-3xl')}
+          </div>
+          <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+            <VideoOff className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Camera off</span>
           </div>
         </div>
       )}
@@ -764,17 +796,19 @@ const LocalVideoPlayer: React.FC<{
           }}
           aria-label="View your camera in fullscreen"
           title="View camera fullscreen"
-          className="absolute right-3 top-3 z-30 grid h-9 w-9 place-items-center rounded-xl border border-white/20 bg-slate-950/75 text-white shadow-lg transition hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 cursor-pointer"
+          className="absolute right-3 top-3 z-30 grid h-9 w-9 place-items-center rounded-xl border border-white/20 bg-slate-950/75 text-white shadow-lg transition-colors hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-blue)] cursor-pointer"
         >
           <Maximize2 className="h-4 w-4" aria-hidden="true" />
         </button>
       )}
       {!isScreen && (isBlack || !stream || !hasFrame) && (
-        <div className="absolute inset-0 flex items-center justify-center bg-white dark:bg-slate-900 z-10 transition-opacity duration-200">
-          <div className="relative flex items-center justify-center">
-            <div className={`transition-all ${isSpeaking ? 'ring-4 ring-amber-500 rounded-2xl shadow-[0_0_30px_#f59e0b]' : ''}`}>
-              {renderAvatar(user, 'w-20 h-20 sm:w-28 sm:h-28 text-2xl sm:text-3xl')}
-            </div>
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-100 dark:bg-[#141720] z-10 transition-opacity duration-200">
+          <div className={`transition-shadow duration-150 rounded-full ${isSpeaking ? 'ring-2 ring-emerald-500 ring-offset-2 ring-offset-slate-100 dark:ring-offset-[#141720]' : ''}`}>
+            {renderAvatar(user, 'w-20 h-20 sm:w-24 sm:h-24 text-2xl sm:text-3xl')}
+          </div>
+          <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+            <VideoOff className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Camera off</span>
           </div>
         </div>
       )}
@@ -948,11 +982,11 @@ const FullscreenStageOverlay: React.FC<{
       <div className="absolute top-0 inset-x-0 p-3 sm:p-5 z-30 flex items-center justify-between bg-gradient-to-b from-slate-950/95 via-slate-950/70 to-transparent pointer-events-none">
         <div className="flex items-center gap-2 sm:gap-2.5 pointer-events-auto min-w-0">
           {/* Mode Pill */}
-          <div className="px-3 py-1.5 rounded-xl bg-slate-900/90 backdrop-blur-md border border-white/10 text-white text-xs font-bold flex items-center gap-2 shadow-xl shrink-0">
+          <div className="px-3 py-1.5 rounded-xl bg-black/75 border border-white/10 text-white text-xs font-semibold flex items-center gap-2 shadow-lg shrink-0">
             {media.isScreen ? (
               <>
-                <Monitor className="w-3.5 h-3.5 text-cyan-400" />
-                <span className="text-cyan-200">Screen Share</span>
+                <Monitor className="w-3.5 h-3.5 text-slate-200" />
+                <span className="text-white">Screen Share</span>
               </>
             ) : media.isSelf ? (
               <>
@@ -967,21 +1001,21 @@ const FullscreenStageOverlay: React.FC<{
             )}
           </div>
 
-          <div className="px-3 py-1.5 rounded-xl bg-slate-900/80 backdrop-blur-md border border-white/10 text-white text-xs sm:text-sm font-black flex items-center gap-2 shadow-xl truncate max-w-[160px] sm:max-w-md">
+          <div className="px-3 py-1.5 rounded-lg bg-black/70 border border-white/10 text-white text-xs sm:text-sm font-semibold flex items-center gap-2 truncate max-w-[160px] sm:max-w-md">
             <span className="truncate">{media.label}</span>
           </div>
 
           {/* Speaking Indicator */}
           {media.isSpeaking && (
-            <div className="px-2.5 py-1.5 rounded-xl bg-amber-500/20 border border-amber-500/50 text-amber-300 text-xs font-bold flex items-center gap-1.5 shadow-lg animate-pulse shrink-0">
-              <span className="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_#f59e0b]" />
+            <div className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-medium flex items-center gap-1.5 shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
               <span className="hidden sm:inline">Speaking</span>
             </div>
           )}
 
           {/* Muted Indicator */}
           {media.isMuted && (
-            <div className="px-2.5 py-1.5 rounded-xl bg-red-500/20 border border-red-500/40 text-red-300 text-xs font-bold flex items-center gap-1.5 shadow-lg shrink-0">
+            <div className="px-2.5 py-1 rounded-lg bg-red-500/20 border border-red-500/35 text-red-300 text-xs font-medium flex items-center gap-1.5 shrink-0">
               <MicOff className="w-3.5 h-3.5 text-red-400" />
               <span className="hidden sm:inline">Muted</span>
             </div>
@@ -996,7 +1030,7 @@ const FullscreenStageOverlay: React.FC<{
               onClick={() => setFitMode((m) => (m === 'contain' ? 'cover' : 'contain'))}
               aria-label="Toggle fit mode"
               title={fitMode === 'contain' ? 'Switch to Fill screen' : 'Switch to Fit screen'}
-              className="px-3 py-2 rounded-xl border border-white/20 bg-slate-900/80 hover:bg-slate-800 text-white text-xs font-bold shadow-xl backdrop-blur-md transition flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-2 rounded-xl border border-white/15 bg-black/70 hover:bg-black/90 text-white text-xs font-semibold shadow-lg transition flex items-center gap-1.5 cursor-pointer"
             >
               <span>{fitMode === 'contain' ? 'Fill' : 'Fit'}</span>
             </button>
@@ -1007,7 +1041,7 @@ const FullscreenStageOverlay: React.FC<{
             onClick={toggleNativeFullscreen}
             aria-label="Toggle native fullscreen"
             title="Toggle native fullscreen"
-            className="p-2 rounded-xl border border-white/20 bg-slate-900/80 hover:bg-slate-800 text-white shadow-xl backdrop-blur-md transition cursor-pointer"
+            className="p-2 rounded-xl border border-white/15 bg-black/70 hover:bg-black/90 text-white shadow-lg transition cursor-pointer"
           >
             {isNativeFs ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
@@ -1017,7 +1051,7 @@ const FullscreenStageOverlay: React.FC<{
             onClick={onClose}
             aria-label="Exit fullscreen"
             title="Exit fullscreen (Esc)"
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-white/20 bg-red-600/90 hover:bg-red-500 text-white text-xs font-black shadow-xl backdrop-blur-md transition cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-white/20 bg-red-600/90 hover:bg-red-500 text-white text-xs font-semibold shadow-lg transition cursor-pointer"
           >
             <X className="w-4 h-4" />
             <span>Exit</span>
@@ -1050,25 +1084,24 @@ const FullscreenStageOverlay: React.FC<{
         {/* Fallback / Avatar Display (when video is off, black, or loading) */}
         {!shouldRenderVideo && (
           <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center z-10 animate-fadeIn">
-            <div className="relative flex items-center justify-center mb-6">
+            <div className="relative flex flex-col items-center justify-center mb-6">
               <div
-                className={`transition-all duration-300 rounded-full ${
+                className={`transition-shadow duration-150 rounded-full ${
                   media.isSpeaking
-                    ? 'ring-4 ring-amber-500 shadow-[0_0_60px_rgba(245,158,11,0.5)] animate-pulse'
-                    : 'shadow-2xl'
+                    ? 'ring-2 ring-emerald-500 ring-offset-4 ring-offset-slate-950'
+                    : ''
                 }`}
               >
-                {renderAvatar(media.user, 'w-32 h-32 sm:w-48 sm:h-48 text-5xl sm:text-7xl')}
+                {renderAvatar(media.user, 'w-32 h-32 sm:w-44 sm:h-44 text-5xl sm:text-6xl')}
               </div>
               {media.isSpeaking && (
-                <div className="absolute -bottom-2 px-3 py-1 rounded-full bg-amber-500 text-slate-950 font-black text-xs uppercase tracking-wider shadow-lg flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-slate-950 animate-ping" />
+                <div className="mt-3 text-xs font-medium text-emerald-400">
                   Speaking
                 </div>
               )}
             </div>
 
-            <h2 className="text-2xl sm:text-4xl font-black text-white font-heading tracking-tight mb-2">
+            <h2 className="text-2xl sm:text-4xl font-semibold text-white font-heading tracking-tight mb-2">
               {media.label}
             </h2>
 
@@ -1092,16 +1125,16 @@ const FullscreenStageOverlay: React.FC<{
       {/* Bottom Floating Action Bar */}
       <div className="absolute bottom-0 inset-x-0 p-4 sm:p-6 z-30 flex items-center justify-center bg-gradient-to-t from-slate-950/95 via-slate-950/70 to-transparent pointer-events-none">
         {media.isSelf ? (
-          <div className="flex items-center gap-2 sm:gap-3 p-2 rounded-2xl bg-slate-900/90 backdrop-blur-xl border border-white/10 shadow-2xl pointer-events-auto">
+          <div className="flex items-center gap-2 sm:gap-3 p-2 rounded-2xl bg-black/75 border border-white/10 shadow-2xl pointer-events-auto">
             {/* Quick Mic Toggle */}
             {toggleMute && (
               <button
                 type="button"
                 onClick={toggleMute}
                 aria-label={isMuted ? 'Unmute microphone' : 'Mute microphone'}
-                className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer ${
+                className={`press flex items-center gap-2 px-3.5 py-2.5 rounded-xl font-semibold text-xs sm:text-sm transition-colors cursor-pointer ${
                   isMuted
-                    ? 'bg-red-600 hover:bg-red-500 text-white shadow-lg shadow-red-600/30'
+                    ? 'bg-red-600 hover:bg-red-500 text-white'
                     : 'bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white'
                 }`}
               >
@@ -1116,13 +1149,13 @@ const FullscreenStageOverlay: React.FC<{
                 type="button"
                 onClick={toggleCamera}
                 aria-label={isVideoEnabled ? 'Turn off camera' : 'Turn on camera'}
-                className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer ${
+                className={`press flex items-center gap-2 px-3.5 py-2.5 rounded-xl font-semibold text-xs sm:text-sm transition-colors cursor-pointer ${
                   isVideoEnabled
-                    ? 'bg-cyan-600 hover:bg-cyan-500 text-white shadow-lg shadow-cyan-600/30'
+                    ? 'bg-[var(--brand-blue)] hover:bg-[var(--brand-blue-hover)] text-white'
                     : 'bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white'
                 }`}
               >
-                {isVideoEnabled ? <VideoOff className="w-4 h-4 text-white" /> : <Video className="w-4 h-4 text-cyan-400" />}
+                {isVideoEnabled ? <VideoOff className="w-4 h-4 text-white" /> : <Video className="w-4 h-4 text-slate-200" />}
                 <span>{isVideoEnabled ? 'Turn Off Camera' : 'Turn On Camera'}</span>
               </button>
             )}
@@ -1133,9 +1166,9 @@ const FullscreenStageOverlay: React.FC<{
                 type="button"
                 onClick={toggleHandRaise}
                 aria-label={isHandRaised ? 'Lower hand' : 'Raise hand'}
-                className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer ${
+                className={`press flex items-center gap-2 px-3.5 py-2.5 rounded-xl font-semibold text-xs sm:text-sm transition-colors cursor-pointer ${
                   isHandRaised
-                    ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-lg shadow-amber-500/30'
+                    ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
                     : 'bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white'
                 }`}
               >
@@ -1145,10 +1178,10 @@ const FullscreenStageOverlay: React.FC<{
             )}
           </div>
         ) : (
-          <div className="flex items-center gap-3 px-4 py-2 rounded-2xl bg-slate-900/80 backdrop-blur-xl border border-white/10 shadow-2xl pointer-events-auto text-xs font-semibold text-slate-300">
+          <div className="flex items-center gap-3 px-4 py-2 rounded-xl bg-black/75 border border-white/10 pointer-events-auto text-xs font-medium text-slate-200">
             <span className="flex items-center gap-2">
-              <span className={`w-2.5 h-2.5 rounded-full ${media.isSpeaking ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400'}`} />
-              {media.isSpeaking ? 'Speaking right now' : media.isMuted ? 'Participant muted' : 'Connected'}
+              <span className={`w-2 h-2 rounded-full ${media.isSpeaking ? 'bg-emerald-400' : 'bg-slate-400'}`} />
+              {media.isSpeaking ? 'Speaking' : media.isMuted ? 'Muted' : 'Connected'}
             </span>
           </div>
         )}
@@ -1243,33 +1276,34 @@ const ChatInputForm: React.FC<ChatInputFormProps> = React.memo(({
   const canSubmit = Boolean(localText.trim() || pendingFile);
 
   return (
-    <form onSubmit={handleSubmit} className="bg-white dark:bg-[#141720] border border-slate-200/90 dark:border-white/[0.1] focus-within:border-[var(--brand-blue)]/70 rounded-2xl px-2.5 sm:px-3.5 py-2 sm:py-2.5 flex items-center gap-1.5 sm:gap-2.5 transition-colors shadow-[0_2px_12px_rgba(0,0,0,0.04)] dark:shadow-none">
-      <input
-        type="text"
-        value={localText}
-        onChange={handleInputChange}
-        placeholder={activeChannel.startsWith('dm-') ? 'Write a private message...' : 'Message #general...'}
-        className="flex-1 min-w-0 bg-transparent text-base md:text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none py-1.5"
-      />
-
+    <form onSubmit={handleSubmit} className="relative frost-control rounded-full px-2.5 sm:px-3.5 py-1.5 flex items-center gap-1.5 sm:gap-2 overflow-hidden transition-colors shadow-sm focus-within:border-[var(--brand-blue)]/50">
+      <BorderBeam size={115} duration={13} borderWidth={1} />
       {/* File Attachment Button */}
       <button
         type="button"
         onClick={onOpenFileUpload}
-        className="press w-9 h-9 sm:w-8 sm:h-8 shrink-0 rounded-xl text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] flex items-center justify-center transition-colors cursor-pointer"
+        className="press w-9 h-9 shrink-0 rounded-full text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.09] flex items-center justify-center transition-colors cursor-pointer"
         title="Upload file or media"
       >
-        <PlusCircle className="w-5 h-5" />
+        <PlusCircle className="w-[19px] h-[19px]" />
       </button>
+
+      <input
+        type="text"
+        value={localText}
+        onChange={handleInputChange}
+        placeholder={activeChannel.startsWith('dm-') ? 'Write a private message...' : 'Message #general'}
+        className="flex-1 min-w-0 bg-transparent text-base md:text-sm text-zinc-900 dark:text-white placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none py-1.5"
+      />
 
       {/* GIF Button */}
       <button
         type="button"
         onClick={onToggleGiphy}
-        className={`press shrink-0 h-8 px-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center ${
+        className={`press shrink-0 h-8 px-3 rounded-full text-[11.5px] font-semibold tracking-wide transition-colors cursor-pointer flex items-center justify-center ${
           isGiphyOpen 
-            ? 'bg-[var(--brand-blue)] text-white' 
-            : 'bg-slate-100 dark:bg-white/[0.06] hover:bg-slate-200/80 dark:hover:bg-white/[0.1] text-slate-600 dark:text-slate-300'
+            ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950' 
+            : 'bg-black/[0.05] dark:bg-white/[0.07] hover:bg-black/[0.09] dark:hover:bg-white/[0.12] text-zinc-600 dark:text-zinc-300'
         }`}
         title="GIFs"
       >
@@ -1280,14 +1314,14 @@ const ChatInputForm: React.FC<ChatInputFormProps> = React.memo(({
       <button
         type="submit"
         disabled={!canSubmit}
-        className={`press shrink-0 w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+        className={`press shrink-0 w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
           canSubmit
-            ? 'bg-[var(--brand-blue)] hover:opacity-90 text-white' 
-            : 'bg-slate-100 dark:bg-white/[0.06] text-slate-400 dark:text-slate-600 cursor-not-allowed'
+            ? 'bg-[var(--brand-blue)] hover:opacity-90 text-white shadow-sm' 
+            : 'bg-black/[0.05] dark:bg-white/[0.06] text-zinc-400 dark:text-zinc-600 cursor-not-allowed'
         }`}
         title="Send message"
       >
-        <Send className="w-4 h-4" />
+        <Send className="w-4 h-4 translate-x-[-0.5px]" />
       </button>
     </form>
   );
@@ -1390,16 +1424,16 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
       textColor = 'text-amber-500 font-bold';
     } else if (isTypingNow) {
       text = 'Typing...';
-      textColor = 'text-cyan-500 dark:text-cyan-400 font-semibold animate-pulse';
+      textColor = 'text-[var(--brand-blue)] font-medium';
     } else if (u.current_channel === 'video-general' || u.current_channel === 'voice-general') {
       text = 'In General Voice';
-      textColor = 'text-cyan-500 dark:text-cyan-400 font-semibold';
+      textColor = 'text-[var(--brand-blue)] font-medium';
     } else if (u.current_channel && u.current_channel.startsWith('dm-')) {
       text = 'In Private Chat';
-      textColor = 'text-emerald-500 font-semibold';
+      textColor = 'text-emerald-600 dark:text-emerald-400 font-medium';
     } else if (!isGenericActivity) {
       text = rawActivity;
-      textColor = 'text-purple-500 font-semibold';
+      textColor = 'text-slate-600 dark:text-slate-300 font-medium';
     } else {
       text = 'In #general';
       textColor = 'text-slate-400 dark:text-slate-500';
@@ -1549,11 +1583,36 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
   const [fullscreenKey, setFullscreenKey] = useState<string | null>(null);
 
   const handleEnterFullscreen = useCallback((key: string) => {
+    if (key.startsWith('remote-cam:')) {
+      const peerId = key.slice('remote-cam:'.length);
+      const peer = voiceUsers.find((u: any) => u.id === peerId);
+      const camStream = remoteCameraStreams[peerId];
+      const hasLiveCam = Boolean(
+        peer &&
+        peer.has_video !== false &&
+        !peerCameraBlack[peerId] &&
+        camStream &&
+        camStream.getVideoTracks().some((t: MediaStreamTrack) => t.readyState === 'live' && t.enabled && !t.muted)
+      );
+      if (!hasLiveCam) return;
+    }
+    if (key.startsWith('remote-screen:')) {
+      const peerId = key.slice('remote-screen:'.length);
+      const peer = voiceUsers.find((u: any) => u.id === peerId);
+      const scrStream = remoteScreenStreams[peerId];
+      const hasLiveScreen = Boolean(
+        peer &&
+        peer.is_screen_sharing !== false &&
+        scrStream &&
+        scrStream.getVideoTracks().some((t: MediaStreamTrack) => t.readyState === 'live' && t.enabled && !t.muted)
+      );
+      if (!hasLiveScreen) return;
+    }
     setFullscreenKey((prev) => (prev === key ? null : key));
     if (typeof document !== 'undefined' && document.fullscreenEnabled && !document.fullscreenElement) {
       document.documentElement.requestFullscreen?.().catch(() => {});
     }
-  }, []);
+  }, [voiceUsers, remoteCameraStreams, remoteScreenStreams, peerCameraBlack]);
 
   const activeFullscreenMedia = useMemo(() => {
     if (!fullscreenKey || !isInVideo) return null;
@@ -1566,13 +1625,13 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
     if (fullscreenKey.startsWith('remote-cam:')) {
       const peerId = fullscreenKey.slice('remote-cam:'.length);
       const peer = voiceUsers.find((u: any) => u.id === peerId);
-      if (!peer) return null;
+      if (!peer || peer.has_video === false || peerCameraBlack[peerId]) return null;
       const camStream = remoteCameraStreams[peerId];
       const isLive = Boolean(
         camStream &&
-        camStream.getVideoTracks().some((t: MediaStreamTrack) => t.readyState === 'live' && t.enabled)
+        camStream.getVideoTracks().some((t: MediaStreamTrack) => t.readyState === 'live' && t.enabled && !t.muted)
       );
-      // When camera is not on, do not allow fullscreen
+      // When camera is off, muted, or frozen/black, never allow fullscreen
       if (!isLive || !camStream) return null;
       return {
         key: fullscreenKey,
@@ -1592,11 +1651,11 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
     if (fullscreenKey.startsWith('remote-screen:')) {
       const peerId = fullscreenKey.slice('remote-screen:'.length);
       const peer = voiceUsers.find((u: any) => u.id === peerId);
-      if (!peer) return null;
+      if (!peer || peer.is_screen_sharing === false) return null;
       const scrStream = remoteScreenStreams[peerId];
       const isLive = Boolean(
         scrStream &&
-        scrStream.getVideoTracks().some((t: MediaStreamTrack) => t.readyState === 'live' && t.enabled)
+        scrStream.getVideoTracks().some((t: MediaStreamTrack) => t.readyState === 'live' && t.enabled && !t.muted)
       );
       if (!isLive || !scrStream) return null;
       return {
@@ -1621,12 +1680,16 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
     voiceUsers,
     remoteCameraStreams,
     remoteScreenStreams,
-    remoteSpeaking
+    remoteSpeaking,
+    peerCameraBlack
   ]);
 
   useEffect(() => {
     if (fullscreenKey && !activeFullscreenMedia) {
       setFullscreenKey(null);
+      if (typeof document !== 'undefined' && document.fullscreenElement) {
+        document.exitFullscreen?.().catch(() => {});
+      }
     }
   }, [fullscreenKey, activeFullscreenMedia]);
 
@@ -2111,7 +2174,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
   };
 
   return (
-    <div className="flex flex-1 min-h-0 h-full w-full bg-white/90 dark:bg-slate-950/80 text-slate-900 dark:text-slate-100 font-sans antialiased overflow-hidden select-none transition-colors">
+    <div className="flex flex-1 min-h-0 h-full w-full bg-transparent text-slate-900 dark:text-slate-100 font-sans antialiased overflow-hidden select-none transition-colors">
       <audio ref={handRaiseAudioRef} src="/hand-raise.mp3" preload="auto" className="hidden" aria-hidden="true" />
       
       {/* Hidden Global File Input */}
@@ -2123,12 +2186,12 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
         accept="*"
       />
 
-      {/* LEFT NAVIGATION SIDEBAR - Desktop & Tablet view */}
-      <aside className="hidden md:flex w-60 lg:w-64 bg-slate-50/80 dark:bg-[#0e1015] border-r border-slate-200/70 dark:border-white/[0.07] flex-col justify-between shrink-0 overflow-hidden">
-        <div className="p-4 space-y-6 flex-1 min-h-0 overflow-y-auto">
+      {/* LEFT NAVIGATION SIDEBAR - Frosted Discord-inspired channel rail */}
+      <aside className="hidden md:flex w-60 lg:w-64 frost-glass border-r border-black/[0.06] dark:border-white/[0.07] flex-col justify-between shrink-0 overflow-hidden">
+        <div className="p-3.5 space-y-6 flex-1 min-h-0 overflow-y-auto">
           
           {/* Header Branding */}
-          <div className="flex items-center justify-center py-3 pb-4 border-b border-slate-200/70 dark:border-white/[0.07] shrink-0 w-full">
+          <div className="flex items-center justify-center py-2.5 shrink-0 w-full">
             <FrostHubLogo variant="community" size="md" />
           </div>
 
@@ -2137,7 +2200,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
             
             {/* Text Channels */}
             <div className="space-y-1">
-              <div className="px-3 text-xs font-medium text-slate-400 dark:text-slate-500">
+              <div className="px-3 pb-0.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
                 Text
               </div>
 
@@ -2145,17 +2208,17 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
               <button
                 type="button"
                 onClick={() => handleChannelSelect('text-general')}
-                className={`press w-full px-3 py-2.5 rounded-xl flex items-center justify-between transition-colors cursor-pointer ${
+                className={`press w-full px-3 py-2 rounded-2xl flex items-center justify-between transition-colors cursor-pointer ${
                   activeChannel === 'text-general'
-                    ? 'bg-slate-900/[0.08] dark:bg-white/[0.1] text-slate-950 dark:text-white font-semibold'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.05]'
+                    ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm'
+                    : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
                 }`}
               >
-                <div className="flex items-center gap-2.5">
-                  <Hash className={`w-4 h-4 ${activeChannel === 'text-general' ? 'text-[var(--brand-blue)]' : 'opacity-60'}`} />
-                  <span className="text-sm">general</span>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Hash className={`w-4 h-4 shrink-0 ${activeChannel === 'text-general' ? 'opacity-90' : 'opacity-60'}`} />
+                  <span className="text-[13.5px] truncate">general</span>
                 </div>
-                <span className="text-xs text-slate-400 dark:text-slate-500 tabular-nums">
+                <span className={`text-[11px] tabular-nums ${activeChannel === 'text-general' ? 'text-white/75 dark:text-zinc-600' : 'text-zinc-400 dark:text-zinc-500'}`}>
                   {messages.filter((m: any) => !m.channel_id || m.channel_id === 'text-general' || m.channel_id === 'general').length}
                 </span>
               </button>
@@ -2163,45 +2226,53 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
             {/* Voice Channels */}
             <div className="space-y-1">
-              <div className="px-3 text-xs font-medium text-slate-400 dark:text-slate-500 flex items-center justify-between">
+              <div className="px-3 pb-0.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500 flex items-center justify-between">
                 <span>Voice</span>
+                {(voiceUsers.length + (isInVideo ? 1 : 0)) > 0 && (
+                  <AnimatedShinyText className="text-[10px] font-semibold normal-case tracking-normal">
+                    Live
+                  </AnimatedShinyText>
+                )}
               </div>
 
               <button
                 type="button"
                 onClick={() => handleChannelSelect('video-general')}
-                className={`press w-full px-3 py-2.5 rounded-xl flex items-center justify-between transition-colors cursor-pointer ${
+                className={`press w-full px-3 py-2 rounded-2xl flex items-center justify-between transition-colors cursor-pointer ${
                   activeChannel === 'video-general'
-                    ? 'bg-slate-900/[0.08] dark:bg-white/[0.1] text-slate-950 dark:text-white font-semibold'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.05]'
+                    ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm'
+                    : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
                 }`}
               >
-                <div className="flex items-center gap-2.5">
-                  <Mic className={`w-4 h-4 ${activeChannel === 'video-general' ? 'text-[var(--brand-blue)]' : 'opacity-60'}`} />
-                  <span className="text-sm">General Voice</span>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Mic className={`w-4 h-4 shrink-0 ${activeChannel === 'video-general' ? 'text-emerald-400 dark:text-emerald-600' : 'opacity-60'}`} />
+                  <span className="text-[13.5px] truncate">General Voice</span>
                 </div>
-                <span className="text-xs text-slate-400 dark:text-slate-500 tabular-nums">
-                  {voiceUsers.length + (isInVideo ? 1 : 0)}
+                <span className={`inline-flex items-center gap-1 text-[11px] tabular-nums ${activeChannel === 'video-general' ? 'text-white/80 dark:text-zinc-600' : 'text-zinc-400 dark:text-zinc-500'}`}>
+                  {(voiceUsers.length + (isInVideo ? 1 : 0)) > 0 && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  )}
+                  <NumberTicker value={voiceUsers.length + (isInVideo ? 1 : 0)} />
                 </span>
               </button>
             </div>
           </div>
         </div>
 
-        {/* CURRENT USER FOOTER */}
-        <div className="p-3 bg-white/80 dark:bg-[#0e1015] border-t border-slate-200/70 dark:border-white/[0.07] shrink-0">
-          <div className="flex items-center justify-between gap-1">
+        {/* CURRENT USER FLOATING PROFILE CARD (Discord-inspired) */}
+        <div className="p-2.5 shrink-0">
+          <div className="frost-popover rounded-2xl p-2 flex items-center justify-between gap-1.5">
             <div
               onClick={() => setIsProfileModalOpen(true)}
-              className="flex items-center gap-2.5 min-w-0 cursor-pointer p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-white/[0.05] transition-colors flex-1"
+              className="flex items-center gap-2.5 min-w-0 cursor-pointer p-1 rounded-xl hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors flex-1"
             >
               <div className="relative shrink-0">
                 {renderAvatar(currentUser, 'w-9 h-9 text-xs')}
-                <div className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#0e1015]" />
+                <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#141418]" />
               </div>
 
               <div className="min-w-0">
-                <div className="font-semibold text-slate-900 dark:text-white text-[13px] truncate leading-tight">
+                <div className="font-semibold text-zinc-900 dark:text-white text-[13px] truncate leading-tight">
                   {currentUser.username}
                 </div>
                 <div className="mt-0.5 leading-tight">
@@ -2210,42 +2281,41 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
               </div>
             </div>
 
-            <div className="flex items-center gap-1">
-              <motion.button
-                whileHover={{ scale: 1.1 }}
-                whileTap={{ scale: 0.9 }}
-                onClick={toggleMute}
-                className={`p-2 rounded-xl transition-all cursor-pointer ${
-                  isMuted ? 'text-red-600 bg-red-50 dark:bg-red-900/30 hover:bg-red-100 dark:hover:bg-red-900/50' : 'text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-                title={isMuted ? 'Unmute' : 'Mute'}
-              >
-                {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-              </motion.button>
-            </div>
+            <motion.button
+              whileTap={{ scale: 0.9 }}
+              onClick={toggleMute}
+              className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                isMuted
+                  ? 'text-white bg-rose-500 hover:bg-rose-600'
+                  : 'text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.09]'
+              }`}
+              title={isMuted ? 'Unmute' : 'Mute'}
+            >
+              {isMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+            </motion.button>
           </div>
         </div>
 
       </aside>
 
       {/* MAIN CONTENT AREA */}
-      <main className="flex-1 flex flex-col bg-white dark:bg-[#0b0d11] min-w-0 min-h-0 relative overflow-hidden">
+      <main className="flex-1 flex flex-col bg-transparent min-w-0 min-h-0 relative overflow-hidden">
         
         {/* TEXT CHANNEL & PRIVATE CHAT VIEW */}
         {(activeChannel === 'text-general' || activeChannel.startsWith('dm-')) && (
           <div className="flex-1 min-h-0 flex overflow-hidden">
             
             {/* Center Chat Messages Column */}
-            <div className="flex-1 min-h-0 flex flex-col min-w-0 relative overflow-hidden">
+            <div className="flex-1 min-h-0 flex flex-col min-w-0 relative overflow-hidden bg-white/55 dark:bg-[#09090b]/55">
               
-              {/* Top Header */}
-              <header className="h-14 px-3 sm:px-6 border-b border-slate-200/70 dark:border-white/[0.07] flex items-center justify-between bg-white/95 dark:bg-[#0b0d11]/95 shrink-0 gap-2 sm:gap-4">
+              {/* Frosted Top Header */}
+              <header className="h-14 px-4 sm:px-6 frost-bar border-b border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between shrink-0 gap-2 sm:gap-4">
                 <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                   {/* Mobile Channels button */}
                   <button
                     type="button"
                     onClick={() => setIsMobileChannelsOpen(true)}
-                    className="md:hidden min-w-[36px] min-h-[36px] flex items-center justify-center p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0"
+                    className="md:hidden min-w-[36px] min-h-[36px] flex items-center justify-center p-2 rounded-full text-zinc-500 hover:text-zinc-950 dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0"
                     title="Open Channels"
                   >
                     <Menu className="w-5 h-5" />
@@ -2253,35 +2323,39 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
                   {activeChannel.startsWith('dm-') ? (
                     <>
-                      <MessageCircle className="w-4 h-4 text-emerald-500 shrink-0" />
-                      <span className="font-semibold text-slate-900 dark:text-white text-sm sm:text-[15px] truncate">Private chat</span>
+                      <div className="w-7 h-7 rounded-xl bg-emerald-500/15 flex items-center justify-center text-emerald-500 shrink-0">
+                        <MessageCircle className="w-3.5 h-3.5" />
+                      </div>
+                      <span className="font-semibold text-zinc-950 dark:text-white text-sm sm:text-[15px] truncate">Private chat</span>
                     </>
                   ) : (
                     <>
-                      <Hash className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0" />
-                      <span className="font-semibold text-slate-900 dark:text-white text-sm sm:text-[15px] truncate">general</span>
+                      <div className="w-7 h-7 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] flex items-center justify-center text-zinc-600 dark:text-zinc-300 shrink-0">
+                        <Hash className="w-3.5 h-3.5" />
+                      </div>
+                      <span className="font-semibold text-zinc-950 dark:text-white text-sm sm:text-[15px] truncate">general</span>
                     </>
                   )}
                   <button
                     type="button"
                     onClick={() => setIsMobileMembersOpen(true)}
-                    className="px-2 py-1 rounded-lg text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer tabular-nums"
+                    className="frost-control px-2.5 py-1 rounded-full text-[11.5px] font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer tabular-nums"
                     title="View online members"
                   >
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                    <span>{users.length} online</span>
+                    <span><NumberTicker value={users.length} /> online</span>
                   </button>
                 </div>
 
-                <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                   {/* Mobile Search Toggle */}
                   <button
                     type="button"
                     onClick={() => setIsMobileSearchOpen((prev) => !prev)}
-                    className={`sm:hidden min-w-[36px] min-h-[36px] flex items-center justify-center p-2 rounded-xl transition-colors cursor-pointer ${
+                    className={`sm:hidden min-w-[36px] min-h-[36px] flex items-center justify-center p-2 rounded-full transition-colors cursor-pointer ${
                       isMobileSearchOpen || messageSearch
-                        ? 'text-[var(--brand-blue)] bg-[var(--brand-blue)]/10'
-                        : 'text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06]'
+                        ? 'text-white bg-zinc-900 dark:bg-white dark:text-zinc-950'
+                        : 'text-zinc-500 hover:text-zinc-950 dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
                     }`}
                     title="Search messages"
                   >
@@ -2290,19 +2364,19 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
                   {/* Desktop/Tablet Search Input */}
                   <div className="relative hidden sm:block">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input 
                       type="text"
                       value={messageSearch}
                       onChange={(e) => setMessageSearch(e.target.value)}
                       placeholder="Search messages"
-                      className="bg-slate-100/80 dark:bg-white/[0.05] border border-transparent focus:border-[var(--brand-blue)]/60 focus:bg-white dark:focus:bg-[#13161e] text-base md:text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 rounded-xl pl-8 pr-7 py-1.5 w-36 md:w-44 lg:w-52 focus:outline-none transition-all"
+                      className="frost-control text-base md:text-xs text-zinc-900 dark:text-white placeholder-zinc-400 dark:placeholder-zinc-500 rounded-full pl-8 pr-7 py-1.5 w-36 md:w-44 lg:w-52 focus:outline-none focus:border-[var(--brand-blue)]/55 transition-colors"
                     />
                     {messageSearch && (
                       <button
                         type="button"
                         onClick={() => setMessageSearch('')}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-zinc-400 hover:text-zinc-800 dark:hover:text-white cursor-pointer"
                         title="Clear search"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -2314,11 +2388,11 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                   <button
                     type="button"
                     onClick={() => setIsMobileMembersOpen(true)}
-                    className="lg:hidden min-w-[36px] min-h-[36px] flex items-center justify-center p-2 rounded-xl text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer gap-1 text-xs font-medium"
+                    className="lg:hidden min-w-[36px] min-h-[36px] flex items-center justify-center p-2 rounded-full text-zinc-500 hover:text-zinc-950 dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer gap-1 text-xs font-medium"
                     title="View members"
                   >
                     <Users className="w-4 h-4" />
-                    <span className="hidden sm:inline text-xs text-slate-400 tabular-nums">{users.length}</span>
+                    <span className="hidden sm:inline text-xs text-zinc-400 tabular-nums">{users.length}</span>
                   </button>
                 </div>
               </header>
@@ -2355,7 +2429,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                 className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-5 md:p-6 space-y-4 sm:space-y-6"
               >
                 {messageSearch.trim() && (
-                  <div className="sticky top-0 z-10 flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-slate-100/95 dark:bg-[#141720]/95 backdrop-blur border border-slate-200/80 dark:border-white/[0.08] text-xs">
+                  <div className="sticky top-0 z-10 flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-[#141720] border border-slate-200/80 dark:border-white/[0.08] text-xs">
                     <span className="font-medium text-slate-700 dark:text-slate-200 truncate">
                       {activeChannelMessages.length} {activeChannelMessages.length === 1 ? 'match' : 'matches'} for &ldquo;{messageSearch}&rdquo;
                     </span>
@@ -2515,8 +2589,8 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                               </div>
                               <div className="h-1 w-full bg-slate-200 dark:bg-white/[0.08] rounded-full overflow-hidden">
                                 <div
-                                  className="h-full bg-[var(--brand-blue)] transition-all duration-150 rounded-full"
-                                  style={{ width: `${msg.upload_progress ?? 0}%` }}
+                                  className="h-full w-full bg-[var(--brand-blue)] origin-left transition-transform duration-150 rounded-full"
+                                  style={{ transform: `scaleX(${(msg.upload_progress ?? 0) / 100})` }}
                                 />
                               </div>
                             </div>
@@ -2615,8 +2689,8 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                           </div>
                           <div className="h-1 w-full bg-slate-200 dark:bg-white/[0.08] rounded-full overflow-hidden">
                             <div 
-                              className="h-full bg-[var(--brand-blue)] transition-all duration-150 rounded-full" 
-                              style={{ width: `${pendingFile.uploadProgress}%` }} 
+                              className="h-full w-full bg-[var(--brand-blue)] origin-left transition-transform duration-150 rounded-full" 
+                              style={{ transform: `scaleX(${pendingFile.uploadProgress / 100})` }} 
                             />
                           </div>
                         </div>
@@ -2644,7 +2718,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
               {/* GIPHY POPOVER MODAL */}
               {isGiphyOpen && (
-                <div className="absolute bottom-16 sm:bottom-20 left-2 right-2 sm:left-4 sm:right-4 z-50 bg-white dark:bg-[#13161e] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl shadow-2xl p-3 sm:p-4 max-w-xl mx-auto max-h-[min(60dvh,26rem)] flex flex-col space-y-2.5 sm:space-y-3">
+                <div className="frost-popover absolute bottom-16 sm:bottom-20 left-2 right-2 sm:left-4 sm:right-4 z-50 rounded-2xl p-3 sm:p-4 max-w-xl mx-auto max-h-[min(60dvh,26rem)] flex flex-col space-y-2.5 sm:space-y-3">
                   
                   {/* Modal Header */}
                   <div className="flex items-center justify-between pb-2 border-b border-slate-200/70 dark:border-white/[0.07] shrink-0">
@@ -2668,7 +2742,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                         setActiveCategoryLabel('');
                       }}
                       placeholder="Search GIFs..."
-                      className="w-full bg-slate-100/80 dark:bg-white/[0.05] border border-transparent focus:border-[var(--brand-blue)]/60 text-base md:text-xs text-slate-900 dark:text-white placeholder-slate-400 rounded-xl pl-10 pr-9 py-2.5 focus:outline-none transition-all"
+                      className="w-full bg-slate-100/80 dark:bg-white/[0.05] border border-transparent focus:border-[var(--brand-blue)]/60 text-base md:text-xs text-slate-900 dark:text-white placeholder-slate-400 rounded-xl pl-10 pr-9 py-2.5 focus:outline-none transition-colors"
                       autoFocus
                     />
                     {giphySearch && (
@@ -2740,7 +2814,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                 </div>
               )}
 
-              <div className="px-2.5 sm:px-4 pb-2.5 sm:pb-4 pt-0 shrink-0">
+              <div className="px-2.5 sm:px-4 pb-[calc(4.25rem+env(safe-area-inset-bottom))] lg:pb-4 pt-0 shrink-0">
                 {/* Active Typing Indicator Bar */}
                 <AnimatePresence>
                   {typingUsers.length > 0 && (
@@ -2751,11 +2825,11 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                       transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
                       className="px-2 pb-2 flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400 overflow-hidden select-none"
                     >
-                      {/* Animated Bouncing Dots */}
+                      {/* Calm Pulsing Dots */}
                       <span className="flex items-center gap-1 shrink-0">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--brand-blue)] animate-bounce" style={{ animationDelay: '0ms' }} />
-                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--brand-blue)] animate-bounce" style={{ animationDelay: '150ms' }} />
-                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--brand-blue)] animate-bounce" style={{ animationDelay: '300ms' }} />
+                        <span className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-slate-500 animate-pulse" style={{ animationDelay: '0ms' }} />
+                        <span className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-slate-500 animate-pulse" style={{ animationDelay: '180ms' }} />
+                        <span className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-slate-500 animate-pulse" style={{ animationDelay: '360ms' }} />
                       </span>
 
                       {/* Formatted Typing String */}
@@ -2791,32 +2865,33 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
             </div>
 
             {/* Right Sidebar: Member List - Desktop */}
-            <aside className="hidden lg:flex w-60 bg-slate-50/80 dark:bg-[#0e1015] border-l border-slate-200/70 dark:border-white/[0.07] p-4 flex-col shrink-0 overflow-hidden">
+            <aside className="hidden lg:flex w-60 frost-glass border-l border-black/[0.06] dark:border-white/[0.07] p-4 flex-col shrink-0 overflow-hidden">
               
               {/* Online Members Header */}
-              <div className="shrink-0 pb-3 flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.07]">
-                <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
-                  Online · {users.length}
+              <div className="shrink-0 pb-3 flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.07]">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 tabular-nums flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  Online · <NumberTicker value={users.length} />
                 </span>
               </div>
 
               {/* Scrollable Member List */}
               <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pt-3 pr-1">
                 {users.map((u: any) => (
-                  <div key={u.id} className="group flex items-center gap-2.5 p-2 rounded-xl hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors">
+                  <div key={u.id} className="group flex items-center gap-2.5 p-2 rounded-2xl hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors">
                     <div className="relative shrink-0">
                       {renderAvatar(u, 'w-8 h-8 text-xs')}
-                      <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-slate-50 dark:ring-[#0e1015]" />
+                      <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#111319]" />
                     </div>
 
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span className="font-semibold text-slate-900 dark:text-white text-[13px] truncate">
+                        <span className="font-semibold text-zinc-900 dark:text-white text-[13px] truncate">
                           {u.username}
                         </span>
                         {u.is_hand_raised && <Hand className="w-3 h-3 text-amber-500 shrink-0" />}
                         {u.id === currentUser.id && (
-                          <span className="text-[11px] text-slate-400 dark:text-slate-500 font-normal shrink-0">
+                          <span className="text-[10.5px] text-zinc-400 dark:text-zinc-500 font-medium shrink-0">
                             you
                           </span>
                         )}
@@ -2832,10 +2907,10 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
             {isMobileMembersOpen && (
               <div className="fixed inset-0 z-[250] lg:hidden flex justify-end animate-in fade-in duration-200">
                 <div 
-                  className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+                  className="fixed inset-0 bg-black/60"
                   onClick={() => setIsMobileMembersOpen(false)}
                 />
-                <aside className="relative w-72 max-w-[85vw] h-full bg-white dark:bg-[#0e1015] border-l border-slate-200/80 dark:border-white/[0.08] p-4 flex flex-col z-10 shadow-2xl animate-in slide-in-from-right duration-200">
+                <aside className="relative frost-modal w-72 max-w-[85vw] h-full border-l border-black/[0.08] dark:border-white/[0.08] p-4 flex flex-col z-10 shadow-2xl animate-in slide-in-from-right duration-200">
                   <div className="shrink-0 pb-3 flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.07]">
                     <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
                       Online · {users.length}
@@ -2885,29 +2960,32 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
         {activeChannel === 'video-general' && (
           <div className="flex-1 min-h-0 flex overflow-hidden">
             
-            {/* Main Stage Area */}
-            <div className="flex-1 min-h-0 flex flex-col bg-slate-50 dark:bg-[#0b0d11] relative overflow-hidden transition-colors">
+            {/* Main Stage Area — Google Meet + Discord Frosted Room */}
+            <div className="flex-1 min-h-0 flex flex-col bg-[radial-gradient(ellipse_at_50%_0%,rgba(59,130,246,0.08),transparent_58%)] dark:bg-[radial-gradient(ellipse_at_50%_0%,rgba(16,185,129,0.08),transparent_55%)] relative overflow-hidden transition-colors">
               
-              {/* Top Header */}
-              <div className="h-14 px-3 sm:px-6 border-b border-slate-200/70 dark:border-white/[0.07] bg-white/95 dark:bg-[#0b0d11]/95 flex items-center justify-between shrink-0 gap-2 transition-colors">
+              {/* Frosted Top Header */}
+              <div className="h-14 px-3 sm:px-6 frost-bar border-b border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between shrink-0 gap-2 transition-colors">
                 <div className="flex items-center gap-2.5 min-w-0">
                   {/* Mobile Channels button */}
                   <button
                     type="button"
                     onClick={() => setIsMobileChannelsOpen(true)}
-                    className="md:hidden p-2 rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0"
+                    className="md:hidden p-2 rounded-full text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0"
                     title="Open Channels"
                   >
                     <Menu className="w-5 h-5" />
                   </button>
 
-                  <div className="w-8 h-8 rounded-xl bg-[var(--brand-blue)]/10 flex items-center justify-center text-[var(--brand-blue)] shrink-0">
+                  <div className="w-8 h-8 rounded-full bg-emerald-500/15 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0">
                     <Mic className="w-4 h-4" />
                   </div>
-                  <div className="min-w-0 flex items-baseline gap-2">
-                    <span className="font-semibold text-slate-900 dark:text-white text-sm sm:text-[15px] truncate">General Voice</span>
-                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                      {voiceUsers.length + (isInVideo ? 1 : 0)} connected
+                  <div className="min-w-0 flex items-center gap-2">
+                    <span className="font-semibold text-zinc-950 dark:text-white text-sm sm:text-[15px] truncate">General Voice</span>
+                    <span className="frost-control hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium text-zinc-600 dark:text-zinc-300 tabular-nums shrink-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      <AnimatedShinyText className="font-semibold">Live</AnimatedShinyText>
+                      <span className="text-zinc-400">·</span>
+                      <NumberTicker value={voiceUsers.length + (isInVideo ? 1 : 0)} />
                     </span>
                   </div>
                 </div>
@@ -2915,13 +2993,13 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                 <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                   <button
                     onClick={toggleScreenShare}
-                    className={`press px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    className={`press px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
                       isScreenSharing
-                        ? 'bg-[var(--brand-blue)] text-white'
-                        : 'bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-white/[0.1]'
+                        ? 'bg-[var(--brand-blue)] text-white shadow-sm'
+                        : 'frost-control text-zinc-700 dark:text-zinc-200 hover:text-zinc-950 dark:hover:text-white'
                     }`}
                   >
-                    <Monitor className="w-4 h-4" />
+                    <Monitor className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">{isScreenSharing ? 'Stop sharing' : 'Share screen'}</span>
                   </button>
 
@@ -2929,7 +3007,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                   <button
                     type="button"
                     onClick={() => setIsMobileMembersOpen(true)}
-                    className="lg:hidden p-2 rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer flex items-center gap-1 text-xs font-medium tabular-nums"
+                    className="lg:hidden p-2 rounded-full text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer flex items-center gap-1 text-xs font-medium tabular-nums"
                     title="View members"
                   >
                     <Users className="w-4 h-4" />
@@ -2965,7 +3043,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
               )}
 
               {/* Voice / Video Stage Grid */}
-              <div className="flex-1 min-h-0 p-3 sm:p-6 pb-24 sm:pb-28 flex flex-col items-center justify-start sm:justify-center overflow-y-auto">
+              <div className="flex-1 min-h-0 p-3 sm:p-6 pb-[calc(7.5rem+env(safe-area-inset-bottom))] lg:pb-28 flex flex-col items-center justify-start sm:justify-center overflow-y-auto">
                 
                 {isInVideo ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-center justify-center gap-3 sm:gap-6 w-full max-w-6xl my-auto p-1 sm:p-2">
@@ -2982,12 +3060,12 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                       return (
                         <>
                           {isLocalCameraActive && (
-                            <div className={`relative mx-auto rounded-3xl overflow-hidden bg-white dark:bg-slate-900 border transition-all duration-300 flex flex-col items-center justify-center shadow-2xl ${
+                            <div className={`relative mx-auto rounded-3xl overflow-hidden bg-zinc-900 border transition-[border-color,box-shadow] duration-150 flex flex-col items-center justify-center shadow-xl ${
                               isLocalDisplayingVideo && localIsVertical 
                                 ? 'aspect-[9/16] w-full max-w-[260px] sm:max-w-[320px] max-h-[520px]' 
-                                : 'aspect-video w-full max-w-[500px]'
+                                : 'aspect-video w-full max-w-[540px]'
                             } ${
-                              isUserSpeaking(currentUser.id) ? 'border-amber-500 shadow-[0_0_25px_rgba(245,158,11,0.3)]' : 'border-slate-200 dark:border-slate-800'
+                              isUserSpeaking(currentUser.id) ? 'border-emerald-400 ring-2 ring-emerald-400/50 shadow-[0_0_28px_rgba(16,185,129,0.28)]' : 'border-white/[0.12]'
                             }`}>
                               <LocalVideoPlayer 
                                 stream={cameraStream} 
@@ -3001,15 +3079,15 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
                               {/* Orientation Badge */}
                               {isLocalDisplayingVideo && (
-                                <div className="absolute top-3 right-3 px-2.5 py-1 rounded-xl bg-slate-950/70 backdrop-blur-md border border-white/10 text-white text-[11px] font-bold flex items-center gap-1.5 z-20 shadow-lg pointer-events-none">
+                                <div className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/10 text-white/90 text-[11px] font-medium flex items-center gap-1.5 z-20 pointer-events-none">
                                   {localIsVertical ? (
                                     <>
-                                      <Smartphone className="w-3.5 h-3.5 text-amber-400" />
+                                      <Smartphone className="w-3 h-3" />
                                       <span>Portrait</span>
                                     </>
                                   ) : (
                                     <>
-                                      <Monitor className="w-3.5 h-3.5 text-cyan-300" />
+                                      <Monitor className="w-3 h-3" />
                                       <span>Landscape</span>
                                     </>
                                   )}
@@ -3018,46 +3096,65 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
                               {/* Hand Raised Indicator */}
                               {currentUser.is_hand_raised && (
-                                <div className="absolute top-3 left-3 px-2.5 py-1 rounded-xl bg-amber-500/90 backdrop-blur-md border border-amber-400 text-white text-[11px] font-bold flex items-center gap-1.5 z-20 shadow-lg pointer-events-none animate-bounce">
+                                <div className="absolute top-3 left-3 px-3 py-1 rounded-full bg-amber-400 text-zinc-950 text-[11px] font-semibold flex items-center gap-1.5 z-20 pointer-events-none shadow-md">
                                   <Hand className="w-3.5 h-3.5" />
-                                  <span>Hand Raised</span>
+                                  <span>Hand raised</span>
                                 </div>
                               )}
 
-                              {/* Bottom-Left Overlay */}
-                              <div className="absolute inset-x-0 bottom-0 p-3 sm:p-4 bg-gradient-to-t from-slate-950/90 via-slate-950/40 to-transparent flex items-end justify-between z-20 pointer-events-none">
-                                <div className="text-xs sm:text-sm font-extrabold text-white truncate">
-                                  {currentUser.username} {isLocalDisplayingVideo ? '(You - Camera)' : '(You)'}
+                              {/* Google Meet-style bottom-left frosted name pill */}
+                              <div className="absolute inset-x-0 bottom-0 p-3 sm:p-3.5 flex items-center justify-between gap-2 z-20 pointer-events-none">
+                                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/10 text-xs font-semibold text-white truncate">
+                                  {isUserSpeaking(currentUser.id) && (
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                                  )}
+                                  <span className="truncate">{currentUser.username} <span className="text-white/65 font-normal">· You</span></span>
                                 </div>
-                                {isMuted && <MicOff className="w-4 h-4 text-red-400 shrink-0" />}
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {isMuted && (
+                                    <span className="w-7 h-7 rounded-full bg-rose-500/90 text-white flex items-center justify-center shadow-sm">
+                                      <MicOff className="w-3.5 h-3.5" aria-label="Muted" />
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             </div>
                           )}
 
-                          {/* Avatar Tile (shown when camera is completely off) */}
+                          {/* Avatar Tile (shown when camera is off) — Discord/Meet calm frosted stage card */}
                           {!isLocalCameraActive && (
-                            <div className={`relative mx-auto rounded-3xl overflow-hidden bg-white dark:bg-slate-900 border transition-all duration-300 flex flex-col items-center justify-center shadow-xl aspect-video w-full max-w-[500px] ${
-                              isUserSpeaking(currentUser.id) ? 'border-amber-500 shadow-[0_0_25px_rgba(245,158,11,0.3)]' : 'border-slate-200 dark:border-slate-800'
+                            <div className={`relative mx-auto rounded-3xl overflow-hidden bg-gradient-to-b from-white to-zinc-100/90 dark:from-[#181b24] dark:to-[#11131a] border transition-[border-color,box-shadow] duration-150 flex flex-col items-center justify-center gap-3.5 aspect-video w-full max-w-[540px] shadow-lg ${
+                              isUserSpeaking(currentUser.id) ? 'border-emerald-400 ring-2 ring-emerald-400/50 shadow-[0_0_28px_rgba(16,185,129,0.22)]' : 'border-black/[0.07] dark:border-white/[0.09]'
                             }`}>
-                              <div className="relative flex items-center justify-center">
-                                <div className={`transition-all ${isUserSpeaking(currentUser.id) ? 'ring-4 ring-amber-500 rounded-2xl shadow-[0_0_30px_#f59e0b]' : ''}`}>
-                                  {renderAvatar(currentUser, 'w-20 h-20 sm:w-28 sm:h-28 text-2xl sm:text-3xl')}
-                                </div>
+                              <div className={`transition-shadow duration-150 rounded-full ${isUserSpeaking(currentUser.id) ? 'ring-4 ring-emerald-400/60 ring-offset-4 ring-offset-white dark:ring-offset-[#151821]' : ''}`}>
+                                {renderAvatar(currentUser, 'w-20 h-20 sm:w-24 sm:h-24 text-2xl sm:text-3xl shadow-md')}
                               </div>
 
                               {/* Hand Raised Indicator */}
                               {currentUser.is_hand_raised && (
-                                <div className="absolute top-3 left-3 px-2.5 py-1 rounded-xl bg-amber-500/90 backdrop-blur-md border border-amber-400 text-white text-[11px] font-bold flex items-center gap-1.5 z-20 shadow-lg pointer-events-none animate-bounce">
+                                <div className="absolute top-3 left-3 px-3 py-1 rounded-full bg-amber-400 text-zinc-950 text-[11px] font-semibold flex items-center gap-1.5 z-20 pointer-events-none shadow-md">
                                   <Hand className="w-3.5 h-3.5" />
-                                  <span>Hand Raised</span>
+                                  <span>Hand raised</span>
                                 </div>
                               )}
-                              {/* Bottom-Left Overlay */}
-                              <div className="absolute inset-x-0 bottom-0 p-4 bg-gradient-to-t from-slate-950/80 via-slate-950/30 to-transparent flex items-end justify-between z-20 pointer-events-none">
-                                <div className="text-sm font-extrabold text-white">
-                                  {currentUser.username} (You)
+                              {/* Meet-style Name Pill */}
+                              <div className="absolute inset-x-0 bottom-0 p-3 sm:p-3.5 flex items-center justify-between gap-2 z-20 pointer-events-none">
+                                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/10 text-xs font-semibold text-white truncate">
+                                  {isUserSpeaking(currentUser.id) && (
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                                  )}
+                                  <span className="truncate">{currentUser.username} <span className="text-white/65 font-normal">· You</span></span>
                                 </div>
-                                {isMuted && <MicOff className="w-4 h-4 text-red-400" />}
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span className="w-7 h-7 rounded-full bg-black/45 backdrop-blur-md text-white/80 flex items-center justify-center">
+                                    <VideoOff className="w-3.5 h-3.5" aria-label="Camera off" />
+                                  </span>
+                                  {isMuted && (
+                                    <span className="w-7 h-7 rounded-full bg-rose-500/90 text-white flex items-center justify-center shadow-sm">
+                                      <MicOff className="w-3.5 h-3.5" aria-label="Muted" />
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             </div>
                           )}
@@ -3067,26 +3164,27 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
                     {/* Local Screen Share Tile */}
                     {isScreenSharing && (
-                      <div className="relative rounded-3xl overflow-hidden bg-white dark:bg-[#13161e] border border-[var(--brand-blue)]/40 transition-all duration-300 flex flex-col items-center justify-center shadow-lg aspect-video w-full max-w-[500px]">
+                      <div className="relative mx-auto rounded-3xl overflow-hidden bg-gradient-to-b from-white to-zinc-100/90 dark:from-[#181b24] dark:to-[#11131a] border border-[var(--brand-blue)]/40 ring-2 ring-[var(--brand-blue)]/20 transition-[border-color,box-shadow] duration-200 flex flex-col items-center justify-center shadow-xl aspect-video w-full max-w-[540px]">
                         <div className="flex flex-col items-center justify-center gap-3.5 text-[var(--brand-blue)]">
-                          <div className="w-14 h-14 rounded-2xl bg-[var(--brand-blue)]/10 flex items-center justify-center">
-                            <Monitor className="w-7 h-7" />
+                          <div className="w-16 h-16 rounded-2xl bg-[var(--brand-blue)]/10 border border-[var(--brand-blue)]/20 flex items-center justify-center shadow-sm">
+                            <Monitor className="w-8 h-8" />
                           </div>
                           <div className="text-center px-4">
-                            <span className="text-base font-semibold text-slate-900 dark:text-white block">Sharing your screen</span>
-                            <span className="text-xs text-slate-500 dark:text-slate-400 mt-1 block">Visible to everyone in the room</span>
+                            <span className="text-base font-semibold text-zinc-900 dark:text-white block">Sharing your screen</span>
+                            <span className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 block">Visible to everyone in the room</span>
                           </div>
                         </div>
 
-                        <div className="absolute inset-x-0 bottom-0 p-4 bg-gradient-to-t from-black/80 via-black/35 to-transparent flex items-end justify-between z-20 pointer-events-auto">
-                          <div className="text-sm font-semibold text-white flex items-center gap-2">
-                            <Monitor className="w-4 h-4 text-white/80" />
+                        <div className="absolute inset-x-0 bottom-0 p-3 sm:p-3.5 flex items-center justify-between gap-2 z-20 pointer-events-auto">
+                          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/10 text-xs font-semibold text-white">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[var(--brand-blue)] animate-pulse shrink-0" />
+                            <Monitor className="w-3.5 h-3.5 text-white/80 shrink-0" />
                             <span>Your screen</span>
                           </div>
                           <button
                             type="button"
                             onClick={toggleScreenShare}
-                            className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-semibold text-xs transition-colors cursor-pointer"
+                            className="px-3.5 py-1.5 rounded-full bg-rose-500 hover:bg-rose-600 text-white font-semibold text-xs transition-colors shadow-md cursor-pointer"
                           >
                             Stop sharing
                           </button>
@@ -3101,12 +3199,14 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                       const scrStream = remoteScreenStreams[u.id];
 
                       const hasCamera = Boolean(
+                        u.has_video !== false &&
                         camStream &&
-                        camStream.getVideoTracks().some((t: MediaStreamTrack) => t.readyState === 'live' && t.enabled)
+                        camStream.getVideoTracks().some((t: MediaStreamTrack) => t.readyState === 'live' && t.enabled && !t.muted)
                       );
                       const hasScreen = Boolean(
+                        u.is_screen_sharing !== false &&
                         scrStream &&
-                        scrStream.getVideoTracks().some((t: MediaStreamTrack) => t.readyState === 'live' && t.enabled)
+                        scrStream.getVideoTracks().some((t: MediaStreamTrack) => t.readyState === 'live' && t.enabled && !t.muted)
                       );
                       const isPeerCameraVertical = Boolean(peerOrientations[`${u.id}-camera`] || (globalChat as any)?.peerOrientations?.[`${u.id}-camera`]);
                       const isPeerCameraBlack = Boolean(peerCameraBlack[u.id]);
@@ -3114,16 +3214,18 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
                       return (
                         <React.Fragment key={u.id}>
-                          {/* Dedicated Remote Camera Tile (when camera is on) */}
+                          {/* Dedicated Remote Camera Tile (only mounted when camera is genuinely live and unmuted) */}
                           {hasCamera && (
                             <div 
-                              onDoubleClick={() => handleEnterFullscreen(`remote-cam:${u.id}`)}
-                              className={`relative mx-auto rounded-3xl overflow-hidden bg-white dark:bg-slate-900 border transition-all duration-300 flex flex-col items-center justify-center shadow-2xl cursor-pointer ${
+                              onDoubleClick={isPeerDisplayingVideo ? () => handleEnterFullscreen(`remote-cam:${u.id}`) : undefined}
+                              className={`relative mx-auto rounded-3xl overflow-hidden bg-zinc-900 border transition-[border-color,box-shadow] duration-150 flex flex-col items-center justify-center shadow-xl ${
+                              isPeerDisplayingVideo ? 'cursor-pointer' : ''
+                            } ${
                               isPeerDisplayingVideo && isPeerCameraVertical 
                                 ? 'aspect-[9/16] w-full max-w-[260px] sm:max-w-[320px] max-h-[520px]' 
-                                : 'aspect-video w-full max-w-[500px]'
+                                : 'aspect-video w-full max-w-[540px]'
                             } ${
-                              isPeerSpeaking ? 'border-amber-500 shadow-[0_0_25px_rgba(245,158,11,0.3)]' : 'border-slate-200 dark:border-slate-800'
+                              isPeerSpeaking ? 'border-emerald-400 ring-2 ring-emerald-400/50 shadow-[0_0_28px_rgba(16,185,129,0.28)]' : 'border-white/[0.12]'
                             }`}>
                               <RemoteVideoPlayer 
                                 stream={camStream} 
@@ -3133,22 +3235,22 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                                 renderAvatar={renderAvatar}
                                 onOrientationChange={(vert) => setPeerOrientations((prev) => (prev[`${u.id}-camera`] === vert ? prev : { ...prev, [`${u.id}-camera`]: vert }))}
                                 onBlackStateChange={(isBlack) => setPeerCameraBlack((prev) => (prev[u.id] === isBlack ? prev : { ...prev, [u.id]: isBlack }))}
-                                onToggleFullscreen={() => handleEnterFullscreen(`remote-cam:${u.id}`)}
+                                onToggleFullscreen={isPeerDisplayingVideo ? () => handleEnterFullscreen(`remote-cam:${u.id}`) : undefined}
                                 isScreen={false}
                                 isSpeaking={isPeerSpeaking}
                               />
 
                               {/* Orientation Badge (shifted left of fullscreen button) */}
                               {isPeerDisplayingVideo && (
-                                <div className="absolute top-3 right-14 px-2.5 py-1 rounded-xl bg-slate-950/70 backdrop-blur-md border border-white/10 text-white text-[11px] font-bold flex items-center gap-1.5 z-20 shadow-lg pointer-events-none">
+                                <div className="absolute top-3 right-13 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/10 text-white/90 text-[11px] font-medium flex items-center gap-1.5 z-20 pointer-events-none">
                                   {isPeerCameraVertical ? (
                                     <>
-                                      <Smartphone className="w-3.5 h-3.5 text-amber-400" />
+                                      <Smartphone className="w-3 h-3" />
                                       <span>Portrait</span>
                                     </>
                                   ) : (
                                     <>
-                                      <Monitor className="w-3.5 h-3.5 text-cyan-300" />
+                                      <Monitor className="w-3 h-3" />
                                       <span>Landscape</span>
                                     </>
                                   )}
@@ -3157,17 +3259,32 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
                               {/* Hand Raised Indicator */}
                               {u.is_hand_raised && (
-                                <div className="absolute top-3 left-3 px-2.5 py-1 rounded-xl bg-amber-500/90 backdrop-blur-md border border-amber-400 text-white text-[11px] font-bold flex items-center gap-1.5 z-20 shadow-lg pointer-events-none animate-bounce">
+                                <div className="absolute top-3 left-3 px-3 py-1 rounded-full bg-amber-400 text-zinc-950 text-[11px] font-semibold flex items-center gap-1.5 z-20 pointer-events-none shadow-md">
                                   <Hand className="w-3.5 h-3.5" />
-                                  <span>Hand Raised</span>
+                                  <span>Hand raised</span>
                                 </div>
                               )}
 
-                              <div className="absolute inset-x-0 bottom-0 p-3 sm:p-4 bg-gradient-to-t from-slate-950/90 via-slate-950/40 to-transparent flex items-end justify-between z-20 pointer-events-none">
-                                <div className="text-xs sm:text-sm font-extrabold text-white truncate">
-                                  {u.username} {isPeerDisplayingVideo ? '(Camera)' : ''}
+                              {/* Google Meet-style bottom-left frosted name pill */}
+                              <div className="absolute inset-x-0 bottom-0 p-3 sm:p-3.5 flex items-center justify-between gap-2 z-20 pointer-events-none">
+                                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/10 text-xs font-semibold text-white truncate">
+                                  {isPeerSpeaking && (
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                                  )}
+                                  <span className="truncate">{u.username}</span>
                                 </div>
-                                {u.is_muted && <MicOff className="w-4 h-4 text-zinc-400 shrink-0" />}
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {!isPeerDisplayingVideo && (
+                                    <span className="w-7 h-7 rounded-full bg-black/45 backdrop-blur-md text-white/80 flex items-center justify-center">
+                                      <VideoOff className="w-3.5 h-3.5" aria-label="Camera off" />
+                                    </span>
+                                  )}
+                                  {u.is_muted && (
+                                    <span className="w-7 h-7 rounded-full bg-rose-500/90 text-white flex items-center justify-center shadow-sm">
+                                      <MicOff className="w-3.5 h-3.5" aria-label="Muted" />
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             </div>
                           )}
@@ -3177,7 +3294,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                             <div 
                               data-screen-tile 
                               onDoubleClick={() => handleEnterFullscreen(`remote-screen:${u.id}`)}
-                              className="relative mx-auto rounded-3xl overflow-hidden bg-white dark:bg-slate-900 border border-cyan-400/30 transition-all duration-300 flex flex-col items-center justify-center shadow-2xl aspect-video w-full max-w-[500px] cursor-pointer"
+                              className="relative mx-auto rounded-3xl overflow-hidden bg-zinc-900 border border-[var(--brand-blue)]/45 ring-1 ring-[var(--brand-blue)]/25 transition-[border-color,box-shadow] duration-150 flex flex-col items-center justify-center aspect-video w-full max-w-[540px] shadow-xl cursor-pointer"
                             >
                               <RemoteVideoPlayer 
                                 stream={scrStream} 
@@ -3187,38 +3304,48 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                                 onToggleFullscreen={() => handleEnterFullscreen(`remote-screen:${u.id}`)}
                                 isScreen={true}
                               />
-                              <div className="absolute inset-x-0 bottom-0 p-3 sm:p-4 bg-gradient-to-t from-slate-950/90 via-slate-950/40 to-transparent flex items-end justify-between z-20 pointer-events-none">
-                                <div className="text-xs sm:text-sm font-extrabold text-white flex items-center gap-2 truncate">
-                                  <Monitor className="w-4 h-4 text-cyan-300 shrink-0" />
-                                  <span className="truncate">{u.username}&apos;s Screen</span>
+                              <div className="absolute inset-x-0 bottom-0 p-3 sm:p-3.5 flex items-center justify-between gap-2 z-20 pointer-events-none">
+                                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/10 text-xs font-semibold text-white truncate">
+                                  <Monitor className="w-3.5 h-3.5 text-white/80 shrink-0" />
+                                  <span className="truncate">{u.username}&apos;s screen</span>
                                 </div>
                               </div>
                             </div>
                           )}
 
-                          {/* Dedicated Remote Avatar Tile (shown when camera is off so peer is ALWAYS visible, even during screen share) */}
+                          {/* Dedicated Remote Avatar Tile (shown when camera is off so peer is ALWAYS clearly marked) */}
                           {!hasCamera && (
-                            <div className={`relative mx-auto rounded-3xl overflow-hidden bg-white dark:bg-slate-900 border transition-all duration-300 flex flex-col items-center justify-center shadow-xl aspect-video w-full max-w-[500px] ${
-                              isPeerSpeaking ? 'border-amber-500 shadow-[0_0_25px_rgba(245,158,11,0.3)]' : 'border-slate-200 dark:border-slate-800'
+                            <div className={`relative mx-auto rounded-3xl overflow-hidden bg-gradient-to-b from-white to-zinc-100/90 dark:from-[#181b24] dark:to-[#11131a] border transition-[border-color,box-shadow] duration-150 flex flex-col items-center justify-center gap-3.5 aspect-video w-full max-w-[540px] shadow-lg ${
+                              isPeerSpeaking ? 'border-emerald-400 ring-2 ring-emerald-400/50 shadow-[0_0_28px_rgba(16,185,129,0.22)]' : 'border-black/[0.07] dark:border-white/[0.09]'
                             }`}>
-                              <div className="relative flex items-center justify-center">
-                                <div className={`transition-all ${isPeerSpeaking ? 'ring-4 ring-amber-500 rounded-2xl shadow-[0_0_30px_#f59e0b]' : ''}`}>
-                                  {renderAvatar(u, 'w-20 h-20 sm:w-28 sm:h-28 text-2xl sm:text-3xl')}
-                                </div>
+                              <div className={`transition-shadow duration-150 rounded-full ${isPeerSpeaking ? 'ring-4 ring-emerald-400/60 ring-offset-4 ring-offset-white dark:ring-offset-[#151821]' : ''}`}>
+                                {renderAvatar(u, 'w-20 h-20 sm:w-24 sm:h-24 text-2xl sm:text-3xl shadow-md')}
                               </div>
 
                               {/* Hand Raised Indicator */}
                               {u.is_hand_raised && (
-                                <div className="absolute top-3 left-3 px-2.5 py-1 rounded-xl bg-amber-500/90 backdrop-blur-md border border-amber-400 text-white text-[11px] font-bold flex items-center gap-1.5 z-20 shadow-lg pointer-events-none animate-bounce">
+                                <div className="absolute top-3 left-3 px-3 py-1 rounded-full bg-amber-400 text-zinc-950 text-[11px] font-semibold flex items-center gap-1.5 z-20 pointer-events-none shadow-md">
                                   <Hand className="w-3.5 h-3.5" />
-                                  <span>Hand Raised</span>
+                                  <span>Hand raised</span>
                                 </div>
                               )}
-                              <div className="absolute inset-x-0 bottom-0 p-3 sm:p-4 bg-gradient-to-t from-slate-950/80 via-slate-950/30 to-transparent flex items-end justify-between z-20 pointer-events-none">
-                                <div className="text-xs sm:text-sm font-extrabold text-white truncate">
-                                  {u.username}
+                              <div className="absolute inset-x-0 bottom-0 p-3 sm:p-3.5 flex items-center justify-between gap-2 z-20 pointer-events-none">
+                                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/10 text-xs font-semibold text-white truncate">
+                                  {isPeerSpeaking && (
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                                  )}
+                                  <span className="truncate">{u.username}</span>
                                 </div>
-                                {u.is_muted && <MicOff className="w-4 h-4 text-slate-300 shrink-0" />}
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span className="w-7 h-7 rounded-full bg-black/45 backdrop-blur-md text-white/80 flex items-center justify-center">
+                                    <VideoOff className="w-3.5 h-3.5" aria-label="Camera off" />
+                                  </span>
+                                  {u.is_muted && (
+                                    <span className="w-7 h-7 rounded-full bg-rose-500/90 text-white flex items-center justify-center shadow-sm">
+                                      <MicOff className="w-3.5 h-3.5" aria-label="Muted" />
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             </div>
                           )}
@@ -3229,93 +3356,108 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                   </div>
                 ) : (
                   /* Connecting State while auto-joining */
-                  <div className="my-auto text-center space-y-3.5 max-w-sm bg-white dark:bg-[#13161e] border border-slate-200/80 dark:border-white/[0.08] p-6 sm:p-8 mx-2 rounded-3xl shadow-sm">
-                    <div className="w-14 h-14 rounded-2xl bg-[var(--brand-blue)]/10 text-[var(--brand-blue)] flex items-center justify-center mx-auto">
-                      <Mic className="w-7 h-7" />
+                  <div className="frost-modal relative my-auto text-center space-y-4 max-w-sm p-7 sm:p-8 mx-2 rounded-3xl overflow-hidden">
+                    <BorderBeam size={140} duration={10} borderWidth={1.2} />
+                    <div className="relative w-16 h-16 rounded-full bg-emerald-500/15 text-emerald-500 flex items-center justify-center mx-auto ring-8 ring-emerald-500/10">
+                      <Mic className="w-7 h-7 animate-pulse" />
                     </div>
-                    <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Joining General Voice...</h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Allow microphone access when prompted to start talking.</p>
+                    <div className="space-y-1">
+                      <h3 className="text-lg font-semibold tracking-tight text-zinc-950 dark:text-white">Joining General Voice</h3>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">Allow microphone access when prompted so everyone can hear you.</p>
+                    </div>
                   </div>
                 )}
 
               </div>
 
-              {/* Floating Bottom In-Call Control Bar */}
+              {/* Floating Bottom In-Call Control Dock — Google Meet + Discord capsule */}
               {isInVideo && (
-                <div className="absolute bottom-3 sm:bottom-6 inset-x-0 flex items-center justify-center z-30 px-2 sm:px-3 pointer-events-auto">
-                  <div className="flex items-center gap-2 sm:gap-3 bg-white/95 dark:bg-[#13161e]/95 backdrop-blur-md p-2 rounded-2xl border border-slate-200/80 dark:border-white/[0.1] shadow-xl transition-colors max-w-[calc(100vw-1rem)]">
+                <div className="absolute bottom-4 sm:bottom-6 inset-x-0 flex items-center justify-center z-30 px-2 sm:px-3 pointer-events-auto">
+                  <motion.div
+                    initial={{ opacity: 0, y: 18, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={snappySpring}
+                    className="relative frost-modal overflow-hidden flex items-center gap-2 sm:gap-2.5 px-3 py-2 rounded-full max-w-[calc(100vw-1rem)]"
+                  >
+                    <BorderBeam size={130} duration={12} borderWidth={1.1} />
+
                     {/* Mic Button */}
                     <button 
                       onClick={toggleMute}
-                      className={`press w-11 h-11 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-                        isMuted ? 'bg-red-600 text-white' : 'bg-slate-900 dark:bg-white text-white dark:text-slate-950'
+                      className={`press w-11 h-11 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                        isMuted
+                          ? 'bg-rose-500 hover:bg-rose-600 text-white shadow-sm'
+                          : 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 hover:opacity-90'
                       }`}
                       title={isMuted ? 'Unmute mic' : 'Mute mic'}
                     >
-                      {isMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+                      {isMuted ? <MicOff className="w-[18px] h-[18px]" /> : <Mic className="w-[18px] h-[18px]" />}
                     </button>
 
                     {/* Camera Toggle Button */}
                     <button 
                       onClick={() => toggleCamera()}
-                      className={`press w-11 h-11 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                      className={`press w-11 h-11 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                         isVideoEnabled 
-                          ? 'bg-[var(--brand-blue)] text-white' 
-                          : 'bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-white/[0.12]'
+                          ? 'bg-[var(--brand-blue)] text-white shadow-sm' 
+                          : 'bg-black/[0.06] dark:bg-white/[0.09] text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.1] dark:hover:bg-white/[0.15]'
                       }`}
                       title={isVideoEnabled ? 'Turn off camera' : 'Turn on camera'}
                     >
-                      {isVideoEnabled ? <Video className="w-5 h-5" /> : <VideoOff className="w-5 h-5" />}
+                      {isVideoEnabled ? <Video className="w-[18px] h-[18px]" /> : <VideoOff className="w-[18px] h-[18px]" />}
                     </button>
 
                     {/* Screen Share Button */}
                     <button 
                       onClick={toggleScreenShare}
-                      className={`press w-11 h-11 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                      className={`press w-11 h-11 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                         isScreenSharing 
-                          ? 'bg-[var(--brand-blue)] text-white' 
-                          : 'bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-white/[0.12]'
+                          ? 'bg-[var(--brand-blue)] text-white shadow-sm' 
+                          : 'bg-black/[0.06] dark:bg-white/[0.09] text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.1] dark:hover:bg-white/[0.15]'
                       }`}
                       title={isScreenSharing ? 'Stop screen share' : 'Share screen'}
                     >
-                      <Monitor className="w-5 h-5" />
+                      <Monitor className="w-[18px] h-[18px]" />
                     </button>
 
                     {/* Raise Hand Button */}
                     <button 
                       onClick={toggleHandRaise}
-                      className={`press w-11 h-11 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                      className={`press w-11 h-11 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                         currentUser.is_hand_raised 
-                          ? 'bg-amber-500 text-white' 
-                          : 'bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-white/[0.12]'
+                          ? 'bg-amber-400 text-zinc-950 shadow-sm' 
+                          : 'bg-black/[0.06] dark:bg-white/[0.09] text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.1] dark:hover:bg-white/[0.15]'
                       }`}
                       title={currentUser.is_hand_raised ? 'Lower hand' : 'Raise hand'}
                     >
-                      <Hand className={`w-5 h-5 ${currentUser.is_hand_raised ? 'animate-bounce' : ''}`} />
+                      <Hand className="w-[18px] h-[18px]" />
                     </button>
 
-                    {/* Disconnect Button */}
+                    <div className="w-px h-6 bg-black/[0.09] dark:bg-white/[0.12] mx-0.5 shrink-0" />
+
+                    {/* Disconnect Pill Button */}
                     <button 
                       onClick={handleStopVoice}
-                      className="press w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-red-600 text-white flex items-center justify-center hover:bg-red-700 transition-colors cursor-pointer shrink-0"
+                      className="press h-11 px-4 sm:px-5 rounded-full bg-rose-500 hover:bg-rose-600 text-white flex items-center justify-center gap-2 text-xs font-semibold transition-colors cursor-pointer shrink-0 shadow-sm"
                       title="Leave call"
                     >
-                      <PhoneOff className="w-5 h-5" />
+                      <PhoneOff className="w-[17px] h-[17px]" />
+                      <span className="hidden sm:inline">Leave</span>
                     </button>
-                  </div>
+                  </motion.div>
                 </div>
               )}
 
             </div>
 
             {/* Right Sidebar in Voice Channel - Desktop */}
-            <aside className="hidden lg:flex w-60 bg-slate-50/80 dark:bg-[#0e1015] border-l border-slate-200/70 dark:border-white/[0.07] p-4 flex-col shrink-0 overflow-hidden">
+            <aside className="hidden lg:flex w-60 frost-glass border-l border-black/[0.06] dark:border-white/[0.07] p-4 flex-col shrink-0 overflow-hidden">
               
               {/* Voice Users Header */}
-              <div className="shrink-0 pb-3 border-b border-slate-200/70 dark:border-white/[0.07]">
-                <div className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 tabular-nums">
-                  <Mic className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
-                  <span>In voice · {voiceUsers.length + (isInVideo ? 1 : 0)}</span>
+              <div className="shrink-0 pb-3 border-b border-black/[0.06] dark:border-white/[0.07]">
+                <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 tabular-nums">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  <span>In voice · <NumberTicker value={voiceUsers.length + (isInVideo ? 1 : 0)} /></span>
                 </div>
               </div>
 
@@ -3323,39 +3465,62 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
               <div className="flex-1 min-h-0 overflow-y-auto space-y-4 pt-3 pr-1">
                 <div className="space-y-1.5">
                   {isInVideo && (
-                    <div className="p-2 rounded-xl bg-white dark:bg-white/[0.05] border border-slate-200/70 dark:border-white/[0.07] flex items-center justify-between">
+                    <div className={`p-2 rounded-2xl border flex items-center justify-between gap-2 transition-colors ${
+                      isUserSpeaking(currentUser.id)
+                        ? 'bg-emerald-500/10 border-emerald-400/50'
+                        : 'bg-black/[0.03] dark:bg-white/[0.04] border-black/[0.06] dark:border-white/[0.07]'
+                    }`}>
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="relative shrink-0">
                           {renderAvatar(currentUser, 'w-8 h-8 text-xs')}
-                          <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#141720]" />
                         </div>
                         <div className="min-w-0 leading-tight">
                           <div className="flex items-center gap-1">
-                            <span className="font-semibold text-slate-900 dark:text-white text-[13px] truncate">{currentUser.username}</span>
-                            <span className="text-[11px] text-slate-400 dark:text-slate-500">you</span>
+                            <span className="font-semibold text-zinc-900 dark:text-white text-[13px] truncate">{currentUser.username}</span>
+                            <span className="text-[10.5px] text-zinc-400 dark:text-zinc-500">you</span>
                           </div>
                           {renderUserActivity(currentUser)}
                         </div>
                       </div>
-                      <Mic className="w-3.5 h-3.5 text-[var(--brand-blue)] shrink-0" />
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {!isVideoEnabled && <VideoOff className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500" aria-label="Camera off" />}
+                        {isMuted ? (
+                          <MicOff className="w-3.5 h-3.5 text-rose-500" aria-label="Muted" />
+                        ) : (
+                          <Mic className={`w-3.5 h-3.5 ${isUserSpeaking(currentUser.id) ? 'text-emerald-500' : 'text-zinc-400 dark:text-zinc-500'}`} />
+                        )}
+                      </div>
                     </div>
                   )}
 
-                  {voiceUsers.map((u: any) => (
-                    <div key={u.id} className="p-2 rounded-xl bg-white dark:bg-white/[0.05] border border-slate-200/70 dark:border-white/[0.07] flex items-center justify-between">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="relative shrink-0">
-                          {renderAvatar(u, 'w-8 h-8 text-xs')}
-                          <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#141720]" />
+                  {voiceUsers.map((u: any) => {
+                    const speaking = Boolean(remoteSpeaking[u.id] || u.is_speaking);
+                    return (
+                      <div key={u.id} className={`p-2 rounded-2xl border flex items-center justify-between gap-2 transition-colors ${
+                        speaking
+                          ? 'bg-emerald-500/10 border-emerald-400/50'
+                          : 'bg-black/[0.03] dark:bg-white/[0.04] border-black/[0.06] dark:border-white/[0.07]'
+                      }`}>
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="relative shrink-0">
+                            {renderAvatar(u, 'w-8 h-8 text-xs')}
+                          </div>
+                          <div className="min-w-0 leading-tight">
+                            <span className="font-semibold text-zinc-900 dark:text-white text-[13px] truncate block">{u.username}</span>
+                            {renderUserActivity(u)}
+                          </div>
                         </div>
-                        <div className="min-w-0 leading-tight">
-                          <span className="font-semibold text-slate-900 dark:text-white text-[13px] truncate block">{u.username}</span>
-                          {renderUserActivity(u)}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {u.has_video === false && <VideoOff className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500" aria-label="Camera off" />}
+                          {u.is_muted ? (
+                            <MicOff className="w-3.5 h-3.5 text-rose-500" aria-label="Muted" />
+                          ) : (
+                            <Mic className={`w-3.5 h-3.5 ${speaking ? 'text-emerald-500' : 'text-zinc-400 dark:text-zinc-500'}`} />
+                          )}
                         </div>
                       </div>
-                      <Mic className="w-3.5 h-3.5 text-[var(--brand-blue)] shrink-0" />
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {/* Other Online Members */}
@@ -3384,7 +3549,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
             {isMobileMembersOpen && (
               <div className="fixed inset-0 z-[250] lg:hidden flex justify-end animate-in fade-in duration-200">
                 <div 
-                  className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+                  className="fixed inset-0 bg-black/65"
                   onClick={() => setIsMobileMembersOpen(false)}
                 />
                 <aside className="relative w-72 max-w-[85vw] h-full bg-white dark:bg-[#0e1015] border-l border-slate-200/80 dark:border-white/[0.08] p-4 flex flex-col z-10 shadow-2xl animate-in slide-in-from-right duration-200">
@@ -3476,7 +3641,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+              className="fixed inset-0 bg-black/65"
               onClick={() => setIsMobileChannelsOpen(false)}
             />
             <motion.aside
@@ -3484,7 +3649,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
               transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
-              className="relative w-72 max-w-[85vw] h-full bg-slate-50 dark:bg-[#0e1015] border-r border-slate-200/80 dark:border-white/[0.08] p-5 flex flex-col z-10 shadow-2xl overflow-hidden"
+              className="frost-modal relative w-72 max-w-[85vw] h-full border-r border-black/[0.08] dark:border-white/[0.08] p-5 flex flex-col z-10 shadow-2xl overflow-hidden"
             >
               <div className="flex items-center justify-between pb-4 border-b border-slate-200/70 dark:border-white/[0.07] shrink-0">
                 <FrostHubLogo variant="community" size="md" />
@@ -3577,8 +3742,8 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
       {/* PROFILE EDIT MODAL */}
       {isProfileModalOpen && (
-        <div className="fixed inset-0 z-[260] flex items-center justify-center bg-black/70 backdrop-blur-md p-4 animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-[#13161e] border border-slate-200/80 dark:border-white/[0.08] p-5 sm:p-6 rounded-3xl w-full max-w-lg max-h-[90dvh] overflow-y-auto custom-scrollbar shadow-2xl space-y-5">
+        <div className="fixed inset-0 z-[260] flex items-center justify-center bg-black/75 p-4 animate-in fade-in duration-150">
+          <div className="frost-modal p-5 sm:p-6 rounded-3xl w-full max-w-lg max-h-[90dvh] overflow-y-auto custom-scrollbar space-y-5">
             <div className="flex items-center justify-between pb-3.5 border-b border-slate-200/70 dark:border-white/[0.07]">
               <h3 className="text-base font-semibold text-slate-900 dark:text-white">
                 Profile settings
@@ -3663,7 +3828,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                     key={color}
                     type="button"
                     onClick={() => setEditColor(color)}
-                    className={`w-8 h-8 rounded-full border-2 transition-all cursor-pointer ${
+                    className={`w-8 h-8 rounded-full border-2 transition-[transform,opacity,border-color] duration-150 cursor-pointer ${
                       editColor === color ? 'border-slate-900 dark:border-white scale-110' : 'border-transparent opacity-80 hover:opacity-100'
                     }`}
                     style={{ backgroundColor: color }}

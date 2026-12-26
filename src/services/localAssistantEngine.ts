@@ -6,18 +6,75 @@
 export type AssistantTone = 'balanced' | 'direct' | 'casual' | 'concise';
 export type AssistantPacing = 'natural' | 'instant';
 export type AssistantPersonality = 'friendly' | 'chill' | 'witty' | 'mentor' | 'nerd' | 'custom';
-export type AssistantVoiceId = 'jarvis' | 'cartman';
+export type AssistantVoiceId =
+  | 'jarvis'
+  | 'cartman'
+  | 'stewie'
+  | 'peter'
+  | 'homer'
+  | 'rick'
+  | 'deadpool'
+  | 'batman'
+  | 'vader'
+  | 'optimus'
+  | 'glados'
+  | 'spongebob'
+  | 'shrek'
+  | 'kermit'
+  | 'kratos'
+  | 'sonic'
+  | 'mario'
+  | 'goku'
+  | 'gojo'
+  | 'trump'
+  | 'obama'
+  | 'elon'
+  | 'attenborough'
+  | 'mrbeast'
+  | 'frosted-kore'
+  | 'frosted-puck'
+  | 'frosted-fenrir'
+  | 'frosted-zephyr';
 
 export interface AssistantVoiceOption {
   id: AssistantVoiceId;
   label: string;
   vibe: string;
+  provider: 'voice-design' | 'frosted-studio';
 }
 
 export const ASSISTANT_VOICE_OPTIONS: AssistantVoiceOption[] = [
-  { id: 'jarvis', label: 'J.A.R.V.I.S. (Iron Man 3)', vibe: 'Authentic Paul Bettany Mark 42 holographic AI' },
-  { id: 'cartman', label: 'Eric Cartman', vibe: 'South Park authentic Trey Parker voice' },
+  { id: 'jarvis', label: 'J.A.R.V.I.S.', vibe: 'British AI butler', provider: 'voice-design' },
+  { id: 'cartman', label: 'Eric Cartman', vibe: 'South Park chaos', provider: 'voice-design' },
+  { id: 'stewie', label: 'Stewie Griffin', vibe: 'Posh evil genius', provider: 'voice-design' },
+  { id: 'peter', label: 'Peter Griffin', vibe: 'Family Guy dad', provider: 'voice-design' },
+  { id: 'homer', label: 'Homer Simpson', vibe: 'Springfield classic', provider: 'voice-design' },
+  { id: 'rick', label: 'Rick Sanchez', vibe: 'Cynical sci-fi genius', provider: 'voice-design' },
+  { id: 'deadpool', label: 'Deadpool', vibe: 'Snarky antihero', provider: 'voice-design' },
+  { id: 'batman', label: 'Batman', vibe: 'Gravelly vigilante', provider: 'voice-design' },
+  { id: 'vader', label: 'Darth Vader', vibe: 'Sith Lord bass', provider: 'voice-design' },
+  { id: 'optimus', label: 'Optimus Prime', vibe: 'Heroic Autobot leader', provider: 'voice-design' },
+  { id: 'glados', label: 'GLaDOS', vibe: 'Deadpan Portal AI', provider: 'voice-design' },
+  { id: 'spongebob', label: 'SpongeBob', vibe: 'Hyper sea sponge', provider: 'voice-design' },
+  { id: 'shrek', label: 'Shrek', vibe: 'Scottish swamp ogre', provider: 'voice-design' },
+  { id: 'kermit', label: 'Kermit', vibe: 'Wholesome Muppet', provider: 'voice-design' },
+  { id: 'kratos', label: 'Kratos', vibe: 'Deep Spartan god', provider: 'voice-design' },
+  { id: 'sonic', label: 'Sonic', vibe: 'Fast blue blur', provider: 'voice-design' },
+  { id: 'mario', label: 'Mario', vibe: 'Mushroom Kingdom hero', provider: 'voice-design' },
+  { id: 'goku', label: 'Goku', vibe: 'Saiyan fighter', provider: 'voice-design' },
+  { id: 'gojo', label: 'Gojo Satoru', vibe: 'Cocky Jujutsu master', provider: 'voice-design' },
+  { id: 'trump', label: 'Donald Trump', vibe: 'Distinctive cadence', provider: 'voice-design' },
+  { id: 'obama', label: 'Barack Obama', vibe: 'Measured orator', provider: 'voice-design' },
+  { id: 'elon', label: 'Elon Musk', vibe: 'Pensive tech founder', provider: 'voice-design' },
+  { id: 'attenborough', label: 'David Attenborough', vibe: 'Documentary legend', provider: 'voice-design' },
+  { id: 'mrbeast', label: 'MrBeast', vibe: 'High-energy creator', provider: 'voice-design' },
+  { id: 'frosted-kore', label: 'Kore', vibe: 'Frosted Studio · Warm', provider: 'frosted-studio' },
+  { id: 'frosted-puck', label: 'Puck', vibe: 'Frosted Studio · Sharp', provider: 'frosted-studio' },
+  { id: 'frosted-fenrir', label: 'Fenrir', vibe: 'Frosted Studio · Deep', provider: 'frosted-studio' },
+  { id: 'frosted-zephyr', label: 'Zephyr', vibe: 'Frosted Studio · Smooth', provider: 'frosted-studio' },
 ];
+
+const VALID_VOICE_IDS = new Set<string>(ASSISTANT_VOICE_OPTIONS.map((v) => v.id));
 
 export interface PersonalityProfile {
   id: AssistantPersonality;
@@ -72,6 +129,7 @@ export interface AssistantSettings {
   personality: AssistantPersonality;
   customPersonality: string;
   voiceId: AssistantVoiceId;
+  autoSpeak: boolean;
 }
 
 export interface AssistantMemory {
@@ -80,12 +138,13 @@ export interface AssistantMemory {
 }
 
 export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
-  name: 'J.A.R.V.I.S.',
+  name: 'Frosted',
   tone: 'balanced',
   pacing: 'instant',
   personality: 'chill',
   customPersonality: '',
   voiceId: 'jarvis',
+  autoSpeak: true,
 };
 
 const STORAGE_THREADS = 'frosted_assistant_threads_v1';
@@ -114,15 +173,18 @@ export function loadAssistantSettings(): AssistantSettings {
     const raw = localStorage.getItem(STORAGE_SETTINGS);
     if (!raw) return DEFAULT_ASSISTANT_SETTINGS;
     const parsed = JSON.parse(raw);
+    const rawName = typeof parsed?.name === 'string' && parsed.name.trim() ? parsed.name.trim().slice(0, 32) : '';
+    const rawVoice = typeof parsed?.voiceId === 'string' ? parsed.voiceId.toLowerCase().trim() : '';
     return {
-      name: typeof parsed?.name === 'string' && parsed.name.trim() ? parsed.name.trim().slice(0, 32) : DEFAULT_ASSISTANT_SETTINGS.name,
+      name: rawName || DEFAULT_ASSISTANT_SETTINGS.name,
       tone: ['balanced', 'direct', 'casual', 'concise'].includes(parsed?.tone) ? parsed.tone : 'balanced',
       pacing: 'instant',
       personality: ['friendly', 'chill', 'witty', 'mentor', 'nerd', 'custom'].includes(parsed?.personality)
         ? parsed.personality
         : DEFAULT_ASSISTANT_SETTINGS.personality,
       customPersonality: typeof parsed?.customPersonality === 'string' ? parsed.customPersonality.slice(0, 120) : '',
-      voiceId: parsed?.voiceId === 'cartman' ? 'cartman' : 'jarvis',
+      voiceId: VALID_VOICE_IDS.has(rawVoice) ? (rawVoice as AssistantVoiceId) : DEFAULT_ASSISTANT_SETTINGS.voiceId,
+      autoSpeak: typeof parsed?.autoSpeak === 'boolean' ? parsed.autoSpeak : DEFAULT_ASSISTANT_SETTINGS.autoSpeak,
     };
   } catch {
     return DEFAULT_ASSISTANT_SETTINGS;

@@ -1,11 +1,14 @@
 import React, { useState, useEffect, useMemo, useDeferredValue, useCallback, useRef } from 'react';
-import { Navbar } from './components/Navbar';
-import { AppSidebar, MobileMenu, type AppTab } from './components/AppSidebar';
-import { motion, AnimatePresence } from 'motion/react';
-import { CategoryFilter } from './components/CategoryFilter';
+import { GamesToolbar } from './components/Navbar';
+import { DesktopTopBar, MobileTopBar, MobileBottomNav, MobileMenu, type AppTab } from './components/AppSidebar';
+import { motion, AnimatePresence, MotionConfig } from 'motion/react';
+import { CategoryFilter, type GridDensity } from './components/CategoryFilter';
 import { GameCard } from './components/GameCard';
+import { HeroSpotlight } from './components/HeroSpotlight';
+import { CommandPalette } from './components/CommandPalette';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FrostHubLogo } from './components/FrostHubLogo';
+import { FrostAmbientSnow } from './components/FrostAmbientSnow';
 import { FrostHubLoadingScreen } from './components/FrostHubLoadingScreen';
 import { FrostedWelcomeOverlay } from './components/FrostedWelcomeOverlay';
 import {
@@ -18,8 +21,11 @@ import {
 import { InAppNotificationToast } from './components/InAppNotificationToast';
 import { VoiceAudioEngine } from './components/VoiceAudioEngine';
 import { getAllGames, getUGSGames, getCKVGames, mergeUgsGames, deduplicateAcrossLibraries } from './services/gameService';
-import { initEsrbRatingsCache, getCachedGameRating, requestEsrbRating, subscribeToGameRatings } from './services/gameRatingService';
-import { tabTransition } from './utils/animations';
+import { initEsrbRatingsCache, getCachedGameRating, subscribeToGameRatings } from './services/gameRatingService';
+import { directionalTabVariants, getTabDirection, getTabTransition, snappySpring } from './utils/animations';
+import { ShimmerButton } from './components/magicui/shimmer-button';
+import { NumberTicker } from './components/magicui/number-ticker';
+import { AnimatedShinyText } from './components/magicui/animated-shiny-text';
 import { useCloak } from './hooks/useCloak';
 
 import { useGlobalChat } from './hooks/useGlobalChat';
@@ -34,7 +40,10 @@ import {
   toggleGameFavorite,
 } from './services/favoritesService';
 import { GameItem, GameCategory, GameLibrarySelection } from './types/game';
-import { Search, ArrowRight, Gamepad2 } from 'lucide-react';
+import { Search, ArrowRight, ArrowUp, Gamepad2 } from 'lucide-react';
+
+import { useModerationSystem } from './services/moderationClient';
+import { CustomCursor } from './components/CustomCursor';
 
 import { GamePlayer } from './components/GamePlayer';
 import { ChatView } from './components/ChatView';
@@ -45,15 +54,40 @@ import { AssistantView } from './components/AssistantView';
 import { ModPanelView } from './components/ModPanelView';
 import { RankStudioView } from './components/RankStudioView';
 import { ModerationOverlay } from './components/ModerationOverlay';
-import { useModerationSystem } from './services/moderationClient';
 import { ThemeSelectorModal } from './components/ThemeSelectorModal';
 import { PersistentVoiceDock } from './components/PersistentVoiceDock';
 import { StartupTabConfigModal } from './components/StartupTabConfigModal';
-import { CustomCursor } from './components/CustomCursor';
+import { CastReceiverView } from './components/CastReceiverView';
 
-const PAGE_SIZE = 72;
+const IS_PERF_LITE =
+  typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite');
+const PAGE_SIZE = IS_PERF_LITE ? 16 : 54;
+const AUTO_SCROLL_STEP = IS_PERF_LITE ? 16 : 72;
+const AUTO_SCROLL_CAP = IS_PERF_LITE ? 32 : 360;
 
 export default function App() {
+  const castRoomParam =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('cast_room')
+      : null;
+
+  if (castRoomParam && castRoomParam.trim()) {
+    return (
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.25 }}
+        className="fixed inset-0 bg-[#05070c]"
+      >
+        <CastReceiverView initialRoomParam={castRoomParam} />
+      </motion.div>
+    );
+  }
+
+  return <MainPortalApp />;
+}
+
+function MainPortalApp() {
   const [disabledTabs, setDisabledTabs] = useState<AppTab[]>(() => {
     try {
       const saved = localStorage.getItem('frosthub_disabled_tabs');
@@ -63,17 +97,31 @@ export default function App() {
     }
   });
 
-  const [currentTab, setCurrentTab] = useState<AppTab>(() => {
+  const [{ tab: currentTab, direction: tabDirection }, setTabState] = useState<{
+    tab: AppTab;
+    direction: number;
+  }>(() => {
     try {
       const savedDefault = localStorage.getItem('frosthub_default_startup_tab') as AppTab;
       const savedDisabled = localStorage.getItem('frosthub_disabled_tabs');
       const disabled = savedDisabled ? JSON.parse(savedDisabled) : [];
       if (savedDefault && !disabled.includes(savedDefault)) {
-        return savedDefault;
+        return { tab: savedDefault, direction: 1 };
       }
     } catch {}
-    return 'games';
+    return { tab: 'games', direction: 1 };
   });
+
+  const setCurrentTab = useCallback((next: AppTab | ((prev: AppTab) => AppTab)) => {
+    setTabState((prev) => {
+      const resolved = typeof next === 'function' ? next(prev.tab) : next;
+      if (resolved === prev.tab) return prev;
+      return {
+        tab: resolved,
+        direction: getTabDirection(prev.tab, resolved),
+      };
+    });
+  }, []);
 
   const [isStartupConfigOpen, setIsStartupConfigOpen] = useState(() => {
     try {
@@ -94,9 +142,45 @@ export default function App() {
   const [favorites, setFavorites] = useState<number[]>(() => getStoredGameFavorites());
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [isCommandOpen, setIsCommandOpen] = useState(false);
+  const [gridDensity, setGridDensity] = useState<GridDensity>(() => {
+    try {
+      const saved = localStorage.getItem('frosthub_grid_density');
+      return saved === 'compact' ? 'compact' : 'comfortable';
+    } catch {
+      return 'comfortable';
+    }
+  });
+  const [recentGameIds, setRecentGameIds] = useState<number[]>(() => {
+    try {
+      const raw = localStorage.getItem('frosthub_recent_games');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'number').slice(0, 12) : [];
+    } catch {
+      return [];
+    }
+  });
   const [targetChatChannel, setTargetChatChannel] = useState<string | null>(null);
+  const [showBackToTop, setShowBackToTop] = useState(false);
   const gamesScrollRef = useRef<HTMLElement | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('frosthub_grid_density', gridDensity);
+    } catch {}
+  }, [gridDensity]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Theme state: dark by default
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -168,23 +252,20 @@ export default function App() {
       return () => globalThis.clearTimeout(id);
     };
 
-    const cancelSw = scheduleIdle(() => {
-      import('./services/ytBotguardService')
-        .then(({ warmYouTubeBotguard }) => {
-          warmYouTubeBotguard();
-        })
-        .catch(() => {});
-      import('./services/scramjetProxyService')
-        .then(({ registerScramjetServiceWorker, warmScramjet }) => {
-          registerScramjetServiceWorker().catch(() => {});
-          warmScramjet();
-        })
-        .catch((error) => {
-          console.warn('[Scramjet] Background pre-warm failed:', error);
-        });
-    }, 600);
+    const cancelSw = IS_PERF_LITE
+      ? () => {}
+      : scheduleIdle(() => {
+          import('./services/ytBotguardService')
+            .then(({ warmYouTubeBotguard }) => {
+              warmYouTubeBotguard();
+            })
+            .catch(() => {});
+        }, 2500);
 
-    const cancelCatalog = scheduleIdle(() => {
+    const extraLibrariesLoadedRef = { current: false };
+    const loadExtraLibraries = () => {
+      if (extraLibrariesLoadedRef.current || cancelled) return;
+      extraLibrariesLoadedRef.current = true;
       Promise.allSettled([getUGSGames(), getCKVGames()])
         .then(([ugsResult, ckvResult]) => {
           if (cancelled) return;
@@ -202,7 +283,11 @@ export default function App() {
         .catch((err) => {
           console.warn('Game dynamic update warning:', err);
         });
-    }, 1500);
+    };
+
+    const cancelCatalog = IS_PERF_LITE
+      ? () => {}
+      : scheduleIdle(loadExtraLibraries, 1500);
 
     return () => {
       cancelled = true;
@@ -211,12 +296,43 @@ export default function App() {
     };
   }, []);
 
-  // Load real ESRB ratings cache after initial render settles
-  const [esrbVersion, setEsrbVersion] = useState(0);
+  // Load UGS/CKV libraries dynamically on perf-lite only when explicitly browsed or searched
+  const extraCatalogTriggeredRef = useRef(!IS_PERF_LITE);
   useEffect(() => {
+    if (extraCatalogTriggeredRef.current) return;
+    if (selectedLibrary !== 'ugs' && selectedLibrary !== 'ckv' && !deferredQuery.trim()) return;
+    extraCatalogTriggeredRef.current = true;
+    let cancelled = false;
+    Promise.allSettled([getUGSGames(), getCKVGames()])
+      .then(([ugsResult, ckvResult]) => {
+        if (cancelled) return;
+        setAllGames((prev) => {
+          let current = prev;
+          if (ugsResult.status === 'fulfilled' && Array.isArray(ugsResult.value)) {
+            current = mergeUgsGames(current, ugsResult.value, 'ugs');
+          }
+          if (ckvResult.status === 'fulfilled' && Array.isArray(ckvResult.value)) {
+            current = mergeUgsGames(current, ckvResult.value, 'ckv');
+          }
+          return current;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedLibrary, deferredQuery]);
+
+  // Load static ESRB ratings snapshot after initial render settles (skipped on perf-lite unless searching)
+  const [esrbVersion, setEsrbVersion] = useState(0);
+  const esrbTriggeredRef = useRef(false);
+  useEffect(() => {
+    if (IS_PERF_LITE && !deferredQuery.trim()) return;
+    if (esrbTriggeredRef.current) return;
+    esrbTriggeredRef.current = true;
     const timer = window.setTimeout(() => {
       void initEsrbRatingsCache();
-    }, 350);
+    }, IS_PERF_LITE ? 200 : 350);
     const unsub = subscribeToGameRatings(() => {
       setEsrbVersion((v) => v + 1);
     });
@@ -224,13 +340,11 @@ export default function App() {
       window.clearTimeout(timer);
       unsub();
     };
-  }, []);
+  }, [deferredQuery]);
 
-  // (ESRB backfill effect is below the libraryBuckets declaration.)
-
-
-  // Deferred background prefetch for Live TV EPG so Home and Games render with top priority
+  // Deferred background prefetch for Live TV EPG on capable devices only (Echo Show / low-RAM fetches when Live TV opens)
   useEffect(() => {
+    if (IS_PERF_LITE) return;
     const timer = window.setTimeout(() => {
       fetch('/api/epg/now-next')
         .then((r) => r.json())
@@ -242,7 +356,7 @@ export default function App() {
           }
         })
         .catch(() => {});
-    }, 4000);
+    }, 5000);
 
     return () => window.clearTimeout(timer);
   }, []);
@@ -434,6 +548,20 @@ export default function App() {
 
   const handlePlayGame = useCallback((game: GameItem) => {
     setActiveGame(game);
+    setRecentGameIds((prev) => {
+      const next = [game.id, ...prev.filter((id) => id !== game.id)].slice(0, 12);
+      try {
+        localStorage.setItem('frosthub_recent_games', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const handleClearRecentGames = useCallback(() => {
+    setRecentGameIds([]);
+    try {
+      localStorage.removeItem('frosthub_recent_games');
+    } catch {}
   }, []);
 
   const handleCloseGame = useCallback(() => {
@@ -508,22 +636,25 @@ export default function App() {
 
   const libraryGames = libraryBuckets[selectedLibrary];
 
-  // Backfill REAL ESRB ratings for every game that doesn't have one yet.
-  // requestEsrbRating dedupes against cache/unrated/inflight; lookups run
-  // in batches through /api/esrb/ratings and persist to the v3 cache.
-  // Games ESRB has never rated stay badge-less (accurate, not invented).
-  const esrbBackfillDoneRef = useRef(false);
-  useEffect(() => {
-    if (esrbBackfillDoneRef.current) return;
-    const all = libraryBuckets.all;
-    if (!all || all.length === 0) return;
-    esrbBackfillDoneRef.current = true;
-    void initEsrbRatingsCache().then(() => {
-      for (const g of all) {
-        if (g?.name && !getCachedGameRating(g.name)) requestEsrbRating(g.name);
-      }
-    });
-  }, [libraryBuckets]);
+  const recentGames = useMemo(() => {
+    if (!recentGameIds.length) return [];
+    const byId = new Map<number, GameItem>();
+    for (const g of allGames) byId.set(g.id, g);
+    return recentGameIds.map((id) => byId.get(id)).filter((g): g is GameItem => Boolean(g));
+  }, [recentGameIds, allGames]);
+
+  const savedGames = useMemo(() => {
+    if (!favorites.length) return [];
+    const favSet = new Set(favorites);
+    return libraryGames.filter((g) => favSet.has(g.id)).slice(0, 12);
+  }, [favorites, libraryGames]);
+
+  const greetingLabel = useMemo(() => {
+    const hour = new Date().getHours();
+    const base = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+    const name = frostedAccount?.displayName || frostedAccount?.username;
+    return name ? `${base}, ${name.split(' ')[0]}` : base;
+  }, [frostedAccount?.displayName, frostedAccount?.username]);
 
   // Stable Fisher-Yates random order per session / reshuffle so games appear randomized without flickering on filter/favorite changes
   const randomRankMap = useMemo(() => {
@@ -693,7 +824,7 @@ export default function App() {
     }
 
     return result;
-  }, [libraryGames, libraryBuckets.all, selectedCategory, deferredQuery, favorites, showFavoritesOnly, sortBy, esrbVersion, randomRankMap]);
+  }, [libraryGames, libraryBuckets.all, selectedCategory, deferredQuery, favorites, showFavoritesOnly, sortBy, deferredQuery.trim() ? esrbVersion : 0, randomRankMap]);
 
   const categoryCounts = useMemo(() => {
     const libraryFavCount = libraryGames.filter((g) => favorites.includes(g.id)).length;
@@ -727,25 +858,28 @@ export default function App() {
   }, [deferredQuery, selectedLibrary, selectedCategory, showFavoritesOnly]);
 
   // Smooth infinite scroll: automatically load more games as the user scrolls
+  // (soft-capped on Echo Show / low-memory Chromebooks to prevent OOM crashes)
   useEffect(() => {
-    if (currentTab !== 'games' || !hasMore) return;
+    if (currentTab !== 'games' || !hasMore || visibleCount >= AUTO_SCROLL_CAP) return;
     const sentinel = loadMoreSentinelRef.current;
     if (!sentinel) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting) {
-          setVisibleCount((prev) => Math.min(filteredGames.length, prev + 96));
+          setVisibleCount((prev) =>
+            Math.min(filteredGames.length, AUTO_SCROLL_CAP, prev + AUTO_SCROLL_STEP)
+          );
         }
       },
       {
         root: gamesScrollRef.current,
-        rootMargin: '500px 0px',
+        rootMargin: IS_PERF_LITE ? '250px 0px' : '500px 0px',
         threshold: 0.01,
       }
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [currentTab, hasMore, filteredGames.length]);
+  }, [currentTab, hasMore, visibleCount, filteredGames.length]);
 
   // Sync scrolling and overflow based on active tab or game
   useEffect(() => {
@@ -792,6 +926,7 @@ export default function App() {
     onToggleTheme: toggleTheme,
     onOpenThemeSelector: handleOpenThemeSelector,
     onOpenStartupConfig: () => setIsStartupConfigOpen(true),
+    onOpenCommandPalette: () => setIsCommandOpen(true),
     disabledTabs: effectiveNavDisabledTabs,
     lockedTabs: moderation.modState.lockedTabs || [],
     frostedAccount,
@@ -804,32 +939,37 @@ export default function App() {
   };
 
   return (
-    <>
-      <StartupTabConfigModal
-        isOpen={isStartupConfigOpen && !showWelcomeOnboarding}
-        initialDefaultTab={currentTab}
-        initialDisabledTabs={disabledTabs}
-        onComplete={(newDefault, newDisabled) => {
-          setDisabledTabs(newDisabled);
-          try {
-            localStorage.setItem('frosthub_startup_configured', 'true');
-            localStorage.setItem('frosthub_default_startup_tab', newDefault);
-            localStorage.setItem('frosthub_disabled_tabs', JSON.stringify(newDisabled));
-          } catch {}
-          if (newDisabled.includes(newDefault)) {
-            newDefault = 'games';
-          }
-          setCurrentTab(newDefault);
-          setIsStartupConfigOpen(false);
-          if (frostedAccount && !String(frostedAccount.uid || '').startsWith('guest_')) {
-            void updateFrostedAccountPreferences({
-              defaultTab: newDefault,
-              disabledTabs: newDisabled,
-              setupCompleted: true,
-            });
-          }
-        }}
-      />
+    <MotionConfig reducedMotion={IS_PERF_LITE ? 'always' : 'user'}>
+      <AnimatePresence>
+        {isStartupConfigOpen && !showWelcomeOnboarding && (
+          <StartupTabConfigModal
+            key="startup-tab-config"
+            isOpen={true}
+            initialDefaultTab={currentTab}
+            initialDisabledTabs={disabledTabs}
+            onComplete={(newDefault, newDisabled) => {
+              setDisabledTabs(newDisabled);
+              try {
+                localStorage.setItem('frosthub_startup_configured', 'true');
+                localStorage.setItem('frosthub_default_startup_tab', newDefault);
+                localStorage.setItem('frosthub_disabled_tabs', JSON.stringify(newDisabled));
+              } catch {}
+              if (newDisabled.includes(newDefault)) {
+                newDefault = 'games';
+              }
+              setCurrentTab(newDefault);
+              setIsStartupConfigOpen(false);
+              if (frostedAccount && !String(frostedAccount.uid || '').startsWith('guest_')) {
+                void updateFrostedAccountPreferences({
+                  defaultTab: newDefault,
+                  disabledTabs: newDisabled,
+                  setupCompleted: true,
+                });
+              }
+            }}
+          />
+        )}
+      </AnimatePresence>
       <FrostHubLoadingScreen
         holdBlackOnComplete={showWelcomeOnboarding}
         onComplete={() => setBootComplete(true)}
@@ -860,78 +1000,73 @@ export default function App() {
         }}
       />
       <AppCanvasBackground themeConfig={themeConfig} isDark={theme === 'dark'} />
+      {!IS_PERF_LITE && themeConfig.bgMode !== 'image' && <FrostAmbientSnow />}
       <motion.div 
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={{ duration: 0.3, ease: 'easeOut' }}
-        className={`relative z-10 text-slate-900 dark:text-slate-100 flex font-sans selection:bg-[var(--brand-blue)] selection:text-white transition-colors overflow-hidden ${
-          themeConfig.bgMode !== 'solid' || (themeConfig.bgSolidColor !== '#090d16' && themeConfig.bgSolidColor !== '#0a1128')
-            ? 'bg-white/90 dark:bg-transparent'
-            : 'bg-[#f8f9fa] dark:bg-[var(--brand-navy-bg)]'
-        } h-[100dvh] max-h-[100dvh] pb-[env(safe-area-inset-bottom)]`}
-        style={
-          theme === 'dark' && themeConfig.bgMode === 'solid'
-            ? {
-                backgroundColor:
-                  themeConfig.bgSolidColor === '#0a1128' || themeConfig.bgSolidColor === '#090d16'
-                    ? 'var(--brand-navy-bg)'
-                    : themeConfig.bgSolidColor,
-              }
-            : undefined
-        }
+        className="relative z-10 text-zinc-900 dark:text-zinc-100 flex flex-col font-sans selection:bg-[var(--brand-blue)] selection:text-white transition-colors overflow-hidden bg-transparent h-[100dvh] max-h-[100dvh]"
       >
-        
-        <AppSidebar {...navProps} />
+        <DesktopTopBar {...navProps} />
+        <MobileTopBar {...navProps} onOpenMenu={() => setIsMenuOpen(true)} />
 
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col">
-        <Navbar
-          currentTab={currentTab}
-          onTabChange={navProps.onTabChange}
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          selectedLibrary={selectedLibrary}
-          onSelectLibrary={handleSelectLibrary}
-          onGoHome={handleGoHome}
-          onOpenMenu={() => setIsMenuOpen(true)}
-          isModerator={moderation.isModerator}
-          isAdmin={moderation.isAdmin}
-          isHeadAdmin={moderation.isHeadAdmin}
-          disabledTabs={effectiveNavDisabledTabs}
-          lockedTabs={moderation.modState.lockedTabs || []}
-        />
+        <div className="relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
 
-      {/* Main Content Scrollable Area with Smooth Transitions */}
-      <AnimatePresence mode="wait" initial={false}>
+      {/* Main Content Area with directional transitions & non-unmounting crash recovery */}
+      <ErrorBoundary
+        resetKey={currentTab}
+        fallback={() => (
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-4">
+            <h2 className="text-lg font-semibold text-zinc-900 dark:text-white">
+              This view ran into an issue
+            </h2>
+            <p className="text-sm text-zinc-500 dark:text-zinc-400 max-w-sm">
+              Try returning to Games or switching tabs.
+            </p>
+            <button
+              type="button"
+              onClick={handleGoHome}
+              className="press px-5 h-10 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 text-sm font-semibold cursor-pointer"
+            >
+              Back to Games
+            </button>
+          </div>
+        )}
+      >
+      <AnimatePresence mode="sync" custom={tabDirection} initial={false}>
         {currentTab === 'chat' ? (
           <motion.div
             key="chat-tab-view"
-            variants={tabTransition}
+            custom={tabDirection}
+            variants={getTabTransition('chat') || directionalTabVariants}
             initial="initial"
             animate="animate"
             exit="exit"
-            className="flex-1 flex flex-col min-h-0 h-full w-full"
+            className="absolute inset-0 flex flex-col min-h-0 h-full w-full"
           >
             <ChatView globalChat={globalChat} initialChannel={targetChatChannel} />
           </motion.div>
         ) : currentTab === 'assistant' ? (
           <motion.div
             key="assistant-tab-view"
-            variants={tabTransition}
+            custom={tabDirection}
+            variants={getTabTransition('assistant') || directionalTabVariants}
             initial="initial"
             animate="animate"
             exit="exit"
-            className="flex-1 flex flex-col min-h-0 h-full w-full overflow-hidden"
+            className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden"
           >
             <AssistantView onNavigateTab={(tab) => setCurrentTab(tab)} />
           </motion.div>
         ) : currentTab === 'mod' && (moderation.isModerator || moderation.isAdmin || moderation.isHeadAdmin) ? (
           <motion.div
             key="mod-tab-view"
-            variants={tabTransition}
+            custom={tabDirection}
+            variants={getTabTransition('mod') || directionalTabVariants}
             initial="initial"
             animate="animate"
             exit="exit"
-            className="flex-1 flex flex-col min-h-0 h-full w-full overflow-hidden"
+            className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden"
           >
             <ModPanelView
               isHeadAdmin={moderation.isHeadAdmin}
@@ -965,11 +1100,12 @@ export default function App() {
         ) : currentTab === 'ranks' && (moderation.isAdmin || moderation.isHeadAdmin) ? (
           <motion.div
             key="ranks-tab-view"
-            variants={tabTransition}
+            custom={tabDirection}
+            variants={getTabTransition('ranks') || directionalTabVariants}
             initial="initial"
             animate="animate"
             exit="exit"
-            className="flex-1 flex flex-col min-h-0 h-full w-full overflow-hidden"
+            className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden"
           >
             <RankStudioView
               isHeadAdmin={moderation.isHeadAdmin}
@@ -985,11 +1121,12 @@ export default function App() {
         ) : currentTab === 'movies' ? (
           <motion.div
             key="movies-tab-view"
-            variants={tabTransition}
+            custom={tabDirection}
+            variants={getTabTransition('movies') || directionalTabVariants}
             initial="initial"
             animate="animate"
             exit="exit"
-            className="flex-1 flex flex-col min-h-0 w-full overflow-hidden"
+            className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden"
           >
             <MovieView
               onActiveMediaChange={setActiveMedia}
@@ -999,11 +1136,12 @@ export default function App() {
         ) : currentTab === 'tv' ? (
           <motion.div
             key="tv-tab-view"
-            variants={tabTransition}
+            custom={tabDirection}
+            variants={getTabTransition('tv') || directionalTabVariants}
             initial="initial"
             animate="animate"
             exit="exit"
-            className="flex-1 flex flex-col min-h-0 h-full w-full"
+            className="absolute inset-0 flex flex-col min-h-0 h-full w-full"
           >
             <LiveTVView />
           </motion.div>
@@ -1011,11 +1149,12 @@ export default function App() {
         ) : currentTab === 'music' ? (
           <motion.div
             key="music-tab-view"
-            variants={tabTransition}
+            custom={tabDirection}
+            variants={getTabTransition('music') || directionalTabVariants}
             initial="initial"
             animate="animate"
             exit="exit"
-            className="flex-1 flex flex-col min-h-0 h-full w-full overflow-hidden"
+            className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden"
           >
             <MusicView
               isActive={currentTab === 'music'}
@@ -1027,40 +1166,167 @@ export default function App() {
           <motion.main
             key="games-tab-view"
             ref={gamesScrollRef as any}
-            variants={tabTransition}
+            onScroll={(e) => {
+              const top = (e.currentTarget as HTMLElement).scrollTop;
+              setShowBackToTop((prev) => (top > 480 ? true : top < 360 ? false : prev));
+            }}
+            custom={tabDirection}
+            variants={getTabTransition('games') || directionalTabVariants}
             initial="initial"
             animate="animate"
             exit="exit"
-            className="flex-1 w-full overflow-y-auto"
+            className="frost-ambient-glow absolute inset-0 w-full h-full overflow-y-auto"
           >
-            <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pb-24 lg:pb-16 pt-5 sm:pt-7">
-            {/* Editorial Games Header */}
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-5">
-              <div>
-                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-                  Games
-                </h1>
-                <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                  {filteredGames.length.toLocaleString()} {filteredGames.length === 1 ? 'title' : 'titles'} ready to play right here
-                </p>
+            <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-16 pt-5 sm:pt-7">
+            {/* Warm editorial greeting header with inline search & library selector */}
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-5 mb-6">
+              <div className="flex items-end justify-between gap-3 min-w-0">
+                <div className="min-w-0 space-y-0.5">
+                  <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-zinc-950 dark:text-white truncate">
+                    {greetingLabel}
+                  </h1>
+                  <p className="text-[13px] text-zinc-500 dark:text-zinc-400 tabular-nums flex items-center gap-1.5 flex-wrap">
+                    <AnimatedShinyText className="font-medium">
+                      <NumberTicker value={libraryGames.length} /> games
+                    </AnimatedShinyText>
+                    {favorites.length > 0 ? ` · ${favorites.length} saved` : ''}
+                    {recentGames.length > 0 ? ` · ${recentGames.length} recent` : ''}
+                  </p>
+                </div>
+                {filteredGames.length > 0 && (
+                  <ShimmerButton
+                    type="button"
+                    onClick={() => {
+                      const pick = filteredGames[Math.floor(Math.random() * filteredGames.length)];
+                      if (pick) handlePlayGame(pick);
+                    }}
+                    className="sm:hidden h-9 px-3.5 frost-control text-[var(--foreground)] text-xs font-medium"
+                  >
+                    <Gamepad2 className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
+                    <span>Surprise</span>
+                  </ShimmerButton>
+                )}
               </div>
-              {filteredGames.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const pick = filteredGames[Math.floor(Math.random() * filteredGames.length)];
-                    if (pick) handlePlayGame(pick);
-                  }}
-                  className="press self-start sm:self-auto inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 text-xs sm:text-sm font-semibold transition-colors cursor-pointer shrink-0"
-                >
-                  <Gamepad2 className="w-4 h-4" />
-                  <span>Play something random</span>
-                </button>
-              )}
+
+              <div className="flex items-center gap-2.5">
+                <GamesToolbar
+                  searchQuery={searchQuery}
+                  onSearchChange={setSearchQuery}
+                  selectedLibrary={selectedLibrary}
+                  onSelectLibrary={handleSelectLibrary}
+                />
+                {filteredGames.length > 0 && (
+                  <ShimmerButton
+                    type="button"
+                    onClick={() => {
+                      const pick = filteredGames[Math.floor(Math.random() * filteredGames.length)];
+                      if (pick) handlePlayGame(pick);
+                    }}
+                    className="hidden sm:inline-flex h-10 px-4 frost-control text-[var(--foreground)] text-sm font-medium"
+                  >
+                    <Gamepad2 className="w-4 h-4 text-[var(--brand-blue)]" />
+                    <span>Surprise me</span>
+                  </ShimmerButton>
+                )}
+              </div>
             </div>
 
-            {/* Categories & Sorting */}
-            <div className="mb-5 sm:mb-7">
+            {/* Full-bleed Bento Hero Spotlight */}
+            {!searchQuery && (selectedCategory === 'All' || selectedCategory === 'Featured') && filteredGames.length > 0 && (
+              <HeroSpotlight
+                featuredGames={filteredGames.slice(0, 5)}
+                onPlay={handlePlayGame}
+              />
+            )}
+
+            {/* Jump back in (Recently Played) shelf */}
+            {!searchQuery && selectedCategory === 'All' && recentGames.length > 0 && (
+              <section aria-label="Jump back in" className="mb-8 space-y-3">
+                <div className="flex items-baseline justify-between gap-3">
+                  <h2 className="text-base sm:text-lg font-semibold tracking-tight text-zinc-950 dark:text-white">
+                    Jump back in
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={handleClearRecentGames}
+                    className="text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
+                <div className="flex items-stretch gap-3 overflow-x-auto scrollbar-none pb-1 -mx-1 px-1">
+                  {recentGames.slice(0, 10).map((game) => {
+                    const thumb = game.resolvedCover || game.fallbackCover || game.localCover || game.cover;
+                    return (
+                      <button
+                        key={`recent-${game.id}`}
+                        type="button"
+                        onClick={() => handlePlayGame(game)}
+                        className="group press shrink-0 w-[210px] sm:w-[230px] flex items-center gap-3 p-2 pr-3 rounded-2xl bg-white/80 hover:bg-white dark:bg-white/[0.045] dark:hover:bg-white/[0.085] border border-black/[0.07] dark:border-white/[0.08] transition-[background-color,border-color,transform] duration-150 cursor-pointer text-left"
+                      >
+                        <div className="w-14 h-12 rounded-xl overflow-hidden bg-zinc-200 dark:bg-zinc-900 shrink-0">
+                          {thumb ? (
+                            <img
+                              src={thumb}
+                              alt={game.name}
+                              loading="lazy"
+                              decoding="async"
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-zinc-400">
+                              <Gamepad2 className="w-4 h-4" />
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[13px] font-medium text-zinc-900 dark:text-white truncate group-hover:text-[var(--brand-blue)] transition-colors">
+                            {game.name}
+                          </p>
+                          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                            {game.category || 'Recent'}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* Saved by you shelf */}
+            {!searchQuery && selectedCategory === 'All' && savedGames.length > 0 && (
+              <section aria-label="Saved games" className="mb-8 space-y-3">
+                <div className="flex items-baseline justify-between gap-3">
+                  <h2 className="text-base sm:text-lg font-semibold tracking-tight text-zinc-950 dark:text-white">
+                    Saved by you
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectCategory('Favorites')}
+                    className="text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors cursor-pointer"
+                  >
+                    View all
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-x-4 gap-y-5">
+                  {savedGames.slice(0, 6).map((game, i) => (
+                    <GameCard
+                      key={`saved-${game.id}`}
+                      game={game}
+                      index={i}
+                      onPlay={handlePlayGame}
+                      onToggleFavorite={handleToggleFavorite}
+                      isFavorite={true}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Categories, Sorting & Grid Density */}
+            <div className="mb-7 sm:mb-8">
               <CategoryFilter
                 selectedCategory={selectedCategory}
                 onSelectCategory={handleSelectCategory}
@@ -1068,6 +1334,8 @@ export default function App() {
                 onSortChange={handleSortChange}
                 onReshuffle={handleReshuffle}
                 categoryCounts={categoryCounts}
+                density={gridDensity}
+                onDensityChange={setGridDensity}
               />
             </div>
 
@@ -1082,7 +1350,9 @@ export default function App() {
                 <div className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
                   <Search className="w-4 h-4 text-[var(--brand-blue)] shrink-0" />
                   <span>
-                    <strong className="font-semibold text-slate-900 dark:text-white tabular-nums">{filteredGames.length}</strong>{' '}
+                    <strong className="font-semibold text-slate-900 dark:text-white">
+                      <NumberTicker value={filteredGames.length} />
+                    </strong>{' '}
                     {filteredGames.length === 1 ? 'game' : 'games'} matching &ldquo;{searchQuery}&rdquo;
                   </span>
                 </div>
@@ -1134,8 +1404,14 @@ export default function App() {
                 </div>
               </motion.div>
             ) : (
-              /* Game Grid */
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-x-3.5 gap-y-5 sm:gap-x-4 sm:gap-y-6 lg:gap-x-5 lg:gap-y-7">
+              /* Game Grid — supports Comfortable & Compact densities */
+              <div
+                className={
+                  gridDensity === 'compact'
+                    ? 'grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8 gap-x-3 gap-y-5'
+                    : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-x-4 gap-y-7 sm:gap-x-5 sm:gap-y-8'
+                }
+              >
                 {visibleGames.map((game, index) => (
                   <GameCard
                     key={game.id}
@@ -1151,38 +1427,44 @@ export default function App() {
 
             {/* Load More Pagination & Auto-Scroll Sentinel */}
             {hasMore && (
-              <div ref={loadMoreSentinelRef} className="mt-12 flex flex-wrap items-center justify-center gap-2.5">
+              <div ref={loadMoreSentinelRef} className="mt-14 flex flex-wrap items-center justify-center gap-3">
                 <button
                   type="button"
-                  onClick={() => setVisibleCount((prev) => Math.min(filteredGames.length, prev + 120))}
-                  className="press inline-flex items-center gap-2.5 px-5 py-2.5 bg-white hover:bg-slate-50 text-slate-800 font-medium text-sm rounded-xl border border-slate-200/90 hover:border-slate-300 transition-colors cursor-pointer dark:bg-white/[0.05] dark:hover:bg-white/[0.09] dark:text-slate-100 dark:border-white/10"
+                  onClick={() =>
+                    setVisibleCount((prev) =>
+                      Math.min(filteredGames.length, prev + (IS_PERF_LITE ? 48 : 120))
+                    )
+                  }
+                  className="frost-control press inline-flex items-center gap-2.5 px-6 h-10 text-[var(--foreground)] font-medium text-sm rounded-full cursor-pointer"
                 >
                   <span>Load more</span>
-                  <span className="text-xs text-slate-400 dark:text-slate-500 tabular-nums">
-                    {visibleCount} of {filteredGames.length}
+                  <span className="text-xs text-[var(--muted-foreground)] tabular-nums">
+                    {visibleCount} / {filteredGames.length}
                   </span>
-                  <ArrowRight className="w-4 h-4 text-[var(--brand-blue)]" />
+                  <ArrowRight className="w-4 h-4 text-[var(--muted-foreground)]" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setVisibleCount(filteredGames.length)}
-                  className="press inline-flex items-center gap-2 px-5 py-2.5 bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 font-semibold text-sm rounded-xl transition-colors cursor-pointer"
-                >
-                  <span>Show all</span>
-                </button>
+                {!IS_PERF_LITE && (
+                  <ShimmerButton
+                    type="button"
+                    onClick={() => setVisibleCount(filteredGames.length)}
+                    className="px-6 h-10 bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-100 text-white dark:text-zinc-950 font-semibold text-sm shadow-sm"
+                  >
+                    <span>Show all</span>
+                  </ShimmerButton>
+                )}
               </div>
             )}
 
             </div>
 
             {/* Minimal Footer */}
-            <footer className="mt-16 border-t border-slate-200/70 dark:border-white/[0.06] py-7 transition-colors">
-              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400 dark:text-slate-500">
+            <footer className="mt-12 py-8 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-8">
+              <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10">
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-zinc-400 dark:text-zinc-600">
                   <button
                     type="button"
                     onClick={handleGoHome}
-                    className="flex items-center gap-2 cursor-pointer focus:outline-none"
+                    className="flex items-center gap-2 cursor-pointer focus:outline-none opacity-75 hover:opacity-100 transition-opacity"
                   >
                     <FrostHubLogo size="sm" />
                   </button>
@@ -1196,19 +1478,42 @@ export default function App() {
           </motion.main>
         ) : null}
       </AnimatePresence>
+      </ErrorBoundary>
         </div>
 
+      {/* Floating Back to Top pill (phantom.lol clean) */}
+      <AnimatePresence>
+        {currentTab === 'games' && showBackToTop && !activeGame && (
+          <motion.button
+            key="back-to-top-btn"
+            type="button"
+            initial={{ opacity: 0, y: 14, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 10, scale: 0.9 }}
+            transition={snappySpring}
+            onClick={() => gamesScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+            aria-label="Back to top"
+            title="Back to top"
+            className="press frost-bar fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] lg:bottom-6 right-4 sm:right-6 z-[400] h-10 w-10 rounded-full border border-black/[0.08] dark:border-white/[0.12] text-zinc-800 dark:text-white flex items-center justify-center shadow-lg cursor-pointer hover:scale-105 transition-transform"
+          >
+            <ArrowUp className="w-4 h-4" />
+          </motion.button>
+        )}
+      </AnimatePresence>
+
       {/* Game Player Modal */}
-      {activeGame && (
-        <ErrorBoundary key={activeGame.id} fallback={() => null} onError={handleCloseGame}>
-          <GamePlayer
-            game={activeGame}
-            onClose={handleCloseGame}
-            isFavorite={favorites.includes(activeGame.id)}
-            onToggleFavorite={handleToggleFavorite}
-          />
-        </ErrorBoundary>
-      )}
+      <AnimatePresence>
+        {activeGame && (
+          <ErrorBoundary key={activeGame.id} fallback={() => null} onError={handleCloseGame}>
+            <GamePlayer
+              game={activeGame}
+              onClose={handleCloseGame}
+              isFavorite={favorites.includes(activeGame.id)}
+              onToggleFavorite={handleToggleFavorite}
+            />
+          </ErrorBoundary>
+        )}
+      </AnimatePresence>
 
       {/* Global In-App Message Notification Toast - visible on every screen and over games */}
       <InAppNotificationToast
@@ -1222,6 +1527,7 @@ export default function App() {
         }}
       />
 
+      <MobileBottomNav {...navProps} onOpenMenu={() => setIsMenuOpen(true)} />
       <MobileMenu isOpen={isMenuOpen} onClose={() => setIsMenuOpen(false)} {...navProps} />
 
       {/* Global Voice Audio Engine - Stays mounted across all tabs */}
@@ -1232,15 +1538,18 @@ export default function App() {
       />
 
       {/* Persistent Voice Session Overlay - visible if in voice but NOT on chat tab */}
-      {globalChat.isInVideo && currentTab !== 'chat' && (
-        <PersistentVoiceDock
-          globalChat={globalChat}
-          onMaximizeToVoice={() => {
-            setTargetChatChannel('video-general');
-            setCurrentTab('chat');
-          }}
-        />
-      )}
+      <AnimatePresence>
+        {globalChat.isInVideo && currentTab !== 'chat' && (
+          <PersistentVoiceDock
+            key="persistent-voice-dock"
+            globalChat={globalChat}
+            onMaximizeToVoice={() => {
+              setTargetChatChannel('video-general');
+              setCurrentTab('chat');
+            }}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Theme & Style Selector Modal */}
       {(hasOpenedThemeModal || isThemeModalOpen) && (
@@ -1278,6 +1587,20 @@ export default function App() {
         onDismissKick={moderation.dismissKick}
       />
       <CustomCursor />
-    </>
+      <CommandPalette
+        open={isCommandOpen}
+        onClose={() => setIsCommandOpen(false)}
+        games={allGames}
+        recentGames={recentGames}
+        onPlayGame={handlePlayGame}
+        onNavigateTab={(tab) => setCurrentTab(tab)}
+        onRandomGame={handleRandomGame}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onOpenThemeSelector={handleOpenThemeSelector}
+        onOpenStartupConfig={() => setIsStartupConfigOpen(true)}
+        disabledTabs={effectiveNavDisabledTabs}
+      />
+    </MotionConfig>
   );
 }

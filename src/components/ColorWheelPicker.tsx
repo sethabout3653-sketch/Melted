@@ -1,5 +1,7 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
+import { motion } from 'motion/react';
 import { Check } from 'lucide-react';
+import { popSpring } from '../utils/animations';
 
 interface ColorWheelPickerProps {
   color: string;
@@ -306,8 +308,8 @@ export const ColorWheelPicker: React.FC<ColorWheelPickerProps> = ({ color, onCha
         {/* Color Info & Adjustments */}
         <div className="flex-1 w-full space-y-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Accent Color
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Accent color
             </span>
             <span className="px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 text-[11px] font-mono font-bold text-slate-700 dark:text-slate-300">
               {hue}° Hue
@@ -316,14 +318,17 @@ export const ColorWheelPicker: React.FC<ColorWheelPickerProps> = ({ color, onCha
 
           {/* Swatch & Hex Code */}
           <div className="flex items-center gap-3 p-3 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-            <div
+            <motion.div
+              whileHover={{ scale: 1.06 }}
+              whileTap={{ scale: 0.94 }}
+              transition={popSpring}
               className="w-10 h-10 rounded-xl shrink-0 shadow-md border border-white/20 flex items-center justify-center text-white"
               style={{ backgroundColor: currentColor }}
             >
               <Check className="w-5 h-5 stroke-[3]" />
-            </div>
+            </motion.div>
             <div className="flex-1 min-w-0">
-              <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider block">Hex Code</span>
+              <span className="text-xs font-medium text-slate-400 dark:text-slate-500 block">Hex code</span>
               <input
                 type="text"
                 value={currentColor.toUpperCase()}
@@ -333,7 +338,7 @@ export const ColorWheelPicker: React.FC<ColorWheelPickerProps> = ({ color, onCha
                     onChange(val);
                   }
                 }}
-                className="w-full bg-transparent font-mono text-sm font-black text-slate-900 dark:text-white uppercase focus:outline-none"
+                className="w-full bg-transparent font-mono text-sm font-semibold text-slate-900 dark:text-white uppercase focus:outline-none"
               />
             </div>
             <div className="text-right shrink-0">
@@ -371,19 +376,22 @@ export const ColorWheelPicker: React.FC<ColorWheelPickerProps> = ({ color, onCha
 
           {/* UI Live Component Preview */}
           <div className="p-3 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2">
-            <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider block">
-              Live Theme Preview
+            <span className="text-xs font-medium text-slate-400 dark:text-slate-500 block">
+              Preview
             </span>
             <div className="flex items-center gap-2 flex-wrap">
-              <button
+              <motion.button
                 type="button"
-                className="px-3 py-1.5 text-xs font-black text-white rounded-xl shadow-md transition-all font-heading"
+                whileHover={{ y: -1, scale: 1.02 }}
+                whileTap={{ scale: 0.94 }}
+                transition={popSpring}
+                className="px-3 py-1.5 text-xs font-semibold text-white rounded-xl font-heading transition-opacity hover:opacity-90 cursor-pointer"
                 style={{ backgroundColor: currentColor }}
               >
-                Primary Button
-              </button>
+                Primary button
+              </motion.button>
               <span
-                className="px-2.5 py-1 text-[11px] font-bold rounded-lg border shadow-xs flex items-center gap-1.5"
+                className="px-2.5 py-1 text-[11px] font-semibold rounded-lg border flex items-center gap-1.5"
                 style={{
                   borderColor: `${currentColor}40`,
                   backgroundColor: `${currentColor}15`,
@@ -391,7 +399,7 @@ export const ColorWheelPicker: React.FC<ColorWheelPickerProps> = ({ color, onCha
                 }}
               >
                 <span className="w-1.5 h-1.5 rounded-xs inline-block" style={{ backgroundColor: currentColor }} />
-                Active Pill
+                Active state
               </span>
               <div className="w-5 h-5 rounded-md border-2" style={{ borderColor: currentColor }} />
             </div>
