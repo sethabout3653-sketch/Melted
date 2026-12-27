@@ -1,4 +1,5 @@
 import React from 'react';
+import { motion } from 'motion/react';
 
 interface FrostedSnowflakeProps {
   className?: string;
@@ -102,8 +103,13 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
   }[size];
 
   return (
-    <div
+    <motion.div
       onClick={onClick}
+      initial={{ opacity: 0, y: 5 }}
+      animate={{ opacity: 1, y: 0 }}
+      whileHover={onClick ? { scale: 1.025 } : undefined}
+      whileTap={onClick ? { scale: 0.97 } : undefined}
+      transition={{ type: 'spring', stiffness: 320, damping: 26, mass: 0.6 }}
       className={`frosthub-logo group/logo inline-flex flex-col items-center justify-center select-none leading-none ${onClick ? 'cursor-pointer' : ''} ${className}`}
       style={{ fontFamily: 'var(--app-font-family)' }}
     >
@@ -111,10 +117,16 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
         className={`flex items-center gap-2 tracking-[-0.025em] leading-none ${sizeClasses.text}`}
         style={{ fontFamily: 'var(--app-font-heading)' }}
       >
-        <FrostedSnowflake
-          strokeWidthScale={1.08}
-          className={`shrink-0 text-slate-900 dark:text-white transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/logo:rotate-[60deg] group-hover/logo:scale-105 ${sizeClasses.icon}`}
-        />
+        <motion.span
+          className="inline-flex shrink-0"
+          whileHover={{ rotate: 120 }}
+          transition={{ type: 'spring', stiffness: 200, damping: 16 }}
+        >
+          <FrostedSnowflake
+            strokeWidthScale={1.08}
+            className={`shrink-0 text-slate-900 dark:text-white transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/logo:rotate-[60deg] group-hover/logo:scale-105 ${sizeClasses.icon}`}
+          />
+        </motion.span>
         <span
           className="frosthub-logo-text text-slate-900 dark:text-white tracking-[-0.025em] transition-colors font-semibold"
           style={{ fontFamily: 'var(--app-font-heading)' }}
@@ -123,16 +135,19 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
         </span>
       </div>
       {variant === 'community' && (
-        <span
+        <motion.span
+          initial={{ opacity: 0, y: 3 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.08, duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
           className={`frosthub-logo-community text-slate-500 dark:text-slate-400 font-medium ${sizeClasses.community}`}
           style={{
             fontFamily: 'var(--app-font-family)',
           }}
         >
           Community
-        </span>
+        </motion.span>
       )}
-    </div>
+    </motion.div>
   );
 };
 

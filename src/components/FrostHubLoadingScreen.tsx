@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { FrostedSnowflake } from './FrostHubLogo';
 
 interface FrostHubLoadingScreenProps {
@@ -28,6 +29,7 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
   const mainTimerRef = useRef<number | undefined>(undefined);
   const unmountTimerRef = useRef<number | undefined>(undefined);
   const onCompleteRef = useRef(onComplete);
+  const prefersReduced = useReducedMotion();
   onCompleteRef.current = onComplete;
 
   const triggerExit = useCallback(() => {
@@ -100,29 +102,58 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
   if (phase === 'done') return null;
 
   const isFading = phase === 'fading';
+  const animateEntrance = !IS_BOOT_PERF_LITE && !prefersReduced;
+  const animateOrbit = !IS_BOOT_PERF_LITE && !prefersReduced;
 
   return (
-    <div
+    <motion.div
       role="status"
       aria-live="polite"
       aria-label="Loading Frosted"
       onClick={triggerExit}
-      className={`fixed inset-0 z-[99999] flex flex-col items-center justify-center bg-[#000000] select-none overflow-hidden transition-opacity duration-[400ms] ease-out ${
-        isFading && !holdBlackOnComplete ? 'opacity-0 pointer-events-none' : 'opacity-100'
+      initial={false}
+      animate={{ opacity: isFading && !holdBlackOnComplete ? 0 : 1 }}
+      transition={{ duration: IS_BOOT_PERF_LITE ? 0.15 : 0.4, ease: [0.16, 1, 0.3, 1] }}
+      className={`fixed inset-0 z-[99999] flex flex-col items-center justify-center bg-[#000000] select-none overflow-hidden ${
+        isFading && !holdBlackOnComplete ? 'pointer-events-none' : ''
       }`}
     >
-      <div
-        className={`relative z-10 flex flex-col items-center justify-center gap-14 sm:gap-16 transition-opacity duration-[400ms] ease-out ${
-          isFading ? 'opacity-0' : 'opacity-100'
-        }`}
+      <motion.div
+        className="relative z-10 flex flex-col items-center justify-center gap-14 sm:gap-16"
+        initial={false}
+        animate={{ opacity: isFading ? 0 : 1, scale: isFading ? 0.96 : 1 }}
+        transition={{ duration: IS_BOOT_PERF_LITE ? 0.15 : 0.4, ease: [0.16, 1, 0.3, 1] }}
       >
         {/* Pure crisp white hexagonal snowflake — zero color glow or neon aura */}
-        <div className={`relative flex items-center justify-center ${IS_BOOT_PERF_LITE ? '' : 'motion-safe:animate-[winBootLogoIn_640ms_cubic-bezier(0.22,1,0.36,1)_both]'}`}>
-          <FrostedSnowflake
-            strokeWidthScale={1}
-            className={`w-20 h-20 sm:w-24 sm:h-24 text-white ${IS_BOOT_PERF_LITE ? '' : 'motion-safe:animate-[winBootSnowDrift_18s_linear_infinite]'}`}
-          />
-        </div>
+        <motion.div
+          className="relative flex items-center justify-center will-change-transform"
+          initial={animateEntrance ? { opacity: 0, scale: 0.62, rotate: -70 } : false}
+          animate={{ opacity: 1, scale: 1, rotate: 0 }}
+          transition={
+            animateEntrance
+              ? { type: 'spring', stiffness: 180, damping: 16, mass: 0.8 }
+              : { duration: 0.01 }
+          }
+        >
+          <motion.div
+            animate={
+              animateEntrance
+                ? { y: [0, -5, 0, 4, 0], rotate: [0, 4, 0, -4, 0] }
+                : undefined
+            }
+            transition={
+              animateEntrance
+                ? { duration: 9, repeat: Infinity, ease: 'easeInOut' }
+                : undefined
+            }
+            className="will-change-transform"
+          >
+            <FrostedSnowflake
+              strokeWidthScale={1}
+              className="w-20 h-20 sm:w-24 sm:h-24 text-white"
+            />
+          </motion.div>
+        </motion.div>
 
         {/* Minimal crisp white orbiting dot ring — appears after 2s */}
         <div
@@ -133,24 +164,51 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
         >
           {showSpinner && (
             <>
-              {DOT_DELAYS_MS.map((delayMs) => (
-                <span
-                  key={delayMs}
-                  className="absolute inset-0 motion-safe:animate-[winBootOrbit_3200ms_infinite] motion-reduce:hidden"
-                  style={{
-                    animationDelay: `${delayMs}ms`,
-                    opacity: 0,
-                  }}
-                >
-                  <span className="block mx-auto w-[4px] h-[4px] sm:w-[4.5px] sm:h-[4.5px] rounded-full bg-white/95" />
-                </span>
-              ))}
-              <span className="hidden motion-reduce:block absolute inset-0 rounded-full border-2 border-white/25 border-t-white" />
+              {DOT_DELAYS_MS.map((delayMs, idx) =>
+                animateOrbit ? (
+                  <motion.span
+                    key={delayMs}
+                    className="absolute inset-0 will-change-transform"
+                    initial={{ rotate: 180, opacity: 0 }}
+                    animate={{ rotate: [180, 540], opacity: [0, 1, 1, 1] }}
+                    transition={{
+                      duration: 3.2,
+                      delay: delayMs / 1000,
+                      repeat: Infinity,
+                      ease: 'easeOut',
+                    }}
+                  >
+                    <span
+                      className="block mx-auto w-[4px] h-[4px] sm:w-[4.5px] sm:h-[4.5px] rounded-full bg-white/95"
+                      style={{ opacity: 1 - idx * 0.14 }}
+                    />
+                  </motion.span>
+                ) : (
+                  <span
+                    key={delayMs}
+                    className="absolute inset-0"
+                    style={{ opacity: 0 }}
+                  >
+                    <span className="block mx-auto w-[4px] h-[4px] sm:w-[4.5px] sm:h-[4.5px] rounded-full bg-white/95" />
+                  </span>
+                )
+              )}
+              {!animateOrbit && (
+                <motion.span
+                  className="absolute inset-0 rounded-full border-2 border-white/25 border-t-white"
+                  animate={prefersReduced ? undefined : { rotate: [0, 360] }}
+                  transition={
+                    prefersReduced
+                      ? undefined
+                      : { duration: 1.1, repeat: Infinity, ease: 'linear' }
+                  }
+                />
+              )}
             </>
           )}
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 };
 

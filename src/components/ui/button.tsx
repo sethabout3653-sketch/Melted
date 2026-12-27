@@ -1,10 +1,10 @@
 import * as React from 'react';
-import { Slot } from '@radix-ui/react-slot';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/utils';
+import { AnimateButton } from '../animate-ui';
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 text-sm font-medium transition-[transform,background-color,color,border-color,box-shadow,opacity] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]/40 focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)] cursor-pointer select-none',
+  'group/btn relative inline-flex items-center justify-center gap-2 overflow-hidden whitespace-nowrap shrink-0 text-sm font-medium transition-[background-color,color,border-color,box-shadow,opacity] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]/40 focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)] cursor-pointer select-none',
   {
     variants: {
       variant: {
@@ -47,14 +47,32 @@ export interface ButtonProps
 }
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, ...props }, ref) => {
-    const Comp = asChild ? Slot : 'button';
+  ({ className, variant, size, asChild = false, children, ...props }, ref) => {
     return (
-      <Comp
-        className={cn(buttonVariants({ variant, size, className }))}
+      <AnimateButton
         ref={ref}
-        {...props}
-      />
+        asChild={asChild}
+        hoverScale={props.disabled ? 1 : 1.025}
+        tapScale={props.disabled ? 1 : 0.96}
+        transition={{ type: 'spring', stiffness: 520, damping: 30, mass: 0.5 }}
+        className={cn(buttonVariants({ variant, size, className }))}
+        {...(props as any)}
+      >
+        {asChild ? (
+          children
+        ) : (
+          <>
+            {/* Magic UI style shimmer sweep */}
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -translate-x-[150%] skew-x-[-20deg] bg-gradient-to-r from-transparent via-white/25 to-transparent transition-transform duration-700 ease-out group-hover/btn:translate-x-[350%]"
+            />
+            <span className="relative z-10 inline-flex items-center justify-center gap-2">
+              {children}
+            </span>
+          </>
+        )}
+      </AnimateButton>
     );
   }
 );

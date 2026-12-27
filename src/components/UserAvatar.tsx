@@ -1,4 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import { motion } from 'motion/react';
+import { BlurFade } from './magicui/blur-fade';
+import { cn } from '../lib/utils';
 
 interface UserAvatarProps {
   username?: string;
@@ -43,33 +46,44 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
   const cleanUrl = avatarUrl && typeof avatarUrl === 'string' ? avatarUrl.trim() : '';
   const initials = fallbackText || (username || 'P').slice(0, 2).toUpperCase();
   const fgColor = getReadableInitialsColor(avatarColor);
-
-  if (cleanUrl && !hasError) {
-    return (
-      <div
-        className={`${sizeClass} rounded-xl overflow-hidden shrink-0 border border-black/10 dark:border-white/10 bg-slate-200 dark:bg-[#13161d] relative ${className}`}
-      >
-        <img
-          src={cleanUrl}
-          alt={alt || username}
-          className="w-full h-full object-cover select-none"
-          onError={() => {
-            setHasError(true);
-          }}
-          loading="eager"
-        />
-      </div>
-    );
-  }
+  const showImage = Boolean(cleanUrl) && !hasError;
 
   return (
-    <div
-      className={`${sizeClass} rounded-xl font-semibold flex items-center justify-center shrink-0 select-none ${className}`}
-      style={{ backgroundColor: avatarColor || 'var(--brand-blue)', color: fgColor }}
-      title={username}
+    <BlurFade
+      className={cn('shrink-0', sizeClass, className)}
+      duration={0.3}
+      yOffset={5}
     >
-      {initials}
-    </div>
+      {showImage ? (
+        <motion.div
+          className="relative w-full h-full rounded-xl overflow-hidden border border-black/10 dark:border-white/10 bg-slate-200 dark:bg-[#13161d]"
+          whileHover={{ scale: 1.06, rotate: -1.5 }}
+          whileTap={{ scale: 0.96 }}
+          transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+        >
+          <img
+            src={cleanUrl}
+            alt={alt || username}
+            className="w-full h-full object-cover select-none"
+            onError={() => {
+              setHasError(true);
+            }}
+            loading="eager"
+          />
+        </motion.div>
+      ) : (
+        <motion.div
+          className="w-full h-full rounded-xl font-semibold flex items-center justify-center shrink-0 select-none"
+          style={{ backgroundColor: avatarColor || 'var(--brand-blue)', color: fgColor }}
+          title={username}
+          whileHover={{ scale: 1.06, rotate: 1.5 }}
+          whileTap={{ scale: 0.94 }}
+          transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+        >
+          {initials}
+        </motion.div>
+      )}
+    </BlurFade>
   );
 };
 

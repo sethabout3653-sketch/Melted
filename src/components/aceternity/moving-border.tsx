@@ -1,5 +1,6 @@
 import React from 'react';
 import { cn } from '../../lib/utils';
+import { BorderBeam } from '../magicui/border-beam';
 
 interface MovingBorderFrameProps {
   children: React.ReactNode;
@@ -42,6 +43,15 @@ export const MovingBorderFrame: React.FC<MovingBorderFrameProps> = ({
           style={{
             background: `linear-gradient(135deg, color-mix(in srgb, ${accentColor} 45%, transparent) 0%, transparent 38%, transparent 62%, color-mix(in srgb, ${accentColor} 28%, transparent) 100%)`,
           }}
+        />
+      )}
+      {active && (
+        <BorderBeam
+          size={96}
+          duration={6}
+          borderWidth={Math.max(1, borderWidth)}
+          colorFrom={accentColor}
+          colorTo="rgba(255,255,255,0.85)"
         />
       )}
       <div

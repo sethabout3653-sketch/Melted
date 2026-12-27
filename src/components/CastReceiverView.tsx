@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import Hls from 'hls.js';
 import { Tv, Cast, Maximize2, Minimize2, Volume2, VolumeX, ArrowRight } from 'lucide-react';
 import type { CastCaptionTrack } from '../services/castService';
+import { BlurFade } from './magicui/blur-fade';
+import { BorderBeam } from './magicui/border-beam';
 
 interface RoomMedia {
   url: string;
@@ -296,7 +299,13 @@ export const CastReceiverView: React.FC<CastReceiverViewProps> = ({ initialRoomP
       className="fixed inset-0 z-[9999] bg-[#05070c] text-white flex flex-col select-none overflow-hidden"
     >
       {roomState?.media ? (
-        <div className="relative w-full h-full bg-black">
+        <motion.div
+          key="cast-player"
+          initial={{ opacity: 0, scale: 0.985 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+          className="relative w-full h-full bg-black"
+        >
           <video
             ref={videoRef}
             playsInline
@@ -339,7 +348,7 @@ export const CastReceiverView: React.FC<CastReceiverViewProps> = ({ initialRoomP
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              <button
+              <motion.button
                 type="button"
                 onClick={() => {
                   const video = videoRef.current;
@@ -348,86 +357,184 @@ export const CastReceiverView: React.FC<CastReceiverViewProps> = ({ initialRoomP
                   video.muted = next;
                   setLocalMuted(next);
                 }}
+                whileHover={{ scale: 1.04, y: -1 }}
+                whileTap={{ scale: 0.94 }}
+                transition={{ type: 'spring', stiffness: 480, damping: 26 }}
                 className="px-3 py-2 rounded-xl bg-black/55 hover:bg-black/75 border border-white/15 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
               >
-                {localMuted || roomState.muted ? <VolumeX className="w-4 h-4 text-amber-400" /> : <Volume2 className="w-4 h-4" />}
+                <AnimatePresence mode="wait" initial={false}>
+                  {localMuted || roomState.muted ? (
+                    <motion.span
+                      key="muted"
+                      initial={{ scale: 0.5, rotate: -30, opacity: 0 }}
+                      animate={{ scale: 1, rotate: 0, opacity: 1 }}
+                      exit={{ scale: 0.5, rotate: 30, opacity: 0 }}
+                      transition={{ duration: 0.16 }}
+                      className="inline-flex"
+                    >
+                      <VolumeX className="w-4 h-4 text-amber-400" />
+                    </motion.span>
+                  ) : (
+                    <motion.span
+                      key="sound"
+                      initial={{ scale: 0.5, rotate: 30, opacity: 0 }}
+                      animate={{ scale: 1, rotate: 0, opacity: 1 }}
+                      exit={{ scale: 0.5, rotate: -30, opacity: 0 }}
+                      transition={{ duration: 0.16 }}
+                      className="inline-flex"
+                    >
+                      <Volume2 className="w-4 h-4" />
+                    </motion.span>
+                  )}
+                </AnimatePresence>
                 <span>{localMuted || roomState.muted ? 'Tap to Unmute' : 'Sound On'}</span>
-              </button>
+              </motion.button>
 
-              <button
+              <motion.button
                 type="button"
                 onClick={toggleFullscreen}
+                whileHover={{ scale: 1.08, rotate: 3 }}
+                whileTap={{ scale: 0.9 }}
+                transition={{ type: 'spring', stiffness: 480, damping: 24 }}
                 className="p-2.5 rounded-xl bg-black/55 hover:bg-black/75 border border-white/15 cursor-pointer"
                 aria-label="Toggle full screen"
               >
                 {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-              </button>
+              </motion.button>
             </div>
           </div>
 
-          {errorMsg && (
-            <div className="absolute bottom-8 left-1/2 -translate-x-1/2 px-4 py-2.5 rounded-xl bg-black/80 border border-white/15 text-xs text-amber-200">
-              {errorMsg}
-            </div>
-          )}
-        </div>
+          <AnimatePresence>
+            {errorMsg && (
+              <motion.div
+                initial={{ opacity: 0, y: 14, scale: 0.94 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 10, scale: 0.96 }}
+                transition={{ type: 'spring', stiffness: 380, damping: 28 }}
+                className="absolute bottom-8 left-1/2 -translate-x-1/2 px-4 py-2.5 rounded-xl bg-black/80 border border-white/15 text-xs text-amber-200"
+              >
+                {errorMsg}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </motion.div>
       ) : (
-        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center max-w-lg mx-auto w-full">
-          <div className="w-16 h-16 rounded-2xl bg-white/[0.06] border border-white/10 flex items-center justify-center mb-6">
-            <Tv className="w-7 h-7 text-[var(--brand-blue)]" />
-          </div>
+        <motion.div
+          key="cast-idle"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.35 }}
+          className="flex-1 flex flex-col items-center justify-center p-6 text-center max-w-lg mx-auto w-full"
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.6, rotate: -12 }}
+            animate={{ opacity: 1, scale: 1, rotate: 0, y: [0, -6, 0] }}
+            transition={{
+              opacity: { duration: 0.35 },
+              scale: { type: 'spring', stiffness: 220, damping: 16 },
+              rotate: { type: 'spring', stiffness: 220, damping: 16 },
+              y: { duration: 4.8, repeat: Infinity, ease: 'easeInOut', delay: 0.5 },
+            }}
+            className="relative w-16 h-16 rounded-2xl bg-white/[0.06] border border-white/10 flex items-center justify-center mb-6 will-change-transform"
+          >
+            <motion.span
+              aria-hidden="true"
+              className="absolute inset-0 rounded-2xl border border-[var(--brand-blue)]/40"
+              animate={{ scale: [1, 1.35, 1.35], opacity: [0.6, 0, 0] }}
+              transition={{ duration: 2.6, repeat: Infinity, ease: 'easeOut' }}
+            />
+            <Tv className="w-7 h-7 text-[var(--brand-blue)] relative" />
+          </motion.div>
 
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white [text-wrap:balance]">
-            Ready to Cast on This Screen
-          </h1>
-          <p className="text-sm text-white/60 mt-2 leading-relaxed">
-            Open Live TV or Movies on your phone or laptop, click Cast, and enter this room code to stream on this Newline panel or TV.
-          </p>
-
-          <div className="mt-7 w-full rounded-2xl bg-white/[0.04] border border-white/10 p-6">
-            <p className="text-xs text-white/50">Display room code</p>
-            <p className="text-4xl sm:text-5xl font-bold tracking-[0.22em] text-white tabular-nums mt-2">
-              {roomCode || '······'}
+          <BlurFade delay={0.08} duration={0.45} yOffset={8}>
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white [text-wrap:balance]">
+              Ready to Cast on This Screen
+            </h1>
+          </BlurFade>
+          <BlurFade delay={0.16} duration={0.45} yOffset={8}>
+            <p className="text-sm text-white/60 mt-2 leading-relaxed">
+              Open Live TV or Movies on your phone or laptop, click Cast, and enter this room code to stream on this Newline panel or TV.
             </p>
-          </div>
+          </BlurFade>
 
-          <form onSubmit={handleJoinCustomCode} className="mt-6 w-full flex items-center gap-2">
-            <input
+          <motion.div
+            initial={{ opacity: 0, y: 14, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ delay: 0.22, type: 'spring', stiffness: 280, damping: 26 }}
+            className="relative mt-7 w-full rounded-2xl bg-white/[0.04] border border-white/10 p-6 overflow-hidden"
+          >
+            <BorderBeam size={72} duration={6} borderWidth={1} colorFrom="var(--brand-blue)" colorTo="rgba(255,255,255,0.85)" />
+            <p className="text-xs text-white/50">Display room code</p>
+            <motion.p
+              key={roomCode}
+              initial={{ opacity: 0, y: 8, filter: 'blur(4px)' }}
+              animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+              transition={{ type: 'spring', stiffness: 300, damping: 24 }}
+              className="text-4xl sm:text-5xl font-bold tracking-[0.22em] text-white tabular-nums mt-2"
+            >
+              {roomCode || '······'}
+            </motion.p>
+          </motion.div>
+
+          <motion.form
+            onSubmit={handleJoinCustomCode}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.3, duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+            className="mt-6 w-full flex items-center gap-2"
+          >
+            <motion.input
               type="text"
               value={codeDraft}
               onChange={(e) => setCodeDraft(e.target.value.toUpperCase())}
               placeholder="Switch to another room code"
               maxLength={12}
-              className="flex-1 px-4 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-sm uppercase tracking-wider text-white placeholder:text-white/35 placeholder:normal-case placeholder:tracking-normal focus:outline-none focus:border-[var(--brand-blue)]"
+              whileFocus={{ scale: 1.01 }}
+              transition={{ type: 'spring', stiffness: 480, damping: 30 }}
+              className="flex-1 px-4 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-sm uppercase tracking-wider text-white placeholder:text-white/35 placeholder:normal-case placeholder:tracking-normal focus:outline-none focus:border-[var(--brand-blue)] focus:ring-2 focus:ring-[var(--brand-blue)]/25 transition-[border-color,box-shadow]"
             />
-            <button
+            <motion.button
               type="submit"
               disabled={codeDraft.trim().length < 4}
+              whileHover={codeDraft.trim().length >= 4 ? { scale: 1.04 } : undefined}
+              whileTap={codeDraft.trim().length >= 4 ? { scale: 0.95 } : undefined}
+              transition={{ type: 'spring', stiffness: 500, damping: 26 }}
               className="px-4 py-2.5 rounded-xl bg-[var(--brand-blue)] hover:bg-[var(--brand-blue-hover)] text-xs font-semibold text-white flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap shrink-0"
             >
               <span>Join</span>
               <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </form>
+            </motion.button>
+          </motion.form>
 
-          <div className="mt-6 flex items-center gap-3">
-            <button
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.38, duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+            className="mt-6 flex items-center gap-3"
+          >
+            <motion.button
               type="button"
               onClick={toggleFullscreen}
+              whileHover={{ scale: 1.04, y: -1 }}
+              whileTap={{ scale: 0.95 }}
+              transition={{ type: 'spring', stiffness: 480, damping: 26 }}
               className="px-4 py-2 rounded-xl bg-white/[0.07] hover:bg-white/15 border border-white/10 text-xs font-medium text-white/85 flex items-center gap-2 cursor-pointer"
             >
               {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
               <span>{isFullscreen ? 'Exit full screen' : 'Full screen display'}</span>
-            </button>
-            <a
+            </motion.button>
+            <motion.a
               href="/"
+              whileHover={{ scale: 1.04, y: -1 }}
+              whileTap={{ scale: 0.95 }}
+              transition={{ type: 'spring', stiffness: 480, damping: 26 }}
               className="px-4 py-2 rounded-xl bg-white/[0.04] hover:bg-white/10 border border-white/10 text-xs font-medium text-white/65 flex items-center gap-2"
             >
               <Cast className="w-3.5 h-3.5" />
               <span>Return to Portal</span>
-            </a>
-          </div>
-        </div>
+            </motion.a>
+          </motion.div>
+        </motion.div>
       )}
     </div>
   );

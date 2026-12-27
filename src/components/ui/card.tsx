@@ -1,16 +1,26 @@
 import * as React from 'react';
 import { cn } from '../../lib/utils';
+import { SpotlightCard } from '../aceternity';
+import { BorderBeam } from '../magicui/border-beam';
 
 const Card = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
-  ({ className, ...props }, ref) => (
-    <div
+  ({ className, children, ...props }, ref) => (
+    <SpotlightCard
       ref={ref}
       className={cn(
-        'rounded-xl border border-[var(--border)] bg-[var(--card)] text-[var(--card-foreground)] shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-none transition-[border-color,background-color] duration-150',
+        'group/card rounded-xl border border-[var(--border)] bg-[var(--card)] text-[var(--card-foreground)] shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-none transition-[border-color,background-color,transform] duration-200 hover:-translate-y-0.5',
         className
       )}
       {...props}
-    />
+    >
+      {children}
+      <BorderBeam
+        size={110}
+        duration={7}
+        borderWidth={1.25}
+        className="opacity-0 transition-opacity duration-500 group-hover/card:opacity-100"
+      />
+    </SpotlightCard>
   )
 );
 Card.displayName = 'Card';

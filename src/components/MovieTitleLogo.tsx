@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { motion } from 'motion/react';
 
 interface MovieTitleLogoProps {
   title: string;
@@ -127,7 +128,8 @@ export const MovieTitleLogo: React.FC<MovieTitleLogoProps> = ({
         : 'max-h-11 sm:max-h-12 max-w-[80%] w-auto object-contain';
 
     return (
-      <img
+      <motion.img
+        key={activeSrc}
         src={activeSrc}
         alt={title}
         loading={loading}
@@ -135,6 +137,10 @@ export const MovieTitleLogo: React.FC<MovieTitleLogoProps> = ({
         fetchPriority={fetchPriority}
         referrerPolicy="no-referrer"
         onError={handleImgError}
+        initial={{ opacity: 0, y: 8, scale: 0.97 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        whileHover={{ scale: 1.035 }}
+        transition={{ type: 'spring', stiffness: 320, damping: 24, mass: 0.6 }}
         className={`${imgSizeClass} drop-shadow-[0_2px_12px_rgba(0,0,0,0.95)] ${className}`}
       />
     );
@@ -164,7 +170,11 @@ export const MovieTitleLogo: React.FC<MovieTitleLogoProps> = ({
   const isCompact = size === 'compact';
 
   return (
-    <div
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      whileHover={{ scale: 1.02 }}
+      transition={{ type: 'spring', stiffness: 300, damping: 26, mass: 0.65 }}
       className={`inline-flex flex-col select-none ${
         isHero || isModal ? 'items-start text-left' : 'items-center text-center'
       } ${className}`}
@@ -214,10 +224,13 @@ export const MovieTitleLogo: React.FC<MovieTitleLogoProps> = ({
 
       {/* Subtle bottom cinematic accent bar for single-line titles */}
       {!subPart && (
-        <div
+        <motion.div
+          initial={{ scaleX: 0, opacity: 0 }}
+          animate={{ scaleX: 1, opacity: 0.8 }}
+          transition={{ delay: 0.12, duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
           className={`h-[1.5px] w-8 sm:w-12 mt-1 rounded-full bg-gradient-to-r from-transparent ${theme.ruleColor} to-transparent opacity-80`}
         />
       )}
-    </div>
+    </motion.div>
   );
 };
