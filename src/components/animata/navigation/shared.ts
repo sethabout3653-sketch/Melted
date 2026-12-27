@@ -45,7 +45,7 @@ export function useTabSelection({
 
 export function focusTabInList(tablist: HTMLElement, index: number) {
   queueMicrotask(() => {
-    tablist.querySelectorAll<HTMLElement>('[role="tab"]')[index]?.focus();
+    tablist.querySelectorAll<HTMLElement>('[role="tab"]')[index]?.focus({ preventScroll: true });
   });
 }
 
