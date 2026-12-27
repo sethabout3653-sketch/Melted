@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { FrostedSnowflake } from './FrostHubLogo';
+import { Progress } from './ui/progress';
 
 interface FrostHubLoadingScreenProps {
   onComplete?: () => void;
@@ -14,7 +15,6 @@ const SPINNER_DELAY_MS = IS_BOOT_PERF_LITE ? 10000 : 2000;
 const SPINNER_DURATION_MS = IS_BOOT_PERF_LITE ? 0 : 5000;
 const BOOT_DURATION_MS = IS_BOOT_PERF_LITE ? 220 : SPINNER_DELAY_MS + SPINNER_DURATION_MS;
 const FADE_DURATION_MS = IS_BOOT_PERF_LITE ? 150 : 400;
-const DOT_DELAYS_MS = [0, 115, 230, 345, 460] as const;
 
 export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
   onComplete,
@@ -155,56 +155,39 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
           </motion.div>
         </motion.div>
 
-        {/* Minimal crisp white orbiting dot ring — appears after 2s */}
+        {/* Progress bar — appears after 2s */}
         <div
           aria-hidden="true"
-          className={`relative w-8 h-8 sm:w-9 sm:h-9 transition-opacity duration-300 ease-out ${
+          className={`w-32 sm:w-40 transition-opacity duration-300 ease-out ${
             showSpinner ? 'opacity-100' : 'opacity-0'
           }`}
         >
           {showSpinner && (
-            <>
-              {DOT_DELAYS_MS.map((delayMs, idx) =>
-                animateOrbit ? (
-                  <motion.span
-                    key={delayMs}
-                    className="absolute inset-0 will-change-transform"
-                    initial={{ rotate: 180, opacity: 0 }}
-                    animate={{ rotate: [180, 540], opacity: [0, 1, 1, 1] }}
-                    transition={{
-                      duration: 3.2,
-                      delay: delayMs / 1000,
-                      repeat: Infinity,
-                      ease: 'easeOut',
-                    }}
-                  >
-                    <span
-                      className="block mx-auto w-[4px] h-[4px] sm:w-[4.5px] sm:h-[4.5px] rounded-full bg-white/95"
-                      style={{ opacity: 1 - idx * 0.14 }}
-                    />
-                  </motion.span>
-                ) : (
-                  <span
-                    key={delayMs}
-                    className="absolute inset-0"
-                    style={{ opacity: 0 }}
-                  >
-                    <span className="block mx-auto w-[4px] h-[4px] sm:w-[4.5px] sm:h-[4.5px] rounded-full bg-white/95" />
-                  </span>
-                )
-              )}
-              {!animateOrbit && (
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, ease: [0.25, 0.46, 0.45, 0.94] }}
+              className="space-y-2"
+            >
+              <Progress 
+                value={Math.min(100, ((Date.now() - SPINNER_DELAY_MS) / SPINNER_DURATION_MS) * 100)} 
+              />
+              <motion.div
+                className="flex justify-between items-center text-xs text-white/70"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: 0.2, duration: 0.3 }}
+              >
+                <span>Frosted</span>
                 <motion.span
-                  className="absolute inset-0 rounded-full border-2 border-white/25 border-t-white"
-                  animate={prefersReduced ? undefined : { rotate: [0, 360] }}
-                  transition={
-                    prefersReduced
-                      ? undefined
-                      : { duration: 1.1, repeat: Infinity, ease: 'linear' }
-                  }
-                />
-              )}
-            </>
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ delay: 0.3, duration: 0.3 }}
+                >
+                  {Math.min(100, Math.floor(((Date.now() - SPINNER_DELAY_MS) / SPINNER_DURATION_MS) * 100))}%
+                </motion.span>
+              </motion.div>
+            </motion.div>
           )}
         </div>
       </motion.div>
