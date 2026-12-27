@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { MagneticButton } from './aceternity';
+import { AnimatedShinyText } from './magicui/animated-shiny-text';
 import {
   Camera,
   Check,
@@ -374,7 +375,9 @@ export const FrostedWelcomeOverlay: React.FC<FrostedWelcomeOverlayProps> = ({
                 </motion.div>
 
                 <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-white mb-9">
-                  Welcome to Frosted
+                  <AnimatedShinyText className="from-white via-sky-200 to-white">
+                    Welcome to Frosted
+                  </AnimatedShinyText>
                 </h1>
 
                 <MagneticButton

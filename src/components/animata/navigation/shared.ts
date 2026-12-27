@@ -54,6 +54,11 @@ export function handleTabListFocusCapture(
   activeIndex: number,
   setFocusedIndex: (index: number) => void,
 ) {
+  // Only redirect focus when the tablist container itself receives focus (keyboard Tab).
+  // Clicking a tab focuses that button directly and must never be hijacked.
+  if (event.target !== event.currentTarget) {
+    return;
+  }
   const related = event.relatedTarget as Node | null;
   if (related && event.currentTarget.contains(related)) {
     return;

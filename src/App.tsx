@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useDeferredValue, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useDeferredValue, useCallback, useRef } from 'react';
 import { GamesToolbar } from './components/Navbar';
 import { type AppTab } from './components/AppSidebar';
 import {
@@ -13,6 +13,7 @@ import {
   type AppLaunchRequest,
 } from './components/MacShell';
 import { motion, AnimatePresence, MotionConfig } from 'motion/react';
+import { MagneticButton } from './components/aceternity';
 import { CategoryFilter, type GridDensity } from './components/CategoryFilter';
 import { GameCard } from './components/GameCard';
 import { HeroSpotlight } from './components/HeroSpotlight';
@@ -228,6 +229,8 @@ function MainPortalApp() {
   const nextZIndexRef = useRef(20);
   const nextIdRef = useRef(1);
   const gamesScrollRef = useRef<HTMLElement | null>(null);
+  const categoryBarRef = useRef<HTMLDivElement | null>(null);
+  const categoryAnchorRef = useRef<number | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
   const allocId = useCallback((prefix: string) => {
@@ -843,6 +846,16 @@ function MainPortalApp() {
   }, []);
 
   const handleSelectCategory = useCallback((cat: GameCategory) => {
+    // Remember where the category bar sits inside the scroll container so we can
+    // compensate for hero/shelf sections that mount or unmount above it.
+    const main = gamesScrollRef.current;
+    const bar = categoryBarRef.current;
+    if (main && bar) {
+      categoryAnchorRef.current = bar.getBoundingClientRect().top - main.getBoundingClientRect().top;
+      window.setTimeout(() => {
+        categoryAnchorRef.current = null;
+      }, 180);
+    }
     setSelectedCategory(cat);
     setCurrentTab('games');
     if (cat === 'Favorites') {
@@ -851,6 +864,20 @@ function MainPortalApp() {
       setShowFavoritesOnly(false);
     }
   }, []);
+
+  useLayoutEffect(() => {
+    const anchor = categoryAnchorRef.current;
+    if (anchor == null) return;
+    categoryAnchorRef.current = null;
+    const main = gamesScrollRef.current;
+    const bar = categoryBarRef.current;
+    if (!main || !bar) return;
+    const current = bar.getBoundingClientRect().top - main.getBoundingClientRect().top;
+    const delta = current - anchor;
+    if (Math.abs(delta) > 1) {
+      main.scrollTop += delta;
+    }
+  }, [selectedCategory, showFavoritesOnly]);
 
   const handleSortChange = useCallback((sort: 'popular' | 'alpha-asc' | 'alpha-desc' | 'random') => {
     setSortBy(sort);
@@ -1953,7 +1980,7 @@ function MainPortalApp() {
             )}
 
             {/* Categories, Sorting & Grid Density */}
-            <div className="mb-7 sm:mb-8">
+            <div ref={categoryBarRef} className="mb-7 sm:mb-8">
               <CategoryFilter
                 selectedCategory={selectedCategory}
                 onSelectCategory={handleSelectCategory}
@@ -2110,7 +2137,7 @@ function MainPortalApp() {
       {/* Floating Back to Top pill (phantom.lol clean) */}
       <AnimatePresence>
         {windowOpen && !windowMinimized && currentTab === 'games' && showBackToTop && !activeGame && (
-          <motion.button
+          <MagneticButton
             key="back-to-top-btn"
             type="button"
             initial={{ opacity: 0, y: 14, scale: 0.9 }}
@@ -2120,10 +2147,10 @@ function MainPortalApp() {
             onClick={() => gamesScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
             aria-label="Back to top"
             title="Back to top"
-            className="press frost-bar fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] lg:bottom-6 right-4 sm:right-6 z-[400] h-10 w-10 rounded-full border border-black/[0.08] dark:border-white/[0.12] text-zinc-800 dark:text-white flex items-center justify-center shadow-lg cursor-pointer hover:scale-105 transition-transform"
+            className="press frost-bar fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] lg:bottom-6 right-4 sm:right-6 z-[400] h-10 w-10 rounded-full border border-black/[0.08] dark:border-white/[0.12] text-zinc-800 dark:text-white flex items-center justify-center shadow-lg hover:scale-105 transition-transform"
           >
             <ArrowUp className="w-4 h-4" />
-          </motion.button>
+          </MagneticButton>
         )}
       </AnimatePresence>
 

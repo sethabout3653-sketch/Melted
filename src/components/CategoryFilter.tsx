@@ -20,6 +20,7 @@ import {
 import { GameCategory } from '../types/game';
 import { frostIconSwap, snappySpring } from '../utils/animations';
 import { GooeyTabs } from './animata';
+import { AnimatedTooltip } from './aceternity';
 
 export type GridDensity = 'comfortable' | 'compact';
 
@@ -127,25 +128,28 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = React.memo(({
           <ArrowUpDown className="w-3.5 h-3.5 text-[var(--muted-foreground)] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         </div>
         {sortBy === 'random' && onReshuffle && (
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.94 }}
-            transition={snappySpring}
-            onClick={handleReshuffleClick}
-            title="Shuffle again"
-            aria-label="Shuffle game order"
-            className="flex items-center justify-center w-9 h-9 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer transition-colors"
-          >
-            <Shuffle key={shuffleKey} className={`w-3.5 h-3.5 ${shuffleKey > 0 ? 'frost-spin-once' : ''}`} />
-          </motion.button>
+          <AnimatedTooltip label="Shuffle again">
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.94 }}
+              transition={snappySpring}
+              onClick={handleReshuffleClick}
+              aria-label="Shuffle game order"
+              className="flex items-center justify-center w-9 h-9 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer transition-colors"
+            >
+              <Shuffle key={shuffleKey} className={`w-3.5 h-3.5 ${shuffleKey > 0 ? 'frost-spin-once' : ''}`} />
+            </motion.button>
+          </AnimatedTooltip>
         )}
         {onDensityChange && (
+          <AnimatedTooltip
+            label={density === 'compact' ? 'Switch to comfortable grid' : 'Switch to compact grid'}
+          >
           <motion.button
             type="button"
             whileTap={{ scale: 0.94 }}
             transition={snappySpring}
             onClick={() => onDensityChange(density === 'compact' ? 'comfortable' : 'compact')}
-            title={density === 'compact' ? 'Switch to comfortable grid' : 'Switch to compact grid'}
             aria-label="Toggle grid density"
             className="hidden sm:flex items-center justify-center w-9 h-9 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer transition-colors"
           >
@@ -175,6 +179,7 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = React.memo(({
               )}
             </AnimatePresence>
           </motion.button>
+          </AnimatedTooltip>
         )}
       </div>
     </div>

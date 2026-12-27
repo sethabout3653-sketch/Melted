@@ -4,6 +4,7 @@ import { Heart } from 'lucide-react';
 import { LibrarySelector } from './LibrarySelector';
 import { GameLibrarySelection } from '../types/game';
 import { GooeyInput } from './ui/gooey-input';
+import { AnimatedTooltip } from './aceternity';
 
 interface GamesToolbarProps {
   searchQuery: string;
@@ -83,11 +84,14 @@ export const GamesToolbar: React.FC<GamesToolbarProps> = React.memo(({
         }}
       />
       {onToggleFavoritesOnly && (
+        <AnimatedTooltip
+          label={showFavoritesOnly ? 'Show all games' : 'Show saved games'}
+          placement="bottom"
+        >
         <motion.button
           type="button"
           onClick={onToggleFavoritesOnly}
           aria-pressed={showFavoritesOnly}
-          title={showFavoritesOnly ? 'Show all games' : 'Show saved games'}
           whileHover={{ scale: 1.04 }}
           whileTap={{ scale: 0.94 }}
           transition={{ type: 'spring', stiffness: 520, damping: 26, mass: 0.45 }}
@@ -130,6 +134,7 @@ export const GamesToolbar: React.FC<GamesToolbarProps> = React.memo(({
             )}
           </AnimatePresence>
         </motion.button>
+        </AnimatedTooltip>
       )}
       <LibrarySelector selectedLibrary={selectedLibrary} onSelectLibrary={onSelectLibrary} />
     </motion.div>

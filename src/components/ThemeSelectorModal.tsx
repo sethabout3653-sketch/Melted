@@ -11,6 +11,7 @@ import { Separator } from './ui/separator';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { GooeyTabs } from './animata';
+import { BorderBeam } from './magicui/border-beam';
 import { 
   Palette, 
   X, 
@@ -141,6 +142,7 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
           exit="exit"
           className="relative rounded-xl border border-[var(--border)] bg-[var(--background)] shadow-2xl w-full max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden text-[var(--foreground)]"
         >
+          <BorderBeam size={160} duration={8} borderWidth={1.25} />
           {/* Header */}
           <div className="px-6 py-5 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-3 min-w-0">

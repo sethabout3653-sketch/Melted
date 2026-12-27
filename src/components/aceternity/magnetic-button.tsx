@@ -1,11 +1,12 @@
 import React, { useRef } from 'react';
-import { motion, useMotionValue, useSpring } from 'motion/react';
+import { motion, useMotionValue, useSpring, type HTMLMotionProps } from 'motion/react';
 import { cn } from '../../lib/utils';
 
-interface MagneticButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+interface MagneticButtonProps extends Omit<HTMLMotionProps<'button'>, 'style'> {
   strength?: number;
   maxOffset?: number;
   className?: string;
+  style?: React.CSSProperties;
   children: React.ReactNode;
 }
 

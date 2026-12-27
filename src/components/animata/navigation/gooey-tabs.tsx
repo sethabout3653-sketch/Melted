@@ -284,6 +284,7 @@ function GooeyTabsTab({
       type="button"
       role="tab"
       aria-selected={isSelected}
+      tabIndex={isSelected ? 0 : -1}
       {...(ariaLabel ? { "aria-label": ariaLabel } : {})}
       onClick={(event) => {
         onClick?.(event);
