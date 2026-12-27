@@ -39,6 +39,7 @@ import { BorderBeam } from './magicui/border-beam';
 import { ShimmerButton } from './magicui/shimmer-button';
 import { AnimatedShinyText } from './magicui/animated-shiny-text';
 import { GooeyInput } from './ui/gooey-input';
+import { GooeyTabs } from './animata';
 
 import { CustomMoviePlayer } from './CustomMoviePlayer';
 import { MediaDetailModal } from './MediaDetailModal';
@@ -1063,28 +1064,39 @@ export const MovieView: React.FC<MovieViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 overflow-x-auto scrollbar-none text-xs pb-0.5">
-          {CATALOG_VIEWS.map(({ id, label }) => {
-            const active = activeTab === id;
-            return (
-              <button
-                key={`mob-tab-${id}`}
-                type="button"
-                onClick={() => {
-                  setActiveTab(id);
-                  setQuery('');
-                  setSelectedGenreId(null);
-                  setSelectedProviderId(null);
-                }}
-                className={`px-3 py-1 rounded-full whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[var(--brand-blue)] text-white font-semibold shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
-                }`}
-              >
-                {label}
-              </button>
-            );
-          })}
+          <GooeyTabs
+            activeIndex={Math.max(0, CATALOG_VIEWS.findIndex((view) => view.id === activeTab))}
+            onActiveIndexChange={(idx) => {
+              const view = CATALOG_VIEWS[idx];
+              if (!view) return;
+              setActiveTab(view.id);
+              setQuery('');
+              setSelectedGenreId(null);
+              setSelectedProviderId(null);
+            }}
+            className="shrink-0"
+          >
+            <GooeyTabs.List aria-label="Catalog views">
+              {CATALOG_VIEWS.map(({ id, label, icon: Icon }, idx) => (
+                <GooeyTabs.Tab
+                  key={`mob-tab-${id}`}
+                  color={
+                    [
+                      'bg-blue-600',
+                      'bg-purple-600',
+                      'bg-pink-600',
+                      'bg-sky-600',
+                    ][idx % 4]
+                  }
+                >
+                  <GooeyTabs.Icon>
+                    <Icon />
+                  </GooeyTabs.Icon>
+                  <GooeyTabs.Label>{label}</GooeyTabs.Label>
+                </GooeyTabs.Tab>
+              ))}
+            </GooeyTabs.List>
+          </GooeyTabs>
           <span aria-hidden="true" className="text-slate-300 dark:text-white/20 px-0.5">|</span>
           {GENRES.map((g) => {
             const active = selectedGenreId === g.id;

@@ -263,6 +263,7 @@ function GooeyTabsLabel({ className, ...props }: ComponentProps<"span">) {
 export type GooeyTabsTabProps = Omit<HTMLMotionProps<"button">, "children"> & {
   color: string;
   label?: string;
+  badge?: number;
   children?: ReactNode;
 };
 
@@ -305,6 +306,7 @@ function gooeyTabGridClass(isSelected: boolean, hasIcon: boolean, hasLabel: bool
 function GooeyTabsTab({
   color,
   label,
+  badge,
   className,
   children,
   onClick,
@@ -353,6 +355,14 @@ function GooeyTabsTab({
       {...props}
     >
       {children}
+      {typeof badge === "number" && badge > 0 ? (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-white px-1 text-[10px] font-semibold leading-none text-black shadow-sm dark:bg-black dark:text-white"
+        >
+          {badge > 99 ? "99+" : badge}
+        </span>
+      ) : null}
     </motion.button>
   );
 }

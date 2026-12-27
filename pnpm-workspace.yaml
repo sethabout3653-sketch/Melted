@@ -3,3 +3,10 @@ packages:
 allowBuilds:
   '@movie-web/providers@https://codeload.github.com/sussy-code/providers/tar.gz/b53ad8a399bd342e68c10501b45a6a1f635a5812': true
   '@movie-web/providers': true
+  '@firebase/util': set this to true or false
+  bufferutil: set this to true or false
+  esbuild: set this to true or false
+  msedge-tts: set this to true or false
+  protobufjs: set this to true or false
+minimumReleaseAgeExclude:
+  - '@hugeicons/core-free-icons@4.5.2'

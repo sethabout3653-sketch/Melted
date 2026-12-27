@@ -42,7 +42,6 @@ import { FontSettingsSection } from './FontSettingsSection';
 import { ColorWheelPicker } from './ColorWheelPicker';
 import { Switch } from './ui/switch';
 import { Button } from './ui/button';
-import { AnimatedTabs } from './aceternity';
 import { PlaceholdersAndVanishInput } from './ui/placeholders-and-vanish-input';
 import { Slider } from './animate-ui';
 import { GooeyTabs } from './animata';
@@ -453,12 +452,39 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <AnimatedTabs
-                  layoutId="mobile-settings-tabs"
-                  activeTab={activeSection}
-                  onChange={(id) => setActiveSection(id as SettingsSectionId)}
-                  tabs={SECTION_ITEMS.map(({ id, label, icon }) => ({ id, label, icon }))}
-                />
+                <GooeyTabs
+                  activeIndex={Math.max(0, SECTION_ITEMS.findIndex((item) => item.id === activeSection))}
+                  onActiveIndexChange={(idx) => {
+                    const item = SECTION_ITEMS[idx];
+                    if (item) {
+                      setActiveSection(item.id);
+                    }
+                  }}
+                  className="overflow-x-auto pb-1"
+                >
+                  <GooeyTabs.List aria-label="Settings sections">
+                    {SECTION_ITEMS.map(({ id, label, icon: Icon }, idx) => (
+                      <GooeyTabs.Tab
+                        key={id}
+                        color={
+                          [
+                            'bg-blue-600',
+                            'bg-purple-600',
+                            'bg-pink-600',
+                            'bg-sky-600',
+                            'bg-emerald-600',
+                            'bg-amber-600',
+                          ][idx % 6]
+                        }
+                      >
+                        <GooeyTabs.Icon>
+                          <Icon />
+                        </GooeyTabs.Icon>
+                        <GooeyTabs.Label>{label}</GooeyTabs.Label>
+                      </GooeyTabs.Tab>
+                    ))}
+                  </GooeyTabs.List>
+                </GooeyTabs>
               </div>
 
               {/* Desktop Pane Header */}
@@ -882,12 +908,21 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                         >
                           <GooeyTabs.List aria-label="Wallpaper Style">
                             <GooeyTabs.Tab color="bg-blue-600">
+                              <GooeyTabs.Icon>
+                                <Sun />
+                              </GooeyTabs.Icon>
                               <GooeyTabs.Label>Solid</GooeyTabs.Label>
                             </GooeyTabs.Tab>
                             <GooeyTabs.Tab color="bg-purple-600">
+                              <GooeyTabs.Icon>
+                                <Palette />
+                              </GooeyTabs.Icon>
                               <GooeyTabs.Label>Gradient</GooeyTabs.Label>
                             </GooeyTabs.Tab>
                             <GooeyTabs.Tab color="bg-indigo-600">
+                              <GooeyTabs.Icon>
+                                <ImageIcon />
+                              </GooeyTabs.Icon>
                               <GooeyTabs.Label>Wallpaper</GooeyTabs.Label>
                             </GooeyTabs.Tab>
                           </GooeyTabs.List>

@@ -56,7 +56,7 @@ import { NumberTicker } from './magicui/number-ticker';
 import { snappySpring } from '../utils/animations';
 import FoldSend, { type FoldSendHandle } from './FoldSend';
 import { FilePickerModal } from './FilePickerModal';
-import { AnimatedTabs } from './aceternity/animated-tabs';
+import { GooeyTabs } from './animata';
 import { WindowsContextMenu, type WindowsContextMenuState } from './WindowsContextMenu';
 import {
   subscribeFriendRequests,
@@ -4302,32 +4302,49 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                 </span>
               </div>
 
-              <AnimatedTabs
-                tabs={[
-                  {
-                    id: 'online' as const,
-                    label: 'Online',
-                    badge: resolvedFriends.filter((f) => f.isOnline).length,
-                  },
-                  {
-                    id: 'all' as const,
-                    label: 'All',
-                    badge: resolvedFriends.length,
-                  },
-                  {
-                    id: 'pending' as const,
-                    label: 'Pending',
-                    badge: incomingRequests.length + outgoingRequests.length,
-                  },
-                  {
-                    id: 'add' as const,
-                    label: 'Add Friend',
-                    icon: UserPlus,
-                  },
-                ]}
-                activeTab={friendsTab}
-                onChange={setFriendsTab}
-              />
+              <GooeyTabs
+                activeIndex={(['online', 'all', 'pending', 'add'] as const).indexOf(friendsTab)}
+                onActiveIndexChange={(idx) => {
+                  const next = (['online', 'all', 'pending', 'add'] as const)[idx];
+                  if (next) {
+                    setFriendsTab(next);
+                  }
+                }}
+                className="overflow-x-auto pb-1"
+              >
+                <GooeyTabs.List aria-label="Friends tabs">
+                  <GooeyTabs.Tab
+                    color="bg-emerald-600"
+                    badge={resolvedFriends.filter((f) => f.isOnline).length}
+                  >
+                    <GooeyTabs.Icon>
+                      <UserCheck />
+                    </GooeyTabs.Icon>
+                    <GooeyTabs.Label>Online</GooeyTabs.Label>
+                  </GooeyTabs.Tab>
+                  <GooeyTabs.Tab color="bg-blue-600" badge={resolvedFriends.length}>
+                    <GooeyTabs.Icon>
+                      <Users />
+                    </GooeyTabs.Icon>
+                    <GooeyTabs.Label>All</GooeyTabs.Label>
+                  </GooeyTabs.Tab>
+                  <GooeyTabs.Tab
+                    color="bg-amber-600"
+                    badge={incomingRequests.length + outgoingRequests.length}
+                  >
+                    <GooeyTabs.Icon>
+                      <Clock />
+                    </GooeyTabs.Icon>
+                    <GooeyTabs.Label>Pending</GooeyTabs.Label>
+                  </GooeyTabs.Tab>
+                  <GooeyTabs.Tab color="bg-pink-600">
+                    <GooeyTabs.Icon>
+                      <UserPlus />
+                    </GooeyTabs.Icon>
+                    <GooeyTabs.Label>Add Friend</GooeyTabs.Label>
+                  </GooeyTabs.Tab>
+                </GooeyTabs.List>
+              </GooeyTabs>
             </header>
 
             <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-6">

@@ -20,6 +20,7 @@ import {
   SYSTEM_FOLDER_IDS,
   type OSFileEntry,
 } from '../services/osFileSystem';
+import { GooeyTabs } from './animata';
 
 export interface FilePickerModalProps {
   isOpen: boolean;
@@ -231,32 +232,30 @@ export const FilePickerModal: React.FC<FilePickerModalProps> = ({
             </div>
 
             {/* Source Switcher */}
-            <div className="flex items-center gap-2 px-5 sm:px-6 pt-3 border-b border-black/[0.07] dark:border-white/[0.08] shrink-0">
-              <button
-                type="button"
-                onClick={() => setActiveTab('frosted')}
-                className={`pb-3 px-1 text-sm font-medium transition-colors border-b-2 inline-flex items-center gap-2 cursor-pointer ${
-                  activeTab === 'frosted'
-                    ? 'border-[var(--brand-blue)] text-zinc-950 dark:text-white font-semibold'
-                    : 'border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-                }`}
+            <div className="flex items-center gap-2 px-5 sm:px-6 py-3 border-b border-black/[0.07] dark:border-white/[0.08] shrink-0 overflow-x-auto">
+              <GooeyTabs
+                activeIndex={activeTab === 'device' ? 1 : 0}
+                onActiveIndexChange={(idx) => setActiveTab(idx === 1 ? 'device' : 'frosted')}
+                className="shrink-0"
               >
-                <FolderOpen className="w-4 h-4" />
-                <span>Frosted Files</span>
-                <span className="text-xs tabular-nums opacity-70">({frostedEntries.length})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('device')}
-                className={`pb-3 px-1 text-sm font-medium transition-colors border-b-2 inline-flex items-center gap-2 cursor-pointer ${
-                  activeTab === 'device'
-                    ? 'border-[var(--brand-blue)] text-zinc-950 dark:text-white font-semibold'
-                    : 'border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-                }`}
-              >
-                <Upload className="w-4 h-4" />
-                <span>Real File Explorer</span>
-              </button>
+                <GooeyTabs.List aria-label="File source">
+                  <GooeyTabs.Tab
+                    color="bg-blue-600"
+                    badge={frostedEntries.length > 0 ? frostedEntries.length : undefined}
+                  >
+                    <GooeyTabs.Icon>
+                      <FolderOpen />
+                    </GooeyTabs.Icon>
+                    <GooeyTabs.Label>Frosted Files</GooeyTabs.Label>
+                  </GooeyTabs.Tab>
+                  <GooeyTabs.Tab color="bg-purple-600">
+                    <GooeyTabs.Icon>
+                      <Upload />
+                    </GooeyTabs.Icon>
+                    <GooeyTabs.Label>Real File Explorer</GooeyTabs.Label>
+                  </GooeyTabs.Tab>
+                </GooeyTabs.List>
+              </GooeyTabs>
             </div>
 
             {/* Content */}

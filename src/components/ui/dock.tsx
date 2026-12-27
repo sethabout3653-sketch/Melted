@@ -36,7 +36,7 @@ const DEFAULT_DISTANCE = 140;
 const DEFAULT_DISABLEMAGNIFICATION = false;
 
 const dockVariants = cva(
-  "supports-backdrop-blur:bg-white/10 supports-backdrop-blur:dark:bg-black/10 mx-auto flex h-[58px] w-max items-center justify-center gap-2 rounded-2xl border p-2 backdrop-blur-md"
+  "supports-backdrop-blur:bg-white/10 supports-backdrop-blur:dark:bg-black/10 mx-auto mt-8 flex h-[58px] w-max items-center justify-center gap-2 rounded-2xl border p-2 backdrop-blur-md"
 );
 
 const Dock = React.forwardRef<HTMLDivElement, DockProps>(
@@ -56,13 +56,22 @@ const Dock = React.forwardRef<HTMLDivElement, DockProps>(
     const mouseX = useMotionValue(Infinity);
 
     const renderChildren = () => {
-      const flattenChildren = (nodes: React.ReactNode): React.ReactNode[] => {
+      const flattenChildren = (nodes: React.ReactNode, prefix = ""): React.ReactNode[] => {
         const list: React.ReactNode[] = [];
-        React.Children.forEach(nodes, (node) => {
+        React.Children.forEach(nodes, (node, index) => {
           if (React.isValidElement(node) && node.type === React.Fragment) {
-            list.push(...flattenChildren((node.props as any)?.children));
+            list.push(
+              ...flattenChildren(
+                (node.props as { children?: React.ReactNode })?.children,
+                `${prefix}${index}-`
+              )
+            );
           } else if (node != null && typeof node !== "boolean") {
-            list.push(node);
+            if (React.isValidElement(node) && node.key == null) {
+              list.push(React.cloneElement(node, { key: `${prefix}${index}` }));
+            } else {
+              list.push(node);
+            }
           }
         });
         return list;

@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { gentleSpring, snappySpring, smoothEase } from '../utils/animations';
 import { BorderBeam } from './magicui/border-beam';
-import { AnimatedTabs, SpotlightCard, WobbleCard } from './aceternity';
+import { SpotlightCard, WobbleCard } from './aceternity';
+import { GooeyTabs } from './animata';
 import { GooeyInput } from './ui/gooey-input';
 import {
   ChevronLeft,
@@ -1715,28 +1716,39 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
                 <div className="relative rounded-xl overflow-hidden">
                   <BorderBeam size={80} duration={14} borderWidth={1} />
-                  <AnimatedTabs
-                    layoutId="music-nav-tabs"
-                    activeTab={
-                      !searchQuery && currentPage.kind === 'library'
-                        ? ('library' as const)
-                        : ('discover' as const)
+                  <GooeyTabs
+                    activeIndex={
+                      !searchQuery && currentPage.kind === 'library' ? 1 : 0
                     }
-                    onChange={(tab) => {
+                    onActiveIndexChange={(idx) => {
+                      if (idx === 0) {
+                        setSearchQuery('');
+                        setNavStack([{ kind: 'home' }]);
+                        return;
+                      }
                       setSearchQuery('');
-                      setNavStack([{ kind: tab === 'library' ? 'library' : 'home' }]);
+                      setNavStack([{ kind: 'library' }]);
                     }}
-                    tabs={[
-                      { id: 'discover', label: 'Discover', icon: Compass },
-                      {
-                        id: 'library',
-                        label: 'Library',
-                        icon: Library,
-                        badge: likedTracks.length > 0 ? likedTracks.length : undefined,
-                      },
-                    ]}
-                    className="rounded-xl"
-                  />
+                    className="rounded-xl pb-1"
+                  >
+                    <GooeyTabs.List aria-label="Music navigation">
+                      <GooeyTabs.Tab color="bg-blue-600">
+                        <GooeyTabs.Icon>
+                          <Compass />
+                        </GooeyTabs.Icon>
+                        <GooeyTabs.Label>Discover</GooeyTabs.Label>
+                      </GooeyTabs.Tab>
+                      <GooeyTabs.Tab
+                        color="bg-purple-600"
+                        badge={likedTracks.length > 0 ? likedTracks.length : undefined}
+                      >
+                        <GooeyTabs.Icon>
+                          <Library />
+                        </GooeyTabs.Icon>
+                        <GooeyTabs.Label>Library</GooeyTabs.Label>
+                      </GooeyTabs.Tab>
+                    </GooeyTabs.List>
+                  </GooeyTabs>
                 </div>
               </div>
 

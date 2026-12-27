@@ -1,9 +1,25 @@
 import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowUpDown, Grid3x3, LayoutGrid, Shuffle } from 'lucide-react';
+import {
+  ArrowUpDown,
+  Car,
+  Cpu,
+  Crosshair,
+  Gamepad2,
+  Ghost,
+  Grid3x3,
+  Heart,
+  Joystick,
+  LayoutGrid,
+  Puzzle,
+  Shuffle,
+  Star,
+  Trophy,
+  type LucideIcon,
+} from 'lucide-react';
 import { GameCategory } from '../types/game';
 import { frostIconSwap, snappySpring } from '../utils/animations';
-import { AnimatedTabs } from './aceternity';
+import { GooeyTabs } from './animata';
 
 export type GridDensity = 'comfortable' | 'compact';
 
@@ -18,18 +34,27 @@ interface CategoryFilterProps {
   onDensityChange?: (d: GridDensity) => void;
 }
 
-const CATEGORIES: { id: GameCategory; label: string }[] = [
-  { id: 'All', label: 'All' },
-  { id: 'Featured', label: 'Featured' },
-  { id: 'Action & Shooters', label: 'Action' },
-  { id: 'Driving & Racing', label: 'Driving' },
-  { id: 'Skill & Platformer', label: 'Skill' },
-  { id: 'Horror & Mystery', label: 'Horror' },
-  { id: 'Retro & Arcade', label: 'Retro' },
-  { id: 'Sports & Physics', label: 'Sports' },
-  { id: 'Puzzle & Casual', label: 'Puzzle' },
-  { id: 'Emulators & Ports', label: 'Emulators' },
-  { id: 'Favorites', label: 'Saved' },
+const CATEGORIES: { id: GameCategory; label: string; icon: LucideIcon }[] = [
+  { id: 'All', label: 'All', icon: LayoutGrid },
+  { id: 'Featured', label: 'Featured', icon: Star },
+  { id: 'Action & Shooters', label: 'Action', icon: Crosshair },
+  { id: 'Driving & Racing', label: 'Driving', icon: Car },
+  { id: 'Skill & Platformer', label: 'Skill', icon: Gamepad2 },
+  { id: 'Horror & Mystery', label: 'Horror', icon: Ghost },
+  { id: 'Retro & Arcade', label: 'Retro', icon: Joystick },
+  { id: 'Sports & Physics', label: 'Sports', icon: Trophy },
+  { id: 'Puzzle & Casual', label: 'Puzzle', icon: Puzzle },
+  { id: 'Emulators & Ports', label: 'Emulators', icon: Cpu },
+  { id: 'Favorites', label: 'Saved', icon: Heart },
+];
+
+const CATEGORY_TAB_COLORS = [
+  'bg-blue-600',
+  'bg-purple-600',
+  'bg-pink-600',
+  'bg-sky-600',
+  'bg-emerald-600',
+  'bg-amber-600',
 ];
 
 export const CategoryFilter: React.FC<CategoryFilterProps> = React.memo(({
@@ -50,6 +75,7 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = React.memo(({
         (cat) => ({
           id: cat.id,
           label: cat.label,
+          icon: cat.icon,
         })
       ),
     [categoryCounts]
@@ -62,13 +88,27 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = React.memo(({
 
   return (
     <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-      <AnimatedTabs
-        layoutId="game-category-tabs"
-        tabs={visibleTabs}
-        activeTab={selectedCategory}
-        onChange={onSelectCategory}
-        className="flex-1 min-w-0"
-      />
+      <GooeyTabs
+        activeIndex={visibleTabs.findIndex((tab) => tab.id === selectedCategory)}
+        onActiveIndexChange={(idx) => {
+          const tab = visibleTabs[idx];
+          if (tab) {
+            onSelectCategory(tab.id);
+          }
+        }}
+        className="flex-1 min-w-0 overflow-x-auto pb-1"
+      >
+        <GooeyTabs.List aria-label="Game categories">
+          {visibleTabs.map(({ id, label, icon: Icon }, idx) => (
+            <GooeyTabs.Tab key={id} color={CATEGORY_TAB_COLORS[idx % CATEGORY_TAB_COLORS.length]}>
+              <GooeyTabs.Icon>
+                <Icon />
+              </GooeyTabs.Icon>
+              <GooeyTabs.Label>{label}</GooeyTabs.Label>
+            </GooeyTabs.Tab>
+          ))}
+        </GooeyTabs.List>
+      </GooeyTabs>
 
       {/* Sort, Shuffle & Grid Density controls */}
       <div className="flex items-center justify-end gap-1.5 shrink-0">

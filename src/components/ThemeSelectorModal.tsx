@@ -10,7 +10,7 @@ import { Switch } from './ui/switch';
 import { Separator } from './ui/separator';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
-import { AnimatedTabs } from './aceternity';
+import { GooeyTabs } from './animata';
 import { 
   Palette, 
   X, 
@@ -38,6 +38,15 @@ import {
 } from '../hooks/useThemeConfig';
 import { ColorWheelPicker } from './ColorWheelPicker';
 import { FontSettingsSection } from './FontSettingsSection';
+
+const THEME_TAB_IDS = ['accent', 'radius', 'background', 'typography', 'tabSpoofing'] as const;
+const THEME_TAB_COLORS = [
+  'bg-blue-600',
+  'bg-purple-600',
+  'bg-pink-600',
+  'bg-sky-600',
+  'bg-emerald-600',
+];
 
 interface ThemeSelectorModalProps {
   isOpen: boolean;
@@ -190,21 +199,50 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
             </div>
           </div>
 
-          {/* Navigation Tabs — Aceternity AnimatedTabs */}
-          <AnimatedTabs
-            layoutId="theme-selector-tabs"
-            variant="underline"
-            className="px-6 shrink-0"
-            activeTab={activeTab}
-            onChange={setActiveTab}
-            tabs={[
-              { id: 'accent', label: 'Accent', icon: Palette },
-              { id: 'radius', label: 'Radius', icon: Layers },
-              { id: 'background', label: 'Background', icon: ImageIcon },
-              { id: 'typography', label: 'Fonts', icon: Type },
-              { id: 'tabSpoofing', label: 'Tab disguise', icon: Globe },
-            ]}
-          />
+          {/* Navigation Tabs — GooeyTabs */}
+          <GooeyTabs
+            activeIndex={THEME_TAB_IDS.indexOf(activeTab)}
+            onActiveIndexChange={(idx) => {
+              const next = THEME_TAB_IDS[idx];
+              if (next) {
+                setActiveTab(next);
+              }
+            }}
+            className="px-6 shrink-0 overflow-x-auto pb-1"
+          >
+            <GooeyTabs.List aria-label="Appearance sections">
+              <GooeyTabs.Tab color={THEME_TAB_COLORS[0]}>
+                <GooeyTabs.Icon>
+                  <Palette />
+                </GooeyTabs.Icon>
+                <GooeyTabs.Label>Accent</GooeyTabs.Label>
+              </GooeyTabs.Tab>
+              <GooeyTabs.Tab color={THEME_TAB_COLORS[1]}>
+                <GooeyTabs.Icon>
+                  <Layers />
+                </GooeyTabs.Icon>
+                <GooeyTabs.Label>Radius</GooeyTabs.Label>
+              </GooeyTabs.Tab>
+              <GooeyTabs.Tab color={THEME_TAB_COLORS[2]}>
+                <GooeyTabs.Icon>
+                  <ImageIcon />
+                </GooeyTabs.Icon>
+                <GooeyTabs.Label>Background</GooeyTabs.Label>
+              </GooeyTabs.Tab>
+              <GooeyTabs.Tab color={THEME_TAB_COLORS[3]}>
+                <GooeyTabs.Icon>
+                  <Type />
+                </GooeyTabs.Icon>
+                <GooeyTabs.Label>Fonts</GooeyTabs.Label>
+              </GooeyTabs.Tab>
+              <GooeyTabs.Tab color={THEME_TAB_COLORS[4]}>
+                <GooeyTabs.Icon>
+                  <Globe />
+                </GooeyTabs.Icon>
+                <GooeyTabs.Label>Tab disguise</GooeyTabs.Label>
+              </GooeyTabs.Tab>
+            </GooeyTabs.List>
+          </GooeyTabs>
 
           {/* Modal Body with smooth tab crossfade */}
           <div className="p-4 sm:p-6 overflow-y-auto space-y-5 sm:space-y-6 flex-1 min-h-0">

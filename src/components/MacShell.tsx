@@ -1,4 +1,7 @@
+"use client";
+
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { cn } from '../lib/utils';
 import { AnimatePresence, motion, useMotionValue, animate } from 'motion/react';
 import {
   Check,
