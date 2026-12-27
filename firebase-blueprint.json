@@ -30,6 +30,18 @@
       },
       "required": ["id"]
     },
+    "ChannelClear": {
+      "title": "ChannelClear",
+      "description": "Instant channel/DM clear tombstone storing who cleared all messages and when",
+      "type": "object",
+      "properties": {
+        "channel_id": { "type": "string", "maxLength": 128 },
+        "cleared_by": { "type": "string", "maxLength": 128 },
+        "cleared_by_name": { "type": "string", "maxLength": 64 },
+        "cleared_at": { "type": "number" }
+      },
+      "required": ["channel_id", "cleared_at"]
+    },
     "UserFavorites": {
       "title": "UserFavorites",
       "description": "User saved favorite game IDs and TV channel IDs",
@@ -92,6 +104,39 @@
         "prerollsEnabled": { "type": "boolean" },
         "updatedAt": { "type": "number" }
       }
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Pending friend request between two community users",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 256 },
+        "fromId": { "type": "string", "maxLength": 128 },
+        "fromName": { "type": "string", "maxLength": 64 },
+        "fromAvatarColor": { "type": "string", "maxLength": 32 },
+        "fromAvatarUrl": { "type": "string", "maxLength": 131072 },
+        "toId": { "type": "string", "maxLength": 128 },
+        "toName": { "type": "string", "maxLength": 64 },
+        "toAvatarColor": { "type": "string", "maxLength": 32 },
+        "toAvatarUrl": { "type": "string", "maxLength": 131072 },
+        "status": { "type": "string", "maxLength": 24 },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "fromId", "fromName", "toId", "toName", "status", "createdAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Confirmed friend link between two users with profile snapshots",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 256 },
+        "members": { "type": "array" },
+        "profiles": { "type": "object" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "members", "profiles", "createdAt"]
     }
   },
   "firestore": {
@@ -102,6 +147,10 @@
     "/deletions/{messageId}": {
       "schema": { "$ref": "#/entities/Deletion" },
       "description": "Shared tombstones for permanent message deletion sync"
+    },
+    "/channel_clears/{channelId}": {
+      "schema": { "$ref": "#/entities/ChannelClear" },
+      "description": "Shared tombstones for instant full DM/channel deletion sync and cleared notices"
     },
     "/user_favorites/{userId}": {
       "schema": { "$ref": "#/entities/UserFavorites" },
@@ -118,6 +167,14 @@
     "/moderation_state/{docId}": {
       "schema": { "$ref": "#/entities/ModerationConfig" },
       "description": "Moderator roster, bans, chat mutes, and chat safety settings"
+    },
+    "/friend_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Pending friend requests between community users"
+    },
+    "/friendships/{friendshipId}": {
+      "schema": { "$ref": "#/entities/Friendship" },
+      "description": "Active friendships enabling direct messages and online status tracking"
     }
   }
 }

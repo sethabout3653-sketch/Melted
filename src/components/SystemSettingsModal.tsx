@@ -2,7 +2,9 @@ import React, { useState, useRef, useEffect } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
   Check,
+  FileText,
   Film,
+  FolderOpen,
   Gamepad2,
   Globe,
   Image as ImageIcon,
@@ -17,9 +19,17 @@ import {
   Tv,
   Type,
   Upload,
+  User,
   X,
 } from 'lucide-react';
 import type { AppTab } from './AppSidebar';
+import { UserAvatar } from './UserAvatar';
+import { processAvatarImage, persistAvatarUrl } from '../utils/avatarUtils';
+import {
+  getStoredFrostedAccount,
+  updateFrostedAccountProfile,
+  type FrostedAccountSession,
+} from '../services/frostedAuthService';
 import {
   ThemeConfig,
   ACCENT_PRESETS,
@@ -34,8 +44,11 @@ import { Switch } from './ui/switch';
 import { Button } from './ui/button';
 import { AnimatedTabs } from './aceternity';
 import { PlaceholdersAndVanishInput } from './ui/placeholders-and-vanish-input';
+import { Slider } from './animate-ui';
+import { GooeyTabs } from './animata';
 
 export type SettingsSectionId =
+  | 'profile'
   | 'general'
   | 'appearance'
   | 'wallpaper'
@@ -46,6 +59,9 @@ interface SystemSettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialSection?: SettingsSectionId;
+  // Profile
+  frostedAccount?: FrostedAccountSession | null;
+  onProfileUpdated?: (profile: { username: string; avatarColor: string; avatarUrl: string }) => void;
   // Theme / Appearance
   config: ThemeConfig;
   onUpdateConfig: (partial: Partial<ThemeConfig>) => void;
@@ -66,6 +82,13 @@ const SECTION_ITEMS: {
   badgeClass: string;
   keywords: string;
 }[] = [
+  {
+    id: 'profile',
+    label: 'Profile',
+    icon: User,
+    badgeClass: 'bg-sky-500 text-white',
+    keywords: 'profile account username name avatar picture photo color customize pfp',
+  },
   {
     id: 'general',
     label: 'General',
@@ -112,15 +135,47 @@ const APP_TABS_META: {
   { id: 'games', label: 'Games', icon: Gamepad2, description: 'Playable web and arcade games' },
   { id: 'movies', label: 'Movies & Shows', icon: Film, description: 'Movies and TV series' },
   { id: 'music', label: 'Music', icon: Music, description: 'Songs, albums, and lyrics' },
+  { id: 'files', label: 'Files', icon: FolderOpen, description: 'File explorer, uploads, and downloads' },
+  { id: 'notepad', label: 'Notepad', icon: FileText, description: 'Plain text editor saved to Files' },
   { id: 'tv', label: 'Live TV', icon: Tv, description: 'Live channels and guide' },
   { id: 'chat', label: 'Community', icon: MessageSquare, description: 'Chat rooms and voice channels' },
   { id: 'assistant', label: 'Assistant', icon: MessageCircle, description: 'Chat helper and tools' },
 ];
 
+const PROFILE_COLOR_PRESETS = [
+  '#0066ff',
+  '#3b82f6',
+  '#06b6d4',
+  '#10b981',
+  '#f59e0b',
+  '#ec4899',
+  '#8b5cf6',
+  '#ef4444',
+];
+
+function readActiveProfileDraft(account?: FrostedAccountSession | null) {
+  const session = account ?? getStoredFrostedAccount();
+  let storedName = '';
+  let storedColor = '';
+  let storedAvatar = '';
+  try {
+    storedName = localStorage.getItem('frosthub_chat_username') || '';
+    storedColor = localStorage.getItem('frosthub_chat_usercolor') || '';
+    storedAvatar = localStorage.getItem('frosthub_chat_avatar_url') || '';
+  } catch {}
+  return {
+    name: session?.displayName || session?.username || storedName || 'Player',
+    color: session?.avatarColor || storedColor || '#0066ff',
+    avatarUrl: session?.avatarUrl !== undefined ? session.avatarUrl : storedAvatar,
+  };
+}
+
 export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
   isOpen,
   onClose,
   initialSection = 'appearance',
+  frostedAccount,
+  onProfileUpdated,
   config,
   onUpdateConfig,
   onResetTheme,
@@ -138,14 +193,97 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
   const [showColorWheel, setShowColorWheel] = useState(false);
   const [defaultTab, setDefaultTab] = useState<AppTab>(currentTab);
   const [localDisabled, setLocalDisabled] = useState<AppTab[]>(disabledTabs);
+  const [profileName, setProfileName] = useState(() => readActiveProfileDraft(frostedAccount).name);
+  const [profileColor, setProfileColor] = useState(() => readActiveProfileDraft(frostedAccount).color);
+  const [profileAvatarUrl, setProfileAvatarUrl] = useState(() => readActiveProfileDraft(frostedAccount).avatarUrl);
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [avatarProcessing, setAvatarProcessing] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileSavedAt, setProfileSavedAt] = useState<number>(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const profileAvatarInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setDefaultTab(currentTab);
       setLocalDisabled(disabledTabs);
+      setActiveSection(initialSection);
+      const draft = readActiveProfileDraft(frostedAccount);
+      setProfileName(draft.name);
+      setProfileColor(draft.color);
+      setProfileAvatarUrl(draft.avatarUrl);
+      setProfileError(null);
     }
-  }, [isOpen, currentTab, disabledTabs]);
+  }, [isOpen, currentTab, disabledTabs, initialSection, frostedAccount]);
+
+  useEffect(() => {
+    const syncDraft = () => {
+      const draft = readActiveProfileDraft(getStoredFrostedAccount());
+      setProfileName(draft.name);
+      setProfileColor(draft.color);
+      setProfileAvatarUrl(draft.avatarUrl);
+    };
+    window.addEventListener('frosthub:account_updated', syncDraft);
+    return () => window.removeEventListener('frosthub:account_updated', syncDraft);
+  }, []);
+
+  const handleProfileAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setProfileError(null);
+    setAvatarProcessing(true);
+    try {
+      const optimized = await processAvatarImage(file, 256);
+      setProfileAvatarUrl(optimized);
+    } catch (err: any) {
+      setProfileError(err?.message || 'Could not process that image.');
+    } finally {
+      setAvatarProcessing(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSaveProfile = async () => {
+    if (profileBusy || avatarProcessing) return;
+    const cleanName = profileName.trim().slice(0, 32);
+    if (cleanName.length < 2) {
+      setProfileError('Display name must be at least 2 characters.');
+      return;
+    }
+    const cleanColor = profileColor || '#0066ff';
+    const cleanAvatarUrl = profileAvatarUrl || '';
+    setProfileBusy(true);
+    setProfileError(null);
+    setProfileName(cleanName);
+
+    try {
+      localStorage.setItem('frosthub_chat_username', cleanName);
+      localStorage.setItem('frosthub_chat_usercolor', cleanColor);
+    } catch {}
+    persistAvatarUrl(cleanAvatarUrl);
+
+    try {
+      if (getStoredFrostedAccount()) {
+        await updateFrostedAccountProfile({
+          displayName: cleanName,
+          avatarUrl: cleanAvatarUrl,
+          avatarColor: cleanColor,
+        });
+      } else {
+        window.dispatchEvent(new CustomEvent('frosthub:account_updated', { detail: { session: null } }));
+      }
+      onProfileUpdated?.({
+        username: cleanName,
+        avatarColor: cleanColor,
+        avatarUrl: cleanAvatarUrl,
+      });
+      setProfileSavedAt(Date.now());
+    } catch (err: any) {
+      setProfileError(err?.message || 'Could not save profile changes.');
+    } finally {
+      setProfileBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -249,6 +387,7 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
               <PlaceholdersAndVanishInput
                 placeholders={[
                   'Search settings...',
+                  'Customize profile...',
                   'Accent color...',
                   'Wallpaper...',
                   'Tab cloaking...',
@@ -340,6 +479,163 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
               {/* Scrollable Category Body */}
               <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 custom-scrollbar">
                 <AnimatePresence mode="wait" initial={false}>
+                  {activeSection === 'profile' && (
+                    <motion.div
+                      key="sec-profile"
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                      className="space-y-6"
+                    >
+                      <section className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5 space-y-5">
+                        <div className="flex flex-col sm:flex-row items-center gap-4">
+                          <input
+                            ref={profileAvatarInputRef}
+                            type="file"
+                            accept="image/*"
+                            onChange={handleProfileAvatarUpload}
+                            className="hidden"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => !avatarProcessing && profileAvatarInputRef.current?.click()}
+                            title="Upload profile picture"
+                            className="relative group shrink-0 cursor-pointer rounded-2xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-blue)]/60"
+                          >
+                            <UserAvatar
+                              username={profileName || 'P'}
+                              avatarColor={profileColor}
+                              avatarUrl={profileAvatarUrl}
+                              sizeClass="w-20 h-20 text-2xl"
+                            />
+                            <span className="absolute inset-0 rounded-2xl bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-medium">
+                              {avatarProcessing ? 'Working...' : profileAvatarUrl ? 'Change' : 'Upload'}
+                            </span>
+                          </button>
+
+                          <div className="flex-1 min-w-0 text-center sm:text-left space-y-2">
+                            <div>
+                              <p className="text-[15px] font-semibold text-[var(--foreground)] truncate">
+                                {profileName.trim() || 'Player'}
+                              </p>
+                              {frostedAccount?.username && (
+                                <p className="text-xs text-[var(--muted-foreground)] truncate">
+                                  @{frostedAccount.username}
+                                </p>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                disabled={avatarProcessing}
+                                onClick={() => profileAvatarInputRef.current?.click()}
+                                className="h-8 rounded-lg text-xs"
+                              >
+                                <Upload className="w-3.5 h-3.5" />
+                                <span>{avatarProcessing ? 'Processing...' : profileAvatarUrl ? 'Change photo' : 'Upload photo'}</span>
+                              </Button>
+                              {profileAvatarUrl && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => {
+                                    setProfileAvatarUrl('');
+                                    setProfileError(null);
+                                  }}
+                                  className="h-8 rounded-lg text-xs text-rose-500 hover:text-rose-600 hover:bg-rose-500/10"
+                                >
+                                  Remove photo
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="space-y-2 pt-2 border-t border-[var(--border)]">
+                          <label
+                            htmlFor="settings-profile-name"
+                            className="text-xs font-semibold text-[var(--muted-foreground)]"
+                          >
+                            Display name
+                          </label>
+                          <input
+                            id="settings-profile-name"
+                            type="text"
+                            maxLength={32}
+                            value={profileName}
+                            onChange={(e) => {
+                              setProfileName(e.target.value);
+                              if (profileError) setProfileError(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') void handleSaveProfile();
+                            }}
+                            placeholder="Enter display name..."
+                            className="w-full h-10 px-3.5 rounded-xl border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] text-sm font-medium focus:outline-none focus:border-[var(--brand-blue)] transition-colors"
+                          />
+                        </div>
+
+                        <div className="space-y-2">
+                          <p className="text-xs font-semibold text-[var(--muted-foreground)]">
+                            Profile color
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            {PROFILE_COLOR_PRESETS.map((color) => {
+                              const selected = profileColor === color;
+                              return (
+                                <button
+                                  key={color}
+                                  type="button"
+                                  aria-label={`Select color ${color}`}
+                                  onClick={() => setProfileColor(color)}
+                                  className={`w-8 h-8 rounded-full transition-[transform,opacity] duration-150 cursor-pointer flex items-center justify-center ${
+                                    selected
+                                      ? 'scale-110 ring-2 ring-offset-2 ring-offset-[var(--card)] ring-[var(--foreground)]'
+                                      : 'opacity-80 hover:opacity-100 hover:scale-105'
+                                  }`}
+                                  style={{ backgroundColor: color }}
+                                >
+                                  {selected && <Check className="w-3.5 h-3.5 text-white drop-shadow" />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {profileError && (
+                          <p className="text-xs font-medium text-rose-500">{profileError}</p>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--border)]">
+                          <p className="text-xs text-[var(--muted-foreground)]">
+                            Updates your name and photo across chat, messages, and sidebar everywhere.
+                          </p>
+                          <div className="flex items-center gap-2.5">
+                            {profileSavedAt > 0 && Date.now() - profileSavedAt < 5000 && !profileBusy && (
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-500">
+                                <Check className="w-3.5 h-3.5" />
+                                Saved
+                              </span>
+                            )}
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={profileBusy || avatarProcessing}
+                              onClick={() => void handleSaveProfile()}
+                              className="px-4 h-9 rounded-lg"
+                            >
+                              {profileBusy ? 'Saving...' : 'Save profile'}
+                            </Button>
+                          </div>
+                        </div>
+                      </section>
+                    </motion.div>
+                  )}
+
                   {activeSection === 'general' && (
                     <motion.div
                       key="sec-general"
@@ -574,16 +870,29 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                       transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                       className="space-y-5"
                     >
-                      <AnimatedTabs
-                        layoutId="wallpaper-mode-tabs"
-                        activeTab={config.bgMode}
-                        onChange={(mode) => onUpdateConfig({ bgMode: mode as 'solid' | 'gradient' | 'image' })}
-                        tabs={[
-                          { id: 'solid', label: 'Solid' },
-                          { id: 'gradient', label: 'Gradient' },
-                          { id: 'image', label: 'Wallpaper' },
-                        ]}
-                      />
+                      <div className="flex justify-center sm:justify-start">
+                        <GooeyTabs
+                          activeIndex={
+                            config.bgMode === 'solid' ? 0 : config.bgMode === 'gradient' ? 1 : 2
+                          }
+                          onActiveIndexChange={(idx) => {
+                            const mode = idx === 0 ? 'solid' : idx === 1 ? 'gradient' : 'image';
+                            onUpdateConfig({ bgMode: mode });
+                          }}
+                        >
+                          <GooeyTabs.List aria-label="Wallpaper Style">
+                            <GooeyTabs.Tab color="bg-blue-600">
+                              <GooeyTabs.Label>Solid</GooeyTabs.Label>
+                            </GooeyTabs.Tab>
+                            <GooeyTabs.Tab color="bg-purple-600">
+                              <GooeyTabs.Label>Gradient</GooeyTabs.Label>
+                            </GooeyTabs.Tab>
+                            <GooeyTabs.Tab color="bg-indigo-600">
+                              <GooeyTabs.Label>Wallpaper</GooeyTabs.Label>
+                            </GooeyTabs.Tab>
+                          </GooeyTabs.List>
+                        </GooeyTabs>
+                      </div>
 
                       {config.bgMode === 'solid' && (
                         <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
@@ -716,40 +1025,52 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                             </Button>
                           </div>
 
-                          <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3">
-                            <div>
-                              <div className="flex justify-between text-xs mb-1">
-                                <span className="text-[var(--muted-foreground)]">Blur</span>
+                          <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3.5">
+                            <Slider.Root
+                              min={0}
+                              max={20}
+                              step={1}
+                              value={config.bgBlur}
+                              onValueChange={(val) => onUpdateConfig({ bgBlur: val })}
+                            >
+                              <div className="flex items-center justify-between text-xs">
+                                <Slider.Label className="text-[var(--muted-foreground)] font-medium">
+                                  Blur
+                                </Slider.Label>
                                 <span className="tabular-nums font-medium">{config.bgBlur}px</span>
                               </div>
-                              <input
-                                type="range"
-                                min={0}
-                                max={20}
-                                value={config.bgBlur}
-                                onChange={(e) => onUpdateConfig({ bgBlur: Number(e.target.value) })}
-                                className="w-full accent-[var(--brand-blue)] cursor-pointer"
-                              />
-                            </div>
-                            <div>
-                              <div className="flex justify-between text-xs mb-1">
-                                <span className="text-[var(--muted-foreground)]">Dimming</span>
+                              <Slider.Control>
+                                <Slider.Track>
+                                  <Slider.Indicator />
+                                  <Slider.Thumb aria-label="Wallpaper blur" />
+                                </Slider.Track>
+                              </Slider.Control>
+                            </Slider.Root>
+
+                            <Slider.Root
+                              min={10}
+                              max={95}
+                              step={5}
+                              value={Math.round(config.bgOverlayOpacity * 100)}
+                              onValueChange={(pct) =>
+                                onUpdateConfig({ bgOverlayOpacity: Number((pct / 100).toFixed(2)) })
+                              }
+                            >
+                              <div className="flex items-center justify-between text-xs">
+                                <Slider.Label className="text-[var(--muted-foreground)] font-medium">
+                                  Dimming
+                                </Slider.Label>
                                 <span className="tabular-nums font-medium">
                                   {Math.round(config.bgOverlayOpacity * 100)}%
                                 </span>
                               </div>
-                              <input
-                                type="range"
-                                min={0.1}
-                                max={0.95}
-                                step={0.05}
-                                value={config.bgOverlayOpacity}
-                                onChange={(e) =>
-                                  onUpdateConfig({ bgOverlayOpacity: Number(e.target.value) })
-                                }
-                                className="w-full accent-[var(--brand-blue)] cursor-pointer"
-                              />
-                            </div>
+                              <Slider.Control>
+                                <Slider.Track>
+                                  <Slider.Indicator />
+                                  <Slider.Thumb aria-label="Wallpaper dimming" />
+                                </Slider.Track>
+                              </Slider.Control>
+                            </Slider.Root>
                           </div>
                         </div>
                       )}
@@ -869,21 +1190,27 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
 
               {/* Footer */}
               <div className="px-5 sm:px-6 py-3 border-t border-[var(--border)] flex items-center justify-between shrink-0 bg-black/[0.015] dark:bg-white/[0.015]">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    if (activeSection === 'cloaking') {
-                      cloak?.applyPreset('default');
-                    } else {
-                      onResetTheme();
-                    }
-                  }}
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>{activeSection === 'cloaking' ? 'Reset tab' : 'Reset defaults'}</span>
-                </Button>
+                {activeSection === 'profile' ? (
+                  <span className="text-xs text-[var(--muted-foreground)]">
+                    Changes sync live to everyone in chat
+                  </span>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      if (activeSection === 'cloaking') {
+                        cloak?.applyPreset('default');
+                      } else {
+                        onResetTheme();
+                      }
+                    }}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{activeSection === 'cloaking' ? 'Reset tab' : 'Reset defaults'}</span>
+                  </Button>
+                )}
                 <Button type="button" size="sm" onClick={onClose} className="px-5 rounded-lg">
                   Done
                 </Button>

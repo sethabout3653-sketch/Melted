@@ -8,8 +8,12 @@ import {
   useMemo,
   useCallback,
   type ChangeEvent,
+  type FocusEvent,
+  type KeyboardEvent,
+  type RefObject,
 } from "react";
 import { motion } from "motion/react";
+import { X } from "lucide-react";
 import { cn } from "../../lib/utils";
 
 function GooeyFilter({
@@ -20,7 +24,7 @@ function GooeyFilter({
   blur: number;
 }) {
   return (
-    <svg className="absolute hidden h-0 w-0" aria-hidden>
+    <svg className="pointer-events-none absolute h-0 w-0 overflow-hidden" aria-hidden>
       <defs>
         <filter id={filterId} x="-50%" y="-50%" width="200%" height="200%">
           <feGaussianBlur in="SourceGraphic" stdDeviation={blur} result="blur" />
@@ -92,8 +96,13 @@ export interface GooeyInputProps {
   value?: string;
   defaultValue?: string;
   open?: boolean;
+  autoFocus?: boolean;
   onValueChange?: (value: string) => void;
   onOpenChange?: (open: boolean) => void;
+  onFocus?: (e: FocusEvent<HTMLInputElement>) => void;
+  onBlur?: (e: FocusEvent<HTMLInputElement>) => void;
+  onKeyDown?: (e: KeyboardEvent<HTMLInputElement>) => void;
+  inputRef?: RefObject<HTMLInputElement | null>;
   disabled?: boolean;
 }
 
@@ -108,8 +117,13 @@ export function GooeyInput({
   value: valueProp,
   defaultValue = "",
   open: openProp,
+  autoFocus = false,
   onValueChange,
   onOpenChange,
+  onFocus,
+  onBlur,
+  onKeyDown,
+  inputRef: externalInputRef,
   disabled = false,
 }: GooeyInputProps) {
   const reactId = useId();
@@ -118,9 +132,10 @@ export function GooeyInput({
   const iconLayoutId = `gooey-input-icon-${safeId}`;
   const inputLayoutId = `gooey-input-field-${safeId}`;
 
-  const inputRef = useRef<HTMLInputElement>(null);
+  const internalInputRef = useRef<HTMLInputElement>(null);
+  const inputRef = externalInputRef ?? internalInputRef;
   const prevExpandedRef = useRef(false);
-  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(false);
+  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(Boolean(autoFocus || defaultValue));
   const [uncontrolledValue, setUncontrolledValue] = useState(defaultValue);
 
   const isControlled = valueProp !== undefined;
@@ -150,13 +165,13 @@ export function GooeyInput({
   );
 
   useEffect(() => {
-    if (isExpanded) {
+    if (isExpanded && (prevExpandedRef.current === false || autoFocus)) {
       inputRef.current?.focus();
-    } else if (prevExpandedRef.current && !isControlled) {
+    } else if (!isExpanded && prevExpandedRef.current && !isControlled) {
       setSearchText("");
     }
     prevExpandedRef.current = isExpanded;
-  }, [isExpanded, isControlled, setSearchText]);
+  }, [isExpanded, isControlled, autoFocus, inputRef, setSearchText]);
 
   const buttonVariants = useMemo(
     () => ({
@@ -167,8 +182,13 @@ export function GooeyInput({
   );
 
   const handleExpand = useCallback(() => {
-    if (!disabled) setExpanded(true);
-  }, [disabled, setExpanded]);
+    if (disabled) return;
+    if (!isExpanded) {
+      setExpanded(true);
+    } else {
+      inputRef.current?.focus();
+    }
+  }, [disabled, isExpanded, inputRef, setExpanded]);
 
   const handleChange = useCallback(
     (e: ChangeEvent<HTMLInputElement>) => {
@@ -177,9 +197,14 @@ export function GooeyInput({
     [setSearchText],
   );
 
-  const handleBlur = useCallback(() => {
-    if (!searchText) setExpanded(false);
-  }, [searchText, setExpanded]);
+  const handleBlur = useCallback(
+    (e: FocusEvent<HTMLInputElement>) => {
+      onBlur?.(e);
+      if (!searchText && !isOpenControlled) setExpanded(false);
+      else if (!searchText) setExpanded(false);
+    },
+    [onBlur, searchText, isOpenControlled, setExpanded],
+  );
 
   // White only in light mode; sleek accent-tinted dark surface in dark mode.
   const surfaceClass =
@@ -205,23 +230,32 @@ export function GooeyInput({
         <motion.div
           className={cn("flex h-10 items-center justify-center", classNames?.buttonRow)}
           variants={buttonVariants}
-          initial="collapsed"
+          initial={isExpanded ? "expanded" : "collapsed"}
           animate={isExpanded ? "expanded" : "collapsed"}
           transition={transition}
         >
-          <button
-            type="button"
-            disabled={disabled}
+          <div
+            role={isExpanded ? undefined : "button"}
+            tabIndex={isExpanded || disabled ? undefined : 0}
             onClick={handleExpand}
+            onKeyDown={
+              !isExpanded
+                ? (e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      handleExpand();
+                    }
+                  }
+                : undefined
+            }
             className={cn(
-              "flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full px-4 text-sm font-medium outline-none transition-[border-color,box-shadow,background-color] hover:border-[var(--brand-blue)] focus-within:border-[var(--brand-blue)] focus-within:ring-2 focus-within:ring-[var(--brand-blue)]/30 focus-visible:ring-2 focus-visible:ring-[var(--brand-blue)]/40 disabled:pointer-events-none disabled:opacity-50",
+              "flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full px-3.5 text-sm font-medium outline-none transition-[border-color,box-shadow,background-color] hover:border-[var(--brand-blue)] focus-within:border-[var(--brand-blue)] focus-within:ring-2 focus-within:ring-[var(--brand-blue)]/30 focus-visible:ring-2 focus-visible:ring-[var(--brand-blue)]/40",
+              disabled && "pointer-events-none opacity-50",
               surfaceClass,
               classNames?.trigger,
             )}
           >
-            {!isExpanded ? (
-              <SearchIcon layoutId={iconLayoutId} />
-            ) : null}
+            {!isExpanded ? <SearchIcon layoutId={iconLayoutId} /> : null}
             <motion.input
               layoutId={inputLayoutId}
               ref={inputRef}
@@ -230,8 +264,10 @@ export function GooeyInput({
               autoComplete="off"
               value={searchText}
               onChange={handleChange}
+              onFocus={onFocus}
               onBlur={handleBlur}
               onKeyDown={(e) => {
+                onKeyDown?.(e);
                 if (e.key === "Escape") {
                   if (searchText) setSearchText("");
                   setExpanded(false);
@@ -242,23 +278,44 @@ export function GooeyInput({
               placeholder={placeholder}
               aria-label={placeholder}
               className={cn(
-                "h-full min-w-0 flex-1 bg-transparent text-sm text-zinc-900 dark:text-zinc-100 outline-none caret-[var(--brand-blue)]",
+                "h-full min-w-0 flex-1 bg-transparent text-sm text-zinc-900 dark:text-zinc-100 outline-none caret-[var(--brand-blue)] [&::-webkit-search-cancel-button]:hidden",
                 isExpanded
                   ? "placeholder:text-zinc-500 dark:placeholder:text-zinc-400"
                   : "pointer-events-none placeholder:text-zinc-600 dark:placeholder:text-zinc-300",
                 classNames?.input,
               )}
             />
-          </button>
+            {isExpanded && searchText && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSearchText("");
+                  inputRef.current?.focus();
+                }}
+                className="shrink-0 p-0.5 text-zinc-400 hover:text-zinc-800 dark:hover:text-white cursor-pointer"
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
+          </div>
         </motion.div>
 
-        <motion.div
+        <motion.button
+          type="button"
+          tabIndex={-1}
+          aria-label="Focus search"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => inputRef.current?.focus()}
           className={cn(
-            "absolute top-1/2 left-0 flex size-10 -translate-y-1/2 items-center justify-center",
+            "absolute top-1/2 left-0 flex size-10 -translate-y-1/2 items-center justify-center cursor-pointer",
+            !isExpanded && "pointer-events-none",
             classNames?.bubble,
           )}
           variants={iconBubbleVariants}
-          initial="collapsed"
+          initial={isExpanded ? "expanded" : "collapsed"}
           animate={isExpanded ? "expanded" : "collapsed"}
           transition={transition}
         >
@@ -271,7 +328,7 @@ export function GooeyInput({
           >
             <SearchIcon layoutId={iconLayoutId} />
           </div>
-        </motion.div>
+        </motion.button>
       </div>
     </div>
   );

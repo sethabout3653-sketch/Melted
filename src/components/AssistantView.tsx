@@ -4,30 +4,48 @@ import ReactMarkdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import {
-  ArrowUp,
-  AudioLines,
+  Brain,
   Check,
+  ChevronDown,
+  Code2,
   Copy,
+  Download,
   ExternalLink,
+  Eye,
+  FileArchive,
+  FileCode2,
+  FileText,
+  FolderPlus,
   Globe,
   MessageCircle,
+  Monitor,
   PanelLeft,
   Plus,
   RotateCcw,
+  Save,
   Search,
   Settings2,
-  Square,
+  Smartphone,
   Trash2,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
 import type { AppTab } from './AppSidebar';
-import { LiveVoiceOverlay } from './LiveVoiceOverlay';
-import { BorderBeam } from './magicui/border-beam';
+import PromptBar from './PromptBar';
+import { FilePickerModal } from './FilePickerModal';
 import { autoFormatCodeBlocks } from '../utils/assistantCodeFormat';
 import {
-  ASSISTANT_VOICE_OPTIONS,
+  applyGeneratedEditToEntry,
+  buildAndDownloadZip,
+  downloadGeneratedFile,
+  isHtmlFilename,
+  parseAssistantFileArtifacts,
+  saveGeneratedFileToExplorerDocs,
+  type GeneratedAssistantFile,
+  type GeneratedAssistantZip,
+} from '../utils/assistantFileBuilder';
+import { formatBytes } from '../services/osFileSystem';
+import {
+  ASSISTANT_MODEL_OPTIONS,
   DEFAULT_ASSISTANT_SETTINGS,
   PERSONALITY_PROFILES,
   generateAssistantReply,
@@ -39,15 +57,17 @@ import {
   saveAssistantThreads,
   type AssistantMemory,
   type AssistantMessage,
+  type AssistantModelId,
   type AssistantPacing,
   type AssistantPersonality,
   type AssistantSettings,
+  type AssistantThinkingLevel,
   type AssistantThread,
   type AssistantTone,
-  type AssistantVoiceId,
 } from '../services/localAssistantEngine';
-import { StreamingSpeechPlayer } from '../services/voiceStreamService';
 import { gentleSpring, smoothEase } from '../utils/animations';
+import { CopyButton, CopyButtonIcon, Progress } from './animate-ui';
+import { FlipWords } from './aceternity';
 
 interface AssistantViewProps {
   onNavigateTab?: (tab: AppTab) => void;
@@ -55,9 +75,9 @@ interface AssistantViewProps {
 
 const STARTER_PROMPTS = [
   "What's trending in tech news today?",
-  'Check the latest NBA scores',
-  'Help me pick a good movie tonight',
-  'Help me debug a piece of code',
+  'Build a downloadable HTML mini-game',
+  'Create a .zip portfolio starter site',
+  'Help me debug or edit a file',
 ];
 
 const TONE_OPTIONS: { id: AssistantTone; label: string }[] = [
@@ -67,6 +87,8 @@ const TONE_OPTIONS: { id: AssistantTone; label: string }[] = [
   { id: 'concise', label: 'Concise' },
 ];
 
+const EFFORT_LABELS = ['Off', 'Low', 'Medium', 'High'];
+
 function createId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -74,6 +96,39 @@ function createId(): string {
 function makeTitle(text: string): string {
   const clean = text.trim().replace(/\s+/g, ' ');
   return clean.length > 36 ? `${clean.slice(0, 36)}…` : clean || 'New chat';
+}
+
+function isReadableTextFile(file: File): boolean {
+  const mime = (file.type || '').toLowerCase();
+  if (
+    mime.startsWith('text/') ||
+    mime === 'application/json' ||
+    mime === 'application/xml' ||
+    mime === 'application/javascript' ||
+    mime === 'application/typescript'
+  ) {
+    return true;
+  }
+  return /\.(txt|md|markdown|json|csv|tsv|js|jsx|ts|tsx|py|html|htm|css|scss|sql|yaml|yml|toml|xml|sh|bash|log|env|ini|c|cpp|h|java|go|rs|php|rb|swift|kt)$/i.test(
+    file.name
+  );
+}
+
+async function buildAttachmentPromptBlock(files: File[]): Promise<string> {
+  if (!files.length) return '';
+  const blocks: string[] = [];
+  for (const file of files.slice(0, 5)) {
+    const sizeKb = `${Math.max(1, Math.round(file.size / 1024))} KB`;
+    if (isReadableTextFile(file) && file.size <= 1024 * 1024) {
+      try {
+        const text = (await file.text()).slice(0, 45000);
+        blocks.push(`[Attached file: ${file.name} (${sizeKb})]\n\`\`\`\n${text}\n\`\`\``);
+        continue;
+      } catch {}
+    }
+    blocks.push(`[Attached file: ${file.name} (${file.type || 'file'}, ${sizeKb})]`);
+  }
+  return blocks.join('\n\n');
 }
 
 const CodeBlock: React.FC<{ children?: React.ReactNode; className?: string }> = ({ children, className }) => {
@@ -116,6 +171,44 @@ const CodeBlock: React.FC<{ children?: React.ReactNode; className?: string }> = 
   );
 };
 
+const ThinkingDisclosure: React.FC<{
+  thinking: string;
+  isLive?: boolean;
+}> = ({ thinking, isLive = false }) => {
+  const [open, setOpen] = useState(isLive);
+
+  useEffect(() => {
+    if (isLive) setOpen(true);
+  }, [isLive]);
+
+  if (!thinking.trim() && !isLive) return null;
+
+  return (
+    <div className="mb-2.5 rounded-2xl border border-black/[0.08] dark:border-white/[0.09] bg-black/[0.025] dark:bg-white/[0.03] overflow-hidden">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
+      >
+        <span className="inline-flex items-center gap-2 min-w-0">
+          <Brain className={`w-3.5 h-3.5 text-[var(--brand-blue)] shrink-0 ${isLive ? 'animate-pulse' : ''}`} />
+          <span>{isLive ? 'Thinking...' : 'Thought process'}</span>
+        </span>
+        <ChevronDown
+          className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-150 shrink-0 ${
+            open ? 'rotate-180' : ''
+          }`}
+        />
+      </button>
+      {open && thinking.trim() && (
+        <div className="px-3.5 pb-3 pt-1 border-t border-black/[0.05] dark:border-white/[0.06] text-xs leading-relaxed text-slate-500 dark:text-slate-400 whitespace-pre-wrap">
+          {thinking}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) => {
   const [threads, setThreads] = useState<AssistantThread[]>(() => loadAssistantThreads());
   const [activeThreadId, setActiveThreadId] = useState<string | null>(() => {
@@ -124,27 +217,53 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
   });
   const [settings, setSettings] = useState<AssistantSettings>(() => loadAssistantSettings());
   const [memory, setMemory] = useState<AssistantMemory>(() => loadAssistantMemory());
-  const [input, setInput] = useState('');
   const [isThinking, setIsThinking] = useState(false);
   const [streamingText, setStreamingText] = useState('');
+  const [streamingThinking, setStreamingThinking] = useState('');
   const [searchingQueries, setSearchingQueries] = useState<string[] | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState(settings.name);
-  const [liveVoiceOpen, setLiveVoiceOpen] = useState(false);
-  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
-  const [ttsError, setTtsError] = useState<string | null>(null);
+  const [isFilePickerOpen, setIsFilePickerOpen] = useState(false);
+  const [previewHtmlFile, setPreviewHtmlFile] = useState<GeneratedAssistantFile | null>(null);
+  const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const [artifactStatusById, setArtifactStatusById] = useState<Record<string, string>>({});
+  const [expandedCodeId, setExpandedCodeId] = useState<string | null>(null);
+  const [isDarkTheme, setIsDarkTheme] = useState(() =>
+    typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : true
+  );
 
+  const attachedFilesMapRef = useRef<Map<string, File>>(new Map());
+  const attachedEntryIdsRef = useRef<Map<string, string>>(new Map());
+  const threadEntryIdsRef = useRef<Record<string, Record<string, string>>>({});
+  const filePickerResolveRef = useRef<((fileNames: string[]) => void) | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const delayTimerRef = useRef<number | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const settingsRef = useRef<HTMLDivElement | null>(null);
-  const msgPlayerRef = useRef<StreamingSpeechPlayer | null>(null);
+
+  const markArtifactStatus = useCallback((key: string, label: string) => {
+    setArtifactStatusById((prev) => ({ ...prev, [key]: label }));
+    window.setTimeout(() => {
+      setArtifactStatusById((prev) => {
+        if (prev[key] !== label) return prev;
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      });
+    }, 2400);
+  }, []);
 
   const activeThread = threads.find((t) => t.id === activeThreadId) ?? null;
   const messages = activeThread?.messages ?? [];
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const sync = () => setIsDarkTheme(document.documentElement.classList.contains('dark'));
+    sync();
+    const obs = new MutationObserver(sync);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => obs.disconnect();
+  }, []);
 
   useEffect(() => {
     saveAssistantThreads(threads);
@@ -160,8 +279,11 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
   }, [memory]);
 
   useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: streamingText ? 'auto' : 'smooth', block: 'end' });
-  }, [messages.length, isThinking, streamingText]);
+    scrollEndRef.current?.scrollIntoView({
+      behavior: streamingText || streamingThinking ? 'auto' : 'smooth',
+      block: 'end',
+    });
+  }, [messages.length, isThinking, streamingText, streamingThinking]);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -177,104 +299,22 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
-      if (delayTimerRef.current !== null) window.clearTimeout(delayTimerRef.current);
-      msgPlayerRef.current?.dispose();
-      msgPlayerRef.current = null;
     };
   }, []);
-
-  const stopMessageSpeech = useCallback(() => {
-    if (msgPlayerRef.current) {
-      msgPlayerRef.current.dispose();
-      msgPlayerRef.current = null;
-    }
-    setSpeakingMsgId(null);
-  }, []);
-
-  const handleToggleSpeakMessage = useCallback(
-    (msgId: string, text: string) => {
-      if (speakingMsgId === msgId) {
-        stopMessageSpeech();
-        return;
-      }
-      stopMessageSpeech();
-      setTtsError(null);
-      const player = new StreamingSpeechPlayer({
-        voiceId: settings.voiceId,
-        rate: 6,
-        onSpeakingChange: (speaking) => {
-          if (!speaking && msgPlayerRef.current === player) {
-            setSpeakingMsgId(null);
-          }
-        },
-        onError: (errMsg) => {
-          setTtsError(errMsg);
-          setSpeakingMsgId(null);
-        },
-      });
-      msgPlayerRef.current = player;
-      setSpeakingMsgId(msgId);
-      player.speakNow(text);
-    },
-    [settings.voiceId, speakingMsgId, stopMessageSpeech]
-  );
-
-  const handleSaveVoiceTurn = useCallback(
-    (userText: string, assistantMsg: AssistantMessage) => {
-      const targetId = activeThreadId ?? createId();
-      const userMsg: AssistantMessage = {
-        id: createId(),
-        role: 'user',
-        content: userText,
-        createdAt: Date.now() - 1,
-      };
-      setActiveThreadId(targetId);
-      setThreads((prev) => {
-        const existing = prev.find((t) => t.id === targetId);
-        if (existing) {
-          return prev
-            .map((t) =>
-              t.id === targetId
-                ? { ...t, messages: [...t.messages, userMsg, assistantMsg], updatedAt: Date.now() }
-                : t
-            )
-            .sort((a, b) => b.updatedAt - a.updatedAt);
-        }
-        return [
-          { id: targetId, title: makeTitle(userText), messages: [userMsg, assistantMsg], updatedAt: Date.now() },
-          ...prev,
-        ];
-      });
-    },
-    [activeThreadId]
-  );
 
   const stopGeneration = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
-    if (delayTimerRef.current !== null) {
-      window.clearTimeout(delayTimerRef.current);
-      delayTimerRef.current = null;
-    }
-    stopMessageSpeech();
     setStreamingText('');
+    setStreamingThinking('');
     setSearchingQueries(null);
     setIsThinking(false);
-  }, [stopMessageSpeech]);
-
-  const openLiveVoice = useCallback(() => {
-    stopGeneration();
-    stopMessageSpeech();
-    setSettingsOpen(false);
-    setLiveVoiceOpen(true);
-  }, [stopGeneration, stopMessageSpeech]);
+  }, []);
 
   const startNewChat = useCallback(() => {
     stopGeneration();
     setActiveThreadId(null);
-    setInput('');
     setSidebarOpen(false);
-    window.setTimeout(() => textareaRef.current?.focus(), 40);
   }, [stopGeneration]);
 
   const deleteThread = useCallback(
@@ -291,24 +331,54 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
   );
 
   const sendMessage = useCallback(
-    async (rawText: string, overrideThreadId?: string, baseHistory?: AssistantMessage[]) => {
-      const text = rawText.trim();
-      if (!text || isThinking) return;
+    async (
+      rawText: string,
+      overrideThreadId?: string,
+      baseHistory?: AssistantMessage[],
+      attachmentNames: string[] = []
+    ) => {
+      const filesToAttach = attachmentNames
+        .map((name) => attachedFilesMapRef.current.get(name))
+        .filter((f): f is File => Boolean(f));
+
+      const attachmentBlock = filesToAttach.length > 0 ? await buildAttachmentPromptBlock(filesToAttach) : '';
+      const cleanUserDisplay =
+        rawText.trim() || (attachmentNames.length > 0 ? `Attached ${attachmentNames.join(', ')}` : '');
+      const promptPayload = [rawText.trim(), attachmentBlock].filter(Boolean).join('\n\n');
+
+      if (!promptPayload || isThinking) return;
+
+      for (const name of attachmentNames) {
+        attachedFilesMapRef.current.delete(name);
+      }
 
       const targetId = overrideThreadId ?? activeThreadId ?? createId();
+      const currentEntryMap: Record<string, string> = {
+        ...(threadEntryIdsRef.current[targetId] || {}),
+      };
+      for (const name of attachmentNames) {
+        const entryId = attachedEntryIdsRef.current.get(name);
+        if (entryId) {
+          currentEntryMap[name] = entryId;
+        }
+        attachedEntryIdsRef.current.delete(name);
+      }
+      if (Object.keys(currentEntryMap).length > 0) {
+        threadEntryIdsRef.current[targetId] = currentEntryMap;
+      }
+
       const userMsg: AssistantMessage = {
         id: createId(),
         role: 'user',
-        content: text,
+        content:
+          attachmentNames.length > 0 && rawText.trim()
+            ? `${rawText.trim()}\n\n${attachmentNames.map((n) => `📎 ${n}`).join('  ')}`
+            : cleanUserDisplay,
         createdAt: Date.now(),
       };
       const priorMessages = baseHistory ?? (threads.find((t) => t.id === targetId)?.messages ?? []);
       const nextHistory = [...priorMessages, userMsg];
 
-      setInput('');
-      if (textareaRef.current) {
-        textareaRef.current.style.height = 'auto';
-      }
       setActiveThreadId(targetId);
       setThreads((prev) => {
         const existing = prev.find((t) => t.id === targetId);
@@ -317,45 +387,29 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
             .map((t) => (t.id === targetId ? { ...t, messages: nextHistory, updatedAt: Date.now() } : t))
             .sort((a, b) => b.updatedAt - a.updatedAt);
         }
-        return [{ id: targetId, title: makeTitle(text), messages: nextHistory, updatedAt: Date.now() }, ...prev];
+        return [
+          { id: targetId, title: makeTitle(cleanUserDisplay), messages: nextHistory, updatedAt: Date.now() },
+          ...prev,
+        ];
       });
 
       setIsThinking(true);
       setStreamingText('');
+      setStreamingThinking('');
       setSearchingQueries(null);
-      setTtsError(null);
-      stopMessageSpeech();
       const controller = new AbortController();
       abortRef.current = controller;
 
-      const botMsgId = createId();
-      let liveSpeechPlayer: StreamingSpeechPlayer | null = null;
-      if (settings.autoSpeak) {
-        const player = new StreamingSpeechPlayer({
-          voiceId: settings.voiceId,
-          rate: 6,
-          onSpeakingChange: (speaking) => {
-            if (msgPlayerRef.current === player) {
-              setSpeakingMsgId(speaking ? botMsgId : null);
-            }
-          },
-          onError: (errMsg) => {
-            if (msgPlayerRef.current === player) {
-              setTtsError(errMsg);
-              setSpeakingMsgId(null);
-            }
-          },
-        });
-        msgPlayerRef.current = player;
-        liveSpeechPlayer = player;
-      }
-
       try {
-        const result = await generateAssistantReply(text, priorMessages, settings, memory, controller.signal, {
+        const result = await generateAssistantReply(promptPayload, priorMessages, settings, memory, controller.signal, {
+          onThinking: (partialThinking) => {
+            if (!controller.signal.aborted) {
+              setStreamingThinking(partialThinking);
+            }
+          },
           onDelta: (partial) => {
             if (!controller.signal.aborted) {
               setStreamingText(partial);
-              liveSpeechPlayer?.pushFullText(partial);
             }
           },
           onSearching: (queries) => {
@@ -364,55 +418,52 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
             }
           },
         });
-        if (controller.signal.aborted) {
-          liveSpeechPlayer?.dispose();
-          if (liveSpeechPlayer && msgPlayerRef.current === liveSpeechPlayer) {
-            msgPlayerRef.current = null;
-          }
-          return;
-        }
+        if (controller.signal.aborted) return;
 
         if (result.updatedMemory) {
           setMemory(result.updatedMemory);
         }
 
+        const matchedSourceIds: Record<string, string> = {
+          ...(threadEntryIdsRef.current[targetId] || {}),
+        };
         const botMsg: AssistantMessage = {
-          id: botMsgId,
+          id: createId(),
           role: 'assistant',
           content: result.content,
+          thinking: result.thinking,
           createdAt: Date.now(),
           sources: result.sources,
           searchQueries: result.searchQueries,
+          generatedFiles: result.generatedFiles,
+          generatedZips: result.generatedZips,
+          sourceEntryIds: Object.keys(matchedSourceIds).length > 0 ? matchedSourceIds : undefined,
           followUps: result.followUps,
           action: result.action,
           topic: result.topic,
         };
 
         setStreamingText('');
+        setStreamingThinking('');
         setSearchingQueries(null);
         setThreads((prev) =>
           prev
             .map((t) => (t.id === targetId ? { ...t, messages: [...nextHistory, botMsg], updatedAt: Date.now() } : t))
             .sort((a, b) => b.updatedAt - a.updatedAt)
         );
-        liveSpeechPlayer?.flush(result.content);
       } catch (err: any) {
-        if (liveSpeechPlayer && msgPlayerRef.current === liveSpeechPlayer) {
-          liveSpeechPlayer.dispose();
-          msgPlayerRef.current = null;
-          setSpeakingMsgId(null);
-        }
         if (err?.name !== 'AbortError') {
           const detail = typeof err?.message === 'string' && err.message.trim() ? err.message.trim() : '';
           const errMsg: AssistantMessage = {
             id: createId(),
             role: 'assistant',
             content: detail
-              ? `couldn't get that through right now (${detail}). try sending it again.`
-              : "something cut that off — try sending it again.",
+              ? `Couldn't finish that right now (${detail}). Try sending it again.`
+              : 'Something interrupted that — try sending it again.',
             createdAt: Date.now(),
           };
           setStreamingText('');
+          setStreamingThinking('');
           setSearchingQueries(null);
           setThreads((prev) =>
             prev.map((t) => (t.id === targetId ? { ...t, messages: [...nextHistory, errMsg], updatedAt: Date.now() } : t))
@@ -421,11 +472,12 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
       } finally {
         if (abortRef.current === controller) abortRef.current = null;
         setStreamingText('');
+        setStreamingThinking('');
         setSearchingQueries(null);
         setIsThinking(false);
       }
     },
-    [activeThreadId, isThinking, memory, settings, stopMessageSpeech, threads]
+    [activeThreadId, isThinking, memory, settings, threads]
   );
 
   const handleRegenerate = useCallback(
@@ -440,17 +492,10 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
     [activeThread, isThinking, sendMessage]
   );
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setInput(e.target.value);
-    e.target.style.height = 'auto';
-    e.target.style.height = `${Math.min(180, e.target.scrollHeight)}px`;
-  };
-
-  const handleCopy = (id: string, text: string) => {
-    navigator.clipboard?.writeText(text).catch(() => {});
-    setCopiedId(id);
-    window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1400);
-  };
+  const activeModelMeta =
+    ASSISTANT_MODEL_OPTIONS.find((m) => m.id === settings.modelId) ?? ASSISTANT_MODEL_OPTIONS[0];
+  const defaultEffortLabel =
+    EFFORT_LABELS.find((l) => l.toLowerCase() === settings.thinkingLevel) || 'High';
 
   const threadListContent = (
     <div className="flex flex-col h-full">
@@ -467,7 +512,7 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
           type="button"
           onClick={() => setSidebarOpen(false)}
           aria-label="Close history"
-          className="lg:hidden p-2 rounded-full text-zinc-500 hover:bg-black/[0.05] dark:text-zinc-400 dark:hover:bg-white/[0.07] cursor-pointer"
+          className="xl:hidden p-2 rounded-full text-zinc-500 hover:bg-black/[0.05] dark:text-zinc-400 dark:hover:bg-white/[0.07] cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
@@ -515,7 +560,7 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
   return (
     <div className="flex-1 flex min-h-0 h-full w-full relative overflow-hidden">
       {/* Desktop Chat History Rail */}
-      <aside className="hidden xl:flex flex-col w-[240px] shrink-0 bg-[#f9f9fb] dark:bg-[#0c0c0e]">
+      <aside className="hidden xl:flex flex-col w-[240px] shrink-0 bg-[#f9f9fb] dark:bg-[#0c0c0e] border-r border-black/[0.05] dark:border-white/[0.06]">
         {threadListContent}
       </aside>
 
@@ -546,7 +591,7 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
       {/* Main Conversation Column */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full bg-white dark:bg-[#09090b]">
         {/* Top Bar */}
-        <header className="h-14 shrink-0 px-4 sm:px-6 flex items-center justify-between gap-3 bg-white dark:bg-[#09090b]">
+        <header className="h-14 shrink-0 px-4 sm:px-6 flex items-center justify-between gap-3 bg-white dark:bg-[#09090b] border-b border-black/[0.05] dark:border-white/[0.06]">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -564,45 +609,12 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                 {settings.name}
               </h1>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight">
-                {`${PERSONALITY_PROFILES.find((p) => p.id === settings.personality)?.label || 'Chill'} · Personal AI`}
+                {activeModelMeta.label} · {PERSONALITY_PROFILES.find((p) => p.id === settings.personality)?.label || 'Chill'}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0" ref={settingsRef}>
-            <button
-              type="button"
-              onClick={() => {
-                if (speakingMsgId) {
-                  stopMessageSpeech();
-                  return;
-                }
-                setSettings((prev) => ({ ...prev, autoSpeak: !prev.autoSpeak }));
-                setTtsError(null);
-              }}
-              aria-label={speakingMsgId ? 'Stop speaking' : settings.autoSpeak ? 'Mute auto-speak' : 'Enable auto-speak'}
-              title={speakingMsgId ? 'Stop speaking' : settings.autoSpeak ? 'Auto-speak on' : 'Auto-speak off'}
-              className={`press w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
-                speakingMsgId || settings.autoSpeak
-                  ? 'bg-[var(--brand-blue)]/15 text-[var(--brand-blue)] hover:bg-[var(--brand-blue)]/25'
-                  : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/[0.07]'
-              }`}
-            >
-              {settings.autoSpeak || speakingMsgId ? (
-                <Volume2 className="w-4 h-4" />
-              ) : (
-                <VolumeX className="w-4 h-4" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={openLiveVoice}
-              aria-label="Start live voice chat"
-              className="press h-9 px-4 rounded-full bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <AudioLines className="w-3.5 h-3.5" />
-              <span>Live Voice</span>
-            </button>
             <button
               type="button"
               onClick={startNewChat}
@@ -668,7 +680,9 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                           <button
                             key={p.id}
                             type="button"
-                            onClick={() => setSettings((prev) => ({ ...prev, personality: p.id as AssistantPersonality }))}
+                            onClick={() =>
+                              setSettings((prev) => ({ ...prev, personality: p.id as AssistantPersonality }))
+                            }
                             title={p.tagline}
                             className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                               settings.personality === p.id
@@ -709,50 +723,6 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                             }`}
                           >
                             {t.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                          Speaking voice ({ASSISTANT_VOICE_OPTIONS.length})
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => setSettings((prev) => ({ ...prev, autoSpeak: !prev.autoSpeak }))}
-                          className={`text-[11px] font-medium px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
-                            settings.autoSpeak
-                              ? 'bg-[var(--brand-blue)]/15 text-[var(--brand-blue)]'
-                              : 'bg-slate-100 dark:bg-white/[0.06] text-slate-500 dark:text-slate-400'
-                          }`}
-                        >
-                          {settings.autoSpeak ? 'Auto-speak on' : 'Auto-speak off'}
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-2 gap-1.5 max-h-64 overflow-y-auto pr-0.5">
-                        {ASSISTANT_VOICE_OPTIONS.map((v) => (
-                          <button
-                            key={v.id}
-                            type="button"
-                            onClick={() => {
-                              setSettings((prev) => ({
-                                ...prev,
-                                voiceId: v.id as AssistantVoiceId,
-                              }));
-                            }}
-                            title={v.vibe}
-                            className={`p-2 rounded-xl text-left transition-colors cursor-pointer border ${
-                              settings.voiceId === v.id
-                                ? 'bg-[var(--brand-blue)] text-white border-transparent shadow-sm'
-                                : 'bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 border-slate-200/60 dark:border-white/[0.06] hover:bg-slate-200/70 dark:hover:bg-white/[0.1]'
-                            }`}
-                          >
-                            <div className="text-xs font-semibold truncate">{v.label}</div>
-                            <div className={`text-[10.5px] truncate mt-0.5 ${settings.voiceId === v.id ? 'text-white/80' : 'text-slate-500 dark:text-slate-400'}`}>
-                              {v.vibe}
-                            </div>
                           </button>
                         ))}
                       </div>
@@ -804,18 +774,6 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
         {/* Messages Area */}
         <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-6">
           <div className="max-w-3xl mx-auto">
-            {ttsError && (
-              <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-600 dark:text-rose-300 flex items-center justify-between gap-3">
-                <span>{ttsError}</span>
-                <button
-                  type="button"
-                  onClick={() => setTtsError(null)}
-                  className="font-semibold hover:underline shrink-0 cursor-pointer"
-                >
-                  Dismiss
-                </button>
-              </div>
-            )}
             {messages.length === 0 ? (
               <motion.div
                 initial={{ opacity: 0, y: 8 }}
@@ -827,7 +785,17 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                   {memory.userName ? `yo ${memory.userName}, what's up?` : `what's on your mind?`}
                 </h2>
                 <p className="mt-2.5 text-sm text-slate-500 dark:text-slate-400 max-w-md leading-relaxed">
-                  Ask {settings.name} anything, search Google live, or just talk.
+                  Ask {settings.name} for{' '}
+                  <FlipWords
+                    words={[
+                      'instant HTML pages',
+                      'downloadable ZIP kits',
+                      'file edits & fixes',
+                      'live web answers',
+                    ]}
+                    className="font-medium text-slate-800 dark:text-slate-200"
+                  />{' '}
+                  right inside Frosted.
                 </p>
                 <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full max-w-lg">
                   {STARTER_PROMPTS.map((prompt) => (
@@ -861,6 +829,8 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                           </div>
                         ) : (
                           <div className="group space-y-2">
+                            {msg.thinking && <ThinkingDisclosure thinking={msg.thinking} />}
+
                             <div className="text-[14.5px] leading-relaxed text-slate-800 dark:text-slate-100 prose prose-sm sm:prose-base dark:prose-invert max-w-none prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-headings:my-2 prose-a:text-[var(--brand-blue)]">
                               <ReactMarkdown
                                 remarkPlugins={[remarkMath]}
@@ -879,6 +849,262 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                                 {autoFormatCodeBlocks(msg.content)}
                               </ReactMarkdown>
                             </div>
+
+                            {/* Generated Downloadable Files & ZIP Bundles */}
+                            {((msg.generatedZips && msg.generatedZips.length > 0) ||
+                              (msg.generatedFiles && msg.generatedFiles.length > 0)) && (
+                              <div className="pt-1.5 space-y-2.5">
+                                {/* ZIP Archives */}
+                                {msg.generatedZips?.map((zipItem) => {
+                                  const zipStatus = artifactStatusById[zipItem.id];
+                                  return (
+                                    <div
+                                      key={zipItem.id}
+                                      className="rounded-2xl border border-black/[0.08] dark:border-white/[0.1] bg-slate-50/90 dark:bg-white/[0.03] overflow-hidden"
+                                    >
+                                      <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 border-b border-black/[0.06] dark:border-white/[0.07]">
+                                        <div className="flex items-center gap-2.5 min-w-0">
+                                          <div className="w-8 h-8 rounded-xl bg-[var(--brand-blue)]/15 text-[var(--brand-blue)] flex items-center justify-center shrink-0">
+                                            <FileArchive className="w-4 h-4" />
+                                          </div>
+                                          <div className="min-w-0">
+                                            <div className="text-[13px] font-semibold text-slate-900 dark:text-white truncate">
+                                              {zipItem.name}
+                                            </div>
+                                            <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                              {zipItem.files.length} file{zipItem.files.length === 1 ? '' : 's'} · {formatBytes(zipItem.totalSize)}
+                                            </div>
+                                          </div>
+                                        </div>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            void buildAndDownloadZip(zipItem.name, zipItem.files).then(() =>
+                                              markArtifactStatus(zipItem.id, 'Downloaded ZIP')
+                                            );
+                                          }}
+                                          className="press px-3.5 py-1.5 rounded-full bg-[var(--brand-blue)] hover:opacity-95 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                                        >
+                                          {zipStatus ? <Check className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
+                                          <span>{zipStatus || 'Download .zip'}</span>
+                                        </button>
+                                      </div>
+
+                                      <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+                                        {zipItem.files.map((f) => {
+                                          const fStatus = artifactStatusById[f.id];
+                                          const matchEntryId =
+                                            msg.sourceEntryIds?.[f.targetName || f.name] ||
+                                            msg.sourceEntryIds?.[f.name];
+                                          const isHtml = isHtmlFilename(f.name, f.mimeType);
+                                          return (
+                                            <div
+                                              key={f.id}
+                                              className="px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                                            >
+                                              <div className="flex items-center gap-2 min-w-0">
+                                                <FileCode2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                                <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                                                  {f.name}
+                                                </span>
+                                                <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
+                                                  {formatBytes(f.size)}
+                                                </span>
+                                              </div>
+                                              <div className="flex items-center gap-1.5 shrink-0">
+                                                {isHtml && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setPreviewHtmlFile(f)}
+                                                    className="px-2.5 py-1 rounded-full bg-black/[0.05] dark:bg-white/[0.08] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] text-slate-700 dark:text-slate-200 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                                                  >
+                                                    <Eye className="w-3 h-3" />
+                                                    <span>Preview</span>
+                                                  </button>
+                                                )}
+                                                {matchEntryId && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                      void applyGeneratedEditToEntry(matchEntryId, f).then(() =>
+                                                        markArtifactStatus(f.id, 'Updated')
+                                                      );
+                                                    }}
+                                                    className="px-2.5 py-1 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                                  >
+                                                    <Save className="w-3 h-3" />
+                                                    <span>Apply Edit</span>
+                                                  </button>
+                                                )}
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    void downloadGeneratedFile(f).then(() =>
+                                                      markArtifactStatus(f.id, 'Saved')
+                                                    );
+                                                  }}
+                                                  className="px-2.5 py-1 rounded-full bg-black/[0.05] dark:bg-white/[0.08] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] text-slate-700 dark:text-slate-200 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                                                >
+                                                  {fStatus ? <Check className="w-3 h-3 text-emerald-500" /> : <Download className="w-3 h-3" />}
+                                                  <span>{fStatus || 'Download'}</span>
+                                                </button>
+                                              </div>
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+
+                                {/* Individual Generated Files */}
+                                {msg.generatedFiles && msg.generatedFiles.length > 0 && (
+                                  <div className="space-y-2">
+                                    {msg.generatedFiles.length > 1 && (
+                                      <div className="flex justify-end">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            void buildAndDownloadZip('frosted-files.zip', msg.generatedFiles!).then(() =>
+                                              markArtifactStatus(`${msg.id}-allzip`, 'ZIP Downloaded')
+                                            );
+                                          }}
+                                          className="press px-3 py-1.5 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                        >
+                                          <FileArchive className="w-3.5 h-3.5" />
+                                          <span>
+                                            {artifactStatusById[`${msg.id}-allzip`] ||
+                                              `Download All as .zip (${msg.generatedFiles.length})`}
+                                          </span>
+                                        </button>
+                                      </div>
+                                    )}
+
+                                    {msg.generatedFiles.map((file) => {
+                                      const status = artifactStatusById[file.id];
+                                      const isHtml = isHtmlFilename(file.name, file.mimeType);
+                                      const matchEntryId =
+                                        msg.sourceEntryIds?.[file.targetName || file.name] ||
+                                        msg.sourceEntryIds?.[file.name];
+                                      const codeOpen = expandedCodeId === file.id;
+
+                                      return (
+                                        <div
+                                          key={file.id}
+                                          className="rounded-2xl border border-black/[0.08] dark:border-white/[0.1] bg-slate-50/90 dark:bg-white/[0.03] overflow-hidden"
+                                        >
+                                          <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                                            <div className="flex items-center gap-2.5 min-w-0">
+                                              <div className="w-8 h-8 rounded-xl bg-[var(--brand-blue)]/15 text-[var(--brand-blue)] flex items-center justify-center shrink-0">
+                                                <FileCode2 className="w-4 h-4" />
+                                              </div>
+                                              <div className="min-w-0">
+                                                <div className="text-[13px] font-semibold text-slate-900 dark:text-white truncate">
+                                                  {file.name}
+                                                </div>
+                                                <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                                  {file.mimeType} · {formatBytes(file.size)}
+                                                </div>
+                                              </div>
+                                            </div>
+
+                                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                              <button
+                                                type="button"
+                                                onClick={() => setExpandedCodeId(codeOpen ? null : file.id)}
+                                                className="px-2.5 py-1.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] text-slate-700 dark:text-slate-200 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                                                title="Inspect source"
+                                              >
+                                                <Code2 className="w-3.5 h-3.5" />
+                                                <span>{codeOpen ? 'Hide' : 'Code'}</span>
+                                              </button>
+
+                                              {isHtml && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => setPreviewHtmlFile(file)}
+                                                  className="press px-3 py-1.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                                >
+                                                  <Eye className="w-3.5 h-3.5" />
+                                                  <span>Preview HTML</span>
+                                                </button>
+                                              )}
+
+                                              {matchEntryId && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    void applyGeneratedEditToEntry(matchEntryId, file).then(() =>
+                                                      markArtifactStatus(file.id, 'Updated File')
+                                                    );
+                                                  }}
+                                                  className="press px-3 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                                  title="Overwrite selected file in Frosted File Explorer"
+                                                >
+                                                  <Save className="w-3.5 h-3.5" />
+                                                  <span>Apply Edit</span>
+                                                </button>
+                                              )}
+
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  void saveGeneratedFileToExplorerDocs(file).then(() =>
+                                                    markArtifactStatus(file.id, 'Saved to Docs')
+                                                  );
+                                                }}
+                                                className="px-2.5 py-1.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] text-slate-700 dark:text-slate-200 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                                                title="Save copy into Frosted Documents"
+                                              >
+                                                <FolderPlus className="w-3.5 h-3.5" />
+                                                <span className="hidden sm:inline">Save to Files</span>
+                                              </button>
+
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  void downloadGeneratedFile(file).then(() =>
+                                                    markArtifactStatus(file.id, 'Downloaded')
+                                                  );
+                                                }}
+                                                className="press px-3.5 py-1.5 rounded-full bg-[var(--brand-blue)] hover:opacity-95 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                                              >
+                                                {status ? <Check className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
+                                                <span>{status || 'Download'}</span>
+                                              </button>
+                                            </div>
+                                          </div>
+
+                                          {codeOpen && (
+                                            <div className="border-t border-black/[0.06] dark:border-white/[0.07] bg-[#0d1117] text-slate-100">
+                                              <div className="px-3.5 py-1.5 flex items-center justify-end border-b border-white/[0.07]">
+                                                <CopyButton
+                                                  content={file.content}
+                                                  aria-label="Copy source"
+                                                  onCopiedChange={(c) =>
+                                                    markArtifactStatus(`${file.id}-copy`, c ? 'Copied' : '')
+                                                  }
+                                                  className="text-[11px] text-slate-300 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                                                >
+                                                  <CopyButtonIcon
+                                                    icon={<Copy className="w-3 h-3" />}
+                                                    copiedIcon={<Check className="w-3 h-3 text-emerald-400" />}
+                                                  />
+                                                  <span>{artifactStatusById[`${file.id}-copy`] || 'Copy source'}</span>
+                                                </CopyButton>
+                                              </div>
+                                              <pre className="p-3.5 max-h-72 overflow-auto text-xs font-mono leading-relaxed">
+                                                <code>{file.content}</code>
+                                              </pre>
+                                            </div>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            )}
 
                             {msg.action && onNavigateTab && (
                               <div>
@@ -987,26 +1213,17 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                             )}
 
                             <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity pt-0.5">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleSpeakMessage(msg.id, msg.content)}
-                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
-                                  speakingMsgId === msg.id
-                                    ? 'text-[var(--brand-blue)] bg-[var(--brand-blue)]/10'
-                                    : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-white/[0.06]'
-                                }`}
+                              <CopyButton
+                                content={msg.content}
+                                aria-label="Copy message"
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-white/[0.06]"
                               >
-                                {speakingMsgId === msg.id ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
-                                <span>{speakingMsgId === msg.id ? 'Stop' : 'Speak'}</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleCopy(msg.id, msg.content)}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-white/[0.06] cursor-pointer"
-                              >
-                                {copiedId === msg.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                                <span>{copiedId === msg.id ? 'Copied' : 'Copy'}</span>
-                              </button>
+                                <CopyButtonIcon
+                                  icon={<Copy className="w-3 h-3" />}
+                                  copiedIcon={<Check className="w-3 h-3 text-emerald-500" />}
+                                />
+                                <span>Copy</span>
+                              </CopyButton>
                               <button
                                 type="button"
                                 onClick={() => handleRegenerate(idx)}
@@ -1036,26 +1253,54 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                       </div>
                     )}
 
-                    {streamingText ? (
-                      <div className="text-[14.5px] leading-relaxed text-slate-800 dark:text-slate-100 prose prose-sm sm:prose-base dark:prose-invert max-w-none prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-headings:my-2 prose-a:text-[var(--brand-blue)]">
-                        <ReactMarkdown
-                          remarkPlugins={[remarkMath]}
-                          rehypePlugins={[rehypeKatex]}
-                          components={{
-                            code: ({ className, children }) => (
-                              <CodeBlock className={className}>{children}</CodeBlock>
-                            ),
-                            a: ({ href, children }) => (
-                              <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
-                                {children}
-                              </a>
-                            ),
-                          }}
-                        >
-                          {autoFormatCodeBlocks(streamingText)}
-                        </ReactMarkdown>
-                      </div>
-                    ) : (
+                    {(streamingThinking || settings.thinkingLevel !== 'off') && (
+                      <ThinkingDisclosure thinking={streamingThinking} isLive={!streamingText} />
+                    )}
+
+                    {streamingText ? (() => {
+                      const liveParsed = parseAssistantFileArtifacts(streamingText);
+                      return (
+                        <div className="space-y-2.5">
+                          {liveParsed.displayContent && (
+                            <div className="text-[14.5px] leading-relaxed text-slate-800 dark:text-slate-100 prose prose-sm sm:prose-base dark:prose-invert max-w-none prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-headings:my-2 prose-a:text-[var(--brand-blue)]">
+                              <ReactMarkdown
+                                remarkPlugins={[remarkMath]}
+                                rehypePlugins={[rehypeKatex]}
+                                components={{
+                                  code: ({ className, children }) => (
+                                    <CodeBlock className={className}>{children}</CodeBlock>
+                                  ),
+                                  a: ({ href, children }) => (
+                                    <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                                      {children}
+                                    </a>
+                                  ),
+                                }}
+                              >
+                                {autoFormatCodeBlocks(liveParsed.displayContent)}
+                              </ReactMarkdown>
+                            </div>
+                          )}
+                          {(liveParsed.isBuildingInStream ||
+                            liveParsed.files.length > 0 ||
+                            liveParsed.zips.length > 0) && (
+                            <div className="w-full max-w-xs px-3.5 py-2.5 rounded-2xl border border-black/[0.08] dark:border-white/[0.09] bg-black/[0.03] dark:bg-white/[0.04] space-y-2">
+                              <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                                <FileCode2 className="w-4 h-4 text-[var(--brand-blue)] shrink-0" />
+                                <span>
+                                  Building downloadable file{liveParsed.files.length + liveParsed.zips.length > 1 ? 's' : ''}...
+                                </span>
+                              </div>
+                              <Progress.Root value={null} aria-label="Building files">
+                                <Progress.Track className="h-1.5">
+                                  <Progress.Indicator />
+                                </Progress.Track>
+                              </Progress.Root>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })() : !streamingThinking ? (
                       <motion.div
                         initial={{ opacity: 0, y: 6 }}
                         animate={{ opacity: 1, y: 0 }}
@@ -1072,7 +1317,7 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                           />
                         ))}
                       </motion.div>
-                    )}
+                    ) : null}
                   </div>
                 )}
               </div>
@@ -1081,74 +1326,175 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
           </div>
         </div>
 
-        {/* Composer */}
-        <div className="shrink-0 px-4 sm:px-6 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-5 pt-2 bg-gradient-to-t from-white dark:from-[#09090b] to-transparent">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void sendMessage(input);
+        {/* Composer / PromptBar */}
+        <div className="shrink-0 px-3 sm:px-6 pb-3 sm:pb-4 pt-2 bg-gradient-to-t from-white dark:from-[#09090b] to-transparent flex justify-center overflow-visible">
+          <PromptBar
+            placeholder="Ask anything"
+            sources={[
+              {
+                key: 'files',
+                name: 'Attach files',
+                description: 'Frosted Files or Device Explorer',
+                icon: <FileText className="w-4 h-4" />,
+                attach: true,
+              },
+              {
+                key: 'web',
+                name: 'Web search',
+                description: 'Search live info',
+                icon: <Globe className="w-4 h-4" />,
+              },
+            ]}
+            models={ASSISTANT_MODEL_OPTIONS.map((m) => ({ key: m.id, name: m.label, tag: m.tagline }))}
+            defaultModel={settings.modelId}
+            onModelChange={(key) => {
+              const mod = ASSISTANT_MODEL_OPTIONS.find((m) => m.id === key);
+              setSettings((prev) => ({ ...prev, modelId: key as AssistantModelId, name: mod?.label || prev.name }));
             }}
-            className="relative max-w-3xl mx-auto flex items-end gap-2 p-1.5 pl-5 rounded-full frost-control overflow-hidden transition-colors"
-          >
-            <BorderBeam size={110} duration={11} borderWidth={1.1} />
-            <textarea
-              ref={textareaRef}
-              rows={1}
-              value={input}
-              onChange={handleInputChange}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  void sendMessage(input);
-                }
-              }}
-              placeholder={`Message ${settings.name}...`}
-              className="flex-1 bg-transparent resize-none max-h-[180px] py-2 text-[15px] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none leading-snug"
-            />
-            {isThinking ? (
-              <button
-                type="button"
-                onClick={stopGeneration}
-                aria-label="Stop"
-                className="press w-10 h-10 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 flex items-center justify-center shrink-0 cursor-pointer"
-              >
-                <Square className="w-3.5 h-3.5 fill-current" />
-              </button>
-            ) : input.trim() ? (
-              <button
-                type="submit"
-                aria-label="Send message"
-                className="press w-10 h-10 rounded-full bg-[var(--brand-blue)] text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-              >
-                <ArrowUp className="w-4 h-4 stroke-[2.5]" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={openLiveVoice}
-                aria-label="Talk live"
-                title="Live Voice"
-                className="press w-10 h-10 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-              >
-                <AudioLines className="w-4 h-4" />
-              </button>
-            )}
-          </form>
+            efforts={EFFORT_LABELS}
+            defaultEffort={defaultEffortLabel}
+            onEffortChange={(effort) =>
+              setSettings((prev) => ({ ...prev, thinkingLevel: effort.toLowerCase() as AssistantThinkingLevel }))
+            }
+            busy={isThinking}
+            onSend={(text, { attachments }) => {
+              void sendMessage(text, undefined, undefined, attachments);
+            }}
+            onStop={stopGeneration}
+            onAttach={() => {
+              return new Promise<string[]>((resolve) => {
+                filePickerResolveRef.current = resolve;
+                setIsFilePickerOpen(true);
+              });
+            }}
+            background={isDarkTheme ? '#18191d' : '#f4f5f8'}
+            color={isDarkTheme ? '#fafafa' : '#09090b'}
+            menuBackground={isDarkTheme ? '#1b1d24' : '#ffffff'}
+            sparkColor="#905bff"
+            width={680}
+          />
         </div>
       </div>
 
-      {/* Real-Time Live Speaking Overlay */}
+      {/* File Picker Modal (Frosted Files or Real File Explorer) */}
+      <FilePickerModal
+        isOpen={isFilePickerOpen}
+        onClose={() => {
+          setIsFilePickerOpen(false);
+          filePickerResolveRef.current?.([]);
+          filePickerResolveRef.current = null;
+        }}
+        onSelectFiles={(files, frostedEntries) => {
+          const names: string[] = [];
+          for (let i = 0; i < files.length; i++) {
+            const f = files[i];
+            attachedFilesMapRef.current.set(f.name, f);
+            const matchedEntry = frostedEntries?.find((e) => e.name === f.name) || frostedEntries?.[i];
+            if (matchedEntry?.id) {
+              attachedEntryIdsRef.current.set(f.name, matchedEntry.id);
+            }
+            names.push(f.name);
+          }
+          filePickerResolveRef.current?.(names);
+          filePickerResolveRef.current = null;
+          setIsFilePickerOpen(false);
+        }}
+      />
+
+      {/* Live HTML File Builder Preview Modal */}
       <AnimatePresence>
-        {liveVoiceOpen && (
-          <LiveVoiceOverlay
-            settings={settings}
-            memory={memory}
-            history={messages}
-            onChangeVoice={(voiceId) => setSettings((prev) => ({ ...prev, voiceId }))}
-            onUpdateMemory={setMemory}
-            onSaveTurn={handleSaveVoiceTurn}
-            onClose={() => setLiveVoiceOpen(false)}
-          />
+        {previewHtmlFile && (
+          <div
+            className="fixed inset-0 z-[340] flex items-center justify-center p-3 sm:p-6 bg-black/75 backdrop-blur-md"
+            onClick={() => setPreviewHtmlFile(null)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.97, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.97, y: 8 }}
+              transition={{ duration: 0.16, ease: smoothEase }}
+              onClick={(e) => e.stopPropagation()}
+              className="frost-modal w-full max-w-5xl h-[86vh] rounded-3xl border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden flex flex-col"
+            >
+              <div className="px-4 sm:px-5 py-3 border-b border-black/[0.07] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
+                    <Eye className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-zinc-950 dark:text-white truncate">
+                      {previewHtmlFile.name}
+                    </h3>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      Sandboxed Live HTML Preview
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <div className="inline-flex items-center rounded-full bg-black/[0.05] dark:bg-white/[0.06] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewViewport('desktop')}
+                      className={`px-2.5 py-1 rounded-full text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
+                        previewViewport === 'desktop'
+                          ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs'
+                          : 'text-zinc-500 dark:text-zinc-400'
+                      }`}
+                    >
+                      <Monitor className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Desktop</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewViewport('mobile')}
+                      className={`px-2.5 py-1 rounded-full text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
+                        previewViewport === 'mobile'
+                          ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs'
+                          : 'text-zinc-500 dark:text-zinc-400'
+                      }`}
+                    >
+                      <Smartphone className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Mobile</span>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void downloadGeneratedFile(previewHtmlFile).then(() =>
+                        markArtifactStatus(`${previewHtmlFile.id}-modal`, 'Downloaded')
+                      );
+                    }}
+                    className="press px-3.5 py-1.5 rounded-full bg-[var(--brand-blue)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{artifactStatusById[`${previewHtmlFile.id}-modal`] || 'Download HTML'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPreviewHtmlFile(null)}
+                    aria-label="Close HTML preview"
+                    className="w-8 h-8 rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.06] dark:hover:bg-white/[0.12] text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex-1 min-h-0 bg-zinc-100 dark:bg-zinc-950 flex items-center justify-center p-2 sm:p-4 overflow-hidden">
+                <iframe
+                  title={previewHtmlFile.name}
+                  srcDoc={previewHtmlFile.content}
+                  sandbox="allow-scripts allow-forms allow-modals"
+                  className={`h-full bg-white rounded-2xl border border-black/[0.08] dark:border-white/[0.1] shadow-lg transition-all duration-200 ${
+                    previewViewport === 'mobile' ? 'w-[390px] max-w-full' : 'w-full'
+                  }`}
+                />
+              </div>
+            </motion.div>
+          </div>
         )}
       </AnimatePresence>
     </div>

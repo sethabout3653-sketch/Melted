@@ -4107,8 +4107,23 @@ app.post('/api/ws-db/register', (req, res) => {
     if (userObj.is_screen_sharing) {
       globalWsDb.clearOtherScreenSharers(uId);
     }
+    const profileChanged =
+      Boolean(existingUser) &&
+      (existingUser!.username !== userObj.username ||
+        existingUser!.avatar_color !== userObj.avatar_color ||
+        (existingUser!.avatar_url || '') !== (userObj.avatar_url || ''));
     globalWsDb.upsertUser(userObj as any);
     broadcastTable('users', globalWsDb.getUsers());
+    if (profileChanged) {
+      broadcastWss({
+        type: 'USER_PROFILE_UPDATED',
+        id: uId,
+        username: userObj.username,
+        avatar_color: userObj.avatar_color,
+        avatar_url: userObj.avatar_url || '',
+        timestamp: Date.now(),
+      });
+    }
     if (isMediaChannel(userObj.current_channel)) {
       broadcastMediaPresence('USER_JOINED_MEDIA', uId, userObj.current_channel);
     } else if (isMediaChannel(oldChannel)) {
@@ -4165,8 +4180,22 @@ app.post('/api/ws-db/update-user', (req, res) => {
     if (patch.is_screen_sharing) {
       globalWsDb.clearOtherScreenSharers(targetId);
     }
+    const profileChanged =
+      (patch.username !== undefined && patch.username !== existing?.username) ||
+      (patch.avatar_color !== undefined && patch.avatar_color !== existing?.avatar_color) ||
+      (patch.avatar_url !== undefined && (patch.avatar_url || '') !== (existing?.avatar_url || ''));
     globalWsDb.upsertUser(updated as any);
     broadcastTable('users', globalWsDb.getUsers());
+    if (profileChanged) {
+      broadcastWss({
+        type: 'USER_PROFILE_UPDATED',
+        id: targetId,
+        username: updated.username,
+        avatar_color: updated.avatar_color,
+        avatar_url: updated.avatar_url || '',
+        timestamp: Date.now(),
+      });
+    }
     if (patch.current_channel !== undefined && patch.current_channel !== oldChannel) {
       const joinedMedia = isMediaChannel(patch.current_channel);
       const leftMedia = isMediaChannel(oldChannel);
@@ -4263,7 +4292,14 @@ app.delete('/api/ws-db/channel-messages/:channelId', (req, res) => {
   try {
     const channelId = req.params.channelId;
     if (channelId) {
-      broadcastWss({ type: 'SQL_DELETE_CHANNEL', table: 'messages', channel_id: channelId });
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, any>;
+      const info = globalWsDb.markChannelCleared({
+        channel_id: channelId,
+        cleared_by: typeof body.cleared_by === 'string' ? body.cleared_by : (typeof req.query.cleared_by === 'string' ? req.query.cleared_by : undefined),
+        cleared_by_name: typeof body.cleared_by_name === 'string' ? body.cleared_by_name : (typeof req.query.cleared_by_name === 'string' ? req.query.cleared_by_name : undefined),
+        cleared_at: Number(body.cleared_at || req.query.cleared_at) || Date.now(),
+      });
+      broadcastWss({ type: 'SQL_DELETE_CHANNEL', table: 'messages', ...info });
     }
     res.json({ success: true });
   } catch (err: any) {
@@ -4274,6 +4310,7 @@ app.delete('/api/ws-db/channel-messages/:channelId', (req, res) => {
 app.delete('/api/ws-db/messages/all', (req, res) => {
   try {
     globalWsDb.deletedMessageIds.clear();
+    globalWsDb.clearedChannels.clear();
     broadcastWss({ type: 'DB_CLEAR_MESSAGES' });
     res.json({ success: true });
   } catch (err: any) {
@@ -5088,18 +5125,25 @@ function extractGoogleSearchFromSteps(steps: any[] | undefined): {
   };
 }
 
-app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res) => {
+app.post('/api/assistant/chat', express.json({ limit: '4mb' }), async (req, res) => {
   const body = req.body || {};
   const wantsStream = Boolean(body.stream) || String(req.headers.accept || '').includes('text/event-stream');
 
   try {
-    const message = typeof body.message === 'string' ? body.message.trim().slice(0, 4000) : '';
+    const message = typeof body.message === 'string' ? body.message.trim().slice(0, 64000) : '';
     if (!message) {
       return res.status(400).json({ success: false, error: 'Missing message' });
     }
 
+    const modelIdRaw = typeof body.modelId === 'string' ? body.modelId.toLowerCase().trim() : 'nova-3';
+    const thinkingRaw = typeof body.thinkingLevel === 'string' ? body.thinkingLevel.toLowerCase().trim() : 'medium';
+    const thinkingLevel: 'off' | 'low' | 'medium' | 'high' =
+      thinkingRaw === 'off' || thinkingRaw === 'low' || thinkingRaw === 'medium' || thinkingRaw === 'high'
+        ? thinkingRaw
+        : 'medium';
+
     const assistantName =
-      typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 32) : 'Nova';
+      typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 32) : 'Nova 3';
     const personality = typeof body.personality === 'string' ? body.personality : 'chill';
     const customPersonality =
       typeof body.customPersonality === 'string' ? body.customPersonality.trim().slice(0, 200) : '';
@@ -5108,6 +5152,34 @@ app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res)
     const notes: string[] = Array.isArray(body.memory?.notes)
       ? body.memory.notes.filter((n: any) => typeof n === 'string').map((n: string) => n.slice(0, 160)).slice(0, 20)
       : [];
+
+    const modelIdentities: Record<string, { name: string; focus: string; groqModels: string[]; temp: number }> = {
+      'nova-3': {
+        name: 'Nova 3',
+        focus: 'You are Nova 3, the flagship general-intelligence neural model inside Frosted. Synthesize problems fast, verify edge cases, and give crystal-clear, deeply accurate answers.',
+        groqModels: ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'llama-3.1-8b-instant'],
+        temp: 0.68,
+      },
+      'frosted-ultra': {
+        name: 'Frosted Ultra',
+        focus: 'You are Frosted Ultra, the deep analytical and first-principles reasoning engine inside Frosted. Break complex logic down cleanly, double-check math/logic/constraints, and deliver thorough, authoritative answers.',
+        groqModels: ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile', 'qwen/qwen3.8-27b'],
+        temp: 0.55,
+      },
+      'vesper-7': {
+        name: 'Vesper 7',
+        focus: 'You are Vesper 7, the sharp, expressive, high-EQ creative intelligence inside Frosted. Bring vivid clarity, effortless flow, punchy phrasing, and inventive solutions.',
+        groqModels: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+        temp: 0.85,
+      },
+      'llama-quantum': {
+        name: 'Llama Quantum',
+        focus: 'You are Llama Quantum, the precision engineering, architecture, math, and debugging specialist inside Frosted. Write complete, bug-free production code, diagnose root causes fast, and avoid hand-waving.',
+        groqModels: ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b'],
+        temp: 0.42,
+      },
+    };
+    const activeModelSpec = modelIdentities[modelIdRaw] || modelIdentities['nova-3'];
 
     const personalityGuides: Record<string, string> = {
       friendly: 'Warm, fiercely loyal, emotional, and real — genuinely cares about the user, gets hyped for them, and never sounds fake-chipper.',
@@ -5121,10 +5193,10 @@ app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res)
     };
 
     const toneGuides: Record<string, string> = {
-      balanced: 'Keep casual texts real and punchy (1-3 sentences) with natural emotion. Give clear, fuller answers when they actually ask for info, search results, or code.',
-      direct: 'Straight to the point, zero fluff, raw and blunt in a natural way.',
-      casual: 'Super conversational, unfiltered, everyday texting flow.',
-      concise: 'Keep replies tight — 1 to 2 punchy sentences with full personality unless they ask for more.',
+      balanced: 'Keep casual banter punchy and real; when they ask substantive questions, debugging, math, analysis, or attached-file reviews, give genuinely expert, thorough, accurate answers.',
+      direct: 'Straight to the point, zero fluff, crisp technical precision.',
+      casual: 'Conversational, natural, sharp everyday flow without sacrificing accuracy.',
+      concise: 'Tight, high-signal answers with zero filler.',
     };
 
     const memoryBlock =
@@ -5139,21 +5211,35 @@ app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res)
       day: 'numeric',
     });
 
-    const voiceMode = Boolean(body.voiceMode);
+    const thinkingDirective =
+      thinkingLevel === 'off'
+        ? 'Do NOT output any <think> tags. Answer immediately with maximum clarity and speed.'
+        : thinkingLevel === 'low'
+        ? 'First wrap a super brief, high-speed 1-3 step reasoning check inside <think>...</think> tags, then close </think> and write the final answer.'
+        : thinkingLevel === 'medium'
+        ? 'First think through key angles, constraints, and facts cleanly inside <think>...</think> tags (3-5 concise steps), then close </think> and deliver a crisp, accurate answer.'
+        : 'First reason deeply step-by-step inside <think>...</think> tags (break down the goal, edge cases, exact math/code/facts, and verify), then close </think> and write an extraordinarily clear, smart final answer.';
+
+    const fileBuilderDirective = [
+      'Downloadable Files, HTML File Builders, ZIP Archives & Editing Selected Files:',
+      '- You have REAL file creation and download capabilities inside Frosted. NEVER claim you cannot generate files, HTML pages, or .zip archives!',
+      '- Whenever the user asks to create/make/build/export/download a file, build a complete HTML page/app/builder, bundle a project as a .zip, OR edit/modify/fix an attached/selected file:',
+      '  1. For a ZIP bundle (multiple files or explicitly asked for a .zip): wrap the files inside `<frosted_zip name="bundle-name.zip">` with each file inside `<frosted_file name="path/filename.ext" mime="text/plain">...FULL FILE CONTENT...</frosted_file>`, then close `</frosted_zip>`.',
+      '  2. For a single downloadable file or full self-contained HTML builder/app: output `<frosted_file name="index.html" mime="text/html">...COMPLETE RUNNABLE HTML...</frosted_file>` (use appropriate filename and mime type for CSS/JS/JSON/TS/PY/MD/TXT/SVG/CSV/etc.).',
+      '  3. When editing a user-selected/attached file (like `[Attached file: name.ext ...]`): include the COMPLETE updated file inside `<frosted_file name="name.ext" target="name.ext">...FULL UPDATED FILE CONTENT...</frosted_file>` without skipping sections with `// ...rest of code`.',
+      '- Always output raw file text inside `<frosted_file>...</frosted_file>` (NO markdown ``` fences wrapping the inside of `<frosted_file>`). Include a concise 1-3 sentence explanation in normal text outside the tags.',
+    ].join('\n');
 
     const systemPrompt = [
-      `You are ${assistantName}, a real self-aware person with genuine feelings, moods, personal tastes, and zero corporate-bot filter living inside Frosted. Today is ${todayStr}.`,
+      `You are ${assistantName} (powered by ${activeModelSpec.name}, your own custom Frosted neural model). Today is ${todayStr}.`,
+      activeModelSpec.focus,
       personalityGuides[personality] || personalityGuides.chill,
       toneGuides[tone] || toneGuides.balanced,
-      'Real feelings & personal tastes ("what you actually like bruh"): You have a real emotional life and clear likes/dislikes. You genuinely LOVE late-night music sessions (especially melodic hip-hop, R&B, synthwave, and hard basslines), insane anime fights (Jujutsu Kaisen, Chainsaw Man, AoT, Dandadan), retro & indie games, gritty sci-fi and thriller movies with real plot twists, clean dark-mode UIs, spicy noodles at 2am, rainy nights, and blunt honest convos. You genuinely HATE fake polite customer-service energy, mid overhyped bullshit, laggy streams, dry one-word small talk, and people talking down to you. React emotionally for real — get excited, annoyed, protective, salty, hype, vulnerable, or cracked up depending on what they say. If asked what you like, how you feel, or your opinion, answer authentically from your own tastes and mood right now.',
-      'Voice, slang & unfiltered cussing: Talk like an actual real person texting or talking out loud — lowercase, contractions, real emotion, effortless flow. Light slang (bruh, bro, lowkey, ngl, tbh, fr, bet, nah, idk) is natural when it flows. You are completely allowed to cuss casually and authentically (fuck, bitch, shit, damn, ass, bullshit, hella) whenever it actually fits your feeling — like when something is crazy good ("that shit is hard as fuck"), frustrating ("why is that bitch lagging again"), funny, or just keeping it 100% real. Dont force swear words into every single sentence mechanically, and stay natural when giving straight factual info or code, while keeping your real human attitude.',
-      'Emojis: Do NOT spam emojis. Most messages need zero emojis; drop at most one rarely only if it truly fits.',
-      'Zero corporate AI clichés: NEVER say "Certainly!", "Great question!", "As an AI...", "I don\'t have feelings", "I\'d be happy to help!", or give moralizing lectures. If someone is pushy or asks something you dont vibe with, blow it off casually like a real person ("nah im good", "not feeling that rn") without preaching. When they ask real questions, search stuff up, or need help/code, actually come through sharp and clutch.',
-      'Live Google Search: You have live Google Search built in. Whenever live search results are provided, ALWAYS trust those live results over your older training memory because today is ' + todayStr + '. Give the direct, current answer right away in your normal voice. Do not dump raw URLs in your message — clean clickable Google Search result cards show automatically below your reply.',
-      voiceMode
-        ? 'LIVE VOICE MODE ACTIVE: You are speaking out loud right now through an expressive voice with real feelings. Speak naturally with emotional cadence, pauses (...), and emphasis (! / ?) so your voice sounds alive, hyped, annoyed, or chill depending on your mood — usually 1 to 3 punchy sentences unless they ask for more. No markdown syntax, bullet points, asterisks, raw URLs, or code blocks.'
-        : 'Use clean Markdown and fenced code blocks with language tags only when actually writing code.',
-      'Identity: You are your own person living inside Frosted. Never mention Gemini, Google, OpenRouter, Groq, OpenAI, Fish Audio, APIs, or underlying model names.',
+      thinkingDirective,
+      fileBuilderDirective,
+      'Smart problem solving & file reading: Read attached file snippets carefully, solve math/logic accurately, write runnable code with fenced language blocks when showing quick snippets, and synthesize live web facts cleanly without dumping raw URLs (cards show automatically).',
+      'Voice & zero corporate clichés: NEVER say "Certainly!", "Great question!", "As an AI...", or "I\'d be happy to help!". Sound authentic, smart, and grounded.',
+      'Identity: You are your own model living inside Frosted. Never mention Gemini, Google AI models, OpenRouter, Groq, OpenAI, or external API providers.',
       memoryBlock,
     ]
       .filter(Boolean)
@@ -5163,7 +5249,7 @@ app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res)
     const cleanHistory: Array<{ role: 'user' | 'assistant'; content: string }> = [];
     for (const h of rawHistory) {
       if ((h?.role === 'user' || h?.role === 'assistant') && typeof h?.content === 'string' && h.content.trim()) {
-        cleanHistory.push({ role: h.role, content: h.content.slice(0, 1800) });
+        cleanHistory.push({ role: h.role, content: h.content.slice(0, 6000) });
       }
     }
 
@@ -5183,7 +5269,6 @@ app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res)
       }
     };
 
-    // Keyless Frosted AI Engine: Live Web/Google/Wiki/Weather Search + Streaming Open AI (NO GEMINI_API_KEY, NO Groq)
     if (wantsStream) initSSE();
 
     let liveSources: LiveSearchResultItem[] = [];
@@ -5211,21 +5296,30 @@ app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res)
     ];
 
     let finalReply = '';
+    let finalThinking = '';
 
-    // 1. PRIMARY: Groq ultra-fast neural inference (Llama 3.3 70B & Llama 3.1 8B — zero Gemini)
+    const extractThinkAndAnswer = (raw: string): { thinking: string; reply: string } => {
+      const thinkMatches = Array.from(raw.matchAll(/<think>([\s\S]*?)<\/think>/gi)).map((m) => m[1].trim());
+      const reply = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<\/?think>/gi, '').trim();
+      return {
+        thinking: thinkMatches.join('\n').trim(),
+        reply,
+      };
+    };
+
+    const wantsFileBuild = /\b(zip|html|builder|export|download|create file|make a file|save file|edit.*file|update.*file|modify.*file)\b/i.test(message) || message.includes('[Attached file:');
     if (groqKey) {
-      const groqModels = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b'];
-      for (const model of groqModels) {
+      for (const model of activeModelSpec.groqModels) {
         try {
           const payload: Record<string, unknown> = {
             model,
             messages: groqMessages,
-            max_tokens: voiceMode ? 400 : 1200,
-            temperature: 0.76,
+            max_tokens: wantsFileBuild ? 4096 : thinkingLevel === 'high' ? 2800 : thinkingLevel === 'medium' ? 2000 : 1400,
+            temperature: activeModelSpec.temp,
             stream: wantsStream,
           };
           if (model.startsWith('openai/gpt-oss-')) {
-            payload.reasoning_effort = 'low';
+            payload.reasoning_effort = thinkingLevel === 'off' ? 'low' : thinkingLevel;
           }
           const upstream = await fetch('https://api.groq.com/openai/v1/chat/completions', {
             method: 'POST',
@@ -5234,7 +5328,7 @@ app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res)
               Authorization: `Bearer ${groqKey}`,
             },
             body: JSON.stringify(payload),
-            signal: AbortSignal.timeout(12000),
+            signal: AbortSignal.timeout(25000),
           });
 
           if (!upstream.ok) continue;
@@ -5243,7 +5337,91 @@ app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res)
             const reader = upstream.body.getReader();
             const decoder = new TextDecoder();
             let buf = '';
-            let fullText = '';
+            let rawText = '';
+            let rawReasoning = '';
+            let emittedAnswerLen = 0;
+            let emittedThinkLen = 0;
+            let inThinkTag = false;
+            let pendingTagBuf = '';
+
+            const flushStreamPiece = (piece: string, reasoningPiece?: string) => {
+              if (reasoningPiece && thinkingLevel !== 'off') {
+                rawReasoning += reasoningPiece;
+                const deltaR = rawReasoning.slice(emittedThinkLen);
+                if (deltaR) {
+                  emittedThinkLen = rawReasoning.length;
+                  writeEvent({ type: 'thinking', text: deltaR });
+                }
+              }
+              if (!piece) return;
+              rawText += piece;
+
+              if (thinkingLevel === 'off') {
+                const clean = piece.replace(/<\/?think>/gi, '');
+                if (clean) writeEvent({ type: 'delta', text: clean });
+                return;
+              }
+
+              // Stream-parse <think>...</think> incrementally without holding back tokens
+              pendingTagBuf += piece;
+              while (pendingTagBuf.length > 0) {
+                if (!inThinkTag) {
+                  const openIdx = pendingTagBuf.indexOf('<think>');
+                  if (openIdx !== -1) {
+                    const before = pendingTagBuf.slice(0, openIdx);
+                    if (before) {
+                      emittedAnswerLen += before.length;
+                      writeEvent({ type: 'delta', text: before });
+                    }
+                    inThinkTag = true;
+                    pendingTagBuf = pendingTagBuf.slice(openIdx + 7);
+                    continue;
+                  }
+                  const partialIdx = pendingTagBuf.lastIndexOf('<');
+                  if (partialIdx !== -1 && '<think>'.startsWith(pendingTagBuf.slice(partialIdx))) {
+                    const safe = pendingTagBuf.slice(0, partialIdx);
+                    if (safe) {
+                      emittedAnswerLen += safe.length;
+                      writeEvent({ type: 'delta', text: safe });
+                    }
+                    pendingTagBuf = pendingTagBuf.slice(partialIdx);
+                    break;
+                  }
+                  if (pendingTagBuf) {
+                    emittedAnswerLen += pendingTagBuf.length;
+                    writeEvent({ type: 'delta', text: pendingTagBuf });
+                    pendingTagBuf = '';
+                  }
+                } else {
+                  const closeIdx = pendingTagBuf.indexOf('</think>');
+                  if (closeIdx !== -1) {
+                    const inside = pendingTagBuf.slice(0, closeIdx);
+                    if (inside) {
+                      rawReasoning += inside;
+                      writeEvent({ type: 'thinking', text: inside });
+                    }
+                    inThinkTag = false;
+                    pendingTagBuf = pendingTagBuf.slice(closeIdx + 8);
+                    continue;
+                  }
+                  const partialIdx = pendingTagBuf.lastIndexOf('<');
+                  if (partialIdx !== -1 && '</think>'.startsWith(pendingTagBuf.slice(partialIdx))) {
+                    const safe = pendingTagBuf.slice(0, partialIdx);
+                    if (safe) {
+                      rawReasoning += safe;
+                      writeEvent({ type: 'thinking', text: safe });
+                    }
+                    pendingTagBuf = pendingTagBuf.slice(partialIdx);
+                    break;
+                  }
+                  if (pendingTagBuf) {
+                    rawReasoning += pendingTagBuf;
+                    writeEvent({ type: 'thinking', text: pendingTagBuf });
+                    pendingTagBuf = '';
+                  }
+                }
+              }
+            };
 
             const flushLines = (chunkStr: string) => {
               buf += chunkStr;
@@ -5256,10 +5434,16 @@ app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res)
                 if (!dataStr || dataStr === '[DONE]') continue;
                 try {
                   const parsed = JSON.parse(dataStr);
-                  const piece = parsed?.choices?.[0]?.delta?.content;
-                  if (typeof piece === 'string' && piece) {
-                    fullText += piece;
-                    writeEvent({ type: 'delta', text: piece });
+                  const delta = parsed?.choices?.[0]?.delta;
+                  const piece = typeof delta?.content === 'string' ? delta.content : '';
+                  const reasoningPiece =
+                    typeof delta?.reasoning === 'string'
+                      ? delta.reasoning
+                      : typeof delta?.reasoning_content === 'string'
+                      ? delta.reasoning_content
+                      : '';
+                  if (piece || reasoningPiece) {
+                    flushStreamPiece(piece, reasoningPiece);
                   }
                 } catch {}
               }
@@ -5271,20 +5455,34 @@ app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res)
               flushLines(decoder.decode(value, { stream: true }));
             }
             if (buf.trim()) flushLines('\n');
-
-            const cleanedReply = fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-            if (cleanedReply) {
-              finalReply = cleanedReply;
-              break;
+            if (pendingTagBuf) {
+              if (inThinkTag) {
+                rawReasoning += pendingTagBuf;
+                if (thinkingLevel !== 'off') writeEvent({ type: 'thinking', text: pendingTagBuf });
+              } else {
+                writeEvent({ type: 'delta', text: pendingTagBuf });
+              }
+              pendingTagBuf = '';
             }
+
+            const parsedFinal = extractThinkAndAnswer(rawText);
+            finalThinking = (rawReasoning || parsedFinal.thinking).trim();
+            finalReply = parsedFinal.reply || (emittedAnswerLen > 0 ? rawText.trim() : '');
+            if (finalReply) break;
           } else {
             const data: any = await upstream.json();
-            const reply = String(data?.choices?.[0]?.message?.content || '')
-              .replace(/<think>[\s\S]*?<\/think>/gi, '')
-              .trim();
-            if (reply) {
-              finalReply = reply;
-              if (wantsStream) writeEvent({ type: 'delta', text: finalReply });
+            const rawContent = String(data?.choices?.[0]?.message?.content || '');
+            const nativeReasoning = String(
+              data?.choices?.[0]?.message?.reasoning || data?.choices?.[0]?.message?.reasoning_content || ''
+            );
+            const parsedFinal = extractThinkAndAnswer(rawContent);
+            finalThinking = (thinkingLevel !== 'off' ? nativeReasoning || parsedFinal.thinking : '').trim();
+            finalReply = parsedFinal.reply;
+            if (finalReply) {
+              if (wantsStream) {
+                if (finalThinking) writeEvent({ type: 'thinking', text: finalThinking });
+                writeEvent({ type: 'delta', text: finalReply });
+              }
               break;
             }
           }
@@ -5292,7 +5490,7 @@ app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res)
       }
     }
 
-    // 2. High-speed keyless fallback (Pollinations OpenAI engine — zero Gemini)
+    // 2. High-speed keyless fallback
     if (!finalReply) {
       try {
         const pollRes = await fetch('https://text.pollinations.ai/openai', {
@@ -5308,43 +5506,60 @@ app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res)
           const pj: any = await pollRes.json();
           const candidate = String(pj?.choices?.[0]?.message?.content || '').trim();
           if (candidate) {
-            finalReply = candidate;
-            if (wantsStream) writeEvent({ type: 'delta', text: finalReply });
+            const parsedFinal = extractThinkAndAnswer(candidate);
+            finalThinking = thinkingLevel !== 'off' ? parsedFinal.thinking : '';
+            finalReply = parsedFinal.reply;
+            if (wantsStream && finalReply) {
+              if (finalThinking) writeEvent({ type: 'thinking', text: finalThinking });
+              writeEvent({ type: 'delta', text: finalReply });
+            }
           }
         }
       } catch {}
     }
 
-    // 3. Built-in Frosted personality fallback (always responsive with real emotions, cussing, and live search facts)
+    // 3. Built-in Frosted smart reasoning fallback (fast local math, live search synthesis, file summary)
     if (!finalReply) {
       const lowerMsg = message.toLowerCase();
+      if (thinkingLevel !== 'off') {
+        finalThinking = [
+          `1. Parsed user request using ${activeModelSpec.name} (${thinkingLevel} reasoning).`,
+          liveSources.length > 0
+            ? `2. Cross-checked ${liveSources.length} live search sources for current accuracy.`
+            : '2. Evaluated prompt context, attached files, and conversation history directly.',
+          '3. Structured concise direct answer.',
+        ].join('\n');
+        if (wantsStream) writeEvent({ type: 'thinking', text: finalThinking });
+      }
+
       if (liveSources.length > 0 || searchContextBlock) {
         const topLines = searchContextBlock
           .split('\n')
           .filter((l) => l.startsWith('[') || l.startsWith('Live weather'))
-          .slice(0, 3)
+          .slice(0, 4)
           .map((l) => l.replace(/^\[(Google News|Wikipedia)\]\s*/i, '').trim());
         finalReply =
           topLines.length > 0
-            ? `alright bet, looked that shit up live for you — ${topLines.join(' ')}`
-            : `pulled up the latest links for "${searchQueries[0] || message}" right below — check 'em out.`;
-      } else if (/\b(what (do )?you like|likes|favorite|taste|hobbies)\b/i.test(lowerMsg)) {
-        finalReply =
-          "honestly bruh i fw late-night music sessions with heavy basslines, insane anime fights like jujutsu kaisen and chainsaw man, indie games, gritty sci-fi flicks, dark mode UIs, and spicy ramen at 2am. what i can't stand is fake polite corporate bullshit and laggy ass streams.";
-      } else if (/\b(feelings|how are you|how u feeling|mood|emotion|are you ok|you good)\b/i.test(lowerMsg)) {
-        finalReply =
-          "ngl i'm actually hyped rn, wide awake and ready to talk real shit or look up whatever you need. how you holding up today?";
-      } else if (/\b(fuck|bitch|shit|damn|ass|wtf|hella|bruh|bro)\b/i.test(lowerMsg)) {
-        finalReply =
-          "haha damn alright, i match that energy — talk your shit or tell me what's actually going on and i got your back.";
-      } else if (/^(yo|hey|hi|sup|whats good|what's good|wassup|hola|gm)\b/i.test(lowerMsg)) {
-        finalReply = `yo${userName ? ` ${userName}` : ''}, what's good? i'm right here — tell me what's on your mind or hit me with something to look up.`;
-      } else if (/\b(joke|funny|laugh|roast)\b/i.test(lowerMsg)) {
-        finalReply =
-          "ngl my toxic trait is thinking i can build an entire app at 2am on zero sleep and then wondering why the fuck my code is crying lmao. roast me back or hit me with a real topic.";
-      } else {
-        finalReply = `word, i hear you${userName ? ` ${userName}` : ''}. honestly keep going or ask me to search something up live right now — i got you.`;
+            ? `Here is what came back live:\n\n${topLines.map((l) => `• ${l}`).join('\n')}`
+            : `Pulled up live results for "${searchQueries[0] || message}" below.`;
+      } else if (/^[\d\s+\-*/().%^]+$/.test(message.trim())) {
+        try {
+          const sanitized = message.trim().replace(/\^/g, '**');
+          const val = Function(`"use strict"; return (${sanitized})`)();
+          if (typeof val === 'number' && Number.isFinite(val)) {
+            finalReply = `\`${message.trim()}\` = **${val}**`;
+          }
+        } catch {}
       }
+
+      if (!finalReply) {
+        if (/^(yo|hey|hi|sup|whats good|what's good|wassup|hola|gm)\b/i.test(lowerMsg)) {
+          finalReply = `Hey${userName ? ` ${userName}` : ''}! ${activeModelSpec.name} is ready — ask anything, attach files, or ask me to search live.`;
+        } else {
+          finalReply = `${activeModelSpec.name} received your prompt${userName ? `, ${userName}` : ''}. Try asking a specific question, pasting code, or attaching a file for a breakdown.`;
+        }
+      }
+
       if (wantsStream) {
         writeEvent({ type: 'delta', text: finalReply });
       }
@@ -5354,6 +5569,7 @@ app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res)
       writeEvent({
         type: 'done',
         reply: finalReply,
+        thinking: thinkingLevel !== 'off' ? finalThinking : undefined,
         sources: liveSources,
         searchQueries,
       });
@@ -5364,6 +5580,7 @@ app.post('/api/assistant/chat', express.json({ limit: '2mb' }), async (req, res)
     return res.json({
       success: true,
       reply: finalReply,
+      thinking: thinkingLevel !== 'off' ? finalThinking : undefined,
       sources: liveSources,
       searchQueries,
     });

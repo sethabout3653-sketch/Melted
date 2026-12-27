@@ -45,7 +45,7 @@
           var maxTouch = (typeof navigator !== 'undefined' && navigator.maxTouchPoints) || 0;
           var hasTouch = maxTouch > 0 || (typeof window !== 'undefined' && 'ontouchstart' in window);
           var isLinuxTouchKiosk = /\bLinux\b/i.test(ua) && !/\bCrOS\b/i.test(ua) && hasTouch;
-          var isKioskDisplay = hasTouch && (isAndroidArm || isLinuxTouchKiosk) && ((cores > 0 && cores <= 8) || (devMem > 0 && devMem <= 4) || isLinuxTouchKiosk);
+          var isKioskDisplay = hasTouch && isLinuxTouchKiosk && !isAndroidArm;
           var isLowPower =
             manualPerf === 'true'
               ? true

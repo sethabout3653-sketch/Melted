@@ -2,8 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { gentleSpring, snappySpring, smoothEase } from '../utils/animations';
 import { BorderBeam } from './magicui/border-beam';
+import { AnimatedTabs, SpotlightCard, WobbleCard } from './aceternity';
+import { GooeyInput } from './ui/gooey-input';
 import {
   ChevronLeft,
+  Compass,
   Disc3,
   Heart,
   Home,
@@ -126,6 +129,11 @@ interface MusicViewProps {
   isActive: boolean;
   onReturnToMusic?: () => void;
   onActiveTrackChange?: (track: { title: string; artist: string } | null) => void;
+  requestedSection?: { section: 'discover' | 'library'; nonce: number } | null;
+  onSectionChange?: (
+    section: 'discover' | 'library' | 'album' | 'artist' | 'search',
+    label?: string
+  ) => void;
 }
 
 const LIKED_STORAGE_KEY = 'frosthub_music_liked_v1';
@@ -239,8 +247,12 @@ export const MusicView: React.FC<MusicViewProps> = ({
   isActive,
   onReturnToMusic,
   onActiveTrackChange,
+  requestedSection,
+  onSectionChange,
 }) => {
-  const [navStack, setNavStack] = useState<NavPage[]>([{ kind: 'home' }]);
+  const [navStack, setNavStack] = useState<NavPage[]>(() => [
+    { kind: requestedSection?.section === 'library' ? 'library' : 'home' },
+  ]);
   const currentPage = navStack[navStack.length - 1];
 
   const [shelves, setShelves] = useState<BrowseShelf[]>([]);
@@ -383,6 +395,38 @@ export const MusicView: React.FC<MusicViewProps> = ({
   useEffect(() => {
     onActiveTrackChange?.(currentTrack ? { title: currentTrack.title, artist: currentTrack.artist } : null);
   }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, onActiveTrackChange]);
+
+  // Honor external OS navigation requests (e.g., opening Music · Library or Music · Discover from Dock/Menu/Desktop)
+  const lastReqNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!requestedSection) return;
+    if (lastReqNonceRef.current === requestedSection.nonce) return;
+    lastReqNonceRef.current = requestedSection.nonce;
+    setSearchQuery('');
+    setNavStack([{ kind: requestedSection.section === 'library' ? 'library' : 'home' }]);
+  }, [requestedSection]);
+
+  // Report active Music sub-section back to the OS shell so window title & tab label stay accurate
+  useEffect(() => {
+    if (!onSectionChange) return;
+    if (searchQuery.trim()) {
+      onSectionChange('search', 'Search');
+    } else if (currentPage.kind === 'library') {
+      onSectionChange('library', 'Library');
+    } else if (currentPage.kind === 'album') {
+      onSectionChange('album', albumDetail?.album.title || currentPage.preview?.title || 'Album');
+    } else if (currentPage.kind === 'artist') {
+      onSectionChange('artist', artistDetail?.artist.name || currentPage.preview?.name || 'Artist');
+    } else {
+      onSectionChange('discover', 'Discover');
+    }
+  }, [
+    onSectionChange,
+    searchQuery,
+    currentPage,
+    albumDetail?.album.title,
+    artistDetail?.artist.name,
+  ]);
 
   // Initial Browse Load
   const loadBrowse = useCallback(async () => {
@@ -1669,56 +1713,31 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   </button>
                 )}
 
-                <LayoutGroup id="music-nav-tabs">
-                  <nav
-                    className="relative frost-popover flex items-center gap-1 p-1 rounded-full overflow-hidden"
-                    aria-label="Music navigation"
-                  >
-                    <BorderBeam size={90} duration={12} borderWidth={1} />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchQuery('');
-                        setNavStack([{ kind: 'home' }]);
-                      }}
-                      className={`relative px-4 py-1.5 rounded-full text-[13px] whitespace-nowrap transition-colors cursor-pointer ${
-                        !searchQuery && currentPage.kind === 'home'
-                          ? 'text-white dark:text-zinc-950 font-semibold'
-                          : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-300 dark:hover:text-white font-medium'
-                      }`}
-                    >
-                      {!searchQuery && currentPage.kind === 'home' && (
-                        <motion.span
-                          layoutId="music-nav-active"
-                          transition={snappySpring}
-                          className="pointer-events-none absolute inset-0 rounded-full bg-zinc-900 dark:bg-white shadow-sm"
-                        />
-                      )}
-                      <span className="relative z-10">Listen</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchQuery('');
-                        setNavStack([{ kind: 'library' }]);
-                      }}
-                      className={`relative px-4 py-1.5 rounded-full text-[13px] whitespace-nowrap transition-colors cursor-pointer ${
-                        !searchQuery && currentPage.kind === 'library'
-                          ? 'text-white dark:text-zinc-950 font-semibold'
-                          : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-300 dark:hover:text-white font-medium'
-                      }`}
-                    >
-                      {!searchQuery && currentPage.kind === 'library' && (
-                        <motion.span
-                          layoutId="music-nav-active"
-                          transition={snappySpring}
-                          className="pointer-events-none absolute inset-0 rounded-full bg-zinc-900 dark:bg-white shadow-sm"
-                        />
-                      )}
-                      <span className="relative z-10">Library</span>
-                    </button>
-                  </nav>
-                </LayoutGroup>
+                <div className="relative rounded-xl overflow-hidden">
+                  <BorderBeam size={80} duration={14} borderWidth={1} />
+                  <AnimatedTabs
+                    layoutId="music-nav-tabs"
+                    activeTab={
+                      !searchQuery && currentPage.kind === 'library'
+                        ? ('library' as const)
+                        : ('discover' as const)
+                    }
+                    onChange={(tab) => {
+                      setSearchQuery('');
+                      setNavStack([{ kind: tab === 'library' ? 'library' : 'home' }]);
+                    }}
+                    tabs={[
+                      { id: 'discover', label: 'Discover', icon: Compass },
+                      {
+                        id: 'library',
+                        label: 'Library',
+                        icon: Library,
+                        badge: likedTracks.length > 0 ? likedTracks.length : undefined,
+                      },
+                    ]}
+                    className="rounded-xl"
+                  />
+                </div>
               </div>
 
               {currentTrack && (
@@ -1733,25 +1752,23 @@ export const MusicView: React.FC<MusicViewProps> = ({
               )}
             </div>
 
-            <div className="relative flex-1 max-w-md sm:ml-auto">
-              <Search className="w-4 h-4 text-zinc-400 dark:text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
+            <div className="flex items-center justify-end sm:ml-auto shrink-0">
+              <GooeyInput
+                placeholder="Search music..."
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search songs, artists, albums..."
-                className="frost-control w-full h-10 text-sm text-zinc-900 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 rounded-full pl-10 pr-10 focus:outline-none focus:ring-2 focus:ring-[var(--brand-blue)]/35 transition-colors duration-150"
+                onValueChange={setSearchQuery}
+                collapsedWidth={138}
+                expandedWidth={256}
+                expandedOffset={46}
+                gooeyBlur={5}
+                classNames={{
+                  buttonRow: 'h-9',
+                  filterWrap: 'h-9',
+                  trigger: 'h-9 text-sm px-3.5',
+                  bubble: 'size-9',
+                  bubbleSurface: 'size-9',
+                }}
               />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Clear music search"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-zinc-400 hover:text-zinc-700 dark:hover:text-white cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
             </div>
           </div>
 
@@ -1876,7 +1893,80 @@ export const MusicView: React.FC<MusicViewProps> = ({
               ) : null
             ) : currentPage.kind === 'library' ? (
               /* Library View: Liked Songs & Recently Played */
-              <div className="space-y-8">
+              <motion.div
+                key="music-library-view"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.18, ease: smoothEase }}
+                className="space-y-8"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                  <div>
+                    <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+                      Library
+                    </h1>
+                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+                      Your saved songs and recent listening history
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <SpotlightCard className="p-5 rounded-2xl">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 text-xs font-medium text-rose-500">
+                          <Heart className="w-3.5 h-3.5 fill-current" />
+                          <span>Liked Songs</span>
+                        </div>
+                        <div className="text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
+                          {likedTracks.length}
+                        </div>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {likedTracks.length === 1 ? 'Saved track ready to play' : 'Saved tracks ready to play'}
+                        </p>
+                      </div>
+                      {likedTracks.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => playTrackFromList(likedTracks[0], likedTracks)}
+                          className="press inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--brand-blue)] text-white text-xs font-semibold hover:opacity-90 cursor-pointer shrink-0"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                          <span>Play All</span>
+                        </button>
+                      )}
+                    </div>
+                  </SpotlightCard>
+
+                  <SpotlightCard className="p-5 rounded-2xl">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 text-xs font-medium text-[var(--brand-blue)]">
+                          <Disc3 className="w-3.5 h-3.5" />
+                          <span>Recently Played</span>
+                        </div>
+                        <div className="text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
+                          {recentTracks.length}
+                        </div>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          Quick access to tracks you played
+                        </p>
+                      </div>
+                      {recentTracks.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => playTrackFromList(recentTracks[0], recentTracks)}
+                          className="press inline-flex items-center gap-2 px-4 py-2 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 cursor-pointer shrink-0"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                          <span>Resume</span>
+                        </button>
+                      )}
+                    </div>
+                  </SpotlightCard>
+                </div>
+
                 <section className="space-y-3">
                   <div className="flex items-center justify-between">
                     <h2 className="text-xl font-semibold text-slate-900 dark:text-white">
@@ -1894,8 +1984,21 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     )}
                   </div>
                   {likedTracks.length === 0 ? (
-                    <div className="py-12 rounded-2xl border border-dashed border-slate-200 dark:border-white/10 text-center text-sm text-slate-500 dark:text-slate-400">
-                      Tap the heart next to any song to save it here.
+                    <div className="py-12 px-4 rounded-2xl border border-dashed border-slate-200 dark:border-white/10 text-center space-y-3">
+                      <p className="text-sm text-slate-500 dark:text-slate-400">
+                        Tap the heart next to any song to save it here.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery('');
+                          setNavStack([{ kind: 'home' }]);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold cursor-pointer hover:opacity-90"
+                      >
+                        <Compass className="w-3.5 h-3.5" />
+                        <span>Explore Discover</span>
+                      </button>
                     </div>
                   ) : (
                     <div className="divide-y divide-slate-100 dark:divide-white/[0.04]">
@@ -1927,7 +2030,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     </div>
                   </section>
                 )}
-              </div>
+              </motion.div>
             ) : currentPage.kind === 'album' ? (
               /* Album Detail Page */
               detailLoading && (!albumDetail || albumDetail.album.id !== currentPage.albumId) ? (
@@ -2144,10 +2247,19 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 </button>
               </div>
             ) : (
-              /* Browse Home Shelves */
-              <div className="space-y-10 sm:space-y-12">
+              /* Browse Discover Shelves */
+              <motion.div
+                key="music-discover-view"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.18, ease: smoothEase }}
+                className="space-y-10 sm:space-y-12"
+              >
                 {spotlightTrack && (
-                  <section className="relative overflow-hidden rounded-3xl bg-zinc-900 text-white p-7 sm:p-10 flex flex-col sm:flex-row items-center gap-7">
+                  <WobbleCard
+                    containerClassName="bg-zinc-900 text-white shadow-[0_24px_60px_-24px_rgba(0,0,0,0.65)]"
+                    className="p-7 sm:p-10 flex flex-col sm:flex-row items-center gap-7"
+                  >
                     {spotlightTrack.cover && (typeof document === 'undefined' || !document.documentElement.classList.contains('perf-lite')) && (
                       <>
                         <img
@@ -2167,7 +2279,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     />
                     <div className="relative z-10 flex-1 text-center sm:text-left space-y-2 min-w-0">
                       <div className="text-xs font-medium text-white/65">
-                        Picked for you
+                        Discover · Picked for you
                       </div>
                       <h1 className="text-2xl sm:text-4xl font-semibold tracking-tight line-clamp-2 sm:truncate [text-wrap:balance]">
                         {spotlightTrack.title}
@@ -2197,7 +2309,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         )}
                       </div>
                     </div>
-                  </section>
+                  </WobbleCard>
                 )}
 
                 {newAlbums.length > 0 && (
@@ -2298,7 +2410,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     </div>
                   </section>
                 ))}
-              </div>
+              </motion.div>
             )}
           </div>
         </div>

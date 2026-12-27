@@ -60,10 +60,18 @@ export function isMediaChannel(channel?: string | null): boolean {
   return channel === 'voice-general' || channel === 'video-general';
 }
 
+export interface ChannelClearInfo {
+  channel_id: string;
+  cleared_by?: string;
+  cleared_by_name?: string;
+  cleared_at: number;
+}
+
 export class WebSocketDatabase {
   public users: Map<string, DbUser> = new Map();
   public pendingSignals: Map<string, PendingSignal[]> = new Map(); // targetUserId -> signals
   public deletedMessageIds: Set<string> = new Set();
+  public clearedChannels: Map<string, ChannelClearInfo> = new Map();
   public usersVersion = 0;
 
   public channels = [
@@ -83,6 +91,21 @@ export class WebSocketDatabase {
       const oldest = this.deletedMessageIds.values().next().value;
       if (oldest) this.deletedMessageIds.delete(oldest);
     }
+  }
+
+  public markChannelCleared(info: ChannelClearInfo): ChannelClearInfo {
+    const clean: ChannelClearInfo = {
+      channel_id: String(info.channel_id),
+      cleared_by: info.cleared_by ? String(info.cleared_by) : undefined,
+      cleared_by_name: info.cleared_by_name ? String(info.cleared_by_name) : undefined,
+      cleared_at: Number(info.cleared_at) || Date.now(),
+    };
+    const existing = this.clearedChannels.get(clean.channel_id);
+    if (!existing || clean.cleared_at >= existing.cleared_at) {
+      this.clearedChannels.set(clean.channel_id, clean);
+      return clean;
+    }
+    return existing;
   }
 
   public getUsers(): DbUser[] {
@@ -319,6 +342,7 @@ function attachSharedConnection(
       users: globalWsDb.getUsers(),
       channels: globalWsDb.channels,
       deletedIds: Array.from(globalWsDb.deletedMessageIds).slice(-200),
+      clearedChannels: Array.from(globalWsDb.clearedChannels.values()),
     },
   });
 
@@ -439,8 +463,24 @@ function attachSharedConnection(
               globalWsDb.clearOtherScreenSharers(uId);
             }
 
+            const profileChanged =
+              Boolean(existingUser) &&
+              (existingUser!.username !== userObj.username ||
+                existingUser!.avatar_color !== userObj.avatar_color ||
+                (existingUser!.avatar_url || '') !== (userObj.avatar_url || ''));
+
             globalWsDb.upsertUser(userObj);
             broadcastTable('users', globalWsDb.getUsers());
+            if (profileChanged) {
+              broadcastWss({
+                type: 'USER_PROFILE_UPDATED',
+                id: uId,
+                username: userObj.username,
+                avatar_color: userObj.avatar_color,
+                avatar_url: userObj.avatar_url || '',
+                timestamp: Date.now(),
+              });
+            }
 
             if (moderationStore.activeAnnouncement) {
               sendOverTransport(transport, {
@@ -507,8 +547,23 @@ function attachSharedConnection(
               globalWsDb.clearOtherScreenSharers(targetId);
             }
 
+            const profileChanged =
+              (patch.username !== undefined && patch.username !== existing?.username) ||
+              (patch.avatar_color !== undefined && patch.avatar_color !== existing?.avatar_color) ||
+              (patch.avatar_url !== undefined && (patch.avatar_url || '') !== (existing?.avatar_url || ''));
+
             globalWsDb.upsertUser(updated);
             broadcastTable('users', globalWsDb.getUsers());
+            if (profileChanged) {
+              broadcastWss({
+                type: 'USER_PROFILE_UPDATED',
+                id: targetId,
+                username: updated.username,
+                avatar_color: updated.avatar_color,
+                avatar_url: updated.avatar_url || '',
+                timestamp: Date.now(),
+              });
+            }
 
             if (patch.current_channel !== undefined && patch.current_channel !== oldChannel) {
               const joinedMedia = isMediaChannel(patch.current_channel);
@@ -607,13 +662,24 @@ function attachSharedConnection(
 
         case 'SQL_DELETE_CHANNEL': {
           if (msg.channel_id) {
-            broadcastWss({ type: 'SQL_DELETE_CHANNEL', table: 'messages', channel_id: msg.channel_id });
+            const info = globalWsDb.markChannelCleared({
+              channel_id: String(msg.channel_id),
+              cleared_by: msg.cleared_by ? String(msg.cleared_by) : boundUserId || undefined,
+              cleared_by_name: msg.cleared_by_name ? String(msg.cleared_by_name) : undefined,
+              cleared_at: Number(msg.cleared_at) || Date.now(),
+            });
+            broadcastWss({
+              type: 'SQL_DELETE_CHANNEL',
+              table: 'messages',
+              ...info,
+            });
           }
           break;
         }
 
         case 'SQL_DELETE_ALL': {
           globalWsDb.deletedMessageIds.clear();
+          globalWsDb.clearedChannels.clear();
           broadcastWss({ type: 'DB_CLEAR_MESSAGES' });
           break;
         }

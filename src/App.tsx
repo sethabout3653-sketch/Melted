@@ -1,7 +1,17 @@
 import React, { useState, useEffect, useMemo, useDeferredValue, useCallback, useRef } from 'react';
 import { GamesToolbar } from './components/Navbar';
 import { type AppTab } from './components/AppSidebar';
-import { MacMenuBar, MacWindow, MacAppDock, MacDesktopClock, getTabTitle } from './components/MacShell';
+import {
+  MacMenuBar,
+  MacWindow,
+  MacAppDock,
+  MacDesktopCanvas,
+  MacMissionControl,
+  getVisibleEntries,
+  type OSWindow,
+  type OSWindowTab,
+  type AppLaunchRequest,
+} from './components/MacShell';
 import { motion, AnimatePresence, MotionConfig } from 'motion/react';
 import { CategoryFilter, type GridDensity } from './components/CategoryFilter';
 import { GameCard } from './components/GameCard';
@@ -18,12 +28,14 @@ import {
   updateFrostedAccountPreferences,
   type FrostedAccountSession,
 } from './services/frostedAuthService';
-import { InAppNotificationToast } from './components/InAppNotificationToast';
+import { useDesktopFriendNotifications } from './hooks/useDesktopNotificationSync';
+import { pushDesktopNotification } from './services/desktopNotifications';
 import { VoiceAudioEngine } from './components/VoiceAudioEngine';
 import { getAllGames, getUGSGames, getCKVGames, mergeUgsGames, deduplicateAcrossLibraries } from './services/gameService';
 import { initEsrbRatingsCache, getCachedGameRating, subscribeToGameRatings } from './services/gameRatingService';
 import { getTabDirection, snappySpring } from './utils/animations';
 import { Button } from './components/ui/button';
+import { AnimateUIProvider } from './components/animate-ui';
 import { useCloak } from './hooks/useCloak';
 
 import { useGlobalChat } from './hooks/useGlobalChat';
@@ -52,9 +64,36 @@ import { AssistantView } from './components/AssistantView';
 import { ModPanelView } from './components/ModPanelView';
 import { RankStudioView } from './components/RankStudioView';
 import { ModerationOverlay } from './components/ModerationOverlay';
-import { SystemSettingsModal } from './components/SystemSettingsModal';
+import { SystemSettingsModal, type SettingsSectionId } from './components/SystemSettingsModal';
 import { PersistentVoiceDock } from './components/PersistentVoiceDock';
 import { CastReceiverView } from './components/CastReceiverView';
+import { FileExplorerView } from './components/FileExplorerView';
+import { NotepadView } from './components/NotepadView';
+import {
+  formatBytes,
+  installGlobalDownloadInterceptor,
+  subscribeDownloads,
+} from './services/osFileSystem';
+import {
+  Copy as CopyIcon,
+  FileText as FileTextIcon,
+  FolderOpen as FolderOpenIcon,
+  Heart as HeartIcon,
+  Image as ImageIcon,
+  LayoutGrid as LayoutGridIcon,
+  Maximize2 as Maximize2Icon,
+  MessageCircle as MessageCircleIcon,
+  Minimize2 as Minimize2Icon,
+  Moon as MoonIcon,
+  PanelLeft as PanelLeftIcon,
+  PanelRight as PanelRightIcon,
+  Play as PlayIcon,
+  RefreshCw as RefreshCwIcon,
+  Sliders as SlidersIcon,
+  Sun as SunIcon,
+  X as XIcon,
+} from 'lucide-react';
+import { WindowsContextMenu, type WindowsContextMenuState } from './components/WindowsContextMenu';
 
 const IS_PERF_LITE =
   typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite');
@@ -159,11 +198,58 @@ function MainPortalApp() {
   });
   const [targetChatChannel, setTargetChatChannel] = useState<string | null>(null);
   const [showBackToTop, setShowBackToTop] = useState(false);
-  const [windowOpen, setWindowOpen] = useState(false);
-  const [windowMinimized, setWindowMinimized] = useState(false);
-  const [windowMaximized, setWindowMaximized] = useState(false);
+  const [windows, setWindows] = useState<OSWindow[]>([]);
+  const [focusedWindowId, setFocusedWindowId] = useState<string | null>(null);
+  const [missionControlOpen, setMissionControlOpen] = useState(false);
+  const [musicRequest, setMusicRequest] = useState<{ section: 'discover' | 'library'; nonce: number } | null>(null);
+  const [filesRequest, setFilesRequest] = useState<{ folderId: string; highlightId?: string; nonce: number } | null>(null);
+  const [notepadRequest, setNotepadRequest] = useState<{ entryId: string; nonce: number } | null>(null);
+  const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSectionId>('general');
+  const [dockOrder, setDockOrder] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('frosthub_dock_order');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const [hiddenDockIds, setHiddenDockIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('frosthub_hidden_dock_ids');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const [dockEditMode, setDockEditMode] = useState(false);
+  const [globalCtxMenu, setGlobalCtxMenu] = useState<WindowsContextMenuState | null>(null);
+  const nextZIndexRef = useRef(20);
+  const nextIdRef = useRef(1);
   const gamesScrollRef = useRef<HTMLElement | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+
+  const allocId = useCallback((prefix: string) => {
+    const n = nextIdRef.current++;
+    return `${prefix}-${n}`;
+  }, []);
+
+  const nextZ = useCallback(() => {
+    const z = nextZIndexRef.current;
+    nextZIndexRef.current += 1;
+    return z;
+  }, []);
+
+  const focusedWindow = useMemo(
+    () => windows.find((w) => w.id === focusedWindowId && !w.minimized) || null,
+    [windows, focusedWindowId]
+  );
+
+  // Compatibility helpers derived from multi-window state
+  const windowOpen = windows.length > 0;
+  const windowMinimized = windows.length === 0 || windows.every((w) => w.minimized);
+  const windowMaximized = Boolean(focusedWindow?.maximized);
 
   useEffect(() => {
     try {
@@ -172,14 +258,57 @@ function MainPortalApp() {
   }, [gridDensity]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem('frosthub_dock_order', JSON.stringify(dockOrder));
+    } catch {}
+  }, [dockOrder]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('frosthub_hidden_dock_ids', JSON.stringify(hiddenDockIds));
+    } catch {}
+  }, [hiddenDockIds]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsCommandOpen((prev) => !prev);
+      } else if (e.key === 'F3' || ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'm')) {
+        e.preventDefault();
+        setMissionControlOpen((prev) => !prev);
+      } else if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+        e.preventDefault();
+        setSettingsInitialSection('general');
+        setIsStartupConfigOpen(true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Capture any in-OS downloads straight into the File Explorer Downloads folder and show bottom-right desktop notification
+  useEffect(() => {
+    const cleanupInterceptor = installGlobalDownloadInterceptor();
+    const unsubDownloads = subscribeDownloads((notice) => {
+      pushDesktopNotification({
+        id: `dl-${notice.id}`,
+        kind: 'download',
+        tone: 'info',
+        title: `Saved to ${notice.folderName}`,
+        subtitle: formatBytes(notice.size),
+        message: notice.filename,
+        downloadInfo: {
+          folderId: notice.folderId,
+          entryId: notice.entryId,
+        },
+        durationMs: 6500,
+      });
+    });
+    return () => {
+      cleanupInterceptor();
+      unsubDownloads();
+    };
   }, []);
 
   // Theme state: dark by default
@@ -214,6 +343,7 @@ function MainPortalApp() {
   }, []);
 
   const handleOpenThemeSelector = useCallback(() => {
+    setSettingsInitialSection('wallpaper');
     setHasOpenedThemeModal(true);
     setIsThemeModalOpen(true);
   }, []);
@@ -425,10 +555,20 @@ function MainPortalApp() {
     if (currentTab === 'music') setHasOpenedMusic(true);
   }, [currentTab]);
 
+  const isChatWindowVisible = Boolean(
+    focusedWindow &&
+      !focusedWindow.minimized &&
+      focusedWindow.tabs.some((t) => t.id === focusedWindow.activeTabId && t.app === 'chat') &&
+      !activeGame
+  );
+
   // Global Chat and Notifications
-  const globalChat = useGlobalChat({ 
-    isChatTabActive: currentTab === 'chat'
+  const globalChat = useGlobalChat({
+    isChatTabActive: isChatWindowVisible,
   });
+
+  // Global real-time listener for incoming friend requests & acceptances across all views
+  useDesktopFriendNotifications(globalChat.currentUser.id);
 
   // Live Admin & Moderator System (Announcements, Silent Notifications, Live Votes, Ranks, Kick/Ban/Mute)
   const moderation = useModerationSystem({
@@ -481,7 +621,7 @@ function MainPortalApp() {
   // If staff locks the tab a non-staff user is currently on, smoothly redirect them to the first open tab
   useEffect(() => {
     if (moderation.isModerator || moderation.isAdmin || moderation.isHeadAdmin) return;
-    if (currentTab === 'mod' || currentTab === 'ranks') return;
+    if (currentTab === 'mod' || currentTab === 'ranks' || currentTab === 'files' || currentTab === 'notepad') return;
     if (moderation.effectiveBlockedTabs.includes(currentTab)) {
       const candidates: Array<'games' | 'movies' | 'music' | 'tv' | 'chat' | 'assistant'> = [
         'games',
@@ -521,13 +661,13 @@ function MainPortalApp() {
   ]);
 
   useEffect(() => {
-    if (currentTab === 'chat' && globalChat.activeNotification) {
+    if (isChatWindowVisible && globalChat.activeNotification) {
       // Only dismiss if the user is actually looking at the channel the notification came from
       if (globalChat.activeChannel === globalChat.activeNotification.channel_id) {
         globalChat.dismissNotification();
       }
     }
-  }, [currentTab, globalChat.activeChannel, globalChat.activeNotification, globalChat.dismissNotification]);
+  }, [isChatWindowVisible, globalChat.activeChannel, globalChat.activeNotification, globalChat.dismissNotification]);
 
   // Multi-Device Adaptation System (Mobile, Tablet, Desktop)
   const deviceInfo = useDeviceAdaptation();
@@ -897,14 +1037,13 @@ function MainPortalApp() {
     };
   }, [currentTab, activeGame]);
 
-  const navProps = {
-    currentTab,
-    onTabChange: (tab: AppTab) => {
+  const canOpenTab = useCallback(
+    (tab: AppTab) => {
       if (tab === 'mod' && !moderation.isModerator && !moderation.isAdmin && !moderation.isHeadAdmin) {
-        return;
+        return false;
       }
       if (tab === 'ranks' && !moderation.isAdmin && !moderation.isHeadAdmin) {
-        return;
+        return false;
       }
       if (moderation.effectiveBlockedTabs.includes(tab as any)) {
         moderation.pushLocalNotice(
@@ -912,12 +1051,265 @@ function MainPortalApp() {
           moderation.modState.tabFilterNote || 'That tab is currently filtered by staff.',
           'warning'
         );
-        return;
+        return false;
       }
-      if (!disabledTabs.includes(tab)) {
-        setCurrentTab(tab);
-      }
+      return !disabledTabs.includes(tab);
     },
+    [
+      disabledTabs,
+      moderation.effectiveBlockedTabs,
+      moderation.isAdmin,
+      moderation.isHeadAdmin,
+      moderation.isModerator,
+      moderation.modState.tabFilterNote,
+      moderation.pushLocalNotice,
+    ]
+  );
+
+  const openAppWindow = useCallback(
+    (req: AppLaunchRequest) => {
+      if (!canOpenTab(req.app)) return;
+      if (req.app === 'music' && req.musicSection) {
+        setMusicRequest({ section: req.musicSection, nonce: Date.now() + Math.random() });
+      }
+      setCurrentTab(req.app);
+      setWindows((prev) => {
+        const existingWin = prev.find((w) => w.tabs.some((t) => t.app === req.app));
+        if (existingWin) {
+          const z = nextZ();
+          const targetTab = existingWin.tabs.find((t) => t.app === req.app)!;
+          setFocusedWindowId(existingWin.id);
+          return prev.map((w) =>
+            w.id === existingWin.id
+              ? {
+                  ...w,
+                  activeTabId: targetTab.id,
+                  minimized: false,
+                  zIndex: z,
+                }
+              : w
+          );
+        }
+
+        // Open a brand-new floating window with slight cascade offset
+        const idx = prev.length;
+        const offset = ((idx % 5) - 1) * 28;
+        const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+        const vh = typeof window !== 'undefined' ? window.innerHeight : 820;
+        const defaultW = Math.min(1080, Math.max(320, vw - (vw < 640 ? 28 : 140)));
+        const defaultH = Math.min(680, Math.max(360, vh - (vw < 640 ? 150 : 180)));
+        const newTab: OSWindowTab = {
+          id: allocId('tab'),
+          app: req.app,
+          section:
+            req.app === 'music'
+              ? req.musicSection === 'library'
+                ? 'Library'
+                : 'Discover'
+              : undefined,
+        };
+        const newWin: OSWindow = {
+          id: allocId('win'),
+          tabs: [newTab],
+          activeTabId: newTab.id,
+          zIndex: nextZ(),
+          minimized: false,
+          maximized: false,
+          pos: { x: vw < 640 ? (idx % 3 - 1) * 10 : offset, y: Math.max(-24, Math.min(60, offset * 0.7)) },
+          size: { w: defaultW, h: defaultH },
+          layoutNonce: 0,
+        };
+        setFocusedWindowId(newWin.id);
+        return [...prev, newWin];
+      });
+    },
+    [allocId, canOpenTab, nextZ, setCurrentTab]
+  );
+
+  const focusWindow = useCallback(
+    (windowId: string) => {
+      setWindows((prev) => {
+        const target = prev.find((w) => w.id === windowId);
+        if (!target) return prev;
+        const activeTab = target.tabs.find((t) => t.id === target.activeTabId) || target.tabs[0];
+        if (activeTab) setCurrentTab(activeTab.app);
+        setFocusedWindowId(windowId);
+        // Skip array churn if already topmost and visible
+        const maxZ = prev.reduce((m, w) => Math.max(m, w.zIndex), 0);
+        if (!target.minimized && target.zIndex === maxZ) return prev;
+        const z = nextZ();
+        return prev.map((w) =>
+          w.id === windowId ? { ...w, minimized: false, zIndex: z } : w
+        );
+      });
+    },
+    [nextZ, setCurrentTab]
+  );
+
+  const minimizeWindow = useCallback((windowId: string) => {
+    setWindows((prev) => {
+      const next = prev.map((w) =>
+        w.id === windowId ? { ...w, minimized: true } : w
+      );
+      const topVisible = next
+        .filter((w) => !w.minimized)
+        .sort((a, b) => b.zIndex - a.zIndex)[0];
+      setFocusedWindowId(topVisible?.id || null);
+      if (topVisible) {
+        const t = topVisible.tabs.find((x) => x.id === topVisible.activeTabId);
+        if (t) setCurrentTab(t.app);
+      }
+      return next;
+    });
+  }, [setCurrentTab]);
+
+  const closeWindow = useCallback((windowId: string) => {
+    setWindows((prev) => {
+      const next = prev.filter((w) => w.id !== windowId);
+      const topVisible = next
+        .filter((w) => !w.minimized)
+        .sort((a, b) => b.zIndex - a.zIndex)[0];
+      setFocusedWindowId(topVisible?.id || null);
+      if (topVisible) {
+        const t = topVisible.tabs.find((x) => x.id === topVisible.activeTabId);
+        if (t) setCurrentTab(t.app);
+      }
+      return next;
+    });
+  }, [setCurrentTab]);
+
+  const toggleMaximizeWindow = useCallback((windowId: string) => {
+    setWindows((prev) =>
+      prev.map((w) =>
+        w.id === windowId
+          ? { ...w, maximized: !w.maximized, minimized: false, zIndex: nextZ() }
+          : w
+      )
+    );
+    setFocusedWindowId(windowId);
+  }, [nextZ]);
+
+  const showDesktop = useCallback(() => {
+    setWindows((prev) => prev.map((w) => ({ ...w, minimized: true })));
+    setFocusedWindowId(null);
+  }, []);
+
+  const closeAllWindows = useCallback(() => {
+    setWindows([]);
+    setFocusedWindowId(null);
+  }, []);
+
+  const tileWindows = useCallback(() => {
+    setWindows((prev) => {
+      if (prev.length === 0) return prev;
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 820;
+      const availW = Math.max(480, vw - 28);
+      const availH = Math.max(360, vh - 122);
+      const count = prev.length;
+      const cols = count === 1 ? 1 : 2;
+      const rows = Math.ceil(count / cols);
+      const gap = 12;
+      const cellW = Math.floor((availW - gap * (cols - 1)) / cols);
+      const cellH = Math.floor((availH - gap * (rows - 1)) / rows);
+      const nonce = Date.now();
+      return prev.map((w, i) => {
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const cx = (col - (cols - 1) / 2) * (cellW + gap);
+        const cy = (row - (rows - 1) / 2) * (cellH + gap);
+        return {
+          ...w,
+          minimized: false,
+          maximized: false,
+          pos: { x: cx, y: cy },
+          size: { w: Math.max(460, cellW), h: Math.max(340, cellH) },
+          layoutNonce: nonce,
+        };
+      });
+    });
+  }, []);
+
+  const cascadeWindows = useCallback(() => {
+    setWindows((prev) => {
+      if (prev.length === 0) return prev;
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 820;
+      const wSize = Math.min(1040, Math.max(520, vw - 180));
+      const hSize = Math.min(680, Math.max(400, vh - 190));
+      const nonce = Date.now();
+      return prev.map((w, i) => {
+        const step = (i - (prev.length - 1) / 2) * 32;
+        return {
+          ...w,
+          minimized: false,
+          maximized: false,
+          pos: { x: step, y: step * 0.72 },
+          size: { w: wSize, h: hSize },
+          zIndex: nextZ(),
+          layoutNonce: nonce,
+        };
+      });
+    });
+  }, [nextZ]);
+
+  const snapWindowHalf = useCallback(
+    (windowId: string, side: 'left' | 'right') => {
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 820;
+      const halfW = Math.max(460, Math.floor((vw - 36) / 2));
+      const fullH = Math.max(360, vh - 122);
+      const offsetX = side === 'left' ? -(halfW / 2 + 6) : halfW / 2 + 6;
+      const nonce = Date.now();
+      setWindows((prev) =>
+        prev.map((w) =>
+          w.id === windowId
+            ? {
+                ...w,
+                minimized: false,
+                maximized: false,
+                pos: { x: offsetX, y: 0 },
+                size: { w: halfW, h: fullH },
+                zIndex: nextZ(),
+                layoutNonce: nonce,
+              }
+            : w
+        )
+      );
+      setFocusedWindowId(windowId);
+    },
+    [nextZ]
+  );
+
+  const snapWindowLeft = useCallback((windowId: string) => snapWindowHalf(windowId, 'left'), [snapWindowHalf]);
+  const snapWindowRight = useCallback((windowId: string) => snapWindowHalf(windowId, 'right'), [snapWindowHalf]);
+
+  const handleMusicSectionChange = useCallback(
+    (_section: 'discover' | 'library' | 'album' | 'artist' | 'search', label?: string) => {
+      if (!label) return;
+      setWindows((prev) => {
+        let changed = false;
+        const next = prev.map((w) => {
+          const hasMusic = w.tabs.some((t) => t.app === 'music');
+          if (!hasMusic) return w;
+          const nextTabs = w.tabs.map((t) => {
+            if (t.app === 'music' && t.section !== label) {
+              changed = true;
+              return { ...t, section: label };
+            }
+            return t;
+          });
+          return changed ? { ...w, tabs: nextTabs } : w;
+        });
+        return changed ? next : prev;
+      });
+    },
+    []
+  );
+
+  const navProps = {
+    currentTab,
+    onTabChange: (tab: AppTab) => openAppWindow({ app: tab }),
     onGoHome: handleGoHome,
     onlineCount: globalChat.users.length,
     showFavoritesOnly,
@@ -926,7 +1318,15 @@ function MainPortalApp() {
     theme,
     onToggleTheme: toggleTheme,
     onOpenThemeSelector: handleOpenThemeSelector,
-    onOpenStartupConfig: () => setIsStartupConfigOpen(true),
+    onOpenStartupConfig: () => {
+      setSettingsInitialSection('general');
+      setIsStartupConfigOpen(true);
+    },
+    onOpenProfileSettings: () => {
+      setSettingsInitialSection('profile');
+      setHasOpenedThemeModal(true);
+      setIsStartupConfigOpen(true);
+    },
     onOpenCommandPalette: () => setIsCommandOpen(true),
     disabledTabs: effectiveNavDisabledTabs,
     lockedTabs: moderation.modState.lockedTabs || [],
@@ -940,41 +1340,202 @@ function MainPortalApp() {
   };
 
   const handleDockAppClick = (tab: AppTab) => {
-    if (windowOpen && !windowMinimized && currentTab === tab) {
-      setWindowMinimized(true);
+    const hostWin = windows.find((w) => w.tabs.some((t) => t.app === tab));
+    if (hostWin) {
+      const isFocusedAndActive = !hostWin.minimized && hostWin.id === focusedWindowId;
+      if (isFocusedAndActive) {
+        minimizeWindow(hostWin.id);
+      } else {
+        focusWindow(hostWin.id);
+      }
       return;
     }
-    if (tab === 'mod' && !moderation.isModerator && !moderation.isAdmin && !moderation.isHeadAdmin) {
-      return;
-    }
-    if (tab === 'ranks' && !moderation.isAdmin && !moderation.isHeadAdmin) {
-      return;
-    }
-    if (moderation.effectiveBlockedTabs.includes(tab as any)) {
-      moderation.pushLocalNotice(
-        'Tab locked',
-        moderation.modState.tabFilterNote || 'That tab is currently filtered by staff.',
-        'warning'
-      );
-      return;
-    }
-    if (!disabledTabs.includes(tab)) {
-      setCurrentTab(tab);
-      setWindowOpen(true);
-      setWindowMinimized(false);
-    }
+    openAppWindow({ app: tab });
   };
 
-  const activeWindowTitle = getTabTitle(currentTab, moderation.isAdmin, moderation.isHeadAdmin);
-  const activeWindowSubtitle =
-    currentTab === 'games'
-      ? `${filteredGames.length.toLocaleString()} titles`
-      : currentTab === 'chat' && globalChat.users.length > 0
-        ? `${globalChat.users.length} online`
-        : undefined;
+  const visibleAppEntries = useMemo(
+    () =>
+      getVisibleEntries(
+        effectiveNavDisabledTabs,
+        moderation.isModerator,
+        moderation.isAdmin,
+        moderation.isHeadAdmin
+      ),
+    [effectiveNavDisabledTabs, moderation.isModerator, moderation.isAdmin, moderation.isHeadAdmin]
+  );
+
+  const handleGameCardContextMenu = useCallback(
+    (e: React.MouseEvent, game: GameItem) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const isFav = favoriteSet.has(game.id);
+      setGlobalCtxMenu({
+        x: e.clientX,
+        y: e.clientY,
+        title: game.name,
+        items: [
+          {
+            id: `game-play-${game.id}`,
+            label: `Play ${game.name}`,
+            icon: PlayIcon,
+            onSelect: () => handlePlayGame(game),
+          },
+          {
+            id: `game-fav-${game.id}`,
+            label: isFav ? 'Remove from Dock Favorites' : 'Favorite on Dock',
+            icon: HeartIcon,
+            onSelect: () => handleToggleFavorite(game.id),
+          },
+          { id: `game-sep-${game.id}`, separator: true },
+          {
+            id: `game-saved-${game.id}`,
+            label: 'Show Saved Games',
+            icon: Gamepad2,
+            onSelect: () => {
+              setShowFavoritesOnly(true);
+              setSelectedCategory('Favorites');
+            },
+          },
+        ],
+      });
+    },
+    [favoriteSet, handlePlayGame, handleToggleFavorite]
+  );
+
+  const handleGlobalContextMenu = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('iframe, embed, object')) return;
+      e.preventDefault();
+      const selectedText =
+        typeof window !== 'undefined' ? window.getSelection()?.toString().trim() || '' : '';
+      const activeWin = focusedWindow;
+      setGlobalCtxMenu({
+        x: e.clientX,
+        y: e.clientY,
+        items: [
+          ...(selectedText
+            ? [
+                {
+                  id: 'glob-copy',
+                  label: 'Copy',
+                  icon: CopyIcon,
+                  shortcut: 'Ctrl+C',
+                  onSelect: () => {
+                    try {
+                      void navigator.clipboard.writeText(selectedText);
+                    } catch {}
+                  },
+                },
+                { id: 'glob-sep-copy', separator: true as const },
+              ]
+            : []),
+          {
+            id: 'glob-refresh',
+            label: 'Refresh',
+            icon: RefreshCwIcon,
+            onSelect: () => handleReshuffle(),
+          },
+          ...(activeWin
+            ? [
+                { id: 'glob-sep-win', separator: true as const },
+                {
+                  id: 'glob-snap-l',
+                  label: 'Snap Window Left',
+                  icon: PanelLeftIcon,
+                  onSelect: () => snapWindowLeft(activeWin.id),
+                },
+                {
+                  id: 'glob-snap-r',
+                  label: 'Snap Window Right',
+                  icon: PanelRightIcon,
+                  onSelect: () => snapWindowRight(activeWin.id),
+                },
+                {
+                  id: 'glob-max',
+                  label: activeWin.maximized ? 'Restore Window' : 'Maximize Window',
+                  icon: Maximize2Icon,
+                  onSelect: () => toggleMaximizeWindow(activeWin.id),
+                },
+                {
+                  id: 'glob-min',
+                  label: 'Minimize Window',
+                  icon: Minimize2Icon,
+                  onSelect: () => minimizeWindow(activeWin.id),
+                },
+              ]
+            : []),
+          { id: 'glob-sep-apps', separator: true },
+          {
+            id: 'glob-files',
+            label: 'Open Files',
+            icon: FolderOpenIcon,
+            onSelect: () => openAppWindow({ app: 'files' }),
+          },
+          {
+            id: 'glob-assistant',
+            label: 'Open Assistant',
+            icon: MessageCircleIcon,
+            onSelect: () => openAppWindow({ app: 'assistant' }),
+          },
+          {
+            id: 'glob-notepad',
+            label: 'New Note in Notepad',
+            icon: FileTextIcon,
+            onSelect: () => openAppWindow({ app: 'notepad' }),
+          },
+          {
+            id: 'glob-taskview',
+            label: `Task View (${windows.length})`,
+            icon: LayoutGridIcon,
+            shortcut: 'F3',
+            onSelect: () => setMissionControlOpen((prev) => !prev),
+          },
+          { id: 'glob-sep-sys', separator: true },
+          {
+            id: 'glob-theme',
+            label: theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+            icon: theme === 'dark' ? SunIcon : MoonIcon,
+            onSelect: toggleTheme,
+          },
+          {
+            id: 'glob-wallpaper',
+            label: 'Personalize Wallpaper…',
+            icon: ImageIcon,
+            onSelect: handleOpenThemeSelector,
+          },
+          {
+            id: 'glob-settings',
+            label: 'Display & Settings…',
+            icon: SlidersIcon,
+            shortcut: 'Ctrl+,',
+            onSelect: () => {
+              setSettingsInitialSection('general');
+              setIsStartupConfigOpen(true);
+            },
+          },
+        ],
+      });
+    },
+    [
+      focusedWindow,
+      handleOpenThemeSelector,
+      handleReshuffle,
+      minimizeWindow,
+      openAppWindow,
+      snapWindowLeft,
+      snapWindowRight,
+      theme,
+      toggleMaximizeWindow,
+      toggleTheme,
+      windows.length,
+    ]
+  );
 
   return (
-      <MotionConfig reducedMotion={IS_PERF_LITE ? 'always' : 'user'}>
+      <AnimateUIProvider tempo={1}>
+      <MotionConfig reducedMotion="user">
       <FrostHubLoadingScreen
         holdBlackOnComplete={showWelcomeOnboarding}
         onComplete={() => setBootComplete(true)}
@@ -1005,85 +1566,163 @@ function MainPortalApp() {
         }}
       />
       <AppCanvasBackground themeConfig={themeConfig} isDark={theme === 'dark'} />
-      <div className="relative z-10 text-[var(--foreground)] flex flex-col font-sans selection:bg-[var(--brand-blue)] selection:text-white overflow-hidden bg-transparent h-[100dvh] max-h-[100dvh]">
+      <div
+        onContextMenu={handleGlobalContextMenu}
+        className="relative z-10 text-[var(--foreground)] flex flex-col font-sans selection:bg-[var(--brand-blue)] selection:text-white overflow-hidden bg-transparent h-[100dvh] max-h-[100dvh]"
+      >
         <MacMenuBar
           {...navProps}
-          windowOpen={windowOpen}
-          windowMinimized={windowMinimized}
-          onRestoreWindow={() => {
-            setWindowOpen(true);
-            setWindowMinimized(false);
-          }}
-          onCloseWindow={() => {
-            setWindowOpen(false);
-            setWindowMinimized(false);
-            setWindowMaximized(false);
+          windows={windows}
+          focusedWindowId={focusedWindowId}
+          activeMusicTrack={activeMusicTrack}
+          onFocusWindow={focusWindow}
+          onOpenApp={openAppWindow}
+          onMinimizeWindow={minimizeWindow}
+          onCloseWindow={closeWindow}
+          onCloseAllWindows={closeAllWindows}
+          onShowDesktop={showDesktop}
+          onTileWindows={tileWindows}
+          onCascadeWindows={cascadeWindows}
+          onSnapWindowLeft={snapWindowLeft}
+          onSnapWindowRight={snapWindowRight}
+          onToggleMissionControl={() => setMissionControlOpen((prev) => !prev)}
+          onToggleMaximizeFocused={() => {
+            if (focusedWindowId) toggleMaximizeWindow(focusedWindowId);
           }}
         />
 
-        <div
-          className={`relative flex-1 min-w-0 min-h-0 flex items-center justify-center overflow-hidden transition-[padding] duration-200 ${
-            windowOpen && !windowMinimized
-              ? windowMaximized
-                ? 'p-0'
-                : 'p-2.5 sm:p-5 pb-[88px] sm:pb-[96px]'
-              : 'p-0'
-          }`}
-        >
-      <AnimatePresence mode="wait">
-      {!windowOpen || windowMinimized ? (
-        <MacDesktopClock key="mac-desktop" onQuickOpen={handleDockAppClick} />
-      ) : (
-        <MacWindow
-          key="mac-window"
-          title={activeWindowTitle}
-          subtitle={activeWindowSubtitle}
-          maximized={windowMaximized}
-          onClose={() => {
-            setWindowOpen(false);
-            setWindowMinimized(false);
-            setWindowMaximized(false);
-          }}
-          onMinimize={() => setWindowMinimized(true)}
-          onToggleMaximize={() => setWindowMaximized((prev) => !prev)}
-        >
-      {/* Main Content Area with directional transitions & non-unmounting crash recovery */}
-      <ErrorBoundary
-        resetKey={currentTab}
-        fallback={() => (
-          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-4">
-            <h2 className="text-lg font-semibold text-zinc-900 dark:text-white">
-              This view ran into an issue
-            </h2>
-            <p className="text-sm text-zinc-500 dark:text-zinc-400 max-w-sm">
-              Try returning to Games or switching tabs.
-            </p>
-            <button
-              type="button"
-              onClick={handleGoHome}
-              className="press px-5 h-10 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 text-sm font-semibold cursor-pointer"
-            >
-              Back to Games
-            </button>
-          </div>
-        )}
-      >
-      <motion.div
-        key={currentTab}
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-        className="absolute inset-0"
-      >
-      {currentTab === 'chat' ? (
+        <div className="relative flex-1 min-w-0 min-h-0 flex items-center justify-center overflow-hidden">
+          {/* Clean Desktop Wallpaper Surface & Right-Click Context Menu */}
+          <MacDesktopCanvas
+            availableApps={visibleAppEntries}
+            windows={windows}
+            activeMusicTrack={activeMusicTrack}
+            onOpenApp={openAppWindow}
+            onOpenSettings={() => {
+              setSettingsInitialSection('general');
+              setIsStartupConfigOpen(true);
+            }}
+            onOpenWallpaper={handleOpenThemeSelector}
+            onToggleTheme={toggleTheme}
+            theme={theme}
+            onTileWindows={tileWindows}
+            onCascadeWindows={cascadeWindows}
+            onShowDesktop={showDesktop}
+            onToggleMissionControl={() => setMissionControlOpen((prev) => !prev)}
+            onRefreshDesktop={handleReshuffle}
+            hiddenDockIds={hiddenDockIds}
+            onRestoreDockItems={() => setHiddenDockIds([])}
+            favoriteGames={savedGames}
+            onPlayGame={handlePlayGame}
+            isAdmin={moderation.isAdmin}
+            isHeadAdmin={moderation.isHeadAdmin}
+          />
+
+          {/* Multi-Window Layer: simultaneous standalone draggable & resizable OS windows */}
+          <AnimatePresence>
+            {windows.map((win) => (
+              <MacWindow
+                key={win.id}
+                win={win}
+                focused={win.id === focusedWindowId}
+                isAdmin={moderation.isAdmin}
+                isHeadAdmin={moderation.isHeadAdmin}
+                onFocus={() => focusWindow(win.id)}
+                onClose={() => closeWindow(win.id)}
+                onMinimize={() => minimizeWindow(win.id)}
+                onToggleMaximize={() => toggleMaximizeWindow(win.id)}
+                onSnapLeft={() => snapWindowLeft(win.id)}
+                onSnapRight={() => snapWindowRight(win.id)}
+                onTitlebarContextMenu={(e) => {
+                  setGlobalCtxMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    items: [
+                      {
+                        id: `wt-max-${win.id}`,
+                        label: win.maximized ? 'Restore' : 'Maximize',
+                        icon: Maximize2Icon,
+                        onSelect: () => toggleMaximizeWindow(win.id),
+                      },
+                      {
+                        id: `wt-min-${win.id}`,
+                        label: 'Minimize',
+                        icon: Minimize2Icon,
+                        onSelect: () => minimizeWindow(win.id),
+                      },
+                      { id: `wt-sep1-${win.id}`, separator: true },
+                      {
+                        id: `wt-sl-${win.id}`,
+                        label: 'Snap Left',
+                        icon: PanelLeftIcon,
+                        onSelect: () => snapWindowLeft(win.id),
+                      },
+                      {
+                        id: `wt-sr-${win.id}`,
+                        label: 'Snap Right',
+                        icon: PanelRightIcon,
+                        onSelect: () => snapWindowRight(win.id),
+                      },
+                      { id: `wt-sep2-${win.id}`, separator: true },
+                      {
+                        id: `wt-close-${win.id}`,
+                        label: 'Close',
+                        icon: XIcon,
+                        danger: true,
+                        onSelect: () => closeWindow(win.id),
+                      },
+                    ],
+                  });
+                }}
+                onMoveCommit={(pos) => {
+                  setWindows((prev) =>
+                    prev.map((w) => (w.id === win.id ? { ...w, pos } : w))
+                  );
+                }}
+                onResizeCommit={(size) => {
+                  setWindows((prev) =>
+                    prev.map((w) => (w.id === win.id ? { ...w, size } : w))
+                  );
+                }}
+              >
+                {win.tabs.map((tab) => {
+                  const isTabShown = tab.id === win.activeTabId;
+                  const tabVisibleOnScreen =
+                    isTabShown && !win.minimized;
+                  return (
+                    <div
+                      key={tab.id}
+                      className={`absolute inset-0 ${isTabShown ? 'block' : 'hidden'}`}
+                    >
+                      <ErrorBoundary
+                        resetKey={tab.app}
+                        fallback={() => (
+                          <div className="flex-1 h-full flex flex-col items-center justify-center p-8 text-center space-y-4">
+                            <h2 className="text-lg font-semibold text-zinc-900 dark:text-white">
+                              This view ran into an issue
+                            </h2>
+                            <p className="text-sm text-zinc-500 dark:text-zinc-400 max-w-sm">
+                              Try closing this window or opening another app.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => openAppWindow({ app: 'games' })}
+                              className="press px-5 h-10 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 text-sm font-semibold cursor-pointer"
+                            >
+                              Open Games
+                            </button>
+                          </div>
+                        )}
+                      >
+      {tab.app === 'chat' ? (
           <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full">
             <ChatView globalChat={globalChat} initialChannel={targetChatChannel} />
           </div>
-        ) : currentTab === 'assistant' ? (
+        ) : tab.app === 'assistant' ? (
           <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
-            <AssistantView onNavigateTab={(tab) => setCurrentTab(tab)} />
+            <AssistantView onNavigateTab={(next) => openAppWindow({ app: next })} />
           </div>
-        ) : currentTab === 'mod' && (moderation.isModerator || moderation.isAdmin || moderation.isHeadAdmin) ? (
+        ) : tab.app === 'mod' && (moderation.isModerator || moderation.isAdmin || moderation.isHeadAdmin) ? (
           <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
             <ModPanelView
               isHeadAdmin={moderation.isHeadAdmin}
@@ -1094,7 +1733,7 @@ function MainPortalApp() {
               privileges={moderation.privileges}
               modState={moderation.modState}
               onlineUsers={globalChat.users}
-              onOpenRanksTab={() => setCurrentTab('ranks')}
+              onOpenRanksTab={() => openAppWindow({ app: 'ranks' })}
               onRefresh={moderation.refreshModState}
               onSendAnnouncement={moderation.sendAnnouncement}
               onClearPinnedAnnouncement={moderation.clearPinnedAnnouncement}
@@ -1114,7 +1753,7 @@ function MainPortalApp() {
               onAdminAction={moderation.runAdminAction}
             />
           </div>
-        ) : currentTab === 'ranks' && (moderation.isAdmin || moderation.isHeadAdmin) ? (
+        ) : tab.app === 'ranks' && (moderation.isAdmin || moderation.isHeadAdmin) ? (
           <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
             <RankStudioView
               isHeadAdmin={moderation.isHeadAdmin}
@@ -1127,26 +1766,42 @@ function MainPortalApp() {
               onSetUserRank={moderation.setUserRank}
             />
           </div>
-        ) : currentTab === 'movies' ? (
+        ) : tab.app === 'movies' ? (
           <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
             <MovieView
               onActiveMediaChange={setActiveMedia}
               prerollsEnabled={moderation.modState.prerollsEnabled !== false}
             />
           </div>
-        ) : currentTab === 'tv' ? (
+        ) : tab.app === 'tv' ? (
           <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full">
             <LiveTVView />
           </div>
-        ) : currentTab === 'music' ? (
+        ) : tab.app === 'music' ? (
           <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
             <MusicView
-              isActive={currentTab === 'music'}
-              onReturnToMusic={() => setCurrentTab('music')}
+              isActive={tabVisibleOnScreen}
+              onReturnToMusic={() => openAppWindow({ app: 'music' })}
               onActiveTrackChange={setActiveMusicTrack}
+              requestedSection={musicRequest}
+              onSectionChange={handleMusicSectionChange}
             />
           </div>
-        ) : currentTab === 'games' ? (
+        ) : tab.app === 'files' ? (
+          <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
+            <FileExplorerView
+              requestedLocation={filesRequest}
+              onOpenInNotepad={(entryId) => {
+                setNotepadRequest({ entryId, nonce: Date.now() + Math.random() });
+                openAppWindow({ app: 'notepad' });
+              }}
+            />
+          </div>
+        ) : tab.app === 'notepad' ? (
+          <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
+            <NotepadView requestedFile={notepadRequest} />
+          </div>
+        ) : tab.app === 'games' ? (
           <main
             ref={gamesScrollRef}
             onScroll={(e) => {
@@ -1289,6 +1944,7 @@ function MainPortalApp() {
                       index={i}
                       onPlay={handlePlayGame}
                       onToggleFavorite={handleToggleFavorite}
+                      onContextMenu={handleGameCardContextMenu}
                       isFavorite={true}
                     />
                   ))}
@@ -1385,6 +2041,7 @@ function MainPortalApp() {
                     index={index}
                     onPlay={handlePlayGame}
                     onToggleFavorite={handleToggleFavorite}
+                    onContextMenu={handleGameCardContextMenu}
                     isFavorite={favoriteSet.has(game.id)}
                   />
                 ))}
@@ -1441,11 +2098,13 @@ function MainPortalApp() {
             </footer>
           </main>
         ) : null}
-      </motion.div>
-      </ErrorBoundary>
-        </MacWindow>
-      )}
-      </AnimatePresence>
+                      </ErrorBoundary>
+                    </div>
+                  );
+                })}
+              </MacWindow>
+            ))}
+          </AnimatePresence>
         </div>
 
       {/* Floating Back to Top pill (phantom.lol clean) */}
@@ -1482,26 +2141,50 @@ function MainPortalApp() {
         )}
       </AnimatePresence>
 
-      {/* Global In-App Message Notification Toast - visible on every screen and over games */}
-      <InAppNotificationToast
-        notification={globalChat.activeNotification}
-        onDismiss={globalChat.dismissNotification}
-        onOpenChat={() => {
-          if (globalChat.activeNotification?.channel_id) {
-            setTargetChatChannel(globalChat.activeNotification.channel_id);
-          }
-          setCurrentTab('chat');
-          setWindowOpen(true);
-          setWindowMinimized(false);
-        }}
+      <MacMissionControl
+        open={missionControlOpen}
+        windows={windows}
+        availableApps={visibleAppEntries}
+        isAdmin={moderation.isAdmin}
+        isHeadAdmin={moderation.isHeadAdmin}
+        onClose={() => setMissionControlOpen(false)}
+        onSelectWindow={focusWindow}
+        onCloseWindow={closeWindow}
+        onOpenApp={openAppWindow}
+        onTileWindows={tileWindows}
+        onCascadeWindows={cascadeWindows}
+        onShowDesktop={showDesktop}
       />
 
       <MacAppDock
         {...navProps}
-        windowOpen={windowOpen}
-        windowMinimized={windowMinimized}
+        windows={windows}
+        focusedWindowId={focusedWindowId}
         hidden={windowOpen && !windowMinimized && windowMaximized}
+        allGames={allGames}
+        favoriteGameIds={favorites}
+        dockOrder={dockOrder}
+        hiddenDockIds={hiddenDockIds}
+        dockEditMode={dockEditMode}
+        onSetDockEditMode={setDockEditMode}
+        onUpdateDockOrder={setDockOrder}
+        onRemoveDockItem={(id) => setHiddenDockIds((prev) => Array.from(new Set([...prev, id])))}
+        onRestoreDockItems={() => setHiddenDockIds([])}
+        onResetDockOrder={() => setDockOrder([])}
+        onPlayGame={(g) => {
+          openAppWindow({ app: 'games' });
+          handlePlayGame(g);
+        }}
+        onToggleFavoriteGame={handleToggleFavorite}
         onDockAppClick={handleDockAppClick}
+        onOpenApp={openAppWindow}
+        onToggleMissionControl={() => setMissionControlOpen((prev) => !prev)}
+        onOpenContextMenu={setGlobalCtxMenu}
+        onSnapWindowLeft={snapWindowLeft}
+        onSnapWindowRight={snapWindowRight}
+        onMinimizeWindow={minimizeWindow}
+        onCloseWindow={closeWindow}
+        onShowDesktop={showDesktop}
       />
 
       {/* Global Voice Audio Engine - Stays mounted across all tabs */}
@@ -1511,15 +2194,17 @@ function MainPortalApp() {
         isDeafened={globalChat.isDeafened}
       />
 
-      {/* Persistent Voice Session Overlay - visible if in voice but NOT on chat tab */}
+      {/* Persistent Voice Session Overlay - visible if in voice while Chat window is hidden or minimized */}
       <AnimatePresence>
-        {globalChat.isInVideo && currentTab !== 'chat' && (
+        {globalChat.isInVideo && !isChatWindowVisible && (
           <PersistentVoiceDock
             key="persistent-voice-dock"
             globalChat={globalChat}
             onMaximizeToVoice={() => {
+              setActiveGame(null);
+              globalChat.setActiveChannel('video-general');
               setTargetChatChannel('video-general');
-              setCurrentTab('chat');
+              openAppWindow({ app: 'chat' });
             }}
           />
         )}
@@ -1529,7 +2214,35 @@ function MainPortalApp() {
       {(hasOpenedThemeModal || isThemeModalOpen || (isStartupConfigOpen && !showWelcomeOnboarding)) && (
         <SystemSettingsModal
           isOpen={isThemeModalOpen || (isStartupConfigOpen && !showWelcomeOnboarding)}
-          initialSection={isThemeModalOpen && !isStartupConfigOpen ? 'appearance' : 'general'}
+          initialSection={settingsInitialSection}
+          frostedAccount={frostedAccount}
+          onProfileUpdated={({ username, avatarColor, avatarUrl }) => {
+            globalChat.setCurrentUser((prev: any) => ({
+              ...prev,
+              username,
+              avatar_color: avatarColor,
+              avatar_url: avatarUrl,
+            }));
+            if (typeof globalChat.syncUserProfile === 'function') {
+              void globalChat.syncUserProfile({
+                username,
+                avatar_color: avatarColor,
+                avatar_url: avatarUrl,
+              });
+            } else {
+              globalChat.updateUser({
+                username,
+                avatar_color: avatarColor,
+                avatar_url: avatarUrl,
+              });
+            }
+            globalChat.registerUser({
+              ...globalChat.currentUser,
+              username,
+              avatar_color: avatarColor,
+              avatar_url: avatarUrl,
+            });
+          }}
           onClose={() => {
             handleCloseThemeModal();
             setIsStartupConfigOpen(false);
@@ -1564,6 +2277,7 @@ function MainPortalApp() {
 
       </div>
       <ModerationOverlay
+        currentUserId={globalChat.currentUser.id}
         isModerator={moderation.isModerator || moderation.isAdmin}
         announcements={moderation.activeAnnouncements}
         silentNotifications={moderation.silentNotifications}
@@ -1582,26 +2296,36 @@ function MainPortalApp() {
         onReopenVotePopup={moderation.reopenVotePopup}
         onDismissVoteResult={moderation.dismissVoteResult}
         onDismissKick={moderation.dismissKick}
+        onOpenChatChannel={(ch) => {
+          globalChat.setActiveChannel(ch);
+          setTargetChatChannel(ch);
+          openAppWindow({ app: 'chat' });
+        }}
+        onOpenFilesLocation={(folderId, entryId) => {
+          setFilesRequest({
+            folderId,
+            highlightId: entryId,
+            nonce: Date.now(),
+          });
+          openAppWindow({ app: 'files' });
+        }}
       />
       <CustomCursor />
+      <WindowsContextMenu menu={globalCtxMenu} onClose={() => setGlobalCtxMenu(null)} />
       <CommandPalette
         open={isCommandOpen}
         onClose={() => setIsCommandOpen(false)}
         games={allGames}
         recentGames={recentGames}
         onPlayGame={(g) => {
-          setWindowOpen(true);
-          setWindowMinimized(false);
+          openAppWindow({ app: 'games' });
           handlePlayGame(g);
         }}
         onNavigateTab={(tab) => {
-          setCurrentTab(tab);
-          setWindowOpen(true);
-          setWindowMinimized(false);
+          openAppWindow({ app: tab });
         }}
         onRandomGame={() => {
-          setWindowOpen(true);
-          setWindowMinimized(false);
+          openAppWindow({ app: 'games' });
           handleRandomGame();
         }}
         theme={theme}
@@ -1611,5 +2335,6 @@ function MainPortalApp() {
         disabledTabs={effectiveNavDisabledTabs}
       />
     </MotionConfig>
+    </AnimateUIProvider>
   );
 }

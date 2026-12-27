@@ -536,8 +536,8 @@ export class SubtitleAudioSyncEngine {
     this.lastSampleWallMs = nowMs;
 
     try {
-      this.analyser.getFloatTimeDomainData(this.timeData);
-      this.analyser.getFloatFrequencyData(this.freqData);
+      this.analyser.getFloatTimeDomainData(this.timeData as unknown as Float32Array<ArrayBuffer>);
+      this.analyser.getFloatFrequencyData(this.freqData as unknown as Float32Array<ArrayBuffer>);
     } catch {
       this.currentMode = 'idle';
       return this.returnIdleStats();

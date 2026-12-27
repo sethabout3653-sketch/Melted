@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { Play, Heart, Gamepad2 } from 'lucide-react';
 import { GameItem } from '../types/game';
 import { requestSteamCover, subscribeSteamCovers, getCachedSteamCover } from '../services/steamCoverService';
+import { GlareCard } from './aceternity';
 
 interface GameCardProps {
   game: GameItem;
@@ -11,6 +12,7 @@ interface GameCardProps {
   onToggleFavorite: (id: number) => void;
   isFavorite: boolean;
   variant?: 'standard' | 'large';
+  onContextMenu?: (e: React.MouseEvent, game: GameItem) => void;
 }
 
 /**
@@ -24,6 +26,7 @@ export const GameCard: React.FC<GameCardProps> = React.memo(({
   onToggleFavorite,
   isFavorite,
   variant = 'standard',
+  onContextMenu,
 }) => {
   const [imageError, setImageError] = useState(false);
 
@@ -95,11 +98,22 @@ export const GameCard: React.FC<GameCardProps> = React.memo(({
   return (
     <article
       onClick={() => onPlay(game)}
+      onContextMenu={(e) => {
+        if (onContextMenu) {
+          e.preventDefault();
+          e.stopPropagation();
+          onContextMenu(e, game);
+        }
+      }}
       className={`group relative flex flex-col cursor-pointer perf-card-cv ${
         variant === 'large' ? 'md:col-span-2 md:row-span-2' : ''
       }`}
     >
-      <div className="relative w-full aspect-[16/10] rounded-lg overflow-hidden bg-[var(--secondary)] border border-[var(--border)] transition-[transform,border-color,box-shadow] duration-200 ease-out will-change-transform group-hover:-translate-y-0.5 group-hover:border-[var(--brand-blue)]/55 group-hover:shadow-[0_10px_24px_-12px_rgba(10,132,255,0.32)] group-active:translate-y-0 group-active:scale-[0.985]">
+      <GlareCard
+        maxTilt={5}
+        glareOpacity={0.2}
+        className="w-full aspect-[16/10] rounded-lg bg-[var(--secondary)] border border-[var(--border)] group-hover:border-[var(--brand-blue)]/55 group-hover:shadow-[0_12px_26px_-12px_rgba(10,132,255,0.36)] group-active:scale-[0.985]"
+      >
         {imageError || !currentCover ? (
           <div className="absolute inset-0 bg-[var(--secondary)] flex flex-col items-center justify-center p-3 text-center select-none">
             <Gamepad2 className="w-5 h-5 text-[var(--muted-foreground)]/60 mb-1.5" />
@@ -156,7 +170,7 @@ export const GameCard: React.FC<GameCardProps> = React.memo(({
             <Play className="w-3.5 h-3.5 fill-current translate-x-0.5" />
           </div>
         </div>
-      </div>
+      </GlareCard>
 
       <div className="pt-2 px-0.5 min-w-0">
         <h3

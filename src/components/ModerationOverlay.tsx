@@ -4,7 +4,6 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
   Ban,
-  BellOff,
   Check,
   Clock,
   Crown,
@@ -24,8 +23,10 @@ import type {
   ModKickNotice,
 } from '../services/moderationClient';
 import { smoothEase } from '../utils/animations';
+import { DesktopNotificationList } from './DesktopNotificationCenter';
 
 interface ModerationOverlayProps {
+  currentUserId: string;
   isModerator: boolean;
   announcements: ModAnnouncementRecord[];
   silentNotifications: ModAnnouncementRecord[];
@@ -44,6 +45,8 @@ interface ModerationOverlayProps {
   onReopenVotePopup: () => void;
   onDismissVoteResult: () => void;
   onDismissKick: () => void;
+  onOpenChatChannel?: (channelId: string) => void;
+  onOpenFilesLocation?: (folderId: string, entryId: string) => void;
 }
 
 function getFullscreenHost(): Element {
@@ -99,9 +102,9 @@ const STYLE_THEMES = {
 };
 
 export const ModerationOverlay: React.FC<ModerationOverlayProps> = ({
+  currentUserId,
   isModerator,
   announcements,
-  silentNotifications,
   activeVote,
   rawActiveVote,
   isVoteMinimized,
@@ -111,12 +114,13 @@ export const ModerationOverlay: React.FC<ModerationOverlayProps> = ({
   activeBan,
   activeKick,
   onDismissAnnouncement,
-  onDismissSilent,
   onCastVote,
   onDismissVotePopup,
   onReopenVotePopup,
   onDismissVoteResult,
   onDismissKick,
+  onOpenChatChannel,
+  onOpenFilesLocation,
 }) => {
   const [portalTarget, setPortalTarget] = useState<Element | null>(() =>
     typeof document !== 'undefined' ? getFullscreenHost() : null
@@ -219,8 +223,8 @@ export const ModerationOverlay: React.FC<ModerationOverlayProps> = ({
         </AnimatePresence>
       </div>
 
-      {/* 2. Bottom-Right Live Vote Popup & Silent Notifications (works over fullscreen movies & music!) */}
-      <div className="fixed bottom-5 right-5 z-[2147483641] w-[min(92vw,370px)] flex flex-col items-end gap-2.5 pointer-events-none">
+      {/* 2. Bottom-Right Desktop Notifications, Live Vote Popup & Broadcast Alerts (works over fullscreen too) */}
+      <div className="fixed bottom-20 sm:bottom-5 right-4 sm:right-5 z-[2147483641] w-[min(92vw,380px)] flex flex-col items-end gap-2.5 pointer-events-none">
         {/* Minimized Vote Pill */}
         <AnimatePresence>
           {isVoteMinimized && rawActiveVote && (
@@ -419,44 +423,12 @@ export const ModerationOverlay: React.FC<ModerationOverlayProps> = ({
           )}
         </AnimatePresence>
 
-        {/* Discreet Silent Notifications */}
-        <AnimatePresence>
-          {silentNotifications.map((sn) => (
-            <motion.div
-              key={sn.id}
-              initial={{ opacity: 0, x: 18, scale: 0.97 }}
-              animate={{ opacity: 1, x: 0, scale: 1 }}
-              exit={{ opacity: 0, x: 14, scale: 0.97 }}
-              transition={{ duration: 0.18, ease: smoothEase }}
-              className="pointer-events-auto frost-modal-dark w-full rounded-2xl border border-white/12 text-white p-3.5"
-            >
-              <div className="flex items-start gap-2.5">
-                <div className="w-7 h-7 rounded-lg bg-white/[0.08] text-slate-300 flex items-center justify-center shrink-0 mt-0.5">
-                  <BellOff className="w-3.5 h-3.5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-white truncate">{sn.title}</span>
-                    <button
-                      type="button"
-                      onClick={() => onDismissSilent(sn.id)}
-                      aria-label="Dismiss notification"
-                      className="p-0.5 rounded text-white/45 hover:text-white cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  <p className="mt-0.5 text-xs text-white/80 leading-relaxed whitespace-pre-wrap break-words">
-                    {sn.message}
-                  </p>
-                  {!sn.anonymous && (
-                    <div className="mt-1 text-[10.5px] text-white/45">Silent note · {sn.from}</div>
-                  )}
-                </div>
-              </div>
-            </motion.div>
-          ))}
-        </AnimatePresence>
+        {/* Unified Bottom-Right Desktop Notifications (Chat, DMs, Friend Requests, Broadcasts, System) */}
+        <DesktopNotificationList
+          currentUserId={currentUserId}
+          onOpenChatChannel={onOpenChatChannel}
+          onOpenFilesLocation={onOpenFilesLocation}
+        />
       </div>
 
       {/* 3. Admin Intermission / Site Pause Overlay (blocks non-staff when Admin activates it) */}

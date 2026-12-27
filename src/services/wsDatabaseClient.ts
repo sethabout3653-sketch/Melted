@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { DbUser, DbMessage } from '../server/wsDatabase';
+import { DbUser, DbMessage, ChannelClearInfo } from '../server/wsDatabase';
 import { io, Socket } from 'socket.io-client';
 import { db, auth, testFirestoreConnection } from './firebase';
+import { pushDesktopNotification } from './desktopNotifications';
 import {
   collection,
   doc,
@@ -126,21 +127,43 @@ const IS_CLIENT_PERF_LITE =
 const MAX_CHAT_MESSAGES_CLIENT = IS_CLIENT_PERF_LITE ? 90 : 300;
 const FIRESTORE_SNAPSHOT_LIMIT = IS_CLIENT_PERF_LITE ? 60 : 200;
 
+function isBlockedByChannelClear(
+  msg: DbMessage,
+  channelClears?: Record<string, ChannelClearInfo>
+): boolean {
+  if (!channelClears || !msg?.channel_id) return false;
+  const clear = channelClears[msg.channel_id];
+  if (!clear) return false;
+  const msgTs = Number(msg.created_at || 0);
+  return msgTs <= clear.cleared_at;
+}
+
 function mergeMessages(
   existing: DbMessage[],
   incoming: DbMessage[],
-  deletedIds?: Set<string>
+  deletedIds?: Set<string>,
+  channelClears?: Record<string, ChannelClearInfo>
 ): DbMessage[] {
   const map = new Map<string, DbMessage>();
 
   existing.forEach((m) => {
-    if (m && m.id && (!deletedIds || !deletedIds.has(m.id))) {
+    if (
+      m &&
+      m.id &&
+      (!deletedIds || !deletedIds.has(m.id)) &&
+      !isBlockedByChannelClear(m, channelClears)
+    ) {
       map.set(m.id, m);
     }
   });
 
   incoming.forEach((m) => {
-    if (m && m.id && (!deletedIds || !deletedIds.has(m.id))) {
+    if (
+      m &&
+      m.id &&
+      (!deletedIds || !deletedIds.has(m.id)) &&
+      !isBlockedByChannelClear(m, channelClears)
+    ) {
       map.set(m.id, m);
     }
   });
@@ -149,6 +172,36 @@ function mergeMessages(
   return sorted.length > MAX_CHAT_MESSAGES_CLIENT
     ? sorted.slice(sorted.length - MAX_CHAT_MESSAGES_CLIENT)
     : sorted;
+}
+
+function patchMessagesForUser(
+  messages: DbMessage[],
+  userId: string,
+  profile: { username?: string; avatar_color?: string; avatar_url?: string }
+): DbMessage[] {
+  if (!userId) return messages;
+  let changed = false;
+  const next = messages.map((m) => {
+    if (!m || m.sender_id !== userId) return m;
+    const nextName = profile.username !== undefined ? profile.username : m.sender_name;
+    const nextColor = profile.avatar_color !== undefined ? profile.avatar_color : m.avatar_color;
+    const nextAvatar = profile.avatar_url !== undefined ? profile.avatar_url : m.sender_avatar_url;
+    if (
+      nextName === m.sender_name &&
+      nextColor === m.avatar_color &&
+      (nextAvatar || '') === (m.sender_avatar_url || '')
+    ) {
+      return m;
+    }
+    changed = true;
+    return {
+      ...m,
+      sender_name: nextName,
+      avatar_color: nextColor,
+      sender_avatar_url: nextAvatar,
+    };
+  });
+  return changed ? next : messages;
 }
 
 function resolveApiUrl(path: string): string {
@@ -229,6 +282,10 @@ export function useWebSocketDatabase(currentUser: {
   const serverUsersRef = useRef<DbUser[]>([]);
   // Chat messages live in Firebase Firestore and are relayed live via WebSockets (no localStorage message store)
   const [messages, setMessages] = useState<DbMessage[]>([]);
+  const messagesRef = useRef<DbMessage[]>([]);
+  messagesRef.current = messages;
+  const [channelClears, setChannelClears] = useState<Record<string, ChannelClearInfo>>({});
+  const channelClearsRef = useRef<Record<string, ChannelClearInfo>>({});
   const [isWsConnected, setIsWsConnected] = useState(false);
   const [isHttpSyncActive, setIsHttpSyncActive] = useState(false);
   const [isFirebaseActive, setIsFirebaseActive] = useState(false);
@@ -372,10 +429,47 @@ export function useWebSocketDatabase(currentUser: {
     [publishUsers]
   );
 
-  // --- Firebase Listeners (ONLY saves & syncs persisted chat messages and deletions) ---
+  const applyChannelClear = useCallback((info: ChannelClearInfo) => {
+    if (!info?.channel_id) return;
+    const channelId = String(info.channel_id);
+    const clearAt = Number(info.cleared_at) || Date.now();
+    const prevClear = channelClearsRef.current[channelId];
+    if (prevClear && clearAt < prevClear.cleared_at) return;
+
+    const normalized: ChannelClearInfo = {
+      channel_id: channelId,
+      cleared_by: info.cleared_by ? String(info.cleared_by) : prevClear?.cleared_by,
+      cleared_by_name: info.cleared_by_name ? String(info.cleared_by_name) : prevClear?.cleared_by_name,
+      cleared_at: clearAt,
+    };
+
+    channelClearsRef.current = {
+      ...channelClearsRef.current,
+      [channelId]: normalized,
+    };
+    setChannelClears((prev) => ({ ...prev, [channelId]: normalized }));
+
+    setMessages((prev) =>
+      prev.filter((m) => {
+        if (m && m.channel_id === channelId && Number(m.created_at || 0) <= clearAt) {
+          deletedIdsRef.current.add(m.id);
+          const abort = pendingUploadAbortsRef.current.get(m.id);
+          if (abort) {
+            pendingUploadAbortsRef.current.delete(m.id);
+            try { abort(); } catch {}
+          }
+          return false;
+        }
+        return true;
+      })
+    );
+  }, []);
+
+  // --- Firebase Listeners (ONLY saves & syncs persisted chat messages, deletions, and channel clears) ---
   useEffect(() => {
     let unsubscribeMessages: (() => void) | null = null;
     let unsubscribeDeletions: (() => void) | null = null;
+    let unsubscribeChannelClears: (() => void) | null = null;
     let cancelled = false;
 
     const setupFirebase = () => {
@@ -400,7 +494,6 @@ export function useWebSocketDatabase(currentUser: {
             });
 
             // Only treat a removed doc as deleted if it was inside the active top window
-            // (prevents old messages sliding off the tail from being falsely added to deletedIdsRef)
             snapshot.docChanges().forEach((change) => {
               if (change.type === 'removed') {
                 const removedData = change.doc.data() as Partial<DbMessage>;
@@ -411,7 +504,7 @@ export function useWebSocketDatabase(currentUser: {
               }
             });
 
-            setMessages((prev) => mergeMessages(prev, incoming.reverse(), deletedIdsRef.current));
+            setMessages((prev) => mergeMessages(prev, incoming.reverse(), deletedIdsRef.current, channelClearsRef.current));
           },
           (err) => {
             setIsFirebaseActive(false);
@@ -444,6 +537,31 @@ export function useWebSocketDatabase(currentUser: {
           }
         );
 
+        // 3. Instant Channel / DM Clear Tombstones (0ms sync for "deleted all messages")
+        const clearsQuery = query(collection(db, 'channel_clears'), orderBy('cleared_at', 'desc'), limit(50));
+        unsubscribeChannelClears = onSnapshot(
+          clearsQuery,
+          { includeMetadataChanges: !IS_CLIENT_PERF_LITE },
+          (snapshot) => {
+            snapshot.docChanges().forEach((change) => {
+              if (change.type === 'added' || change.type === 'modified') {
+                const data = change.doc.data() as ChannelClearInfo;
+                if (data?.channel_id) {
+                  applyChannelClear({
+                    channel_id: String(data.channel_id),
+                    cleared_by: data.cleared_by,
+                    cleared_by_name: data.cleared_by_name,
+                    cleared_at: Number(data.cleared_at) || Date.now(),
+                  });
+                }
+              }
+            });
+          },
+          (err) => {
+            handleFirestoreError(err, OperationType.GET, 'channel_clears', false);
+          }
+        );
+
       } catch (err) {
         console.warn('[Firebase] Initialization failed, WebSocket relay continues:', err);
         setIsFirebaseActive(false);
@@ -464,8 +582,9 @@ export function useWebSocketDatabase(currentUser: {
       if (bootTimer !== null) window.clearTimeout(bootTimer);
       if (unsubscribeMessages) unsubscribeMessages();
       if (unsubscribeDeletions) unsubscribeDeletions();
+      if (unsubscribeChannelClears) unsubscribeChannelClears();
     };
-  }, []);
+  }, [applyChannelClear]);
 
   const onRtcSignalRef = useRef<((fromUserId: string, signal: any) => void) | null>(null);
   const onMediaPacketRef = useRef<((packet: any) => void) | null>(null);
@@ -547,20 +666,37 @@ export function useWebSocketDatabase(currentUser: {
           serverUsersRef.current = data.users;
           publishUsers();
         } else if (data.type === 'SYNC_MESSAGES' && Array.isArray(data.messages)) {
-          setMessages((prev) => mergeMessages(prev, data.messages, deletedIdsRef.current));
+          setMessages((prev) => mergeMessages(prev, data.messages, deletedIdsRef.current, channelClearsRef.current));
         } else if (data.type === 'SYNC_DELETIONS' && data.deletedId) {
           deletedIdsRef.current.add(data.deletedId);
           setMessages((prev) => prev.filter((m) => m && m.id !== data.deletedId));
+        } else if (data.type === 'SYNC_CLEAR_CHANNEL' && data.channel_id) {
+          applyChannelClear({
+            channel_id: String(data.channel_id),
+            cleared_by: data.cleared_by,
+            cleared_by_name: data.cleared_by_name,
+            cleared_at: Number(data.cleared_at) || Date.now(),
+          });
         } else if (data.type === 'DB_CLEAR_MESSAGES') {
           setMessages([]);
           deletedIdsRef.current.clear();
+          channelClearsRef.current = {};
+          setChannelClears({});
+        } else if (data.type === 'SYNC_PROFILE' && data.id) {
+          setMessages((prev) =>
+            patchMessagesForUser(prev, String(data.id), {
+              username: data.username,
+              avatar_color: data.avatar_color,
+              avatar_url: data.avatar_url,
+            })
+          );
         }
       };
     } catch {}
     return () => {
       if (broadcastChannelRef.current) broadcastChannelRef.current.close();
     };
-  }, [publishUsers]);
+  }, [publishUsers, applyChannelClear]);
 
   // HTTP Fallback Polling Loop (ONLY runs when WebSocket is disconnected, plus explicit catch-up)
   const fetchPendingHttpSignals = useCallback(async () => {
@@ -707,6 +843,11 @@ export function useWebSocketDatabase(currentUser: {
             });
             setMessages((prev) => prev.filter((m) => m && !deletedIdsRef.current.has(m.id)));
           }
+          if (Array.isArray(msg.tables?.clearedChannels)) {
+            msg.tables.clearedChannels.forEach((c: ChannelClearInfo) => {
+              if (c?.channel_id) applyChannelClear(c);
+            });
+          }
           if (Array.isArray(msg.tables?.users)) {
             applyServerUsers(
               msg.tables.users,
@@ -715,29 +856,56 @@ export function useWebSocketDatabase(currentUser: {
             );
           }
           if (Array.isArray(msg.tables?.messages)) {
-            setMessages((prev) => mergeMessages(prev, msg.tables.messages, deletedIdsRef.current));
+            setMessages((prev) => mergeMessages(prev, msg.tables.messages, deletedIdsRef.current, channelClearsRef.current));
           }
         } else if (msg.type === 'DB_SYNC') {
           if (msg.table === 'users' && Array.isArray(msg.data)) {
             applyServerUsers(msg.data, typeof msg.version === 'number' ? msg.version : undefined, false);
           } else if (msg.table === 'messages' && Array.isArray(msg.data)) {
-            setMessages((prev) => mergeMessages(prev, msg.data, deletedIdsRef.current));
+            setMessages((prev) => mergeMessages(prev, msg.data, deletedIdsRef.current, channelClearsRef.current));
           }
         } else if (msg.type === 'DB_CLEAR_MESSAGES') {
           setMessages([]);
+          channelClearsRef.current = {};
+          setChannelClears({});
+          pushDesktopNotification({
+            id: `db-clear-all-${Date.now()}`,
+            kind: 'channel_cleared',
+            tone: 'warning',
+            title: 'Chat history cleared',
+            subtitle: 'Broadcast · Frosted Staff',
+            message: 'Live chat messages were cleared across community channels.',
+            durationMs: 7000,
+          });
         } else if (msg.type === 'SQL_DELETE' && msg.table === 'messages' && msg.id) {
           deletedIdsRef.current.add(msg.id);
           setMessages((prev) => prev.filter((m) => m.id !== msg.id));
         } else if (msg.type === 'SQL_DELETE_CHANNEL' && msg.table === 'messages' && msg.channel_id) {
-          setMessages((prev) =>
-            prev.filter((m) => {
-              if (m && m.channel_id === msg.channel_id) {
-                deletedIdsRef.current.add(m.id);
-                return false;
-              }
-              return true;
-            })
-          );
+          applyChannelClear({
+            channel_id: String(msg.channel_id),
+            cleared_by: msg.cleared_by,
+            cleared_by_name: msg.cleared_by_name,
+            cleared_at: Number(msg.cleared_at) || Date.now(),
+          });
+        } else if (msg.type === 'USER_PROFILE_UPDATED' && msg.id) {
+          const targetId = String(msg.id);
+          const profilePatch = {
+            username: msg.username !== undefined ? String(msg.username) : undefined,
+            avatar_color: msg.avatar_color !== undefined ? String(msg.avatar_color) : undefined,
+            avatar_url: msg.avatar_url !== undefined ? String(msg.avatar_url) : undefined,
+          };
+          serverUsersRef.current = serverUsersRef.current.map((u) => {
+            if (!u || u.id !== targetId) return u;
+            return {
+              ...u,
+              ...(profilePatch.username !== undefined ? { username: profilePatch.username } : {}),
+              ...(profilePatch.avatar_color !== undefined ? { avatar_color: profilePatch.avatar_color } : {}),
+              ...(profilePatch.avatar_url !== undefined ? { avatar_url: profilePatch.avatar_url } : {}),
+              updated_at: Date.now(),
+            };
+          });
+          publishUsers();
+          setMessages((prev) => patchMessagesForUser(prev, targetId, profilePatch));
         } else if (msg.type === 'RTC_SIGNAL') {
           if (msg.targetUserId === currentUserRef.current.id && msg.fromUserId !== currentUserRef.current.id) {
             const isVolatileAudio = msg.signal?.type === 'ws-audio';
@@ -788,7 +956,7 @@ export function useWebSocketDatabase(currentUser: {
         }
       } catch {}
     },
-    [applyServerUsers, sendTransportMessage]
+    [applyServerUsers, applyChannelClear, sendTransportMessage]
   );
 
   const flushOutgoingQueue = useCallback(() => {
@@ -1049,6 +1217,23 @@ export function useWebSocketDatabase(currentUser: {
       const next = publishUsers();
       broadcastChannelRef.current?.postMessage({ type: 'SYNC_USERS', users: next });
 
+      if (set.username !== undefined || set.avatar_color !== undefined || set.avatar_url !== undefined) {
+        setMessages((prev) =>
+          patchMessagesForUser(prev, u.id, {
+            username: set.username,
+            avatar_color: set.avatar_color,
+            avatar_url: set.avatar_url,
+          })
+        );
+        broadcastChannelRef.current?.postMessage({
+          type: 'SYNC_PROFILE',
+          id: u.id,
+          username: set.username,
+          avatar_color: set.avatar_color,
+          avatar_url: set.avatar_url,
+        });
+      }
+
       // WebSocket / REST presence relay
       safeSend({ type: 'SQL_UPDATE', table: 'users', id: u.id, set });
       if (!isTransportConnected()) {
@@ -1057,6 +1242,60 @@ export function useWebSocketDatabase(currentUser: {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: u.id, set }),
         }).catch(() => {});
+      }
+    },
+    [safeSend, publishUsers, isTransportConnected]
+  );
+
+  const syncUserProfile = useCallback(
+    async (profile: { username: string; avatar_color: string; avatar_url: string }) => {
+      const u = currentUserRef.current;
+      if (!u?.id) return;
+      const patch = {
+        username: profile.username,
+        avatar_color: profile.avatar_color,
+        avatar_url: profile.avatar_url ?? '',
+      };
+
+      // 1. Update local refs, members list, visible messages & other browser tabs immediately
+      Object.assign(currentUserRef.current, patch);
+      Object.assign(activeUserStateRef.current, patch);
+      activeUserStateRef.current.updated_at = Date.now();
+      const next = publishUsers();
+      broadcastChannelRef.current?.postMessage({ type: 'SYNC_USERS', users: next });
+      setMessages((prev) => patchMessagesForUser(prev, u.id, patch));
+      broadcastChannelRef.current?.postMessage({ type: 'SYNC_PROFILE', id: u.id, ...patch });
+
+      // 2. Broadcast live update over WebSocket / REST fallback so all online clients update immediately
+      safeSend({ type: 'SQL_UPDATE', table: 'users', id: u.id, set: patch });
+      if (!isTransportConnected()) {
+        apiFetch('/api/ws-db/update-user', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: u.id, set: patch }),
+        }).catch(() => {});
+      }
+
+      // 3. Persist updated sender profile across historical messages in Firestore
+      try {
+        const q = query(collection(db, 'messages'), where('sender_id', '==', u.id));
+        const snap = await getDocs(q);
+        if (!snap.empty) {
+          const docs = snap.docs;
+          for (let i = 0; i < docs.length; i += 400) {
+            const batch = writeBatch(db);
+            docs.slice(i, i + 400).forEach((msgDoc) => {
+              batch.update(msgDoc.ref, {
+                sender_name: patch.username,
+                avatar_color: patch.avatar_color,
+                sender_avatar_url: patch.avatar_url,
+              });
+            });
+            await batch.commit();
+          }
+        }
+      } catch (err) {
+        console.warn('[Profile Sync] Could not update historical chat messages:', err);
       }
     },
     [safeSend, publishUsers, isTransportConnected]
@@ -1185,6 +1424,14 @@ export function useWebSocketDatabase(currentUser: {
     (messageId: string) => {
       if (!messageId) return;
       deletedIdsRef.current.add(messageId);
+      const u = currentUserRef.current;
+
+      // Detect if this was the final remaining message in a DM channel so both peers see "deleted all messages" immediately
+      const targetMsg = messagesRef.current.find((m) => m && m.id === messageId);
+      const targetChannelId = targetMsg?.channel_id;
+      const isLastInDm =
+        Boolean(targetChannelId && targetChannelId.startsWith('dm-')) &&
+        messagesRef.current.filter((m) => m && m.channel_id === targetChannelId && m.id !== messageId).length === 0;
 
       // Abort any in-flight media upload for this message so it never relays/writes late
       const abortUpload = pendingUploadAbortsRef.current.get(messageId);
@@ -1205,6 +1452,26 @@ export function useWebSocketDatabase(currentUser: {
         apiFetch(`/api/ws-db/message/${encodeURIComponent(messageId)}`, { method: 'DELETE' }).catch(() => {});
       }
 
+      if (isLastInDm && targetChannelId) {
+        const clearInfo: ChannelClearInfo = {
+          channel_id: targetChannelId,
+          cleared_by: u.id,
+          cleared_by_name: u.username,
+          cleared_at: Date.now(),
+        };
+        applyChannelClear(clearInfo);
+        broadcastChannelRef.current?.postMessage({ type: 'SYNC_CLEAR_CHANNEL', ...clearInfo });
+        safeSend({ type: 'SQL_DELETE_CHANNEL', table: 'messages', ...clearInfo });
+        if (!isTransportConnected()) {
+          apiFetch(`/api/ws-db/channel-messages/${encodeURIComponent(targetChannelId)}`, {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(clearInfo),
+          }).catch(() => {});
+        }
+        setDoc(doc(db, 'channel_clears', targetChannelId), cleanData(clearInfo)).catch(() => {});
+      }
+
       // 3. 0ms Non-blocking Atomic Firebase persistent delete + shared tombstone
       (async () => {
         try {
@@ -1217,39 +1484,44 @@ export function useWebSocketDatabase(currentUser: {
         }
       })();
     },
-    [safeSend, isTransportConnected]
+    [safeSend, isTransportConnected, applyChannelClear]
   );
 
   const deleteChannelMessages = useCallback(
     (channelId: string) => {
-      // 1. Optimistic local state (0ms)
-      setMessages((prev) =>
-        prev.filter((m) => {
-          if (m && m.channel_id === channelId) {
-            deletedIdsRef.current.add(m.id);
-            const abort = pendingUploadAbortsRef.current.get(m.id);
-            if (abort) {
-              pendingUploadAbortsRef.current.delete(m.id);
-              try { abort(); } catch {}
-            }
-            return false;
-          }
-          return true;
-        })
-      );
+      if (!channelId) return;
+      const u = currentUserRef.current;
+      const clearInfo: ChannelClearInfo = {
+        channel_id: channelId,
+        cleared_by: u.id,
+        cleared_by_name: u.username,
+        cleared_at: Date.now(),
+      };
+
+      // 1. Optimistic local state + multi-tab sync (0ms)
+      applyChannelClear(clearInfo);
+      broadcastChannelRef.current?.postMessage({ type: 'SYNC_CLEAR_CHANNEL', ...clearInfo });
 
       // 2. WebSocket live relay (0ms)
-      safeSend({ type: 'SQL_DELETE_CHANNEL', table: 'messages', channel_id: channelId });
+      safeSend({ type: 'SQL_DELETE_CHANNEL', table: 'messages', ...clearInfo });
       if (!isTransportConnected()) {
-        apiFetch(`/api/ws-db/channel-messages/${encodeURIComponent(channelId)}`, { method: 'DELETE' }).catch(() => {});
+        apiFetch(`/api/ws-db/channel-messages/${encodeURIComponent(channelId)}`, {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(clearInfo),
+        }).catch(() => {});
       }
 
-      // 3. 0ms Non-blocking Firebase persistent channel delete
+      // 3. 0ms Instant Firestore channel clear tombstone + background document cleanup
+      setDoc(doc(db, 'channel_clears', channelId), cleanData(clearInfo)).catch((err) => {
+        handleFirestoreError(err, OperationType.WRITE, `channel_clears/${channelId}`);
+      });
+
       (async () => {
         try {
           const q = query(collection(db, 'messages'), where('channel_id', '==', channelId));
           const snap = await getDocs(q);
-          const docs = snap.docs;
+          const docs = snap.docs.filter((d) => Number((d.data() as any)?.created_at || 0) <= clearInfo.cleared_at);
           for (let i = 0; i < docs.length; i += 200) {
             const chunk = docs.slice(i, i + 200);
             const batch = writeBatch(db);
@@ -1265,7 +1537,7 @@ export function useWebSocketDatabase(currentUser: {
         }
       })();
     },
-    [safeSend, isTransportConnected]
+    [safeSend, isTransportConnected, applyChannelClear]
   );
 
   const clearAllMessages = useCallback(() => {
@@ -1275,6 +1547,8 @@ export function useWebSocketDatabase(currentUser: {
     pendingUploadAbortsRef.current.clear();
     setMessages([]);
     deletedIdsRef.current.clear();
+    channelClearsRef.current = {};
+    setChannelClears({});
     broadcastChannelRef.current?.postMessage({ type: 'DB_CLEAR_MESSAGES' });
 
     safeSend({ type: 'SQL_DELETE_ALL' });
@@ -1296,6 +1570,13 @@ export function useWebSocketDatabase(currentUser: {
         for (let i = 0; i < delSnap.docs.length; i += 400) {
           const batch = writeBatch(db);
           delSnap.docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+          await batch.commit();
+        }
+
+        const clrSnap = await getDocs(collection(db, 'channel_clears'));
+        for (let i = 0; i < clrSnap.docs.length; i += 400) {
+          const batch = writeBatch(db);
+          clrSnap.docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
           await batch.commit();
         }
       } catch (err) {
@@ -1379,9 +1660,11 @@ export function useWebSocketDatabase(currentUser: {
     () => ({
       users,
       messages,
+      channelClears,
       isConnected,
       isFirebaseActive,
       updateUser,
+      syncUserProfile,
       insertMessage,
       deleteMessage,
       deleteChannelMessages,
@@ -1396,9 +1679,11 @@ export function useWebSocketDatabase(currentUser: {
     [
       users,
       messages,
+      channelClears,
       isConnected,
       isFirebaseActive,
       updateUser,
+      syncUserProfile,
       insertMessage,
       deleteMessage,
       deleteChannelMessages,

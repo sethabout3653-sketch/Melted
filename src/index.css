@@ -114,6 +114,13 @@
     --ring: var(--brand-blue);
   }
 
+  html,
+  body,
+  #root {
+    height: 100%;
+    min-height: 100%;
+  }
+
   html {
     scroll-behavior: smooth;
   }
@@ -1198,61 +1205,64 @@ html.monochrome {
   overflow-y: hidden;
 }
 
-/* Custom Cursor (hardware-composited OS pointer on desktop fine pointers — 0ms lag) */
-@media (hover: hover) and (pointer: fine) {
-  html.has-custom-cursor,
-  html.has-custom-cursor *,
-  html.has-custom-cursor *::before,
-  html.has-custom-cursor *::after {
-    cursor: var(--frost-cursor-default, auto) !important;
-  }
+/* Custom Cursor (hardware-composited OS pointer — 0ms lag) */
+html.has-custom-cursor,
+html.has-custom-cursor body,
+html.has-custom-cursor #root,
+html.has-custom-cursor *,
+html.has-custom-cursor *::before,
+html.has-custom-cursor *::after,
+html.has-custom-cursor .prompt-bar,
+html.has-custom-cursor .prompt-bar * {
+  cursor: var(--frost-cursor-default, auto) !important;
+}
 
-  html.has-custom-cursor a,
-  html.has-custom-cursor a *,
-  html.has-custom-cursor button,
-  html.has-custom-cursor button *,
-  html.has-custom-cursor summary,
-  html.has-custom-cursor summary *,
-  html.has-custom-cursor label,
-  html.has-custom-cursor input,
-  html.has-custom-cursor textarea,
-  html.has-custom-cursor select,
-  html.has-custom-cursor [role="button"],
-  html.has-custom-cursor [role="button"] *,
-  html.has-custom-cursor [role="link"],
-  html.has-custom-cursor [role="tab"],
-  html.has-custom-cursor [role="slider"],
-  html.has-custom-cursor [role="menuitem"],
-  html.has-custom-cursor [role="option"],
-  html.has-custom-cursor [contenteditable="true"],
-  html.has-custom-cursor [data-clickable="true"],
-  html.has-custom-cursor .cursor-pointer,
-  html.has-custom-cursor .cursor-pointer * {
-    cursor: var(--frost-cursor-hover, pointer) !important;
-  }
+html.has-custom-cursor a,
+html.has-custom-cursor a *,
+html.has-custom-cursor button,
+html.has-custom-cursor button *,
+html.has-custom-cursor summary,
+html.has-custom-cursor summary *,
+html.has-custom-cursor label,
+html.has-custom-cursor input,
+html.has-custom-cursor textarea,
+html.has-custom-cursor select,
+html.has-custom-cursor [role="button"],
+html.has-custom-cursor [role="button"] *,
+html.has-custom-cursor [role="link"],
+html.has-custom-cursor [role="tab"],
+html.has-custom-cursor [role="slider"],
+html.has-custom-cursor [role="menuitem"],
+html.has-custom-cursor [role="option"],
+html.has-custom-cursor [contenteditable="true"],
+html.has-custom-cursor [data-clickable="true"],
+html.has-custom-cursor .cursor-pointer,
+html.has-custom-cursor .cursor-pointer * {
+  cursor: var(--frost-cursor-hover, pointer) !important;
+}
 
-  html.has-custom-cursor.frost-cursor-pressed,
-  html.has-custom-cursor.frost-cursor-pressed *,
-  html.has-custom-cursor.frost-cursor-pressed *::before,
-  html.has-custom-cursor.frost-cursor-pressed *::after {
-    cursor: var(--frost-cursor-active, auto) !important;
-  }
+html.has-custom-cursor.frost-cursor-pressed,
+html.has-custom-cursor.frost-cursor-pressed body,
+html.has-custom-cursor.frost-cursor-pressed *,
+html.has-custom-cursor.frost-cursor-pressed *::before,
+html.has-custom-cursor.frost-cursor-pressed *::after {
+  cursor: var(--frost-cursor-active, auto) !important;
+}
 
-  html.has-custom-cursor iframe,
-  html.has-custom-cursor embed,
-  html.has-custom-cursor object,
-  html.has-custom-cursor [data-frosthub-embed="true"] {
-    cursor: auto !important;
-  }
+html.has-custom-cursor iframe,
+html.has-custom-cursor embed,
+html.has-custom-cursor object,
+html.has-custom-cursor [data-frosthub-embed="true"] {
+  cursor: auto !important;
+}
 
-  html.has-custom-cursor[data-movie-cursor-hidden="true"],
-  html.has-custom-cursor[data-movie-cursor-hidden="true"] *,
-  html.has-custom-cursor[data-embed-cursor-hidden="true"],
-  html.has-custom-cursor[data-embed-cursor-hidden="true"] *,
-  html.has-custom-cursor[data-livetv-cursor-hidden="true"],
-  html.has-custom-cursor[data-livetv-cursor-hidden="true"] * {
-    cursor: none !important;
-  }
+html.has-custom-cursor[data-movie-cursor-hidden="true"],
+html.has-custom-cursor[data-movie-cursor-hidden="true"] *,
+html.has-custom-cursor[data-embed-cursor-hidden="true"],
+html.has-custom-cursor[data-embed-cursor-hidden="true"] *,
+html.has-custom-cursor[data-livetv-cursor-hidden="true"],
+html.has-custom-cursor[data-livetv-cursor-hidden="true"] * {
+  cursor: none !important;
 }
 
 @keyframes frostCursorRipple {

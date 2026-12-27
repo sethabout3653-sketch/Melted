@@ -244,6 +244,44 @@ function mediaPath(basePath: string, type: 'movie' | 'tv', tmdbId: string, seaso
   return type === 'tv' ? `${basePath}/tv/${tmdbId}/${s}/${e}` : `${basePath}/movie/${tmdbId}`;
 }
 
+export async function fetchFlixHqCaptions(
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season?: number | string,
+  episode?: number | string
+): Promise<MovieCaption[]> {
+  const cleanTmdb = String(tmdbId || '').trim();
+  if (!/^\d+$/.test(cleanTmdb)) return [];
+  try {
+    const data = await fetchPromoxEndpoint(mediaPath('/flixhq', type, cleanTmdb, season, episode));
+    if (!data || typeof data !== 'object') return [];
+    const collected: MovieCaption[] = [];
+    const seenUrls = new Set<string>();
+    const addFrom = (rawList: any[] | undefined) => {
+      for (const c of normalizeCaptions(rawList, 'vn-flixhq')) {
+        if (seenUrls.has(c.url)) continue;
+        seenUrls.add(c.url);
+        collected.push(c);
+      }
+    };
+    addFrom(data.subtitles || data.captions || data.tracks);
+    if (Array.isArray(data.sources)) {
+      for (const src of data.sources) {
+        addFrom(src?.subtitles || src?.captions || src?.tracks);
+      }
+    }
+    // Sort English tracks first so FlixHQ Stream Synced English is always at the top
+    collected.sort((a, b) => {
+      const aEn = /^(en|eng|english)$/i.test(a.lang || '') || /\benglish\b/i.test(a.label || '') ? 0 : 1;
+      const bEn = /^(en|eng|english)$/i.test(b.lang || '') || /\benglish\b/i.test(b.label || '') ? 0 : 1;
+      return aEn - bEn;
+    });
+    return collected;
+  } catch {
+    return [];
+  }
+}
+
 export const VIDNEST_PROVIDERS: ProviderTask[] = [
   {
     id: 'vn-flixhq',

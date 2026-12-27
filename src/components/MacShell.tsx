@@ -1,23 +1,41 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { AnimatePresence, motion, useMotionValue, animate } from 'motion/react';
 import {
+  Check,
+  Compass,
   Crown,
+  FileText,
   Film,
+  FolderOpen,
   Gamepad2,
+  Grid2x2,
+  Heart,
+  Image as ImageIcon,
+  Layers,
+  LayoutGrid,
+  Library,
   LogOut,
   LucideIcon,
   Maximize2,
   MessageCircle,
   MessageSquare,
   Minimize2,
-  Minus,
   Moon,
   Music,
+  PanelLeft,
+  PanelRight,
+  Pencil,
+  Play,
+  RefreshCw,
+  RotateCcw,
   Search,
   Settings,
   Shield,
   Sliders,
+  SlidersHorizontal,
+  Star,
   Sun,
+  Trash2,
   Tv,
   User,
   UserCog,
@@ -25,37 +43,96 @@ import {
 } from 'lucide-react';
 import { FrostHubLogo } from './FrostHubLogo';
 import { DeviceStatusWidget } from './DeviceStatusWidget';
-import { FloatingDock, type FloatingDockItem } from './ui/floating-dock';
+import { MorphingDockWidget } from './MorphingDockWidget';
+import { Dock, DockIcon } from './ui/dock';
+import { type FloatingDockItem } from './ui/floating-dock';
+import { WindowsContextMenu, type WindowsContextMenuState } from './WindowsContextMenu';
 import { Separator } from './ui/separator';
+import {
+  AnimatedTooltip,
+  BackgroundGradient,
+  FocusCards,
+  HoverEffect,
+  MagneticButton,
+  type FocusCardItem,
+  type HoverEffectItem,
+} from './aceternity';
 import { popoverVariants } from '../utils/animations';
 import type { AppTab, NavigationProps } from './AppSidebar';
+import type { GameItem } from '../types/game';
+
+export interface OSWindowTab {
+  id: string;
+  app: AppTab;
+  section?: string;
+}
+
+export interface OSWindow {
+  id: string;
+  tabs: OSWindowTab[];
+  activeTabId: string;
+  zIndex: number;
+  minimized: boolean;
+  maximized: boolean;
+  pos: { x: number; y: number };
+  size: { w: number; h: number };
+  layoutNonce: number;
+}
+
+export interface AppLaunchRequest {
+  app: AppTab;
+  musicSection?: 'discover' | 'library';
+}
 
 interface NavEntry {
   id: AppTab;
   label: string;
   shortLabel: string;
   icon: LucideIcon;
+  accent: string;
+  description: string;
   modOnly?: boolean;
   adminOnly?: boolean;
 }
 
-const APP_ENTRIES: NavEntry[] = [
-  { id: 'games', label: 'Games', shortLabel: 'Games', icon: Gamepad2 },
-  { id: 'movies', label: 'Movies & Shows', shortLabel: 'Movies', icon: Film },
-  { id: 'music', label: 'Music', shortLabel: 'Music', icon: Music },
-  { id: 'tv', label: 'Live TV', shortLabel: 'TV', icon: Tv },
-  { id: 'chat', label: 'Community', shortLabel: 'Chat', icon: MessageSquare },
-  { id: 'assistant', label: 'Assistant', shortLabel: 'Assistant', icon: MessageCircle },
-  { id: 'mod', label: 'Moderation', shortLabel: 'Mod', icon: Shield, modOnly: true },
-  { id: 'ranks', label: 'Ranks', shortLabel: 'Ranks', icon: UserCog, adminOnly: true },
+export const APP_ENTRIES: NavEntry[] = [
+  { id: 'games', label: 'Games', shortLabel: 'Games', icon: Gamepad2, accent: '#3b82f6', description: 'Arcade & web games' },
+  { id: 'movies', label: 'Movies & Shows', shortLabel: 'Movies', icon: Film, accent: '#8b5cf6', description: 'Watch movies & series' },
+  { id: 'music', label: 'Music', shortLabel: 'Music', icon: Music, accent: '#ec4899', description: 'Discover, library & lyrics' },
+  { id: 'files', label: 'Files', shortLabel: 'Files', icon: FolderOpen, accent: '#0284c7', description: 'Uploads & downloaded files' },
+  { id: 'notepad', label: 'Notepad', shortLabel: 'Notepad', icon: FileText, accent: '#3b82f6', description: 'Text editor & notes' },
+  { id: 'tv', label: 'Live TV', shortLabel: 'Live TV', icon: Tv, accent: '#0ea5e9', description: 'Live channels & guide' },
+  { id: 'chat', label: 'Community', shortLabel: 'Chat', icon: MessageSquare, accent: '#10b981', description: 'Chat & voice rooms' },
+  { id: 'assistant', label: 'Assistant', shortLabel: 'Assistant', icon: MessageCircle, accent: '#f59e0b', description: 'Quick answers & help' },
+  { id: 'mod', label: 'Moderation', shortLabel: 'Mod', icon: Shield, accent: '#ef4444', description: 'Moderation tools', modOnly: true },
+  { id: 'ranks', label: 'Ranks', shortLabel: 'Ranks', icon: UserCog, accent: '#eab308', description: 'Roles & permissions', adminOnly: true },
 ];
 
-export function getTabTitle(tab: AppTab, isAdmin?: boolean, isHeadAdmin?: boolean): string {
-  if (tab === 'mod' && (isAdmin || isHeadAdmin)) return 'Admin';
-  return APP_ENTRIES.find((e) => e.id === tab)?.label || 'Frosted';
+export function getAppMeta(tab: AppTab, isAdmin?: boolean, isHeadAdmin?: boolean): NavEntry {
+  const base = APP_ENTRIES.find((e) => e.id === tab) || APP_ENTRIES[0];
+  if (tab === 'mod' && (isAdmin || isHeadAdmin)) {
+    return { ...base, label: 'Admin', shortLabel: 'Admin' };
+  }
+  return base;
 }
 
-function getVisibleEntries(
+export function getTabTitle(tab: AppTab, isAdmin?: boolean, isHeadAdmin?: boolean): string {
+  return getAppMeta(tab, isAdmin, isHeadAdmin).label;
+}
+
+export function getWindowTabDisplayTitle(
+  tab: OSWindowTab,
+  isAdmin?: boolean,
+  isHeadAdmin?: boolean
+): string {
+  const base = getAppMeta(tab.app, isAdmin, isHeadAdmin).shortLabel;
+  if (tab.app === 'music' && tab.section) {
+    return `${base} · ${tab.section}`;
+  }
+  return base;
+}
+
+export function getVisibleEntries(
   disabledTabs: AppTab[] = [],
   isModerator = false,
   isAdmin = false,
@@ -76,51 +153,87 @@ function getRankLabel(userRank?: NavigationProps['userRank']): string | null {
   return null;
 }
 
-interface MacMenuBarProps extends NavigationProps {
-  windowOpen: boolean;
-  windowMinimized: boolean;
-  onRestoreWindow: () => void;
-  onCloseWindow: () => void;
+function useLiveClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const timeStr = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const shortDateStr = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  const fullDateStr = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+  return { timeStr, shortDateStr, fullDateStr };
 }
 
+interface MacMenuBarProps extends NavigationProps {
+  windows: OSWindow[];
+  focusedWindowId: string | null;
+  activeMusicTrack: { title: string; artist: string } | null;
+  onFocusWindow: (windowId: string) => void;
+  onOpenApp: (req: AppLaunchRequest) => void;
+  onMinimizeWindow: (windowId: string) => void;
+  onCloseWindow: (windowId: string) => void;
+  onCloseAllWindows: () => void;
+  onShowDesktop: () => void;
+  onTileWindows: () => void;
+  onCascadeWindows: () => void;
+  onSnapWindowLeft?: (windowId: string) => void;
+  onSnapWindowRight?: (windowId: string) => void;
+  onToggleMissionControl: () => void;
+  onToggleMaximizeFocused: () => void;
+}
+
+type OpenMenuId = 'frosted' | 'file' | 'view' | 'window' | 'control' | null;
+
 /**
- * Authentic slim macOS top menu bar (28px).
+ * Authentic top menu bar (28px) with interactive menus, live clock, and Control Center popover.
  */
 export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
   const {
-    currentTab,
-    onGoHome,
-    showFavoritesOnly,
-    onToggleFavoritesOnly,
     theme,
     onToggleTheme,
     onOpenThemeSelector,
     onOpenStartupConfig,
+    onOpenProfileSettings,
     onOpenCommandPalette,
+    disabledTabs = [],
     frostedAccount,
     onOpenAuthModal,
     onFrostedSignOut,
-    isAdmin,
-    isHeadAdmin,
+    isModerator = false,
+    isAdmin = false,
+    isHeadAdmin = false,
     userRank,
-    windowOpen,
-    windowMinimized,
-    onRestoreWindow,
+    windows,
+    focusedWindowId,
+    activeMusicTrack,
+    onFocusWindow,
+    onOpenApp,
+    onMinimizeWindow,
     onCloseWindow,
+    onCloseAllWindows,
+    onShowDesktop,
+    onTileWindows,
+    onCascadeWindows,
+    onSnapWindowLeft,
+    onSnapWindowRight,
+    onToggleMissionControl,
+    onToggleMaximizeFocused,
   } = props;
 
-  const [accountOpen, setAccountOpen] = useState(false);
-  const accountRef = useRef<HTMLDivElement | null>(null);
+  const [openMenu, setOpenMenu] = useState<OpenMenuId>(null);
+  const barRef = useRef<HTMLElement | null>(null);
+  const { timeStr, shortDateStr } = useLiveClock();
 
   useEffect(() => {
-    if (!accountOpen) return;
+    if (!openMenu) return;
     const onOutside = (e: MouseEvent) => {
-      if (accountRef.current && !accountRef.current.contains(e.target as Node)) {
-        setAccountOpen(false);
+      if (barRef.current && !barRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setAccountOpen(false);
+      if (e.key === 'Escape') setOpenMenu(null);
     };
     document.addEventListener('mousedown', onOutside);
     window.addEventListener('keydown', onKey);
@@ -128,190 +241,650 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
       document.removeEventListener('mousedown', onOutside);
       window.removeEventListener('keydown', onKey);
     };
-  }, [accountOpen]);
+  }, [openMenu]);
 
-  const activeTitle =
-    !windowOpen || windowMinimized
-      ? 'Frosted'
-      : getTabTitle(currentTab, isAdmin, isHeadAdmin);
+  const focusedWindow = windows.find((w) => w.id === focusedWindowId && !w.minimized) || null;
+  const focusedTab = focusedWindow?.tabs.find((t) => t.id === focusedWindow.activeTabId) || null;
+  const activeTitle = focusedTab
+    ? getWindowTabDisplayTitle(focusedTab, isAdmin, isHeadAdmin)
+    : 'Desktop';
+  const visibleApps = getVisibleEntries(disabledTabs, isModerator, isAdmin, isHeadAdmin);
+  const openCount = windows.length;
   const rankLabel = getRankLabel(userRank);
+
+  const toggleMenu = (id: OpenMenuId) => setOpenMenu((prev) => (prev === id ? null : id));
+  const closeAndRun = (fn: () => void) => {
+    setOpenMenu(null);
+    fn();
+  };
+
+  const controlQuickApps: HoverEffectItem[] = visibleApps.slice(0, 6).map((entry) => {
+    const Icon = entry.icon;
+    const isRunning = windows.some((w) => w.tabs.some((t) => t.app === entry.id));
+    return {
+      id: `cc-${entry.id}`,
+      title: entry.shortLabel,
+      icon: <Icon />,
+      active: isRunning,
+      onClick: () => closeAndRun(() => onOpenApp({ app: entry.id })),
+    };
+  });
+
+  const menuBtnClass = (active: boolean) =>
+    `px-2 py-0.5 rounded text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+      active
+        ? 'bg-black/[0.1] dark:bg-white/[0.14] text-zinc-950 dark:text-white'
+        : 'text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-zinc-950 dark:hover:text-white'
+    }`;
+
+  const menuItemClass =
+    'w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--brand-blue)] hover:text-white transition-colors cursor-pointer text-left group/mi';
 
   return (
     <header
-      aria-label="macOS menu bar"
-      className="relative z-[300] h-7 shrink-0 px-3 flex items-center justify-between gap-3 border-b border-black/[0.08] dark:border-white/[0.07] bg-white/80 dark:bg-[#111216]/80 text-zinc-900 dark:text-zinc-100 select-none text-[12px]"
+      ref={barRef}
+      aria-label="Desktop menu bar"
+      className="relative z-[450] h-7 shrink-0 px-2.5 sm:px-3 flex items-center justify-between gap-2 border-b border-black/[0.08] dark:border-white/[0.08] bg-white/82 dark:bg-[#0f1117]/84 backdrop-blur-xl text-zinc-900 dark:text-zinc-100 select-none text-[12px]"
     >
-      {/* Left: Brand + Active App + Concise Menus */}
-      <div className="flex items-center gap-2.5 min-w-0">
-        <button
-          type="button"
-          onClick={() => {
-            if (windowMinimized) onRestoreWindow();
-            else if (windowOpen) onCloseWindow();
-            else onGoHome();
-          }}
-          title={windowOpen && !windowMinimized ? 'Show desktop' : 'Frosted'}
-          aria-label="Frosted home"
-          className="cursor-pointer flex items-center shrink-0 opacity-90 hover:opacity-100 transition-opacity"
-        >
-          <FrostHubLogo size="sm" />
-        </button>
-
-        <button
-          type="button"
-          onClick={windowMinimized ? onRestoreWindow : undefined}
-          className="font-semibold tracking-tight text-zinc-950 dark:text-white truncate cursor-pointer text-[12px]"
-        >
-          {activeTitle}
-        </button>
-
-        <nav aria-label="Menu bar" className="hidden md:flex items-center gap-0.5 ml-0.5">
+      {/* Left: Brand Menu + Active App + Classic Menus */}
+      <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
+        {/* Frosted Apple-style Menu */}
+        <div className="relative">
           <button
             type="button"
-            onClick={onOpenStartupConfig}
-            className="px-2 py-0.5 rounded text-[12px] font-medium text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer"
+            onClick={() => toggleMenu('frosted')}
+            aria-haspopup="menu"
+            aria-expanded={openMenu === 'frosted'}
+            aria-label="Frosted menu"
+            className={`px-1.5 py-0.5 rounded flex items-center shrink-0 cursor-pointer transition-colors ${
+              openMenu === 'frosted'
+                ? 'bg-black/[0.1] dark:bg-white/[0.14]'
+                : 'hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
+            }`}
           >
-            Settings
+            <FrostHubLogo size="sm" />
           </button>
-        </nav>
-      </div>
-
-      {/* Right: Spotlight + Theme + Status + Account */}
-      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-        {onOpenCommandPalette && (
-          <button
-            type="button"
-            onClick={onOpenCommandPalette}
-            title="Spotlight (⌘K)"
-            aria-label="Spotlight"
-            className="h-5.5 px-1.5 rounded flex items-center gap-1 text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer"
-          >
-            <Search className="w-3.5 h-3.5" />
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
-          aria-label="Toggle theme"
-          className="w-5.5 h-5.5 rounded flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer"
-        >
-          {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenStartupConfig}
-          title="Settings"
-          aria-label="Settings"
-          className="md:hidden w-5.5 h-5.5 rounded flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
-        >
-          <Settings className="w-3.5 h-3.5" />
-        </button>
-
-        <div className="hidden sm:flex items-center">
-          <DeviceStatusWidget placement="bottom-right" />
-        </div>
-
-        <div ref={accountRef} className="relative">
-          {frostedAccount ? (
-            <button
-              type="button"
-              onClick={() => setAccountOpen((v) => !v)}
-              aria-haspopup="menu"
-              aria-expanded={accountOpen}
-              className="h-5.5 px-1.5 rounded flex items-center gap-1.5 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
-            >
-              {frostedAccount.avatarUrl ? (
-                <img
-                  src={frostedAccount.avatarUrl}
-                  alt={frostedAccount.displayName || frostedAccount.username}
-                  className="w-4 h-4 rounded-full object-cover"
-                />
-              ) : (
-                <span
-                  className="w-4 h-4 rounded-full text-white text-[9.5px] font-semibold flex items-center justify-center"
-                  style={{ backgroundColor: frostedAccount.avatarColor || 'var(--brand-blue)' }}
-                >
-                  {(frostedAccount.displayName || frostedAccount.username).charAt(0).toUpperCase()}
-                </span>
-              )}
-              <span className="hidden sm:inline text-[11.5px] font-medium max-w-[96px] truncate">
-                {frostedAccount.displayName || frostedAccount.username}
-              </span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onOpenAuthModal?.('login')}
-              className="h-5 px-2 rounded text-[11.5px] font-medium text-zinc-800 dark:text-zinc-200 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
-            >
-              Sign in
-            </button>
-          )}
 
           <AnimatePresence>
-            {accountOpen && frostedAccount && (
+            {openMenu === 'frosted' && (
               <motion.div
                 role="menu"
                 variants={popoverVariants}
                 initial="hidden"
                 animate="visible"
                 exit="exit"
-                className="absolute right-0 top-full mt-1.5 w-48 p-1.5 rounded-xl border border-[var(--border)] bg-[var(--background)] shadow-2xl z-[400]"
+                className="absolute left-0 top-full mt-1 w-52 p-1.5 rounded-xl border border-black/10 dark:border-white/[0.12] bg-white/95 dark:bg-[#171a23]/95 backdrop-blur-xl shadow-2xl z-[500]"
               >
-                <div className="px-2 py-1.5 mb-0.5">
-                  <p className="text-[12.5px] font-semibold text-[var(--foreground)] truncate">
-                    {frostedAccount.displayName || frostedAccount.username}
-                  </p>
-                  <p className="text-[11px] text-[var(--muted-foreground)] truncate">
-                    @{frostedAccount.username}
-                    {rankLabel ? ` · ${rankLabel}` : ''}
-                  </p>
-                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => closeAndRun(onOpenStartupConfig)}
+                  className={menuItemClass}
+                >
+                  <span>System Settings…</span>
+                  <span className="text-[10.5px] opacity-60">⌘,</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => closeAndRun(onOpenThemeSelector)}
+                  className={menuItemClass}
+                >
+                  <span>Change Wallpaper…</span>
+                </button>
                 <Separator className="my-1" />
                 <button
                   type="button"
                   role="menuitem"
-                  onClick={() => {
-                    setAccountOpen(false);
-                    onOpenAuthModal?.('login');
-                  }}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--secondary)] transition-colors cursor-pointer"
+                  onClick={() => closeAndRun(onToggleMissionControl)}
+                  className={menuItemClass}
                 >
-                  <User className="w-3.5 h-3.5 text-[var(--muted-foreground)]" />
-                  <span>Switch account</span>
+                  <span>Mission Control</span>
+                  <span className="text-[10.5px] opacity-60">F3</span>
                 </button>
                 <button
                   type="button"
                   role="menuitem"
-                  onClick={() => {
-                    setAccountOpen(false);
-                    onOpenStartupConfig();
-                  }}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--secondary)] transition-colors cursor-pointer"
+                  onClick={() => closeAndRun(onShowDesktop)}
+                  className={menuItemClass}
                 >
-                  <Sliders className="w-3.5 h-3.5 text-[var(--muted-foreground)]" />
-                  <span>Preferences</span>
+                  <span>Show Desktop</span>
                 </button>
-                {onFrostedSignOut && (
-                  <>
-                    <Separator className="my-1" />
+                <Separator className="my-1" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={openCount === 0}
+                  onClick={() => closeAndRun(onCloseAllWindows)}
+                  className={`${menuItemClass} disabled:opacity-40 disabled:pointer-events-none`}
+                >
+                  <span>Close All Windows</span>
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Active App / Window Name */}
+        <button
+          type="button"
+          onClick={() => (focusedWindow ? toggleMenu('window') : onToggleMissionControl())}
+          className="px-1.5 py-0.5 font-semibold tracking-tight text-zinc-950 dark:text-white truncate cursor-pointer text-[12px] max-w-[140px] sm:max-w-[220px] whitespace-nowrap"
+        >
+          {activeTitle}
+        </button>
+
+        {/* Desktop Classic Menus */}
+        <nav aria-label="Menu bar" className="hidden md:flex items-center gap-0.5 ml-0.5">
+          {/* File Menu */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => toggleMenu('file')}
+              aria-haspopup="menu"
+              aria-expanded={openMenu === 'file'}
+              className={menuBtnClass(openMenu === 'file')}
+            >
+              File
+            </button>
+            <AnimatePresence>
+              {openMenu === 'file' && (
+                <motion.div
+                  role="menu"
+                  variants={popoverVariants}
+                  initial="hidden"
+                  animate="visible"
+                  exit="exit"
+                  className="absolute left-0 top-full mt-1 w-56 p-1.5 rounded-xl border border-black/10 dark:border-white/[0.12] bg-white/95 dark:bg-[#171a23]/95 backdrop-blur-xl shadow-2xl z-[500]"
+                >
+                  <div className="px-2.5 py-1 text-[10.5px] font-semibold text-zinc-400 dark:text-zinc-500">
+                    Open Window
+                  </div>
+                  {visibleApps.map((entry) => {
+                    const Icon = entry.icon;
+                    return (
+                      <button
+                        key={`file-open-${entry.id}`}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => closeAndRun(() => onOpenApp({ app: entry.id }))}
+                        className={menuItemClass}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Icon className="w-3.5 h-3.5 opacity-75" />
+                          <span>{entry.label}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                  <Separator className="my-1" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() =>
+                      closeAndRun(() => onOpenApp({ app: 'music', musicSection: 'discover' }))
+                    }
+                    className={menuItemClass}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Compass className="w-3.5 h-3.5 opacity-75" />
+                      <span>Music — Discover</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() =>
+                      closeAndRun(() => onOpenApp({ app: 'music', musicSection: 'library' }))
+                    }
+                    className={menuItemClass}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Library className="w-3.5 h-3.5 opacity-75" />
+                      <span>Music — Library</span>
+                    </span>
+                  </button>
+                  {focusedWindow && (
+                    <>
+                      <Separator className="my-1" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => closeAndRun(() => onCloseWindow(focusedWindow.id))}
+                        className={menuItemClass}
+                      >
+                        <span>Close Window</span>
+                        <span className="text-[10.5px] opacity-60">Esc</span>
+                      </button>
+                    </>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* View Menu */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => toggleMenu('view')}
+              aria-haspopup="menu"
+              aria-expanded={openMenu === 'view'}
+              className={menuBtnClass(openMenu === 'view')}
+            >
+              View
+            </button>
+            <AnimatePresence>
+              {openMenu === 'view' && (
+                <motion.div
+                  role="menu"
+                  variants={popoverVariants}
+                  initial="hidden"
+                  animate="visible"
+                  exit="exit"
+                  className="absolute left-0 top-full mt-1 w-52 p-1.5 rounded-xl border border-black/10 dark:border-white/[0.12] bg-white/95 dark:bg-[#171a23]/95 backdrop-blur-xl shadow-2xl z-[500]"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => closeAndRun(onToggleTheme)}
+                    className={menuItemClass}
+                  >
+                    <span>{theme === 'dark' ? 'Light Appearance' : 'Dark Appearance'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => closeAndRun(onToggleMissionControl)}
+                    className={menuItemClass}
+                  >
+                    <span>Mission Control</span>
+                    <span className="text-[10.5px] opacity-60">F3</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={!focusedWindow}
+                    onClick={() => closeAndRun(onToggleMaximizeFocused)}
+                    className={`${menuItemClass} disabled:opacity-40 disabled:pointer-events-none`}
+                  >
+                    <span>{focusedWindow?.maximized ? 'Exit Full Screen' : 'Enter Full Screen'}</span>
+                  </button>
+                  <Separator className="my-1" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={openCount < 2}
+                    onClick={() => closeAndRun(onTileWindows)}
+                    className={`${menuItemClass} disabled:opacity-40 disabled:pointer-events-none`}
+                  >
+                    <span>Tile Windows</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={openCount < 2}
+                    onClick={() => closeAndRun(onCascadeWindows)}
+                    className={`${menuItemClass} disabled:opacity-40 disabled:pointer-events-none`}
+                  >
+                    <span>Cascade Windows</span>
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* Window Menu */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => toggleMenu('window')}
+              aria-haspopup="menu"
+              aria-expanded={openMenu === 'window'}
+              className={menuBtnClass(openMenu === 'window')}
+            >
+              Window{openCount > 0 ? ` (${openCount})` : ''}
+            </button>
+            <AnimatePresence>
+              {openMenu === 'window' && (
+                <motion.div
+                  role="menu"
+                  variants={popoverVariants}
+                  initial="hidden"
+                  animate="visible"
+                  exit="exit"
+                  className="absolute left-0 top-full mt-1 w-60 p-1.5 rounded-xl border border-black/10 dark:border-white/[0.12] bg-white/95 dark:bg-[#171a23]/95 backdrop-blur-xl shadow-2xl z-[500]"
+                >
+                  {focusedWindow && (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => closeAndRun(() => onMinimizeWindow(focusedWindow.id))}
+                        className={menuItemClass}
+                      >
+                        <span>Minimize</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => closeAndRun(onToggleMaximizeFocused)}
+                        className={menuItemClass}
+                      >
+                        <span>{focusedWindow.maximized ? 'Restore Size' : 'Maximize'}</span>
+                      </button>
+                      {onSnapWindowLeft && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => closeAndRun(() => onSnapWindowLeft(focusedWindow.id))}
+                          className={menuItemClass}
+                        >
+                          <span>Snap Window Left</span>
+                        </button>
+                      )}
+                      {onSnapWindowRight && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => closeAndRun(() => onSnapWindowRight(focusedWindow.id))}
+                          className={menuItemClass}
+                        >
+                          <span>Snap Window Right</span>
+                        </button>
+                      )}
+                      <Separator className="my-1" />
+                    </>
+                  )}
+                  <div className="px-2.5 py-1 text-[10.5px] font-semibold text-zinc-400 dark:text-zinc-500">
+                    Open Windows
+                  </div>
+                  {windows.length === 0 ? (
+                    <div className="px-2.5 py-2 text-[11.5px] text-zinc-500 dark:text-zinc-400">
+                      No open windows
+                    </div>
+                  ) : (
+                    windows.map((win) => {
+                      const tab = win.tabs.find((t) => t.id === win.activeTabId) || win.tabs[0];
+                      if (!tab) return null;
+                      const label = getWindowTabDisplayTitle(tab, isAdmin, isHeadAdmin);
+                      const isFocused = win.id === focusedWindowId && !win.minimized;
+                      return (
+                        <button
+                          key={`win-menu-${win.id}`}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => closeAndRun(() => onFocusWindow(win.id))}
+                          className={menuItemClass}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <Check
+                              className={`w-3.5 h-3.5 shrink-0 ${
+                                isFocused ? 'opacity-100' : 'opacity-0'
+                              }`}
+                            />
+                            <span className="truncate">{label}</span>
+                          </span>
+                          {win.minimized && (
+                            <span className="text-[10px] opacity-60 shrink-0">Min</span>
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                  <Separator className="my-1" />
+                  <div className="px-2.5 py-1 text-[10.5px] font-semibold text-zinc-400 dark:text-zinc-500">
+                    Open New Window
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 px-1">
+                    {visibleApps.slice(0, 6).map((entry) => (
+                      <button
+                        key={`win-newwin-${entry.id}`}
+                        type="button"
+                        onClick={() => closeAndRun(() => onOpenApp({ app: entry.id }))}
+                        className="px-2 py-1 rounded-md text-[11px] font-medium text-zinc-700 dark:text-zinc-200 hover:bg-[var(--brand-blue)] hover:text-white transition-colors cursor-pointer truncate text-left"
+                      >
+                        {entry.shortLabel}
+                      </button>
+                    ))}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </nav>
+      </div>
+
+      {/* Right: Mission Control + Spotlight + Status + Control Center + Clock */}
+      <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+        <AnimatedTooltip label="Mission Control" shortcut="F3" placement="bottom">
+          <button
+            type="button"
+            onClick={() => {
+              setOpenMenu(null);
+              onToggleMissionControl();
+            }}
+            aria-label="Mission Control"
+            className="h-5.5 px-1.5 rounded flex items-center gap-1 text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer"
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+            {openCount > 0 && (
+              <span className="text-[10.5px] font-semibold tabular-nums">{openCount}</span>
+            )}
+          </button>
+        </AnimatedTooltip>
+
+        {onOpenCommandPalette && (
+          <AnimatedTooltip label="Spotlight" shortcut="⌘K" placement="bottom">
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                onOpenCommandPalette();
+              }}
+              aria-label="Spotlight"
+              className="h-5.5 px-1.5 rounded flex items-center text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer"
+            >
+              <Search className="w-3.5 h-3.5" />
+            </button>
+          </AnimatedTooltip>
+        )}
+
+        <div className="hidden sm:flex items-center">
+          <DeviceStatusWidget placement="bottom-right" />
+        </div>
+
+        {/* Control Center & Account Trigger */}
+        <div className="relative flex items-center">
+          <button
+            type="button"
+            onClick={() => toggleMenu('control')}
+            aria-haspopup="dialog"
+            aria-expanded={openMenu === 'control'}
+            aria-label="Control Center"
+            className={`h-5.5 px-1.5 rounded flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              openMenu === 'control'
+                ? 'bg-black/[0.1] dark:bg-white/[0.14] text-zinc-950 dark:text-white'
+                : 'text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline text-[11.5px] font-medium tabular-nums">
+              {shortDateStr}
+            </span>
+            <span className="text-[11.5px] font-semibold tabular-nums">{timeStr}</span>
+          </button>
+
+          <AnimatePresence>
+            {openMenu === 'control' && (
+              <motion.div
+                role="dialog"
+                aria-label="Control Center"
+                variants={popoverVariants}
+                initial="hidden"
+                animate="visible"
+                exit="exit"
+                className="absolute right-0 top-full mt-1.5 w-[312px] z-[520]"
+              >
+                <BackgroundGradient className="p-3.5 space-y-3 shadow-2xl">
+                  {/* Account Row */}
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-black/[0.07] dark:border-white/[0.08]">
+                    {frostedAccount ? (
+                      <button
+                        type="button"
+                        onClick={() => closeAndRun(() => (onOpenProfileSettings ? onOpenProfileSettings() : onOpenStartupConfig()))}
+                        title="Customize profile"
+                        className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-lg -m-1 p-1 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+                      >
+                        {frostedAccount.avatarUrl ? (
+                          <img
+                            src={frostedAccount.avatarUrl}
+                            alt={frostedAccount.displayName || frostedAccount.username}
+                            className="w-8 h-8 rounded-full object-cover shrink-0"
+                          />
+                        ) : (
+                          <span
+                            className="w-8 h-8 rounded-full text-white text-xs font-semibold flex items-center justify-center shrink-0"
+                            style={{ backgroundColor: frostedAccount.avatarColor || 'var(--brand-blue)' }}
+                          >
+                            {(frostedAccount.displayName || frostedAccount.username).charAt(0).toUpperCase()}
+                          </span>
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-[12.5px] font-semibold text-zinc-900 dark:text-white truncate">
+                            {frostedAccount.displayName || frostedAccount.username}
+                          </p>
+                          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                            @{frostedAccount.username}
+                            {rankLabel ? ` · ${rankLabel}` : ''}
+                          </p>
+                        </div>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => closeAndRun(() => onOpenAuthModal?.('login'))}
+                        className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--brand-blue)] hover:underline cursor-pointer"
+                      >
+                        <User className="w-4 h-4" />
+                        <span>Sign in to Frosted</span>
+                      </button>
+                    )}
+                    {frostedAccount && onFrostedSignOut && (
+                      <button
+                        type="button"
+                        title="Sign out"
+                        aria-label="Sign out"
+                        onClick={() => closeAndRun(onFrostedSignOut)}
+                        className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Quick System Toggles */}
+                  <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setAccountOpen(false);
-                        onFrostedSignOut();
-                      }}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-[12px] font-medium text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                      onClick={onToggleTheme}
+                      className="flex items-center gap-2.5 p-2.5 rounded-xl border border-black/[0.08] dark:border-white/[0.1] bg-black/[0.03] dark:bg-white/[0.05] hover:border-[var(--brand-blue)]/50 transition-colors cursor-pointer text-left"
                     >
-                      <LogOut className="w-3.5 h-3.5" />
-                      <span>Sign out</span>
+                      <span className="w-7 h-7 rounded-full bg-[var(--brand-blue)] text-white flex items-center justify-center shrink-0">
+                        {theme === 'dark' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-[12px] font-semibold text-zinc-900 dark:text-white truncate">
+                          {theme === 'dark' ? 'Dark' : 'Light'}
+                        </div>
+                        <div className="text-[10.5px] text-zinc-500 dark:text-zinc-400">Appearance</div>
+                      </div>
                     </button>
-                  </>
-                )}
+
+                    <button
+                      type="button"
+                      onClick={() => closeAndRun(onOpenThemeSelector)}
+                      className="flex items-center gap-2.5 p-2.5 rounded-xl border border-black/[0.08] dark:border-white/[0.1] bg-black/[0.03] dark:bg-white/[0.05] hover:border-[var(--brand-blue)]/50 transition-colors cursor-pointer text-left"
+                    >
+                      <span className="w-7 h-7 rounded-full bg-indigo-500 text-white flex items-center justify-center shrink-0">
+                        <ImageIcon className="w-3.5 h-3.5" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-[12px] font-semibold text-zinc-900 dark:text-white truncate">
+                          Wallpaper
+                        </div>
+                        <div className="text-[10.5px] text-zinc-500 dark:text-zinc-400">Customize</div>
+                      </div>
+                    </button>
+                  </div>
+
+                  {/* Now Playing Mini Strip */}
+                  {activeMusicTrack && (
+                    <button
+                      type="button"
+                      onClick={() => closeAndRun(() => onOpenApp({ app: 'music' }))}
+                      className="w-full flex items-center gap-2.5 p-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.07] dark:border-white/[0.08] hover:border-[var(--brand-blue)]/45 transition-colors cursor-pointer text-left"
+                    >
+                      <span className="w-8 h-8 rounded-lg bg-pink-500/18 text-pink-500 flex items-center justify-center shrink-0">
+                        <Music className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[12px] font-semibold text-zinc-900 dark:text-white truncate">
+                          {activeMusicTrack.title}
+                        </div>
+                        <div className="text-[10.5px] text-zinc-500 dark:text-zinc-400 truncate">
+                          {activeMusicTrack.artist}
+                        </div>
+                      </div>
+                    </button>
+                  )}
+
+                  {/* Quick App Launch Grid (Aceternity HoverEffect) */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1 px-0.5">
+                      <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                        Open Apps
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => closeAndRun(onToggleMissionControl)}
+                        className="text-[11px] font-medium text-[var(--brand-blue)] hover:underline cursor-pointer"
+                      >
+                        Overview ({openCount})
+                      </button>
+                    </div>
+                    <HoverEffect items={controlQuickApps} compact layoutId="cc-hover-apps" />
+                  </div>
+
+                  {/* Window Arrange + Settings */}
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-black/[0.07] dark:border-white/[0.08]">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={openCount < 2}
+                        onClick={() => closeAndRun(onTileWindows)}
+                        className="px-2 py-1 rounded-md text-[11px] font-medium text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] disabled:opacity-40 cursor-pointer"
+                      >
+                        Tile
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => closeAndRun(onShowDesktop)}
+                        className="px-2 py-1 rounded-md text-[11px] font-medium text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+                      >
+                        Desktop
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => closeAndRun(onOpenStartupConfig)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-black/[0.06] dark:bg-white/[0.1] hover:bg-black/[0.12] dark:hover:bg-white/[0.16] text-zinc-900 dark:text-white cursor-pointer"
+                    >
+                      <Sliders className="w-3 h-3" />
+                      <span>Settings</span>
+                    </button>
+                  </div>
+                </BackgroundGradient>
               </motion.div>
             )}
           </AnimatePresence>
@@ -322,79 +895,162 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
 });
 
 interface MacWindowProps {
-  title: string;
-  subtitle?: string;
-  maximized: boolean;
+  win: OSWindow;
+  focused: boolean;
+  isAdmin?: boolean;
+  isHeadAdmin?: boolean;
+  onFocus: () => void;
   onClose: () => void;
   onMinimize: () => void;
   onToggleMaximize: () => void;
+  onSnapLeft?: () => void;
+  onSnapRight?: () => void;
+  onTitlebarContextMenu?: (e: React.MouseEvent) => void;
+  onMoveCommit: (pos: { x: number; y: number }) => void;
+  onResizeCommit: (size: { w: number; h: number }) => void;
   children: React.ReactNode;
 }
 
 /**
- * Crisp draggable macOS application window with traffic-light controls (close, minimize, maximize).
+ * Draggable, resizable OS window with Windows 11 caption controls, edge-snap zones, and context menus.
  */
 export const MacWindow: React.FC<MacWindowProps> = ({
-  title,
-  subtitle,
-  maximized,
+  win,
+  focused,
+  isAdmin,
+  isHeadAdmin,
+  onFocus,
   onClose,
   onMinimize,
   onToggleMaximize,
+  onSnapLeft,
+  onSnapRight,
+  onTitlebarContextMenu,
+  onMoveCommit,
+  onResizeCommit,
   children,
 }) => {
-  const x = useMotionValue(0);
-  const y = useMotionValue(0);
+  const x = useMotionValue(win.pos.x);
+  const y = useMotionValue(win.pos.y);
   const [dragging, setDragging] = useState(false);
+  const [snapPreview, setSnapPreview] = useState<'left' | 'right' | 'top' | null>(null);
+  const snapPreviewRef = useRef<'left' | 'right' | 'top' | null>(null);
+  const [localSize, setLocalSize] = useState(win.size);
   const dragRef = useRef<{
     startX: number;
     startY: number;
     originX: number;
     originY: number;
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+  } | null>(null);
+  const resizeRef = useRef<{
+    startX: number;
+    startY: number;
+    originW: number;
+    originH: number;
   } | null>(null);
 
-  // Smoothly return window to (0, 0) whenever maximized so it fills edge-to-edge cleanly
+  const activeTab = win.tabs.find((t) => t.id === win.activeTabId) || win.tabs[0];
+  const windowMeta = activeTab ? getAppMeta(activeTab.app, isAdmin, isHeadAdmin) : null;
+  const WindowIcon = windowMeta?.icon;
+  const windowTitle = activeTab
+    ? getWindowTabDisplayTitle(activeTab, isAdmin, isHeadAdmin)
+    : 'Frosted';
+
+  // Sync external layout changes (Tile, Cascade, Snap Left/Right, Maximize/Restore) smoothly
   useEffect(() => {
-    if (maximized) {
+    if (win.maximized) {
       animate(x, 0, { type: 'spring', stiffness: 420, damping: 36 });
       animate(y, 0, { type: 'spring', stiffness: 420, damping: 36 });
+    } else {
+      animate(x, win.pos.x, { type: 'spring', stiffness: 420, damping: 36 });
+      animate(y, win.pos.y, { type: 'spring', stiffness: 420, damping: 36 });
+      setLocalSize(win.size);
     }
-  }, [maximized, x, y]);
+  }, [win.maximized, win.layoutNonce, win.pos.x, win.pos.y, win.size.w, win.size.h, x, y]);
 
   const handleTitlebarPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (maximized) return;
+    onFocus();
+    if (win.maximized) return;
     if (e.button !== 0) return;
-    // Don't start drag when clicking traffic-light controls
     if ((e.target as HTMLElement).closest('button')) return;
     e.preventDefault();
+    const curX = x.get();
+    const curY = y.get();
+    const wrapEl = windowWrapRef.current;
+    const parentEl = wrapEl?.parentElement;
+    let minX = -Math.max(200, window.innerWidth * 0.48);
+    let maxX = Math.max(200, window.innerWidth * 0.48);
+    let minY = -Math.max(80, window.innerHeight * 0.25);
+    let maxY = Math.max(120, window.innerHeight * 0.42);
+    if (wrapEl && parentEl) {
+      const wrapRect = wrapEl.getBoundingClientRect();
+      const parentRect = parentEl.getBoundingClientRect();
+      const restLeft = wrapRect.left - curX;
+      const restTop = wrapRect.top - curY;
+      minX = parentRect.left + 80 - wrapRect.width - restLeft;
+      maxX = Math.max(minX, parentRect.right - 80 - restLeft);
+      minY = parentRect.top - restTop;
+      maxY = Math.max(minY, parentRect.bottom - 44 - restTop);
+    }
     dragRef.current = {
       startX: e.clientX,
       startY: e.clientY,
-      originX: x.get(),
-      originY: y.get(),
+      originX: curX,
+      originY: curY,
+      minX,
+      maxX,
+      minY,
+      maxY,
     };
     setDragging(true);
+    snapPreviewRef.current = null;
+    setSnapPreview(null);
 
     const onMove = (ev: PointerEvent) => {
       const state = dragRef.current;
       if (!state) return;
-      const dx = ev.clientX - state.startX;
-      const dy = ev.clientY - state.startY;
-      // Keep window titlebar comfortably reachable on screen
-      const maxX = Math.max(120, window.innerWidth * 0.45);
-      const maxY = Math.max(100, window.innerHeight * 0.42);
-      const clampedX = Math.max(-maxX, Math.min(maxX, state.originX + dx));
-      const clampedY = Math.max(-maxY, Math.min(maxY, state.originY + dy));
+      const clampedX = Math.max(state.minX, Math.min(state.maxX, state.originX + (ev.clientX - state.startX)));
+      const clampedY = Math.max(state.minY, Math.min(state.maxY, state.originY + (ev.clientY - state.startY)));
       x.set(clampedX);
       y.set(clampedY);
+
+      let nextSnap: 'left' | 'right' | 'top' | null = null;
+      if (window.innerWidth >= 640 && Math.abs(ev.clientX - state.startX) + Math.abs(ev.clientY - state.startY) > 18) {
+        if (ev.clientX <= 16 && onSnapLeft) nextSnap = 'left';
+        else if (ev.clientX >= window.innerWidth - 16 && onSnapRight) nextSnap = 'right';
+        else if (ev.clientY <= 34) nextSnap = 'top';
+      }
+      if (nextSnap !== snapPreviewRef.current) {
+        snapPreviewRef.current = nextSnap;
+        setSnapPreview(nextSnap);
+      }
     };
 
     const onUp = () => {
+      const finalX = x.get();
+      const finalY = y.get();
+      const pendingSnap = snapPreviewRef.current;
+      snapPreviewRef.current = null;
+      setSnapPreview(null);
       dragRef.current = null;
       setDragging(false);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+
+      if (pendingSnap === 'left' && onSnapLeft) {
+        onSnapLeft();
+      } else if (pendingSnap === 'right' && onSnapRight) {
+        onSnapRight();
+      } else if (pendingSnap === 'top') {
+        onToggleMaximize();
+      } else {
+        onMoveCommit({ x: finalX, y: finalY });
+      }
     };
 
     window.addEventListener('pointermove', onMove);
@@ -402,168 +1058,870 @@ export const MacWindow: React.FC<MacWindowProps> = ({
     window.addEventListener('pointercancel', onUp);
   };
 
+  const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (win.maximized) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onFocus();
+    resizeRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      originW: localSize.w,
+      originH: localSize.h,
+    };
+
+    let latestW = localSize.w;
+    let latestH = localSize.h;
+
+    const onMove = (ev: PointerEvent) => {
+      const s = resizeRef.current;
+      if (!s) return;
+      const maxW = Math.max(480, window.innerWidth - 20);
+      const maxH = Math.max(360, window.innerHeight - 60);
+      latestW = Math.max(460, Math.min(maxW, s.originW + (ev.clientX - s.startX)));
+      latestH = Math.max(340, Math.min(maxH, s.originH + (ev.clientY - s.startY)));
+      setLocalSize({ w: latestW, h: latestH });
+    };
+
+    const onUp = () => {
+      resizeRef.current = null;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      onResizeCommit({ w: latestW, h: latestH });
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const windowWrapRef = useRef<HTMLDivElement | null>(null);
+  const [dockTarget, setDockTarget] = useState({ dx: 0, dy: 340 });
+
+  const computeDockTarget = useCallback(() => {
+    const wrap = windowWrapRef.current;
+    const appId = activeTab?.app;
+    if (!wrap) return;
+    const winRect = wrap.getBoundingClientRect();
+    const winCx = winRect.left + winRect.width / 2;
+    const winCy = winRect.top + winRect.height / 2;
+    const candidates = appId
+      ? Array.from(document.querySelectorAll<HTMLElement>(`[data-dock-id="${appId}"]`))
+      : [];
+    const visibleIcon = candidates.find((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+    if (visibleIcon) {
+      const ir = visibleIcon.getBoundingClientRect();
+      setDockTarget({
+        dx: ir.left + ir.width / 2 - winCx,
+        dy: ir.top + ir.height / 2 - winCy,
+      });
+    } else {
+      setDockTarget({
+        dx: window.innerWidth / 2 - winCx,
+        dy: window.innerHeight - 36 - winCy,
+      });
+    }
+  }, [activeTab?.app]);
+
+  useEffect(() => {
+    if (win.minimized) computeDockTarget();
+  }, [win.minimized, computeDockTarget]);
+
   return (
-    <motion.div
-      style={{ x, y }}
-      initial={{ opacity: 0, scale: 0.96 }}
-      animate={{ opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.9 }}
-      transition={{ type: 'spring', stiffness: 420, damping: 34, mass: 0.65 }}
-      className={`relative flex flex-col overflow-hidden bg-[var(--background)] shadow-[0_26px_80px_-18px_rgba(0,0,0,0.68)] transition-[border-radius,width,height] duration-200 ${
-        maximized
-          ? 'w-full h-full rounded-none border-0'
-          : 'w-[min(1260px,100%)] h-[min(780px,100%)] rounded-xl sm:rounded-2xl border border-black/15 dark:border-white/[0.11]'
-      }`}
-    >
-      {/* Clean macOS Window Titlebar (draggable when floating; no right-side expand button) */}
-      <div
-        onPointerDown={handleTitlebarPointerDown}
-        onDoubleClick={onToggleMaximize}
-        className={`group/titlebar relative h-10 shrink-0 px-3.5 flex items-center justify-between border-b border-black/[0.07] dark:border-white/[0.07] bg-zinc-100/95 dark:bg-[#14151a] select-none touch-none ${
-          maximized ? 'cursor-default' : dragging ? 'cursor-grabbing' : 'cursor-grab'
+    <>
+      <AnimatePresence>
+        {snapPreview && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.98 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.12 }}
+            style={{
+              position: 'fixed',
+              top: 34,
+              bottom: 76,
+              left: snapPreview === 'right' ? 'calc(50% + 6px)' : 10,
+              right: snapPreview === 'left' ? 'calc(50% + 6px)' : 10,
+              zIndex: win.zIndex + 2,
+            }}
+            className="pointer-events-none rounded-xl border-2 border-[var(--brand-blue)]/75 bg-[var(--brand-blue)]/14 backdrop-blur-sm shadow-2xl"
+          />
+        )}
+      </AnimatePresence>
+
+      <motion.div
+        ref={windowWrapRef}
+        onPointerDown={onFocus}
+        style={{
+          x: win.maximized ? 0 : x,
+          y: win.maximized ? 0 : y,
+          zIndex: win.zIndex,
+          width: win.maximized ? '100%' : `min(${localSize.w}px, calc(100vw - 16px))`,
+          height: win.maximized ? '100%' : `min(${localSize.h}px, calc(100dvh - 108px))`,
+          perspective: 1100,
+        }}
+        initial={false}
+        exit={{ opacity: 0, transition: { duration: 0.22 } }}
+        aria-hidden={win.minimized}
+        className={`absolute ${win.maximized ? 'inset-0' : ''} ${
+          win.minimized ? 'pointer-events-none' : 'pointer-events-auto'
         }`}
       >
-        {/* Classic traffic-light window controls */}
-        <div className="flex items-center gap-2 z-10">
+        {/* Inner macOS Open / Close / Genie Minimize-to-Dock Layer (isolated from drag motion values) */}
+        <motion.div
+          layout
+          style={{
+            transformOrigin: 'bottom center',
+            willChange: 'transform, opacity',
+          }}
+          initial={{ opacity: 0, scaleX: 0.72, scaleY: 0.72, y: 110, rotateX: 8 }}
+          animate={
+            win.minimized
+              ? {
+                  opacity: [1, 1, 0.85, 0],
+                  scaleX: [1, 0.86, 0.42, 0.14],
+                  scaleY: [1, 1.04, 0.54, 0.08],
+                  x: [0, dockTarget.dx * 0.14, dockTarget.dx * 0.62, dockTarget.dx],
+                  y: [0, 22, Math.max(120, dockTarget.dy * 0.58), Math.max(180, dockTarget.dy)],
+                  rotateX: [0, 10, 22, 28],
+                  transition: {
+                    duration: 0.42,
+                    times: [0, 0.25, 0.68, 1],
+                    ease: [0.42, 0, 0.22, 1],
+                  },
+                }
+              : {
+                  opacity: 1,
+                  scaleX: 1,
+                  scaleY: 1,
+                  x: 0,
+                  y: 0,
+                  rotateX: 0,
+                  transition: { type: 'spring', stiffness: 360, damping: 29, mass: 0.76 },
+                }
+          }
+          exit={{
+            opacity: 0,
+            scaleX: 0.78,
+            scaleY: 0.78,
+            y: 28,
+            rotateX: 4,
+            transition: { duration: 0.2, ease: [0.32, 0.72, 0, 1] },
+          }}
+          transition={{
+            layout: { type: 'spring', stiffness: 360, damping: 32, mass: 0.75 },
+          }}
+          className={`relative flex flex-col w-full h-full overflow-hidden bg-[var(--background)] transition-[border-radius,box-shadow,border-color] duration-150 ${
+            win.maximized
+              ? 'rounded-none border-0'
+              : `rounded-lg sm:rounded-xl border ${
+                  focused
+                    ? 'border-black/20 dark:border-white/[0.16] shadow-[0_32px_90px_-18px_rgba(0,0,0,0.72)]'
+                    : 'border-black/10 dark:border-white/[0.08] shadow-[0_14px_40px_-16px_rgba(0,0,0,0.45)]'
+                }`
+          }`}
+        >
+        {/* Window Titlebar with Windows 11 Caption Buttons (z-30 strictly above app content and overlays) */}
+        <div
+          onPointerDown={handleTitlebarPointerDown}
+          onDoubleClick={(e) => {
+            if (!(e.target as HTMLElement).closest('button')) onToggleMaximize();
+          }}
+          onContextMenu={(e) => {
+            if (onTitlebarContextMenu) {
+              e.preventDefault();
+              e.stopPropagation();
+              onTitlebarContextMenu(e);
+            }
+          }}
+          className={`group/titlebar relative z-30 h-9 shrink-0 pl-3 pr-0 flex items-center justify-between gap-2 border-b border-black/[0.07] dark:border-white/[0.07] select-none touch-none transition-colors ${
+            focused
+              ? 'bg-zinc-100/95 dark:bg-[#15171f]'
+              : 'bg-zinc-100/75 dark:bg-[#111319]'
+          } ${win.maximized ? 'cursor-default' : dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+        >
+        {/* Left Window Icon & Title */}
+        <div
+          className={`flex items-center gap-2 min-w-0 text-[12px] font-medium tracking-tight ${
+            focused ? 'text-zinc-900 dark:text-zinc-100' : 'text-zinc-500 dark:text-zinc-400'
+          }`}
+        >
+          {WindowIcon && <WindowIcon className="w-3.5 h-3.5 shrink-0 opacity-85" />}
+          <span className="truncate">{windowTitle}</span>
+        </div>
+
+        {/* Right Windows 11 Caption Buttons: Minimize, Maximize/Restore, Close */}
+        <div className="flex items-stretch h-full shrink-0">
           <button
             type="button"
-            onClick={onClose}
-            aria-label="Close window"
-            title="Close window"
-            className="w-3 h-3 rounded-full bg-[#ff5f57] border border-black/15 flex items-center justify-center cursor-pointer transition-transform active:scale-90"
-          >
-            <X className="w-2 h-2 text-[#4c0002] opacity-0 group-hover/titlebar:opacity-100 transition-opacity" strokeWidth={3} />
-          </button>
-          <button
-            type="button"
-            onClick={onMinimize}
+            onClick={(e) => {
+              e.stopPropagation();
+              computeDockTarget();
+              onMinimize();
+            }}
             aria-label="Minimize window"
             title="Minimize"
-            className="w-3 h-3 rounded-full bg-[#febc2e] border border-black/15 flex items-center justify-center cursor-pointer transition-transform active:scale-90"
+            className="w-11 h-full flex items-center justify-center text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:bg-black/[0.1] dark:active:bg-white/[0.12] transition-colors cursor-pointer"
           >
-            <Minus className="w-2 h-2 text-[#5a3b00] opacity-0 group-hover/titlebar:opacity-100 transition-opacity" strokeWidth={3} />
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+              <path d="M1 5.5H9" stroke="currentColor" strokeWidth="1" />
+            </svg>
           </button>
           <button
             type="button"
-            onClick={onToggleMaximize}
-            aria-label={maximized ? 'Restore window' : 'Maximize window'}
-            title={maximized ? 'Exit full screen' : 'Full screen'}
-            className="w-3 h-3 rounded-full bg-[#28c840] border border-black/15 flex items-center justify-center cursor-pointer transition-transform active:scale-90"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleMaximize();
+            }}
+            aria-label={win.maximized ? 'Restore window' : 'Maximize window'}
+            title={win.maximized ? 'Restore Down' : 'Maximize'}
+            className="w-11 h-full flex items-center justify-center text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:bg-black/[0.1] dark:active:bg-white/[0.12] transition-colors cursor-pointer"
           >
-            {maximized ? (
-              <Minimize2 className="w-[7px] h-[7px] text-[#004400] opacity-0 group-hover/titlebar:opacity-100 transition-opacity" strokeWidth={3} />
+            {win.maximized ? (
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                <path d="M2.5 2.5V1.5H8.5V7.5H7.5" stroke="currentColor" strokeWidth="1" />
+                <rect x="1.5" y="2.5" width="6" height="6" stroke="currentColor" strokeWidth="1" />
+              </svg>
             ) : (
-              <Maximize2 className="w-[7px] h-[7px] text-[#004400] opacity-0 group-hover/titlebar:opacity-100 transition-opacity" strokeWidth={3} />
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                <rect x="1.5" y="1.5" width="7" height="7" stroke="currentColor" strokeWidth="1" />
+              </svg>
             )}
           </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose();
+            }}
+            aria-label="Close window"
+            title="Close"
+            className="w-11 h-full flex items-center justify-center text-zinc-700 dark:text-zinc-300 hover:bg-[#c42b1c] hover:text-white active:bg-[#b52719] active:text-white transition-colors cursor-pointer"
+          >
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+              <path d="M1.5 1.5L8.5 8.5M8.5 1.5L1.5 8.5" stroke="currentColor" strokeWidth="1.05" />
+            </svg>
+          </button>
         </div>
-
-        {/* Centered window title */}
-        <div className="pointer-events-none absolute inset-x-0 flex items-center justify-center gap-2 px-20">
-          <span className="text-[12.5px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100 truncate">
-            {title}
-          </span>
-          {subtitle && (
-            <span className="hidden sm:inline text-[11px] font-normal text-zinc-500 dark:text-zinc-400 tabular-nums shrink-0">
-              {subtitle}
-            </span>
-          )}
-        </div>
-
-        {/* Clean empty right side matching real macOS */}
-        <div className="w-12" aria-hidden="true" />
       </div>
 
-      {/* Window Content Surface */}
-      <div className="relative flex-1 min-h-0 w-full overflow-hidden">
+      {/* Window Content Surface (translateZ(0) creates a containing block so fixed overlays like Music Lyrics stay inside below the titlebar) */}
+      <div
+        style={{ transform: 'translateZ(0)', isolation: 'isolate' }}
+        className="relative z-10 flex-1 min-h-0 w-full overflow-hidden"
+      >
         {children}
       </div>
-    </motion.div>
+
+      {/* Subtle Bottom-Right Resize Grip (desktop floating windows only) */}
+      {!win.maximized && (
+        <div
+          onPointerDown={handleResizePointerDown}
+          aria-hidden="true"
+          title="Drag to resize"
+          className="hidden sm:block absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize z-40"
+        >
+          <span className="absolute right-1 bottom-1 w-2 h-2 border-r-2 border-b-2 border-black/20 dark:border-white/25 rounded-br-[2px]" />
+        </div>
+      )}
+      </motion.div>
+      </motion.div>
+    </>
   );
 };
 
 interface MacAppDockProps extends NavigationProps {
-  windowOpen: boolean;
-  windowMinimized: boolean;
+  windows: OSWindow[];
+  focusedWindowId: string | null;
   hidden?: boolean;
+  allGames?: GameItem[];
+  favoriteGameIds?: number[];
+  dockOrder?: string[];
+  hiddenDockIds?: string[];
+  dockEditMode?: boolean;
+  onSetDockEditMode?: (editing: boolean) => void;
+  onUpdateDockOrder?: (nextOrder: string[]) => void;
+  onRemoveDockItem?: (id: string) => void;
+  onRestoreDockItems?: () => void;
+  onResetDockOrder?: () => void;
+  onPlayGame?: (game: GameItem) => void;
+  onToggleFavoriteGame?: (id: number) => void;
   onDockAppClick: (tab: AppTab) => void;
+  onOpenApp?: (req: AppLaunchRequest) => void;
+  onToggleMissionControl: () => void;
+  onOpenContextMenu?: (menu: WindowsContextMenuState) => void;
+  onSnapWindowLeft?: (windowId: string) => void;
+  onSnapWindowRight?: (windowId: string) => void;
+  onMinimizeWindow?: (windowId: string) => void;
+  onCloseWindow?: (windowId: string) => void;
+  onShowDesktop?: () => void;
 }
 
 /**
- * Clean centered macOS Dock matching Aceternity FloatingDock aesthetic:
- * crisp circular icons inside a calm matte rounded container.
- * Auto-hides while a window is maximized (hover bottom edge to peek, or minimize/restore to show).
+ * Interactive OS Dock with drag-to-reorder, pinned favorite games, icon removal,
+ * Windows 11-style Start Menu, Favorite Games picker, and right-click menus.
  */
 export const MacAppDock: React.FC<MacAppDockProps> = React.memo((props) => {
   const {
-    currentTab,
     onDockAppClick,
+    onOpenApp,
+    onToggleMissionControl,
     onlineCount,
     onOpenStartupConfig,
+    onOpenThemeSelector,
+    onToggleTheme,
+    theme,
+    frostedAccount,
     onOpenCommandPalette,
     disabledTabs = [],
     isModerator = false,
     isAdmin = false,
     isHeadAdmin = false,
-    windowOpen,
-    windowMinimized,
+    windows,
+    focusedWindowId,
     hidden = false,
+    allGames = [],
+    favoriteGameIds = [],
+    dockOrder = [],
+    hiddenDockIds = [],
+    dockEditMode = false,
+    onSetDockEditMode,
+    onUpdateDockOrder,
+    onRemoveDockItem,
+    onRestoreDockItems,
+    onResetDockOrder,
+    onPlayGame,
+    onToggleFavoriteGame,
+    onOpenContextMenu,
+    onSnapWindowLeft,
+    onSnapWindowRight,
+    onMinimizeWindow,
+    onCloseWindow,
+    onShowDesktop,
   } = props;
 
   const [peeking, setPeeking] = useState(false);
+  const [dockDragging, setDockDragging] = useState(false);
+  const [startOpen, setStartOpen] = useState(false);
+  const [startQuery, setStartQuery] = useState('');
+  const [favPickerOpen, setFavPickerOpen] = useState(false);
+  const [favQuery, setFavQuery] = useState('');
+  const [morphingDockOpen, setMorphingDockOpen] = useState(false);
+  const dockPopoverRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!hidden) setPeeking(false);
   }, [hidden]);
 
-  const isDockVisible = !hidden || peeking;
+  useEffect(() => {
+    if (!startOpen && !favPickerOpen && !morphingDockOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (dockPopoverRef.current && dockPopoverRef.current.contains(e.target as Node)) return;
+      if (
+        (e.target as HTMLElement)?.closest(
+          '[data-dock-id="start-menu"], [data-dock-id="favorite-games"], [data-dock-id="morphing-dock"]'
+        )
+      )
+        return;
+      setStartOpen(false);
+      setFavPickerOpen(false);
+      setMorphingDockOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setStartOpen(false);
+        setFavPickerOpen(false);
+        setMorphingDockOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [startOpen, favPickerOpen, morphingDockOpen]);
 
-  const entries = getVisibleEntries(disabledTabs, isModerator, isAdmin, isHeadAdmin);
+  const isDockVisible = !hidden || peeking || startOpen || favPickerOpen || morphingDockOpen || dockEditMode || dockDragging;
+  const visibleEntries = useMemo(
+    () => getVisibleEntries(disabledTabs, isModerator, isAdmin, isHeadAdmin),
+    [disabledTabs, isModerator, isAdmin, isHeadAdmin]
+  );
 
-  const items: FloatingDockItem[] = entries.map(({ id, label, icon: Icon }) => {
-    const isRunning = windowOpen && currentTab === id;
-    const isFocused = isRunning && !windowMinimized;
-    const displayLabel = id === 'mod' && (isAdmin || isHeadAdmin) ? 'Admin' : label;
-    return {
-      id,
-      title: isFocused ? displayLabel : isRunning ? `${displayLabel} (Minimized)` : displayLabel,
-      icon: isHeadAdmin && (id === 'mod' || id === 'ranks') ? <Crown /> : <Icon />,
-      active: isRunning,
-      badge: id === 'chat' && onlineCount > 0 ? onlineCount : undefined,
+  const favoriteGames = useMemo(() => {
+    if (!favoriteGameIds.length || !allGames.length) return [];
+    const byId = new Map<number, GameItem>();
+    for (const g of allGames) byId.set(g.id, g);
+    return favoriteGameIds.map((id) => byId.get(id)).filter((g): g is GameItem => Boolean(g));
+  }, [favoriteGameIds, allGames]);
+
+  const hiddenSet = useMemo(() => new Set(hiddenDockIds), [hiddenDockIds]);
+
+  const reorderableBaseItems: FloatingDockItem[] = useMemo(() => {
+    const appItems: FloatingDockItem[] = visibleEntries
+      .filter((entry) => !hiddenSet.has(entry.id))
+      .map(({ id, label, icon: Icon }) => {
+        const hostWin = windows.find((w) => w.tabs.some((t) => t.app === id));
+        const isRunning = Boolean(hostWin);
+        const isMinimized = Boolean(hostWin?.minimized);
+        const isFocused = Boolean(
+          hostWin &&
+            !hostWin.minimized &&
+            hostWin.id === focusedWindowId &&
+            hostWin.tabs.find((t) => t.id === hostWin.activeTabId)?.app === id
+        );
+        const displayLabel = id === 'mod' && (isAdmin || isHeadAdmin) ? 'Admin' : label;
+        return {
+          id,
+          title: isFocused
+            ? displayLabel
+            : isMinimized
+              ? `${displayLabel} (Minimized)`
+              : isRunning
+                ? `${displayLabel} (Open)`
+                : displayLabel,
+          icon: isHeadAdmin && (id === 'mod' || id === 'ranks') ? <Crown /> : <Icon />,
+          active: isRunning,
+          badge: id === 'chat' && onlineCount > 0 ? onlineCount : undefined,
+          reorderable: true,
+          removable: true,
+          onClick: () => {
+            setPeeking(false);
+            setStartOpen(false);
+            setFavPickerOpen(false);
+            onDockAppClick(id);
+          },
+          onRemove: onRemoveDockItem ? () => onRemoveDockItem(id) : undefined,
+          onContextMenu: onOpenContextMenu
+            ? (e) => {
+                onOpenContextMenu({
+                  x: e.clientX,
+                  y: e.clientY,
+                  title: displayLabel,
+                  items: [
+                    {
+                      id: `ctx-open-${id}`,
+                      label: hostWin ? (hostWin.minimized ? `Restore ${displayLabel}` : `Focus ${displayLabel}`) : `Open ${displayLabel}`,
+                      icon: Icon,
+                      onSelect: () => onDockAppClick(id),
+                    },
+                    ...(hostWin && onMinimizeWindow && !hostWin.minimized
+                      ? [
+                          {
+                            id: `ctx-min-${id}`,
+                            label: 'Minimize Window',
+                            icon: Minimize2,
+                            onSelect: () => onMinimizeWindow(hostWin.id),
+                          },
+                        ]
+                      : []),
+                    ...(hostWin && onSnapWindowLeft
+                      ? [
+                          {
+                            id: `ctx-snap-l-${id}`,
+                            label: 'Snap Left',
+                            icon: PanelLeft,
+                            onSelect: () => onSnapWindowLeft(hostWin.id),
+                          },
+                        ]
+                      : []),
+                    ...(hostWin && onSnapWindowRight
+                      ? [
+                          {
+                            id: `ctx-snap-r-${id}`,
+                            label: 'Snap Right',
+                            icon: PanelRight,
+                            onSelect: () => onSnapWindowRight(hostWin.id),
+                          },
+                        ]
+                      : []),
+                    ...(hostWin && onCloseWindow
+                      ? [
+                          {
+                            id: `ctx-close-${id}`,
+                            label: 'Close Window',
+                            icon: X,
+                            onSelect: () => onCloseWindow(hostWin.id),
+                          },
+                        ]
+                      : []),
+                    { id: `ctx-sep-${id}`, separator: true },
+                    ...(onSetDockEditMode
+                      ? [
+                          {
+                            id: `ctx-edit-${id}`,
+                            label: dockEditMode ? 'Done Editing Dock' : 'Edit Dock Icons',
+                            icon: Pencil,
+                            onSelect: () => onSetDockEditMode(!dockEditMode),
+                          },
+                        ]
+                      : []),
+                    ...(onRemoveDockItem
+                      ? [
+                          {
+                            id: `ctx-rem-${id}`,
+                            label: `Remove ${displayLabel} from Dock`,
+                            icon: Trash2,
+                            danger: true,
+                            onSelect: () => onRemoveDockItem(id),
+                          },
+                        ]
+                      : []),
+                    ...(hiddenDockIds.length > 0 && onRestoreDockItems
+                      ? [
+                          {
+                            id: `ctx-restore-${id}`,
+                            label: `Restore Removed Icons (${hiddenDockIds.length})`,
+                            icon: RotateCcw,
+                            onSelect: () => onRestoreDockItems(),
+                          },
+                        ]
+                      : []),
+                  ],
+                });
+              }
+            : undefined,
+        };
+      });
+
+    const gameItems: FloatingDockItem[] = favoriteGames.slice(0, 8).map((game) => {
+      const dockId = `game-${game.id}`;
+      const thumb = game.resolvedCover || game.fallbackCover || game.localCover || game.cover;
+      return {
+        id: dockId,
+        title: `Play ${game.name}`,
+        isGame: true,
+        rawIcon: Boolean(thumb),
+        icon: thumb ? (
+          <img
+            src={thumb}
+            alt={game.name}
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover rounded-full pointer-events-none"
+          />
+        ) : (
+          <Gamepad2 />
+        ),
+        reorderable: true,
+        removable: Boolean(onToggleFavoriteGame),
+        onClick: () => {
+          setPeeking(false);
+          setStartOpen(false);
+          setFavPickerOpen(false);
+          onPlayGame?.(game);
+        },
+        onRemove: onToggleFavoriteGame ? () => onToggleFavoriteGame(game.id) : undefined,
+        onContextMenu: onOpenContextMenu
+          ? (e) => {
+              onOpenContextMenu({
+                x: e.clientX,
+                y: e.clientY,
+                title: game.name,
+                items: [
+                  {
+                    id: `ctx-play-${game.id}`,
+                    label: `Play ${game.name}`,
+                    icon: Play,
+                    onSelect: () => onPlayGame?.(game),
+                  },
+                  ...(onSetDockEditMode
+                    ? [
+                        {
+                          id: `ctx-gedit-${game.id}`,
+                          label: dockEditMode ? 'Done Editing Dock' : 'Edit Dock Icons',
+                          icon: Pencil,
+                          onSelect: () => onSetDockEditMode(!dockEditMode),
+                        },
+                      ]
+                    : []),
+                  ...(onToggleFavoriteGame
+                    ? [
+                        {
+                          id: `ctx-gunfav-${game.id}`,
+                          label: 'Remove from Dock Favorites',
+                          icon: Trash2,
+                          danger: true,
+                          onSelect: () => onToggleFavoriteGame(game.id),
+                        },
+                      ]
+                    : []),
+                ],
+              });
+            }
+          : undefined,
+      };
+    });
+
+    const combined = [...appItems, ...gameItems];
+    if (!dockOrder.length) return combined;
+
+    const orderIdx = new Map<string, number>();
+    dockOrder.forEach((id, idx) => orderIdx.set(id, idx));
+    return [...combined].sort((a, b) => {
+      const ia = a.id && orderIdx.has(a.id) ? orderIdx.get(a.id)! : 10_000;
+      const ib = b.id && orderIdx.has(b.id) ? orderIdx.get(b.id)! : 10_000;
+      if (ia !== ib) return ia - ib;
+      return 0;
+    });
+  }, [
+    visibleEntries,
+    hiddenSet,
+    hiddenDockIds.length,
+    windows,
+    focusedWindowId,
+    isAdmin,
+    isHeadAdmin,
+    onlineCount,
+    favoriteGames,
+    dockOrder,
+    dockEditMode,
+    onDockAppClick,
+    onRemoveDockItem,
+    onOpenContextMenu,
+    onMinimizeWindow,
+    onSnapWindowLeft,
+    onSnapWindowRight,
+    onCloseWindow,
+    onSetDockEditMode,
+    onRestoreDockItems,
+    onPlayGame,
+    onToggleFavoriteGame,
+  ]);
+
+  const liveDockOrderRef = useRef<string[]>([]);
+  useEffect(() => {
+    liveDockOrderRef.current = reorderableBaseItems.map((it) => it.id).filter(Boolean) as string[];
+  }, [reorderableBaseItems]);
+
+  const handleReorderDock = useCallback(
+    (draggedId: string, targetId: string) => {
+      if (!onUpdateDockOrder || draggedId === targetId) return;
+      const currentOrder = liveDockOrderRef.current.length
+        ? liveDockOrderRef.current
+        : (reorderableBaseItems.map((it) => it.id).filter(Boolean) as string[]);
+      const fromIdx = currentOrder.indexOf(draggedId);
+      const toIdx = currentOrder.indexOf(targetId);
+      if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
+      const next = [...currentOrder];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      liveDockOrderRef.current = next;
+      onUpdateDockOrder(next);
+    },
+    [reorderableBaseItems, onUpdateDockOrder]
+  );
+
+  const items: FloatingDockItem[] = useMemo(() => {
+    const startItem: FloatingDockItem = {
+      id: 'start-menu',
+      title: 'Start Menu',
+      icon: <Grid2x2 />,
+      active: startOpen,
       onClick: () => {
         setPeeking(false);
-        onDockAppClick(id);
+        setFavPickerOpen(false);
+        setStartOpen((prev) => !prev);
       },
     };
-  });
 
-  if (onOpenCommandPalette) {
-    items.push({
-      id: 'spotlight',
-      title: 'Search',
-      icon: <Search />,
+    const arranged = reorderableBaseItems.map((item, idx) =>
+      idx === 0 ? { ...item, separatorBefore: true } : item
+    );
+
+    const utilityItems: FloatingDockItem[] = [];
+
+    if (onToggleFavoriteGame) {
+      utilityItems.push({
+        id: 'favorite-games',
+        title: 'Favorite Games on Dock',
+        icon: <Star className={favoriteGames.length > 0 ? 'fill-amber-400 text-amber-500' : ''} />,
+        active: favPickerOpen,
+        separatorBefore: true,
+        badge: favoriteGames.length > 0 ? favoriteGames.length : undefined,
+        onClick: () => {
+          setPeeking(false);
+          setStartOpen(false);
+          setFavPickerOpen((prev) => !prev);
+        },
+      });
+    }
+
+    if (windows.length > 0) {
+      utilityItems.push({
+        id: 'mission-control',
+        title: `Task View (${windows.length})`,
+        icon: <Layers />,
+        separatorBefore: utilityItems.length === 0,
+        badge: windows.length,
+        onClick: () => {
+          setPeeking(false);
+          setStartOpen(false);
+          setFavPickerOpen(false);
+          onToggleMissionControl();
+        },
+      });
+    }
+
+    if (onOpenCommandPalette) {
+      utilityItems.push({
+        id: 'spotlight',
+        title: 'Search',
+        icon: <Search />,
+        separatorBefore: utilityItems.length === 0,
+        onClick: () => {
+          setPeeking(false);
+          setStartOpen(false);
+          setFavPickerOpen(false);
+          onOpenCommandPalette();
+        },
+      });
+    }
+
+    utilityItems.push({
+      id: 'morphing-dock',
+      title: 'Tools & Widgets (Morphing Dock)',
+      icon: <Compass className={morphingDockOpen ? 'text-[var(--brand-blue)]' : ''} />,
+      active: morphingDockOpen,
       separatorBefore: true,
       onClick: () => {
         setPeeking(false);
-        onOpenCommandPalette();
+        setStartOpen(false);
+        setFavPickerOpen(false);
+        setMorphingDockOpen((prev) => !prev);
       },
     });
-  }
 
-  items.push({
-    id: 'settings',
-    title: 'Settings',
-    icon: <Settings />,
-    separatorBefore: !onOpenCommandPalette,
-    onClick: () => {
-      setPeeking(false);
-      onOpenStartupConfig();
+    utilityItems.push({
+      id: 'settings',
+      title: 'Settings',
+      icon: <Settings />,
+      separatorBefore: utilityItems.length === 0,
+      onClick: () => {
+        setPeeking(false);
+        setStartOpen(false);
+        setFavPickerOpen(false);
+        onOpenStartupConfig();
+      },
+    });
+
+    return [startItem, ...arranged, ...utilityItems];
+  }, [
+    startOpen,
+    favPickerOpen,
+    morphingDockOpen,
+    reorderableBaseItems,
+    favoriteGames.length,
+    onToggleFavoriteGame,
+    windows.length,
+    onToggleMissionControl,
+    onOpenCommandPalette,
+    onOpenStartupConfig,
+  ]);
+
+  const filteredStartApps = useMemo(() => {
+    const q = startQuery.trim().toLowerCase();
+    if (!q) return visibleEntries;
+    return visibleEntries.filter(
+      (a) => a.label.toLowerCase().includes(q) || a.description.toLowerCase().includes(q)
+    );
+  }, [visibleEntries, startQuery]);
+
+  const filteredStartGames = useMemo(() => {
+    const q = startQuery.trim().toLowerCase();
+    if (!q) return favoriteGames.slice(0, 6);
+    return allGames.filter((g) => g.name.toLowerCase().includes(q)).slice(0, 8);
+  }, [allGames, favoriteGames, startQuery]);
+
+  const filteredPickerGames = useMemo(() => {
+    const q = favQuery.trim().toLowerCase();
+    if (!q) {
+      const rest = allGames.filter((g) => !favoriteGameIds.includes(g.id)).slice(0, 24);
+      return [...favoriteGames, ...rest];
+    }
+    return allGames.filter((g) => g.name.toLowerCase().includes(q)).slice(0, 32);
+  }, [allGames, favoriteGameIds, favoriteGames, favQuery]);
+
+  const handleDockContextMenu = useCallback(
+    (e: React.MouseEvent) => {
+      if (!onOpenContextMenu) return;
+      onOpenContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        title: 'Taskbar & Dock',
+        items: [
+          ...(onToggleFavoriteGame
+            ? [
+                {
+                  id: 'dock-ctx-fav',
+                  label: 'Pin Favorite Games to Dock…',
+                  icon: Star,
+                  onSelect: () => setFavPickerOpen(true),
+                },
+              ]
+            : []),
+          ...(onSetDockEditMode
+            ? [
+                {
+                  id: 'dock-ctx-edit',
+                  label: dockEditMode ? 'Done Editing Dock Icons' : 'Edit / Remove Dock Icons',
+                  icon: Pencil,
+                  onSelect: () => onSetDockEditMode(!dockEditMode),
+                },
+              ]
+            : []),
+          ...(hiddenDockIds.length > 0 && onRestoreDockItems
+            ? [
+                {
+                  id: 'dock-ctx-restore',
+                  label: `Restore Removed Icons (${hiddenDockIds.length})`,
+                  icon: RotateCcw,
+                  onSelect: onRestoreDockItems,
+                },
+              ]
+            : []),
+          ...(dockOrder.length > 0 && onResetDockOrder
+            ? [
+                {
+                  id: 'dock-ctx-reset-order',
+                  label: 'Reset Icon Order',
+                  icon: RefreshCw,
+                  onSelect: onResetDockOrder,
+                },
+              ]
+            : []),
+          ...(onShowDesktop
+            ? [
+                { id: 'dock-ctx-sep', separator: true },
+                {
+                  id: 'dock-ctx-desktop',
+                  label: 'Show Desktop',
+                  icon: LayoutGrid,
+                  onSelect: onShowDesktop,
+                },
+              ]
+            : []),
+        ],
+      });
     },
-  });
+    [
+      onOpenContextMenu,
+      onToggleFavoriteGame,
+      onSetDockEditMode,
+      dockEditMode,
+      hiddenDockIds.length,
+      onRestoreDockItems,
+      dockOrder.length,
+      onResetDockOrder,
+      onShowDesktop,
+    ]
+  );
 
   return (
     <>
-      {/* Subtle bottom-edge hover zone to peek Dock while in full-screen maximized mode */}
       {hidden && (
         <div
           aria-hidden="true"
@@ -571,6 +1929,324 @@ export const MacAppDock: React.FC<MacAppDockProps> = React.memo((props) => {
           className="fixed inset-x-0 bottom-0 h-3 z-[419]"
         />
       )}
+
+      {/* Windows 11-Style Start Menu & Favorite Games Dock Popovers */}
+      <AnimatePresence>
+        {(startOpen || favPickerOpen) && (
+          <motion.div
+            ref={dockPopoverRef}
+            initial={{ opacity: 0, y: 16, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.97 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+            className="fixed left-1/2 -translate-x-1/2 bottom-[calc(4.9rem+env(safe-area-inset-bottom))] z-[460] w-[420px] max-w-[calc(100vw-1.5rem)] rounded-2xl border border-black/10 dark:border-white/[0.12] bg-white/94 dark:bg-[#171922]/94 backdrop-blur-2xl shadow-[0_28px_70px_-14px_rgba(0,0,0,0.58)] overflow-hidden select-none"
+          >
+            {startOpen ? (
+              <div className="p-4 space-y-4">
+                <div className="flex items-center gap-2 px-3 h-10 rounded-xl bg-black/[0.05] dark:bg-white/[0.07] border border-black/[0.06] dark:border-white/[0.08]">
+                  <Search className="w-4 h-4 text-zinc-400 shrink-0" />
+                  <input
+                    type="text"
+                    value={startQuery}
+                    onChange={(e) => setStartQuery(e.target.value)}
+                    placeholder="Search apps, files, and games..."
+                    autoFocus
+                    className="w-full bg-transparent text-[13px] text-zinc-900 dark:text-white placeholder:text-zinc-400 outline-none"
+                  />
+                  {startQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setStartQuery('')}
+                      className="text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between px-1 mb-2">
+                    <span className="text-[11.5px] font-semibold text-zinc-700 dark:text-zinc-200">
+                      Pinned Apps
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {hiddenDockIds.length > 0 && onRestoreDockItems && (
+                        <button
+                          type="button"
+                          onClick={onRestoreDockItems}
+                          className="px-2 py-0.5 rounded-md text-[10.5px] font-medium bg-[var(--brand-blue)]/12 text-[var(--brand-blue)] hover:bg-[var(--brand-blue)]/20 cursor-pointer"
+                        >
+                          Restore Dock ({hiddenDockIds.length})
+                        </button>
+                      )}
+                      {onSetDockEditMode && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStartOpen(false);
+                            onSetDockEditMode(!dockEditMode);
+                          }}
+                          className="px-2 py-0.5 rounded-md text-[10.5px] font-medium bg-black/[0.06] dark:bg-white/[0.08] text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.1] cursor-pointer"
+                        >
+                          Edit Dock
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {filteredStartApps.map((entry) => {
+                      const Icon = entry.icon;
+                      return (
+                        <button
+                          key={`start-app-${entry.id}`}
+                          type="button"
+                          onClick={() => {
+                            setStartOpen(false);
+                            if (onOpenApp) onOpenApp({ app: entry.id });
+                            else onDockAppClick(entry.id);
+                          }}
+                          className="flex flex-col items-center gap-1.5 p-2.5 rounded-xl hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                        >
+                          <span
+                            className="w-9 h-9 rounded-xl flex items-center justify-center text-white shadow-sm"
+                            style={{ backgroundColor: entry.accent }}
+                          >
+                            <Icon className="w-4.5 h-4.5" />
+                          </span>
+                          <span className="text-[11px] font-medium text-zinc-800 dark:text-zinc-100 truncate max-w-full">
+                            {entry.shortLabel}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {filteredStartGames.length > 0 && (
+                  <div>
+                    <div className="flex items-center justify-between px-1 mb-1.5">
+                      <span className="text-[11.5px] font-semibold text-zinc-700 dark:text-zinc-200">
+                        {startQuery.trim() ? 'Games' : 'Favorite Games'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStartOpen(false);
+                          setFavPickerOpen(true);
+                        }}
+                        className="text-[11px] font-medium text-[var(--brand-blue)] hover:underline cursor-pointer"
+                      >
+                        Manage Dock Favorites
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pr-0.5">
+                      {filteredStartGames.map((g) => {
+                        const thumb = g.resolvedCover || g.fallbackCover || g.localCover || g.cover;
+                        const isFav = favoriteGameIds.includes(g.id);
+                        return (
+                          <div
+                            key={`start-game-${g.id}`}
+                            className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-black/[0.05] dark:hover:bg-white/[0.07] transition-colors"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setStartOpen(false);
+                                onPlayGame?.(g);
+                              }}
+                              className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                            >
+                              <div className="w-8 h-8 rounded-lg bg-zinc-200 dark:bg-zinc-800 overflow-hidden shrink-0 flex items-center justify-center">
+                                {thumb ? (
+                                  <img src={thumb} alt={g.name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                                ) : (
+                                  <Gamepad2 className="w-4 h-4 text-zinc-400" />
+                                )}
+                              </div>
+                              <span className="text-[11.5px] font-medium text-zinc-800 dark:text-zinc-100 truncate">
+                                {g.name}
+                              </span>
+                            </button>
+                            {onToggleFavoriteGame && (
+                              <button
+                                type="button"
+                                onClick={() => onToggleFavoriteGame(g.id)}
+                                title={isFav ? 'Remove from Dock' : 'Pin to Dock'}
+                                className={`p-1.5 rounded-lg cursor-pointer shrink-0 ${
+                                  isFav ? 'text-amber-500' : 'text-zinc-400 hover:text-amber-500'
+                                }`}
+                              >
+                                <Star className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="pt-2.5 border-t border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-7 h-7 rounded-full bg-[var(--brand-blue)] text-white text-xs font-semibold flex items-center justify-center shrink-0">
+                      {(frostedAccount?.displayName || frostedAccount?.username || 'F').charAt(0).toUpperCase()}
+                    </span>
+                    <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-100 truncate">
+                      {frostedAccount?.displayName || frostedAccount?.username || 'Frosted OS'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {onToggleTheme && (
+                      <button
+                        type="button"
+                        onClick={onToggleTheme}
+                        title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+                        className="p-2 rounded-lg text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+                      >
+                        {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                      </button>
+                    )}
+                    {onOpenThemeSelector && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStartOpen(false);
+                          onOpenThemeSelector();
+                        }}
+                        title="Personalize Wallpaper"
+                        className="p-2 rounded-lg text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+                      >
+                        <ImageIcon className="w-4 h-4" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStartOpen(false);
+                        onOpenStartupConfig();
+                      }}
+                      title="Settings"
+                      className="p-2 rounded-lg text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+                    >
+                      <Settings className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-zinc-900 dark:text-white flex items-center gap-1.5">
+                      <Star className="w-4 h-4 text-amber-500 fill-amber-400" />
+                      <span>Favorite Games on Dock</span>
+                    </h3>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      Star games to pin them to the dock, or drag dock icons to reorder.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFavPickerOpen(false)}
+                    className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2 px-3 h-9 rounded-xl bg-black/[0.05] dark:bg-white/[0.07] border border-black/[0.06] dark:border-white/[0.08]">
+                  <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                  <input
+                    type="text"
+                    value={favQuery}
+                    onChange={(e) => setFavQuery(e.target.value)}
+                    placeholder="Search games to pin or play..."
+                    autoFocus
+                    className="w-full bg-transparent text-[12.5px] text-zinc-900 dark:text-white placeholder:text-zinc-400 outline-none"
+                  />
+                </div>
+
+                <div className="max-h-64 overflow-y-auto space-y-1 pr-1">
+                  {filteredPickerGames.map((game) => {
+                    const isFav = favoriteGameIds.includes(game.id);
+                    const thumb = game.resolvedCover || game.fallbackCover || game.localCover || game.cover;
+                    return (
+                      <div
+                        key={`dock-pick-${game.id}`}
+                        className="flex items-center justify-between gap-2.5 p-1.5 rounded-xl hover:bg-black/[0.05] dark:hover:bg-white/[0.07] transition-colors"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFavPickerOpen(false);
+                            onPlayGame?.(game);
+                          }}
+                          className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <div className="w-9 h-9 rounded-lg bg-zinc-200 dark:bg-zinc-800 overflow-hidden shrink-0 flex items-center justify-center">
+                            {thumb ? (
+                              <img src={thumb} alt={game.name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                            ) : (
+                              <Gamepad2 className="w-4 h-4 text-zinc-400" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[12.5px] font-medium text-zinc-900 dark:text-white truncate">
+                              {game.name}
+                            </div>
+                            <div className="text-[10.5px] text-zinc-500 dark:text-zinc-400 truncate">
+                              {game.category || 'Game'}
+                            </div>
+                          </div>
+                        </button>
+                        {onToggleFavoriteGame && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleFavoriteGame(game.id)}
+                            title={isFav ? 'Remove from Dock Favorites' : 'Favorite on Dock'}
+                            className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors ${
+                              isFav
+                                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 hover:bg-rose-500/15 hover:text-rose-500'
+                                : 'bg-black/[0.06] dark:bg-white/[0.08] text-zinc-700 dark:text-zinc-200 hover:bg-[var(--brand-blue)] hover:text-white'
+                            }`}
+                          >
+                            <Heart className={`w-3 h-3 ${isFav ? 'fill-current' : ''}`} />
+                            <span>{isFav ? 'Pinned' : 'Pin'}</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </motion.div>
+        )}
+
+        {morphingDockOpen && (
+          <motion.div
+            key="morphing-dock-popover"
+            ref={dockPopoverRef}
+            initial={{ opacity: 0, y: 16, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.94 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.6 }}
+            className="fixed bottom-[calc(max(0.85rem,env(safe-area-inset-bottom))+68px)] z-[430] pointer-events-auto flex justify-center"
+          >
+            <MorphingDockWidget
+              onOpenApp={(tab) => {
+                onDockAppClick(tab);
+                setMorphingDockOpen(false);
+              }}
+              theme={theme}
+              onToggleTheme={onToggleTheme}
+              windowsCount={windows.length}
+              onlineCount={onlineCount}
+              onClose={() => setMorphingDockOpen(false)}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <motion.div
         initial={false}
@@ -580,19 +2256,524 @@ export const MacAppDock: React.FC<MacAppDockProps> = React.memo((props) => {
         }}
         transition={{ type: 'spring', stiffness: 380, damping: 32, mass: 0.65 }}
         onMouseLeave={() => {
-          if (hidden) setPeeking(false);
+          if (hidden && !dockDragging) setPeeking(false);
         }}
         className="fixed inset-x-0 bottom-[max(0.85rem,env(safe-area-inset-bottom))] z-[420] flex justify-center px-2 pointer-events-none"
       >
         <div className={isDockVisible ? 'pointer-events-auto' : 'pointer-events-none'}>
-          <FloatingDock items={items} />
+          <Dock
+            direction="middle"
+            className="bg-neutral-100/90 dark:bg-[#171718]/92 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_18px_46px_-10px_rgba(0,0,0,0.48)] backdrop-blur-md select-none"
+          >
+            {items.map((item, idx) => (
+              <React.Fragment key={item.id || `${item.title}-${idx}`}>
+                {item.separatorBefore && (
+                  <span
+                    aria-hidden="true"
+                    className="mx-1 h-7 w-px bg-black/12 dark:bg-white/14 shrink-0"
+                  />
+                )}
+                <DockIcon
+                  key={item.id || `${item.title}-${idx}`}
+                  onClick={() => item.onClick?.()}
+                  onContextMenu={(e) => {
+                    if (item.onContextMenu) {
+                      e.preventDefault();
+                      item.onContextMenu(e);
+                    }
+                  }}
+                  aria-label={item.title}
+                  className={cn(
+                    "relative flex aspect-square items-center justify-center rounded-full transition-colors select-none",
+                    item.active
+                      ? "bg-neutral-300 text-neutral-950 dark:bg-[#35353a] dark:text-white ring-1 ring-black/10 dark:ring-white/15"
+                      : "bg-neutral-200 text-neutral-700 hover:bg-neutral-300/85 dark:bg-[#26262a] dark:text-neutral-200 dark:hover:bg-[#313136]"
+                  )}
+                >
+                  <span className={cn("flex items-center justify-center pointer-events-none", item.rawIcon ? "w-full h-full" : "size-[19px] [&>svg]:w-full [&>svg]:h-full")}>
+                    {item.icon}
+                  </span>
+                  {typeof item.badge === "number" && item.badge > 0 && (
+                    <span className="pointer-events-none absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-[var(--brand-blue)] text-white text-[9px] font-semibold tabular-nums flex items-center justify-center shadow-sm">
+                      {item.badge > 99 ? "99+" : item.badge}
+                    </span>
+                  )}
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "absolute -bottom-1 size-1 rounded-full transition-opacity duration-150",
+                      item.active ? "bg-neutral-800 dark:bg-neutral-200 opacity-100" : "opacity-0"
+                    )}
+                  />
+                </DockIcon>
+              </React.Fragment>
+            ))}
+          </Dock>
         </div>
       </motion.div>
     </>
   );
 });
 
+interface MacDesktopCanvasProps {
+  availableApps: NavEntry[];
+  windows: OSWindow[];
+  activeMusicTrack: { title: string; artist: string } | null;
+  onOpenApp: (req: AppLaunchRequest) => void;
+  onOpenSettings: () => void;
+  onOpenWallpaper: () => void;
+  onToggleTheme: () => void;
+  theme: 'light' | 'dark';
+  onTileWindows: () => void;
+  onCascadeWindows: () => void;
+  onShowDesktop: () => void;
+  onToggleMissionControl: () => void;
+  onRefreshDesktop?: () => void;
+  hiddenDockIds?: string[];
+  onRestoreDockItems?: () => void;
+  favoriteGames?: GameItem[];
+  onPlayGame?: (game: GameItem) => void;
+  isAdmin?: boolean;
+  isHeadAdmin?: boolean;
+}
+
 /**
- * Empty macOS desktop canvas on startup (no lock-screen clock or clutter).
+ * Interactive Windows-meets-Frosted desktop surface with shortcut icons and a clean right-click context menu.
  */
-export const MacDesktopClock: React.FC<{ onQuickOpen?: (tab: AppTab) => void }> = () => null;
+export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
+  availableApps,
+  windows,
+  onOpenApp,
+  onOpenSettings,
+  onOpenWallpaper,
+  onToggleTheme,
+  theme,
+  onTileWindows,
+  onCascadeWindows,
+  onShowDesktop,
+  onToggleMissionControl,
+  onRefreshDesktop,
+  hiddenDockIds = [],
+  onRestoreDockItems,
+}) => {
+  const [ctxMenu, setCtxMenu] = useState<WindowsContextMenuState | null>(null);
+  const [selectedIconId, setSelectedIconId] = useState<string | null>(null);
+
+  const handleDesktopContextMenu = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      setCtxMenu({
+        x: e.clientX,
+        y: e.clientY,
+        title: 'Desktop',
+        items: [
+          {
+            id: 'desk-refresh',
+            label: 'Refresh',
+            icon: RefreshCw,
+            onSelect: () => onRefreshDesktop?.(),
+          },
+          { id: 'desk-sep-1', separator: true },
+          {
+            id: 'desk-games',
+            label: 'Open Games',
+            icon: Gamepad2,
+            onSelect: () => onOpenApp({ app: 'games' }),
+          },
+          {
+            id: 'desk-files',
+            label: 'Open Files',
+            icon: FolderOpen,
+            onSelect: () => onOpenApp({ app: 'files' }),
+          },
+          {
+            id: 'desk-assistant',
+            label: 'Open Assistant',
+            icon: MessageCircle,
+            onSelect: () => onOpenApp({ app: 'assistant' }),
+          },
+          {
+            id: 'desk-notepad',
+            label: 'New Note in Notepad',
+            icon: FileText,
+            onSelect: () => onOpenApp({ app: 'notepad' }),
+          },
+          { id: 'desk-sep-2', separator: true },
+          {
+            id: 'desk-taskview',
+            label: `Task View (${windows.length})`,
+            icon: LayoutGrid,
+            onSelect: onToggleMissionControl,
+          },
+          ...(windows.length >= 2
+            ? [
+                {
+                  id: 'desk-tile',
+                  label: 'Tile Windows Side-by-Side',
+                  icon: PanelLeft,
+                  onSelect: onTileWindows,
+                },
+                {
+                  id: 'desk-cascade',
+                  label: 'Cascade Windows',
+                  icon: Layers,
+                  onSelect: onCascadeWindows,
+                },
+              ]
+            : []),
+          {
+            id: 'desk-show',
+            label: 'Show Desktop',
+            icon: Minimize2,
+            onSelect: onShowDesktop,
+          },
+          ...(hiddenDockIds.length > 0 && onRestoreDockItems
+            ? [
+                {
+                  id: 'desk-restore-dock',
+                  label: `Restore Dock Icons (${hiddenDockIds.length})`,
+                  icon: RotateCcw,
+                  onSelect: onRestoreDockItems,
+                },
+              ]
+            : []),
+          { id: 'desk-sep-3', separator: true },
+          {
+            id: 'desk-theme',
+            label: theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+            icon: theme === 'dark' ? Sun : Moon,
+            onSelect: onToggleTheme,
+          },
+          {
+            id: 'desk-wallpaper',
+            label: 'Personalize Wallpaper…',
+            icon: ImageIcon,
+            onSelect: onOpenWallpaper,
+          },
+          {
+            id: 'desk-settings',
+            label: 'Display & Settings…',
+            icon: Settings,
+            onSelect: onOpenSettings,
+          },
+        ],
+      });
+    },
+    [
+      windows.length,
+      hiddenDockIds.length,
+      theme,
+      onRefreshDesktop,
+      onOpenApp,
+      onToggleMissionControl,
+      onTileWindows,
+      onCascadeWindows,
+      onShowDesktop,
+      onRestoreDockItems,
+      onToggleTheme,
+      onOpenWallpaper,
+      onOpenSettings,
+    ]
+  );
+
+  const desktopShortcuts = useMemo(() => availableApps.slice(0, 7), [availableApps]);
+
+  return (
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) setSelectedIconId(null);
+      }}
+      onContextMenu={handleDesktopContextMenu}
+      className="absolute inset-0 select-none"
+    >
+      {/* Windows-Style Desktop Shortcut Icons Grid */}
+      <div className="hidden sm:flex flex-col flex-wrap content-start gap-2.5 p-4 h-[calc(100%-6.5rem)] w-fit pointer-events-auto">
+        {desktopShortcuts.map((entry) => {
+          const Icon = entry.icon;
+          const isSelected = selectedIconId === entry.id;
+          return (
+            <button
+              key={`desktop-icon-${entry.id}`}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setSelectedIconId(entry.id);
+                onOpenApp({ app: entry.id });
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setSelectedIconId(entry.id);
+                setCtxMenu({
+                  x: e.clientX,
+                  y: e.clientY,
+                  title: entry.label,
+                  items: [
+                    {
+                      id: `dicon-open-${entry.id}`,
+                      label: `Open ${entry.label}`,
+                      icon: Icon,
+                      onSelect: () => onOpenApp({ app: entry.id }),
+                    },
+                    { id: `dicon-sep-${entry.id}`, separator: true },
+                    {
+                      id: 'dicon-personalize',
+                      label: 'Personalize Wallpaper…',
+                      icon: ImageIcon,
+                      onSelect: onOpenWallpaper,
+                    },
+                    {
+                      id: 'dicon-settings',
+                      label: 'Settings…',
+                      icon: Settings,
+                      onSelect: onOpenSettings,
+                    },
+                  ],
+                });
+              }}
+              className={`group w-[76px] py-2 px-1.5 rounded-xl flex flex-col items-center gap-1.5 transition-colors cursor-pointer ${
+                isSelected
+                  ? 'bg-white/22 dark:bg-white/14 ring-1 ring-white/30 backdrop-blur-md'
+                  : 'hover:bg-white/14 dark:hover:bg-white/[0.08] hover:backdrop-blur-sm'
+              }`}
+            >
+              <span
+                className="w-10 h-10 rounded-xl flex items-center justify-center text-white shadow-md transition-transform duration-150 group-hover:scale-105"
+                style={{ backgroundColor: entry.accent }}
+              >
+                <Icon className="w-5 h-5" />
+              </span>
+              <span className="text-[11px] font-medium text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] text-center leading-tight line-clamp-2">
+                {entry.shortLabel}
+              </span>
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setSelectedIconId('settings');
+            onOpenSettings();
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setSelectedIconId('settings');
+            setCtxMenu({
+              x: e.clientX,
+              y: e.clientY,
+              title: 'Settings',
+              items: [
+                {
+                  id: 'dicon-open-settings',
+                  label: 'Open Settings',
+                  icon: Settings,
+                  onSelect: onOpenSettings,
+                },
+                { id: 'dicon-sep-settings', separator: true },
+                {
+                  id: 'dicon-personalize-settings',
+                  label: 'Personalize Wallpaper…',
+                  icon: ImageIcon,
+                  onSelect: onOpenWallpaper,
+                },
+              ],
+            });
+          }}
+          className={`group w-[76px] py-2 px-1.5 rounded-xl flex flex-col items-center gap-1.5 transition-colors cursor-pointer ${
+            selectedIconId === 'settings'
+              ? 'bg-white/22 dark:bg-white/14 ring-1 ring-white/30 backdrop-blur-md'
+              : 'hover:bg-white/14 dark:hover:bg-white/[0.08] hover:backdrop-blur-sm'
+          }`}
+        >
+          <span className="w-10 h-10 rounded-xl bg-zinc-700/90 text-white flex items-center justify-center shadow-md transition-transform duration-150 group-hover:scale-105">
+            <Settings className="w-5 h-5" />
+          </span>
+          <span className="text-[11px] font-medium text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] text-center leading-tight">
+            Settings
+          </span>
+        </button>
+      </div>
+
+      {/* Windows-Style Desktop Context Menu */}
+      <WindowsContextMenu menu={ctxMenu} onClose={() => setCtxMenu(null)} />
+    </div>
+  );
+};
+
+interface MacMissionControlProps {
+  open: boolean;
+  windows: OSWindow[];
+  availableApps: NavEntry[];
+  isAdmin?: boolean;
+  isHeadAdmin?: boolean;
+  onClose: () => void;
+  onSelectWindow: (windowId: string) => void;
+  onCloseWindow: (windowId: string) => void;
+  onOpenApp: (req: AppLaunchRequest) => void;
+  onTileWindows: () => void;
+  onCascadeWindows: () => void;
+  onShowDesktop: () => void;
+}
+
+/**
+ * macOS Mission Control / Exposé overlay powered by Aceternity FocusCards.
+ */
+export const MacMissionControl: React.FC<MacMissionControlProps> = ({
+  open,
+  windows,
+  availableApps,
+  isAdmin,
+  isHeadAdmin,
+  onClose,
+  onSelectWindow,
+  onCloseWindow,
+  onOpenApp,
+  onTileWindows,
+  onCascadeWindows,
+  onShowDesktop,
+}) => {
+  const cards: FocusCardItem[] = windows.map((win) => {
+    const activeTab = win.tabs.find((t) => t.id === win.activeTabId) || win.tabs[0];
+    const meta = getAppMeta(activeTab.app, isAdmin, isHeadAdmin);
+    const Icon = meta.icon;
+    return {
+      id: win.id,
+      title: getWindowTabDisplayTitle(activeTab, isAdmin, isHeadAdmin),
+      subtitle: meta.description,
+      badge: win.minimized ? 'Minimized' : win.maximized ? 'Full Screen' : undefined,
+      accentColor: meta.accent,
+      icon: <Icon className="w-5 h-5" />,
+      onSelect: () => {
+        onSelectWindow(win.id);
+        onClose();
+      },
+      onClose: () => onCloseWindow(win.id),
+    };
+  });
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mission Control"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+          className="fixed inset-0 z-[540] bg-black/58 backdrop-blur-xl flex flex-col justify-between p-5 sm:p-8 overflow-y-auto"
+        >
+          {/* Top Bar */}
+          <div className="max-w-5xl w-full mx-auto flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+                Mission Control
+              </h2>
+              <p className="text-xs sm:text-sm text-white/65">
+                {windows.length === 0
+                  ? 'No open windows — launch any app below'
+                  : `${windows.length} open ${windows.length === 1 ? 'window' : 'windows'} · Click to focus`}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {windows.length >= 2 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onTileWindows();
+                      onClose();
+                    }}
+                    className="hidden sm:inline-flex items-center px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-medium cursor-pointer transition-colors"
+                  >
+                    Tile side-by-side
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onCascadeWindows();
+                      onClose();
+                    }}
+                    className="hidden sm:inline-flex items-center px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-medium cursor-pointer transition-colors"
+                  >
+                    Cascade
+                  </button>
+                </>
+              )}
+              {windows.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onShowDesktop();
+                    onClose();
+                  }}
+                  className="inline-flex items-center px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-medium cursor-pointer transition-colors"
+                >
+                  Desktop
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close Mission Control"
+                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Open Windows FocusCards Grid */}
+          <div className="max-w-5xl w-full mx-auto my-8 flex-1 flex items-center">
+            {cards.length > 0 ? (
+              <FocusCards cards={cards} />
+            ) : (
+              <div className="w-full py-12 text-center text-white/60 text-sm">
+                Pick an app below to open a new window.
+              </div>
+            )}
+          </div>
+
+          {/* Bottom Quick Launch Strip */}
+          <div className="max-w-5xl w-full mx-auto flex flex-wrap items-center justify-center gap-2 pb-4">
+            {availableApps.map((entry) => {
+              const Icon = entry.icon;
+              return (
+                <MagneticButton
+                  key={`mc-launch-${entry.id}`}
+                  maxOffset={5}
+                  onClick={() => {
+                    onOpenApp({ app: entry.id });
+                    onClose();
+                  }}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/12 hover:bg-white/22 border border-white/15 text-white text-xs font-semibold transition-colors"
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{entry.shortLabel}</span>
+                </MagneticButton>
+              );
+            })}
+            <MagneticButton
+              maxOffset={5}
+              onClick={() => {
+                onOpenApp({ app: 'music', musicSection: 'library' });
+                onClose();
+              }}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/12 hover:bg-white/22 border border-white/15 text-white text-xs font-semibold transition-colors"
+            >
+              <Library className="w-3.5 h-3.5" />
+              <span>Music · Library</span>
+            </MagneticButton>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};

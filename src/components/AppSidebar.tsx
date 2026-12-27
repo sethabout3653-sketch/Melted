@@ -2,7 +2,9 @@ import React, { useState, useRef, useEffect } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
   Crown,
+  FileText,
   Film,
+  FolderOpen,
   Gamepad2,
   Heart,
   Lock,
@@ -35,7 +37,7 @@ import {
 import { Separator } from './ui/separator';
 import { Button } from './ui/button';
 
-export type AppTab = 'games' | 'chat' | 'movies' | 'tv' | 'music' | 'assistant' | 'mod' | 'ranks';
+export type AppTab = 'games' | 'chat' | 'movies' | 'tv' | 'music' | 'files' | 'notepad' | 'assistant' | 'mod' | 'ranks';
 
 export interface NavigationProps {
   currentTab: AppTab;
@@ -49,6 +51,7 @@ export interface NavigationProps {
   onToggleTheme: () => void;
   onOpenThemeSelector: () => void;
   onOpenStartupConfig: () => void;
+  onOpenProfileSettings?: () => void;
   onOpenCommandPalette?: () => void;
   disabledTabs?: AppTab[];
   lockedTabs?: AppTab[];
@@ -74,6 +77,8 @@ const ALL_NAV_ITEMS: NavItemConfig[] = [
   { id: 'games', label: 'Games', shortLabel: 'Games', icon: Gamepad2 },
   { id: 'movies', label: 'Movies & Shows', shortLabel: 'Movies', icon: Film },
   { id: 'music', label: 'Music', shortLabel: 'Music', icon: Music },
+  { id: 'files', label: 'Files', shortLabel: 'Files', icon: FolderOpen },
+  { id: 'notepad', label: 'Notepad', shortLabel: 'Notepad', icon: FileText },
   { id: 'tv', label: 'Live TV', shortLabel: 'TV', icon: Tv },
   { id: 'chat', label: 'Community', shortLabel: 'Chat', icon: MessageSquare },
   { id: 'assistant', label: 'Assistant', shortLabel: 'Assistant', icon: MessageCircle },
@@ -120,6 +125,7 @@ export const DesktopSidebar: React.FC<NavigationProps> = React.memo((props) => {
     onToggleTheme,
     onOpenThemeSelector,
     onOpenStartupConfig,
+    onOpenProfileSettings,
     onOpenCommandPalette,
     disabledTabs = [],
     lockedTabs = [],
@@ -334,6 +340,16 @@ export const DesktopSidebar: React.FC<NavigationProps> = React.memo((props) => {
                 exit="exit"
                 className="absolute bottom-full left-0 right-0 mb-2 p-1.5 rounded-xl border border-[var(--border)] bg-[var(--popover)] shadow-xl z-[70]"
               >
+                {onOpenProfileSettings && (
+                  <MenuRow
+                    icon={UserCog}
+                    label="Customize profile"
+                    onClick={() => {
+                      setAccountOpen(false);
+                      onOpenProfileSettings();
+                    }}
+                  />
+                )}
                 <MenuRow
                   icon={User}
                   label="Switch account"
@@ -552,6 +568,7 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({ isOpen, onClose, ...nav 
     onToggleTheme,
     onOpenThemeSelector,
     onOpenStartupConfig,
+    onOpenProfileSettings,
     disabledTabs = [],
     lockedTabs = [],
     frostedAccount,
@@ -593,7 +610,15 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({ isOpen, onClose, ...nav 
 
             <div className="px-5 py-2 flex items-center justify-between shrink-0">
               {frostedAccount ? (
-                <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    (onOpenProfileSettings || onOpenStartupConfig)();
+                  }}
+                  title="Customize profile"
+                  className="flex items-center gap-3 min-w-0 text-left rounded-xl -m-1 p-1 hover:bg-[var(--secondary)]/60 transition-colors cursor-pointer"
+                >
                   {frostedAccount.avatarUrl ? (
                     <img
                       src={frostedAccount.avatarUrl}
@@ -623,7 +648,7 @@ export const MobileMenu: React.FC<MobileMenuProps> = ({ isOpen, onClose, ...nav 
                       @{frostedAccount.username}
                     </div>
                   </div>
-                </div>
+                </button>
               ) : (
                 <FrostHubLogo size="sm" />
               )}

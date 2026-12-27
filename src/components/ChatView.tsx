@@ -36,17 +36,42 @@ import {
   Maximize2,
   Minimize2,
   User,
-  LogOut
+  LogOut,
+  UserPlus,
+  UserCheck,
+  UserMinus,
+  Clock,
+  Copy
 } from 'lucide-react';
 
 import { UserAvatar } from './UserAvatar';
 import { processAvatarImage, persistAvatarUrl } from '../utils/avatarUtils';
+import { updateFrostedAccountProfile, getStoredFrostedAccount } from '../services/frostedAuthService';
 import { FontSettingsSection } from './FontSettingsSection';
 import { FrostHubLogo } from './FrostHubLogo';
+import { GooeyInput } from './ui/gooey-input';
 import { BorderBeam } from './magicui/border-beam';
 import { AnimatedShinyText } from './magicui/animated-shiny-text';
 import { NumberTicker } from './magicui/number-ticker';
 import { snappySpring } from '../utils/animations';
+import FoldSend, { type FoldSendHandle } from './FoldSend';
+import { FilePickerModal } from './FilePickerModal';
+import { AnimatedTabs } from './aceternity/animated-tabs';
+import { WindowsContextMenu, type WindowsContextMenuState } from './WindowsContextMenu';
+import {
+  subscribeFriendRequests,
+  subscribeFriendships,
+  sendFriendRequest,
+  acceptFriendRequest,
+  removeFriendRequest,
+  removeFriendship,
+  searchDiscoverableUsers,
+  getDmChannelId,
+  extractDmPeerId,
+  type FriendProfile,
+  type FriendRequestItem,
+  type FriendshipItem,
+} from '../services/friendsService';
 
 interface ChatViewProps {
   globalChat: any;
@@ -1221,6 +1246,7 @@ const ChatInputForm: React.FC<ChatInputFormProps> = React.memo(({
   const [localText, setLocalText] = useState('');
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTypingSentRef = useRef(0);
+  const foldSendRef = useRef<FoldSendHandle | null>(null);
 
   useEffect(() => {
     return () => {
@@ -1230,12 +1256,8 @@ const ChatInputForm: React.FC<ChatInputFormProps> = React.memo(({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-    lastTypingSentRef.current = 0;
-    updateUser({ activity: idleActivity, typing_channel: undefined, typing_at: 0 });
     if (!localText.trim() && !pendingFile) return;
-    onSendMessage(localText);
-    setLocalText('');
+    foldSendRef.current?.triggerSend();
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1276,14 +1298,16 @@ const ChatInputForm: React.FC<ChatInputFormProps> = React.memo(({
   const canSubmit = Boolean(localText.trim() || pendingFile);
 
   return (
-    <form onSubmit={handleSubmit} className="relative frost-control rounded-full px-2.5 sm:px-3.5 py-1.5 flex items-center gap-1.5 sm:gap-2 overflow-hidden transition-colors shadow-sm focus-within:border-[var(--brand-blue)]/50">
-      <BorderBeam size={115} duration={13} borderWidth={1} />
+    <form onSubmit={handleSubmit} className="relative frost-control rounded-full px-2.5 sm:px-3.5 py-1.5 flex items-center gap-1.5 sm:gap-2 transition-colors shadow-sm focus-within:border-[var(--brand-blue)]/50">
+      <div className="pointer-events-none absolute inset-0 rounded-full overflow-hidden">
+        <BorderBeam size={115} duration={13} borderWidth={1} />
+      </div>
       {/* File Attachment Button */}
       <button
         type="button"
         onClick={onOpenFileUpload}
-        className="press w-9 h-9 shrink-0 rounded-full text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.09] flex items-center justify-center transition-colors cursor-pointer"
-        title="Upload file or media"
+        className="press relative z-10 w-9 h-9 shrink-0 rounded-full text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.09] flex items-center justify-center transition-colors cursor-pointer"
+        title="Attach from Frosted Files or device"
       >
         <PlusCircle className="w-[19px] h-[19px]" />
       </button>
@@ -1293,14 +1317,14 @@ const ChatInputForm: React.FC<ChatInputFormProps> = React.memo(({
         value={localText}
         onChange={handleInputChange}
         placeholder={activeChannel.startsWith('dm-') ? 'Write a private message...' : 'Message #general'}
-        className="flex-1 min-w-0 bg-transparent text-base md:text-sm text-zinc-900 dark:text-white placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none py-1.5"
+        className="relative z-10 flex-1 min-w-0 bg-transparent text-base md:text-sm text-zinc-900 dark:text-white placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none py-1.5"
       />
 
       {/* GIF Button */}
       <button
         type="button"
         onClick={onToggleGiphy}
-        className={`press shrink-0 h-8 px-3 rounded-full text-[11.5px] font-semibold tracking-wide transition-colors cursor-pointer flex items-center justify-center ${
+        className={`press relative z-10 shrink-0 h-8 px-3 rounded-full text-[11.5px] font-semibold tracking-wide transition-colors cursor-pointer flex items-center justify-center ${
           isGiphyOpen 
             ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950' 
             : 'bg-black/[0.05] dark:bg-white/[0.07] hover:bg-black/[0.09] dark:hover:bg-white/[0.12] text-zinc-600 dark:text-zinc-300'
@@ -1310,19 +1334,31 @@ const ChatInputForm: React.FC<ChatInputFormProps> = React.memo(({
         GIF
       </button>
 
-      {/* Send Button */}
-      <button
-        type="submit"
-        disabled={!canSubmit}
-        className={`press shrink-0 w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-          canSubmit
-            ? 'bg-[var(--brand-blue)] hover:opacity-90 text-white shadow-sm' 
-            : 'bg-black/[0.05] dark:bg-white/[0.06] text-zinc-400 dark:text-zinc-600 cursor-not-allowed'
-        }`}
-        title="Send message"
-      >
-        <Send className="w-4 h-4 translate-x-[-0.5px]" />
-      </button>
+      {/* Send Button using FoldSend */}
+      <div className="relative z-20 shrink-0">
+        <FoldSend
+          ref={foldSendRef}
+          onSend={async () => {
+            if (!canSubmit) throw new Error('Cannot send empty message');
+            if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+            lastTypingSentRef.current = 0;
+            updateUser({ activity: idleActivity, typing_channel: undefined, typing_at: 0 });
+            const toSend = localText;
+            setLocalText('');
+            onSendMessage(toSend);
+          }}
+          label="Send"
+          pendingLabel="Sending"
+          successLabel="Sent"
+          retryLabel="Retry"
+          background="var(--brand-blue)"
+          color="#ffffff"
+          width={92}
+          height={38}
+          radius={19}
+          disabled={!canSubmit}
+        />
+      </div>
     </form>
   );
 });
@@ -1333,7 +1369,9 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
     setCurrentUser,
     users,
     messages,
+    channelClears = {},
     updateUser,
+    syncUserProfile,
     insertMessage,
     deleteMessage,
     deleteChannelMessages,
@@ -1475,6 +1513,8 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
   const [messageSearch, setMessageSearch] = useState('');
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
+  const [chatCtxMenu, setChatCtxMenu] = useState<WindowsContextMenuState | null>(null);
+  const activeChannelClear = channelClears?.[activeChannel] || null;
 
   // Filter messages for currently selected channel and active search query
   const activeChannelMessages = useMemo(() => {
@@ -1490,11 +1530,12 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
     return channelMessages.filter((m: any) => {
       const content = (m.content || '').toLowerCase();
-      const sender = (m.sender_name || '').toLowerCase();
+      const liveUser = users.find((u: any) => u.id === m.sender_id);
+      const sender = (liveUser?.username || m.sender_name || '').toLowerCase();
       const attachmentName = (m.attachment_name || '').toLowerCase();
       return content.includes(q) || sender.includes(q) || attachmentName.includes(q);
     });
-  }, [messages, activeChannel, messageSearch]);
+  }, [messages, users, activeChannel, messageSearch]);
 
   // Active Typing Users for currently selected channel (General or DM)
   const typingUsers = useMemo(() => {
@@ -1535,6 +1576,189 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [isChatFilePickerOpen, setIsChatFilePickerOpen] = useState(false);
+
+  // Friends & Direct Messages state (Firestore real-time)
+  const [friendships, setFriendships] = useState<FriendshipItem[]>([]);
+  const [incomingRequests, setIncomingRequests] = useState<FriendRequestItem[]>([]);
+  const [outgoingRequests, setOutgoingRequests] = useState<FriendRequestItem[]>([]);
+  const [friendsTab, setFriendsTab] = useState<'online' | 'all' | 'pending' | 'add'>('online');
+  const [friendSearchQuery, setFriendSearchQuery] = useState('');
+  const [discoverUsers, setDiscoverUsers] = useState<FriendProfile[]>([]);
+  const [isSearchingFriends, setIsSearchingFriends] = useState(false);
+  const [friendActionFeedback, setFriendActionFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    const unsubReqs = subscribeFriendRequests(currentUser.id, (inc, out) => {
+      setIncomingRequests(inc);
+      setOutgoingRequests(out);
+    });
+    const unsubFriends = subscribeFriendships(currentUser.id, (list) => {
+      setFriendships(list);
+    });
+    return () => {
+      unsubReqs();
+      unsubFriends();
+    };
+  }, [currentUser?.id]);
+
+  useEffect(() => {
+    if (activeChannel !== 'friends' && friendsTab !== 'add') return;
+    let cancelled = false;
+    setIsSearchingFriends(true);
+    const timer = setTimeout(() => {
+      void searchDiscoverableUsers(friendSearchQuery, currentUser.id, users)
+        .then((results) => {
+          if (!cancelled) setDiscoverUsers(results);
+        })
+        .finally(() => {
+          if (!cancelled) setIsSearchingFriends(false);
+        });
+    }, 150);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [activeChannel, friendsTab, friendSearchQuery, currentUser.id, users]);
+
+  const resolvedFriends = useMemo(() => {
+    const onlineById = new Map<string, any>();
+    users.forEach((u: any) => onlineById.set(String(u.id), u));
+
+    return friendships
+      .map((item) => {
+        const peerId = item.members.find((id) => id !== currentUser.id);
+        if (!peerId) return null;
+        const snapshot = item.profiles?.[peerId];
+        const live = onlineById.get(peerId);
+        return {
+          id: peerId,
+          username: live?.username || snapshot?.username || 'Friend',
+          avatar_color: live?.avatar_color || snapshot?.avatarColor || '#0066ff',
+          avatar_url: live ? (live.avatar_url ?? '') : (snapshot?.avatarUrl || ''),
+          isOnline: Boolean(live),
+          liveUser: live || null,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => Boolean(item))
+      .sort((a, b) => Number(b.isOnline) - Number(a.isOnline) || a.username.localeCompare(b.username));
+  }, [friendships, users, currentUser.id]);
+
+  const dmConversations = useMemo(() => {
+    const map = new Map<string, {
+      channelId: string;
+      peerId: string;
+      username: string;
+      avatar_color?: string;
+      avatar_url?: string;
+      isOnline: boolean;
+    }>();
+
+    const onlineById = new Map<string, any>();
+    users.forEach((u: any) => onlineById.set(String(u.id), u));
+
+    for (const f of resolvedFriends) {
+      const channelId = getDmChannelId(currentUser.id, f.id);
+      map.set(channelId, {
+        channelId,
+        peerId: f.id,
+        username: f.username,
+        avatar_color: f.avatar_color,
+        avatar_url: f.avatar_url,
+        isOnline: f.isOnline,
+      });
+    }
+
+    for (const m of messages as any[]) {
+      const ch = typeof m.channel_id === 'string' ? m.channel_id : '';
+      if (!ch.startsWith('dm-') || map.has(ch)) continue;
+      const peerId = extractDmPeerId(ch, currentUser.id);
+      if (!peerId) continue;
+      const live = onlineById.get(peerId);
+      const fromOtherMsg = (messages as any[]).find(
+        (msg) => msg.channel_id === ch && msg.sender_id && msg.sender_id !== currentUser.id
+      );
+      map.set(ch, {
+        channelId: ch,
+        peerId,
+        username: live?.username || fromOtherMsg?.sender_name || 'Private Chat',
+        avatar_color: live?.avatar_color || fromOtherMsg?.avatar_color || '#0066ff',
+        avatar_url: live ? (live.avatar_url ?? '') : (fromOtherMsg?.sender_avatar_url || ''),
+        isOnline: Boolean(live),
+      });
+    }
+
+    if (activeChannel.startsWith('dm-') && !map.has(activeChannel)) {
+      const peerId = extractDmPeerId(activeChannel, currentUser.id);
+      if (peerId) {
+        const live = onlineById.get(peerId);
+        map.set(activeChannel, {
+          channelId: activeChannel,
+          peerId,
+          username: live?.username || 'Private Chat',
+          avatar_color: live?.avatar_color || '#0066ff',
+          avatar_url: live?.avatar_url || '',
+          isOnline: Boolean(live),
+        });
+      }
+    }
+
+    return Array.from(map.values()).sort(
+      (a, b) => Number(b.isOnline) - Number(a.isOnline) || a.username.localeCompare(b.username)
+    );
+  }, [resolvedFriends, messages, users, currentUser.id, activeChannel]);
+
+  const activeDmPeer = useMemo(() => {
+    if (!activeChannel.startsWith('dm-')) return null;
+    const conv = dmConversations.find((c) => c.channelId === activeChannel);
+    if (conv) return conv;
+    const peerId = extractDmPeerId(activeChannel, currentUser.id);
+    if (!peerId) return null;
+    const live = users.find((u: any) => u.id === peerId);
+    return {
+      channelId: activeChannel,
+      peerId,
+      username: live?.username || 'Private Chat',
+      avatar_color: live?.avatar_color || '#0066ff',
+      avatar_url: live?.avatar_url || '',
+      isOnline: Boolean(live),
+    };
+  }, [activeChannel, dmConversations, currentUser.id, users]);
+
+  const getRelationWithUser = useCallback(
+    (targetId: string) => {
+      if (!targetId || targetId === currentUser.id) return { kind: 'self' as const };
+      if (resolvedFriends.some((f) => f.id === targetId)) {
+        return { kind: 'friend' as const };
+      }
+      const inc = incomingRequests.find((r) => r.fromId === targetId);
+      if (inc) return { kind: 'incoming' as const, request: inc };
+      const out = outgoingRequests.find((r) => r.toId === targetId);
+      if (out) return { kind: 'outgoing' as const, request: out };
+      return { kind: 'none' as const };
+    },
+    [currentUser.id, resolvedFriends, incomingRequests, outgoingRequests]
+  );
+
+  const handleAddFriendAction = useCallback(
+    async (target: FriendProfile) => {
+      const me: FriendProfile = {
+        id: currentUser.id,
+        username: currentUser.username,
+        avatarColor: currentUser.avatar_color,
+        avatarUrl: currentUser.avatar_url,
+      };
+      const outcome = await sendFriendRequest(me, target);
+      setFriendActionFeedback(
+        outcome === 'accepted'
+          ? `You and ${target.username} are now friends!`
+          : `Friend request sent to ${target.username}.`
+      );
+      setTimeout(() => setFriendActionFeedback(null), 3200);
+    },
+    [currentUser.id, currentUser.username, currentUser.avatar_color, currentUser.avatar_url]
+  );
 
   // Giphy Search & Modal State using Official SDK
   const [isGiphyOpen, setIsGiphyOpen] = useState(false);
@@ -1789,15 +2013,42 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
   };
 
   const saveProfile = () => {
-    const updatedUser = { ...currentUser, username: editName, avatar_color: editColor, avatar_url: editAvatarUrl };
+    const cleanName = editName.trim().slice(0, 32) || currentUser.username || 'Player';
+    const cleanColor = editColor || '#0066ff';
+    const cleanAvatarUrl = editAvatarUrl || '';
+    const updatedUser = { ...currentUser, username: cleanName, avatar_color: cleanColor, avatar_url: cleanAvatarUrl };
+
+    setEditName(cleanName);
     setCurrentUser(updatedUser);
-    localStorage.setItem('frosthub_chat_username', editName);
-    localStorage.setItem('frosthub_chat_usercolor', editColor);
-    persistAvatarUrl(editAvatarUrl);
-    
-    updateUser({ username: editName, avatar_color: editColor, avatar_url: editAvatarUrl });
+    try {
+      localStorage.setItem('frosthub_chat_username', cleanName);
+      localStorage.setItem('frosthub_chat_usercolor', cleanColor);
+    } catch {}
+    persistAvatarUrl(cleanAvatarUrl);
+
+    // Sync to signed-in Frosted account, Firestore frosted_accounts, sidebar, menu bar & Settings
+    if (getStoredFrostedAccount()) {
+      void updateFrostedAccountProfile({
+        displayName: cleanName,
+        avatarUrl: cleanAvatarUrl,
+        avatarColor: cleanColor,
+      });
+    } else {
+      window.dispatchEvent(new CustomEvent('frosthub:account_updated', { detail: { session: null } }));
+    }
+
+    // Broadcast to all connected clients and update historical messages in memory + Firestore
+    if (typeof syncUserProfile === 'function') {
+      void syncUserProfile({
+        username: cleanName,
+        avatar_color: cleanColor,
+        avatar_url: cleanAvatarUrl,
+      });
+    } else {
+      updateUser({ username: cleanName, avatar_color: cleanColor, avatar_url: cleanAvatarUrl });
+    }
     registerUser(updatedUser);
-    
+
     setIsProfileModalOpen(false);
   };
 
@@ -1834,226 +2085,234 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
   };
 
   // FILE SELECTION AND FAST BINARY UPLOAD (0ms instant preview + parallel upload)
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const processSelectedFile = useCallback(
+    (file: File) => {
+      if (!file) return;
 
-    // Abort any previous unsubmitted upload
-    if (pendingFile?.isUploading) {
-      try {
-        pendingFile.abortUpload();
-      } catch {}
-    }
-
-    // Search comprehensive list of literally every audio extension
-    const AUDIO_EXT_REGEX = /\.(mp3|wav|ogg|oga|ogv|flac|aac|m4a|opus|weba|aiff?|wma|alac|midi?|amr|ac3|dts|ape|ra|ram|caf|mka|spx|voc|xm|it|mod|s3m|3gp)$/i;
-
-    let attachmentType: 'image' | 'video' | 'audio' | 'file' = 'file';
-    if (file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i.test(file.name)) attachmentType = 'image';
-    else if (file.type.startsWith('video/') || /\.(mp4|webm|mov|mkv|ogg|m4v|avi)$/i.test(file.name)) attachmentType = 'video';
-    else if (file.type.startsWith('audio/') || AUDIO_EXT_REGEX.test(file.name)) attachmentType = 'audio';
-
-    const localPreview =
-      attachmentType === 'image' || attachmentType === 'video' || attachmentType === 'audio'
-        ? URL.createObjectURL(file)
-        : undefined;
-
-    const pendingId = 'att-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
-    const progressListeners = new Set<(pct: number) => void>();
-    let activeXhr: XMLHttpRequest | null = null;
-    let isCancelled = false;
-
-    const subscribeProgress = (cb: (pct: number) => void) => {
-      progressListeners.add(cb);
-      return () => {
-        progressListeners.delete(cb);
-      };
-    };
-
-    const readLocalFallback = (): Promise<string> =>
-      new Promise((resolve) => {
-        if (localPreview) {
-          resolve(localPreview);
-          return;
-        }
+      // Abort any previous unsubmitted upload
+      if (pendingFile?.isUploading) {
         try {
-          resolve(URL.createObjectURL(file));
-        } catch {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result || ''));
-          reader.onerror = () => resolve('');
-          reader.readAsDataURL(file);
-        }
-      });
+          pendingFile.abortUpload();
+        } catch {}
+      }
 
-    let settled = false;
-    const uploadPromise = new Promise<string>((resolve, reject) => {
-      const emitProgress = (pct: number) => {
-        progressListeners.forEach((cb) => {
-          try {
-            cb(pct);
-          } catch {}
-        });
-        setPendingFile((prev) =>
-          prev && prev.id === pendingId ? { ...prev, uploadProgress: pct } : prev
-        );
+      // Search comprehensive list of literally every audio extension
+      const AUDIO_EXT_REGEX = /\.(mp3|wav|ogg|oga|ogv|flac|aac|m4a|opus|weba|aiff?|wma|alac|midi?|amr|ac3|dts|ape|ra|ram|caf|mka|spx|voc|xm|it|mod|s3m|3gp)$/i;
+
+      let attachmentType: 'image' | 'video' | 'audio' | 'file' = 'file';
+      if (file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i.test(file.name)) attachmentType = 'image';
+      else if (file.type.startsWith('video/') || /\.(mp4|webm|mov|mkv|ogg|m4v|avi)$/i.test(file.name)) attachmentType = 'video';
+      else if (file.type.startsWith('audio/') || AUDIO_EXT_REGEX.test(file.name)) attachmentType = 'audio';
+
+      const localPreview =
+        attachmentType === 'image' || attachmentType === 'video' || attachmentType === 'audio'
+          ? URL.createObjectURL(file)
+          : undefined;
+
+      const pendingId = 'att-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+      const progressListeners = new Set<(pct: number) => void>();
+      let activeXhr: XMLHttpRequest | null = null;
+      let isCancelled = false;
+
+      const subscribeProgress = (cb: (pct: number) => void) => {
+        progressListeners.add(cb);
+        return () => {
+          progressListeners.delete(cb);
+        };
       };
 
-      const handleSuccess = (finalUrl: string) => {
-        if (settled) return;
-        settled = true;
-        emitProgress(100);
-        setPendingFile((prev) =>
-          prev && prev.id === pendingId
-            ? { ...prev, uploadProgress: 100, isUploading: false, uploadedUrl: finalUrl, error: null }
-            : prev
-        );
-        resolve(finalUrl);
-      };
-
-      const handleFailure = async (statusMsg: string) => {
-        if (settled) return;
-        const fallbackUrl = await readLocalFallback();
-        if (fallbackUrl) {
-          handleSuccess(fallbackUrl);
-          return;
-        }
-        if (settled) return;
-        settled = true;
-        const errMessage = statusMsg || 'Upload failed';
-        setPendingFile((prev) =>
-          prev && prev.id === pendingId
-            ? { ...prev, isUploading: false, error: errMessage }
-            : prev
-        );
-        reject(new Error(errMessage));
-      };
-
-      const CHUNK_SIZE = 16 * 1024 * 1024; // 16 MB chunks allow unlimited MB/GB/TB uploads smoothly
-
-      const uploadSingleOrChunked = async () => {
-        if (file.size <= CHUNK_SIZE) {
-          await new Promise<void>((resChunk, rejChunk) => {
-            const xhr = new XMLHttpRequest();
-            activeXhr = xhr;
-            xhr.upload.onprogress = (event) => {
-              if (event.lengthComputable && event.total > 0) {
-                emitProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
-              }
-            };
-            xhr.onload = () => {
-              if (xhr.status >= 200 && xhr.status < 300) {
-                try {
-                  const response = JSON.parse(xhr.responseText);
-                  if (response?.url) {
-                    handleSuccess(response.url);
-                    resChunk();
-                    return;
-                  }
-                } catch {}
-              }
-              rejChunk(new Error(`Upload failed (${xhr.status || 'server error'})`));
-            };
-            xhr.onerror = () => rejChunk(new Error('Network error while uploading'));
-            xhr.onabort = () => {
-              settled = true;
-              reject(new Error('Upload cancelled'));
-            };
-            xhr.open(
-              'POST',
-              `/api/upload?filename=${encodeURIComponent(file.name)}&mimeType=${encodeURIComponent(file.type || 'application/octet-stream')}`
-            );
-            xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-            xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name));
-            xhr.setRequestHeader('X-Mime-Type', file.type || 'application/octet-stream');
-            xhr.send(file);
-          });
-          return;
-        }
-
-        const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
-        const uploadId = `up_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-
-        for (let idx = 0; idx < totalChunks; idx++) {
-          if (isCancelled || settled) return;
-          const start = idx * CHUNK_SIZE;
-          const end = Math.min(file.size, start + CHUNK_SIZE);
-          const blobSlice = file.slice(start, end);
-
-          const chunkResp = await new Promise<any>((resChunk, rejChunk) => {
-            const xhr = new XMLHttpRequest();
-            activeXhr = xhr;
-            xhr.upload.onprogress = (event) => {
-              const loadedTotal = start + (event.lengthComputable ? event.loaded : 0);
-              emitProgress(Math.min(99, Math.round((loadedTotal / file.size) * 100)));
-            };
-            xhr.onload = () => {
-              if (xhr.status >= 200 && xhr.status < 300) {
-                try {
-                  resChunk(JSON.parse(xhr.responseText));
-                  return;
-                } catch {}
-              }
-              rejChunk(new Error(`Chunk ${idx + 1}/${totalChunks} failed (${xhr.status || 'error'})`));
-            };
-            xhr.onerror = () => rejChunk(new Error('Network error while uploading chunk'));
-            xhr.onabort = () => {
-              settled = true;
-              reject(new Error('Upload cancelled'));
-            };
-            xhr.open(
-              'POST',
-              `/api/upload?filename=${encodeURIComponent(file.name)}&mimeType=${encodeURIComponent(file.type || 'application/octet-stream')}&uploadId=${encodeURIComponent(uploadId)}&chunkIndex=${idx}&totalChunks=${totalChunks}&totalSize=${file.size}`
-            );
-            xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-            xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name));
-            xhr.setRequestHeader('X-Mime-Type', file.type || 'application/octet-stream');
-            xhr.setRequestHeader('X-Upload-Id', uploadId);
-            xhr.setRequestHeader('X-Chunk-Index', String(idx));
-            xhr.setRequestHeader('X-Total-Chunks', String(totalChunks));
-            xhr.setRequestHeader('X-Total-Size', String(file.size));
-            xhr.send(blobSlice);
-          });
-
-          if (idx === totalChunks - 1 && chunkResp?.url) {
-            handleSuccess(chunkResp.url);
+      const readLocalFallback = (): Promise<string> =>
+        new Promise((resolve) => {
+          if (localPreview) {
+            resolve(localPreview);
             return;
           }
-        }
+          try {
+            resolve(URL.createObjectURL(file));
+          } catch {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => resolve('');
+            reader.readAsDataURL(file);
+          }
+        });
+
+      let settled = false;
+      const uploadPromise = new Promise<string>((resolve, reject) => {
+        const emitProgress = (pct: number) => {
+          progressListeners.forEach((cb) => {
+            try {
+              cb(pct);
+            } catch {}
+          });
+          setPendingFile((prev) =>
+            prev && prev.id === pendingId ? { ...prev, uploadProgress: pct } : prev
+          );
+        };
+
+        const handleSuccess = (finalUrl: string) => {
+          if (settled) return;
+          settled = true;
+          emitProgress(100);
+          setPendingFile((prev) =>
+            prev && prev.id === pendingId
+              ? { ...prev, uploadProgress: 100, isUploading: false, uploadedUrl: finalUrl, error: null }
+              : prev
+          );
+          resolve(finalUrl);
+        };
+
+        const handleFailure = async (statusMsg: string) => {
+          if (settled) return;
+          const fallbackUrl = await readLocalFallback();
+          if (fallbackUrl) {
+            handleSuccess(fallbackUrl);
+            return;
+          }
+          if (settled) return;
+          settled = true;
+          const errMessage = statusMsg || 'Upload failed';
+          setPendingFile((prev) =>
+            prev && prev.id === pendingId
+              ? { ...prev, isUploading: false, error: errMessage }
+              : prev
+          );
+          reject(new Error(errMessage));
+        };
+
+        const CHUNK_SIZE = 16 * 1024 * 1024; // 16 MB chunks allow unlimited MB/GB/TB uploads smoothly
+
+        const uploadSingleOrChunked = async () => {
+          if (file.size <= CHUNK_SIZE) {
+            await new Promise<void>((resChunk, rejChunk) => {
+              const xhr = new XMLHttpRequest();
+              activeXhr = xhr;
+              xhr.upload.onprogress = (event) => {
+                if (event.lengthComputable && event.total > 0) {
+                  emitProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+                }
+              };
+              xhr.onload = () => {
+                if (xhr.status >= 200 && xhr.status < 300) {
+                  try {
+                    const response = JSON.parse(xhr.responseText);
+                    if (response?.url) {
+                      handleSuccess(response.url);
+                      resChunk();
+                      return;
+                    }
+                  } catch {}
+                }
+                rejChunk(new Error(`Upload failed (${xhr.status || 'server error'})`));
+              };
+              xhr.onerror = () => rejChunk(new Error('Network error while uploading'));
+              xhr.onabort = () => {
+                settled = true;
+                reject(new Error('Upload cancelled'));
+              };
+              xhr.open(
+                'POST',
+                `/api/upload?filename=${encodeURIComponent(file.name)}&mimeType=${encodeURIComponent(file.type || 'application/octet-stream')}`
+              );
+              xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+              xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name));
+              xhr.setRequestHeader('X-Mime-Type', file.type || 'application/octet-stream');
+              xhr.send(file);
+            });
+            return;
+          }
+
+          const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+          const uploadId = `up_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+          for (let idx = 0; idx < totalChunks; idx++) {
+            if (isCancelled || settled) return;
+            const start = idx * CHUNK_SIZE;
+            const end = Math.min(file.size, start + CHUNK_SIZE);
+            const blobSlice = file.slice(start, end);
+
+            const chunkResp = await new Promise<any>((resChunk, rejChunk) => {
+              const xhr = new XMLHttpRequest();
+              activeXhr = xhr;
+              xhr.upload.onprogress = (event) => {
+                const loadedTotal = start + (event.lengthComputable ? event.loaded : 0);
+                emitProgress(Math.min(99, Math.round((loadedTotal / file.size) * 100)));
+              };
+              xhr.onload = () => {
+                if (xhr.status >= 200 && xhr.status < 300) {
+                  try {
+                    resChunk(JSON.parse(xhr.responseText));
+                    return;
+                  } catch {}
+                }
+                rejChunk(new Error(`Chunk ${idx + 1}/${totalChunks} failed (${xhr.status || 'error'})`));
+              };
+              xhr.onerror = () => rejChunk(new Error('Network error while uploading chunk'));
+              xhr.onabort = () => {
+                settled = true;
+                reject(new Error('Upload cancelled'));
+              };
+              xhr.open(
+                'POST',
+                `/api/upload?filename=${encodeURIComponent(file.name)}&mimeType=${encodeURIComponent(file.type || 'application/octet-stream')}&uploadId=${encodeURIComponent(uploadId)}&chunkIndex=${idx}&totalChunks=${totalChunks}&totalSize=${file.size}`
+              );
+              xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+              xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name));
+              xhr.setRequestHeader('X-Mime-Type', file.type || 'application/octet-stream');
+              xhr.setRequestHeader('X-Upload-Id', uploadId);
+              xhr.setRequestHeader('X-Chunk-Index', String(idx));
+              xhr.setRequestHeader('X-Total-Chunks', String(totalChunks));
+              xhr.setRequestHeader('X-Total-Size', String(file.size));
+              xhr.send(blobSlice);
+            });
+
+            if (idx === totalChunks - 1 && chunkResp?.url) {
+              handleSuccess(chunkResp.url);
+              return;
+            }
+          }
+        };
+
+        uploadSingleOrChunked().catch((err) => {
+          if (isCancelled || settled) return;
+          void handleFailure(err?.message || 'Upload failed');
+        });
+      });
+
+      const abortUpload = () => {
+        isCancelled = true;
+        try {
+          activeXhr?.abort();
+        } catch {}
       };
 
-      uploadSingleOrChunked().catch((err) => {
-        if (isCancelled || settled) return;
-        void handleFailure(err?.message || 'Upload failed');
+      // Show preview in 0ms immediately
+      setPendingFile({
+        id: pendingId,
+        fileObj: file,
+        filename: file.name,
+        mimeType: file.type || 'application/octet-stream',
+        size: file.size,
+        previewUrl: localPreview,
+        type: attachmentType,
+        uploadProgress: 0,
+        isUploading: true,
+        uploadedUrl: null,
+        error: null,
+        xhrRef: activeXhr || undefined,
+        uploadPromise,
+        abortUpload,
+        subscribeProgress,
       });
-    });
+    },
+    [pendingFile]
+  );
 
-    const abortUpload = () => {
-      isCancelled = true;
-      try {
-        activeXhr?.abort();
-      } catch {}
-    };
-
-    // Show preview in 0ms immediately (no waiting on FileReader base64!)
-    setPendingFile({
-      id: pendingId,
-      fileObj: file,
-      filename: file.name,
-      mimeType: file.type || 'application/octet-stream',
-      size: file.size,
-      previewUrl: localPreview,
-      type: attachmentType,
-      uploadProgress: 0,
-      isUploading: true,
-      uploadedUrl: null,
-      error: null,
-      xhrRef: activeXhr || undefined,
-      uploadPromise,
-      abortUpload,
-      subscribeProgress,
-    });
-
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      processSelectedFile(file);
+    }
     e.target.value = '';
   };
 
@@ -2107,16 +2366,24 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
     [pendingFile, activeChannel, idleChatActivity, insertMessage, updateUser]
   );
 
-  // Helper to reliably download image, video, audio, or any file attachment
+  // Helper to reliably download image, video, audio, or any file attachment into Frosted Files + device
   const downloadAttachment = useCallback((url: string, filename: string) => {
     if (!url) return;
-    const downloadUrl = `/api/download?url=${encodeURIComponent(url)}&filename=${encodeURIComponent(filename || 'download')}`;
-    const a = document.createElement('a');
-    a.href = downloadUrl;
-    a.download = filename || 'download';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    const targetName = filename || 'download';
+    const downloadUrl = `/api/download?url=${encodeURIComponent(url)}&filename=${encodeURIComponent(targetName)}`;
+    import('../services/osFileSystem')
+      .then(({ captureDownloadFromUrl }) =>
+        captureDownloadFromUrl(downloadUrl, targetName, { alsoSaveToDevice: true })
+      )
+      .catch(() => {
+        const a = document.createElement('a');
+        a.href = downloadUrl;
+        a.download = targetName;
+        a.dataset.frostedExport = '1';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      });
   }, []);
 
   // Helper to categorize attachment into image, video, audio, or unknown
@@ -2197,6 +2464,29 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
           {/* CHANNELS SECTION */}
           <div className="space-y-5">
+
+            {/* Social / Friends Nav */}
+            <div className="space-y-1">
+              <button
+                type="button"
+                onClick={() => handleChannelSelect('friends')}
+                className={`press w-full px-3 py-2 rounded-2xl flex items-center justify-between transition-colors cursor-pointer ${
+                  activeChannel === 'friends'
+                    ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm'
+                    : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Users className={`w-4 h-4 shrink-0 ${activeChannel === 'friends' ? 'opacity-90' : 'opacity-60'}`} />
+                  <span className="text-[13.5px] truncate">Friends</span>
+                </div>
+                {incomingRequests.length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold tabular-nums">
+                    {incomingRequests.length}
+                  </span>
+                )}
+              </button>
+            </div>
             
             {/* Text Channels */}
             <div className="space-y-1">
@@ -2255,6 +2545,72 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                   <NumberTicker value={voiceUsers.length + (isInVideo ? 1 : 0)} />
                 </span>
               </button>
+            </div>
+
+            {/* Direct Messages */}
+            <div className="space-y-1">
+              <div className="px-3 pb-0.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+                <span>Direct Messages</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFriendsTab('add');
+                    handleChannelSelect('friends');
+                  }}
+                  title="Add Friend"
+                  className="p-0.5 rounded hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {dmConversations.length === 0 ? (
+                <div className="px-3 py-1.5 text-[11px] text-zinc-400 dark:text-zinc-500">
+                  Click any member or add a friend to message
+                </div>
+              ) : (
+                dmConversations.map((conv) => (
+                  <button
+                    key={conv.channelId}
+                    type="button"
+                    onClick={() => handleChannelSelect(conv.channelId)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setChatCtxMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        title: conv.username,
+                        items: [
+                          {
+                            id: 'open-dm',
+                            label: `Open chat with ${conv.username}`,
+                            icon: MessageCircle,
+                            onSelect: () => handleChannelSelect(conv.channelId),
+                          },
+                          {
+                            id: 'clear-dm',
+                            label: 'Delete all messages',
+                            icon: Trash2,
+                            danger: true,
+                            onSelect: () => deleteChannelMessages(conv.channelId),
+                          },
+                        ],
+                      });
+                    }}
+                    className={`press w-full px-2.5 py-1.5 rounded-2xl flex items-center gap-2.5 transition-colors cursor-pointer ${
+                      activeChannel === conv.channelId
+                        ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm'
+                        : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    <div className="relative shrink-0">
+                      {renderAvatar({ username: conv.username, avatar_color: conv.avatar_color, avatar_url: conv.avatar_url }, 'w-7 h-7 text-[10px]')}
+                      <div className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-white dark:ring-[#111319] ${conv.isOnline ? 'bg-emerald-500' : 'bg-zinc-400'}`} />
+                    </div>
+                    <span className="text-[13px] truncate flex-1 text-left">{conv.username}</span>
+                  </button>
+                ))
+              )}
             </div>
           </div>
         </div>
@@ -2323,10 +2679,91 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
                   {activeChannel.startsWith('dm-') ? (
                     <>
-                      <div className="w-7 h-7 rounded-xl bg-emerald-500/15 flex items-center justify-center text-emerald-500 shrink-0">
-                        <MessageCircle className="w-3.5 h-3.5" />
-                      </div>
-                      <span className="font-semibold text-zinc-950 dark:text-white text-sm sm:text-[15px] truncate">Private chat</span>
+                      {activeDmPeer ? (
+                        <div className="relative shrink-0">
+                          {renderAvatar(
+                            {
+                              username: activeDmPeer.username,
+                              avatar_color: activeDmPeer.avatar_color,
+                              avatar_url: activeDmPeer.avatar_url,
+                            },
+                            'w-7 h-7 text-[10px]'
+                          )}
+                          <div
+                            className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-white dark:ring-[#111319] ${
+                              activeDmPeer.isOnline ? 'bg-emerald-500' : 'bg-zinc-400'
+                            }`}
+                          />
+                        </div>
+                      ) : (
+                        <div className="w-7 h-7 rounded-xl bg-emerald-500/15 flex items-center justify-center text-emerald-500 shrink-0">
+                          <MessageCircle className="w-3.5 h-3.5" />
+                        </div>
+                      )}
+                      <span className="font-semibold text-zinc-950 dark:text-white text-sm sm:text-[15px] truncate">
+                        {activeDmPeer?.username || 'Private chat'}
+                      </span>
+                      {activeDmPeer && (() => {
+                        const rel = getRelationWithUser(activeDmPeer.peerId);
+                        if (rel.kind === 'friend') {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => void removeFriendship(currentUser.id, activeDmPeer.peerId)}
+                              title="Remove friend"
+                              className="frost-control px-2.5 py-1 rounded-full text-[11px] font-medium text-emerald-600 dark:text-emerald-400 flex items-center gap-1 shrink-0 cursor-pointer hover:opacity-80"
+                            >
+                              <UserCheck className="w-3 h-3" />
+                              <span className="hidden sm:inline">Friends</span>
+                            </button>
+                          );
+                        }
+                        if (rel.kind === 'outgoing') {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => void removeFriendRequest(rel.request.id)}
+                              title="Cancel friend request"
+                              className="frost-control px-2.5 py-1 rounded-full text-[11px] font-medium text-zinc-500 dark:text-zinc-400 flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              <Clock className="w-3 h-3" />
+                              <span className="hidden sm:inline">Requested</span>
+                            </button>
+                          );
+                        }
+                        if (rel.kind === 'incoming') {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => void acceptFriendRequest(rel.request)}
+                              className="px-2.5 py-1 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white text-[11px] font-semibold flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              <Check className="w-3 h-3" />
+                              <span>Accept Friend</span>
+                            </button>
+                          );
+                        }
+                        if (rel.kind === 'none') {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleAddFriendAction({
+                                  id: activeDmPeer.peerId,
+                                  username: activeDmPeer.username,
+                                  avatarColor: activeDmPeer.avatar_color,
+                                  avatarUrl: activeDmPeer.avatar_url,
+                                })
+                              }
+                              className="frost-control px-2.5 py-1 rounded-full text-[11px] font-semibold text-[var(--brand-blue)] flex items-center gap-1 shrink-0 cursor-pointer hover:opacity-90"
+                            >
+                              <UserPlus className="w-3 h-3" />
+                              <span className="hidden sm:inline">Add Friend</span>
+                            </button>
+                          );
+                        }
+                        return null;
+                      })()}
                     </>
                   ) : (
                     <>
@@ -2348,6 +2785,18 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                 </div>
 
                 <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                  {activeChannel.startsWith('dm-') && activeChannelMessages.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => deleteChannelMessages(activeChannel)}
+                      title="Delete all messages in this DM"
+                      className="h-8 px-2.5 rounded-full bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Delete all</span>
+                    </button>
+                  )}
+
                   {/* Mobile Search Toggle */}
                   <button
                     type="button"
@@ -2363,25 +2812,23 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                   </button>
 
                   {/* Desktop/Tablet Search Input */}
-                  <div className="relative hidden sm:block">
-                    <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input 
-                      type="text"
-                      value={messageSearch}
-                      onChange={(e) => setMessageSearch(e.target.value)}
+                  <div className="hidden sm:flex items-center justify-end">
+                    <GooeyInput
                       placeholder="Search messages"
-                      className="frost-control text-base md:text-xs text-zinc-900 dark:text-white placeholder-zinc-400 dark:placeholder-zinc-500 rounded-full pl-8 pr-7 py-1.5 w-36 md:w-44 lg:w-52 focus:outline-none focus:border-[var(--brand-blue)]/55 transition-colors"
+                      value={messageSearch}
+                      onValueChange={setMessageSearch}
+                      collapsedWidth={132}
+                      expandedWidth={210}
+                      expandedOffset={44}
+                      gooeyBlur={5}
+                      classNames={{
+                        buttonRow: 'h-9',
+                        filterWrap: 'h-9',
+                        trigger: 'h-9 text-[12.5px] px-3',
+                        bubble: 'size-9',
+                        bubbleSurface: 'size-9',
+                      }}
                     />
-                    {messageSearch && (
-                      <button
-                        type="button"
-                        onClick={() => setMessageSearch('')}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-zinc-400 hover:text-zinc-800 dark:hover:text-white cursor-pointer"
-                        title="Clear search"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
                   </div>
 
                   {/* Mobile / Tablet Members drawer toggle button */}
@@ -2399,27 +2846,28 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
               {/* Mobile Expandable Search Bar */}
               {isMobileSearchOpen && (
-                <div className="sm:hidden px-3 py-2 border-b border-slate-200/70 dark:border-white/[0.07] bg-slate-50/90 dark:bg-[#0e1015] shrink-0">
-                  <div className="relative">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={messageSearch}
-                      onChange={(e) => setMessageSearch(e.target.value)}
-                      placeholder="Search messages..."
-                      autoFocus
-                      className="w-full bg-white dark:bg-[#141720] border border-slate-200 dark:border-white/[0.1] text-base text-slate-900 dark:text-white placeholder-slate-400 rounded-xl pl-9 pr-8 py-2 focus:outline-none focus:border-[var(--brand-blue)]/60"
-                    />
-                    {messageSearch && (
-                      <button
-                        type="button"
-                        onClick={() => setMessageSearch('')}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
+                <div className="sm:hidden px-3 py-2 border-b border-slate-200/70 dark:border-white/[0.07] bg-slate-50/90 dark:bg-[#0e1015] shrink-0 flex items-center justify-center">
+                  <GooeyInput
+                    placeholder="Search messages..."
+                    value={messageSearch}
+                    onValueChange={setMessageSearch}
+                    open={isMobileSearchOpen}
+                    autoFocus
+                    onOpenChange={(next) => {
+                      if (!next && !messageSearch) setIsMobileSearchOpen(false);
+                    }}
+                    collapsedWidth={150}
+                    expandedWidth={256}
+                    expandedOffset={46}
+                    gooeyBlur={5}
+                    classNames={{
+                      buttonRow: 'h-9',
+                      filterWrap: 'h-9',
+                      trigger: 'h-9 text-sm px-3.5',
+                      bubble: 'size-9',
+                      bubbleSurface: 'size-9',
+                    }}
+                  />
                 </div>
               )}
 
@@ -2449,6 +2897,53 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                   </div>
                 )}
 
+                {/* Instant DM Clear / Empty Notice */}
+                {activeChannel.startsWith('dm-') && !messageSearch.trim() && activeChannelClear && (
+                  activeChannelMessages.length === 0 ? (
+                    <div className="py-14 flex flex-col items-center justify-center text-center">
+                      <div className="w-11 h-11 rounded-2xl bg-rose-500/12 text-rose-500 flex items-center justify-center mb-3">
+                        <Trash2 className="w-5 h-5" />
+                      </div>
+                      <p className="text-sm font-semibold text-zinc-900 dark:text-white">
+                        {activeChannelClear.cleared_by === currentUser.id
+                          ? 'You deleted all messages'
+                          : `${activeChannelClear.cleared_by_name || activeDmPeer?.username || 'This user'} deleted all messages`}
+                      </p>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                        {new Date(activeChannelClear.cleared_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-center py-1">
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/[0.05] dark:bg-white/[0.06] border border-black/[0.07] dark:border-white/[0.08] text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        <Trash2 className="w-3 h-3 text-rose-500" />
+                        <span>
+                          {activeChannelClear.cleared_by === currentUser.id
+                            ? 'You deleted earlier messages'
+                            : `${activeChannelClear.cleared_by_name || activeDmPeer?.username || 'User'} deleted earlier messages`}
+                        </span>
+                        <span className="opacity-70">
+                          · {new Date(activeChannelClear.cleared_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                        </span>
+                      </span>
+                    </div>
+                  )
+                )}
+
+                {activeChannel.startsWith('dm-') && !messageSearch.trim() && !activeChannelClear && activeChannelMessages.length === 0 && (
+                  <div className="py-14 flex flex-col items-center justify-center text-center">
+                    <div className="w-11 h-11 rounded-2xl bg-[var(--brand-blue)]/12 text-[var(--brand-blue)] flex items-center justify-center mb-3">
+                      <MessageCircle className="w-5 h-5" />
+                    </div>
+                    <p className="text-sm font-semibold text-zinc-900 dark:text-white">
+                      Private conversation with {activeDmPeer?.username || 'Friend'}
+                    </p>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                      Send a message to start chatting directly.
+                    </p>
+                  </div>
+                )}
+
                 {/* Messages List */}
                 <div className="space-y-1">
                   <AnimatePresence initial={false}>
@@ -2456,7 +2951,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                       const msgUser = users.find((u: any) => u.id === msg.sender_id);
                       const displayUsername = msgUser?.username || msg.sender_name;
                       const displayAvatarColor = msgUser?.avatar_color || msg.avatar_color;
-                      const displayAvatarUrl = msgUser?.avatar_url || msg.sender_avatar_url;
+                      const displayAvatarUrl = msgUser ? (msgUser.avatar_url ?? '') : msg.sender_avatar_url;
 
                       return (
                         <motion.div
@@ -2465,6 +2960,47 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -4 }}
                           transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setChatCtxMenu({
+                              x: e.clientX,
+                              y: e.clientY,
+                              items: [
+                                ...(msg.content
+                                  ? [
+                                      {
+                                        id: 'copy-msg',
+                                        label: 'Copy message text',
+                                        icon: Copy,
+                                        onSelect: () => {
+                                          navigator.clipboard?.writeText(String(msg.content)).catch(() => {});
+                                        },
+                                      },
+                                    ]
+                                  : []),
+                                {
+                                  id: 'delete-msg',
+                                  label: 'Delete message',
+                                  icon: Trash2,
+                                  danger: true,
+                                  onSelect: () => deleteMessage(msg.id),
+                                },
+                                ...(activeChannel.startsWith('dm-')
+                                  ? [
+                                      { id: 'sep-dm', separator: true },
+                                      {
+                                        id: 'delete-all-dm',
+                                        label: 'Delete all messages in DM',
+                                        icon: Trash2,
+                                        danger: true,
+                                        onSelect: () => deleteChannelMessages(activeChannel),
+                                      },
+                                    ]
+                                  : []),
+                              ],
+                            });
+                          }}
                           className="flex items-start gap-2.5 sm:gap-3.5 group hover:bg-slate-50/80 dark:hover:bg-white/[0.03] -mx-2 sm:-mx-4 px-2 sm:px-4 py-2 rounded-xl transition-colors"
                         >
                           <div className="shrink-0">
@@ -2852,7 +3388,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                 <ChatInputForm
                   onSendMessage={handleSendMessage}
                   pendingFile={pendingFile}
-                  onOpenFileUpload={() => fileInputRef.current?.click()}
+                  onOpenFileUpload={() => setIsChatFilePickerOpen(true)}
                   isGiphyOpen={isGiphyOpen}
                   onToggleGiphy={() => setIsGiphyOpen(!isGiphyOpen)}
                   activeChannel={activeChannel}
@@ -2877,29 +3413,94 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
               {/* Scrollable Member List */}
               <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pt-3 pr-1">
-                {users.map((u: any) => (
-                  <div key={u.id} className="group flex items-center gap-2.5 p-2 rounded-2xl hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors">
-                    <div className="relative shrink-0">
-                      {renderAvatar(u, 'w-8 h-8 text-xs')}
-                      <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#111319]" />
-                    </div>
-
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-semibold text-zinc-900 dark:text-white text-[13px] truncate">
-                          {u.username}
-                        </span>
-                        {u.is_hand_raised && <Hand className="w-3 h-3 text-amber-500 shrink-0" />}
-                        {u.id === currentUser.id && (
-                          <span className="text-[10.5px] text-zinc-400 dark:text-zinc-500 font-medium shrink-0">
-                            you
-                          </span>
-                        )}
+                {users.map((u: any) => {
+                  const rel = getRelationWithUser(u.id);
+                  return (
+                    <div
+                      key={u.id}
+                      onClick={() => {
+                        if (u.id !== currentUser.id) {
+                          handleChannelSelect(getDmChannelId(currentUser.id, u.id));
+                        }
+                      }}
+                      className={`group flex items-center gap-2.5 p-2 rounded-2xl transition-colors ${
+                        u.id !== currentUser.id ? 'hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer' : ''
+                      }`}
+                      title={u.id !== currentUser.id ? `Direct Message ${u.username}` : 'Your profile'}
+                    >
+                      <div className="relative shrink-0">
+                        {renderAvatar(u, 'w-8 h-8 text-xs')}
+                        <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#111319]" />
                       </div>
-                      {renderUserActivity(u)}
+
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-semibold text-zinc-900 dark:text-white text-[13px] truncate">
+                            {u.username}
+                          </span>
+                          {u.is_hand_raised && <Hand className="w-3 h-3 text-amber-500 shrink-0" />}
+                          {u.id === currentUser.id && (
+                            <span className="text-[10.5px] text-zinc-400 dark:text-zinc-500 font-medium shrink-0">
+                              you
+                            </span>
+                          )}
+                        </div>
+                        {renderUserActivity(u)}
+                      </div>
+
+                      {u.id !== currentUser.id && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (rel.kind === 'none') {
+                              void handleAddFriendAction({
+                                id: u.id,
+                                username: u.username,
+                                avatarColor: u.avatar_color,
+                                avatarUrl: u.avatar_url,
+                              });
+                            } else if (rel.kind === 'incoming') {
+                              void acceptFriendRequest(rel.request);
+                            } else if (rel.kind === 'outgoing') {
+                              void removeFriendRequest(rel.request.id);
+                            } else if (rel.kind === 'friend') {
+                              handleChannelSelect(getDmChannelId(currentUser.id, u.id));
+                            }
+                          }}
+                          title={
+                            rel.kind === 'friend'
+                              ? 'Friend — Message'
+                              : rel.kind === 'incoming'
+                              ? 'Accept friend request'
+                              : rel.kind === 'outgoing'
+                              ? 'Cancel friend request'
+                              : 'Add friend'
+                          }
+                          className={`opacity-0 group-hover:opacity-100 p-1.5 rounded-lg transition-all shrink-0 cursor-pointer ${
+                            rel.kind === 'friend'
+                              ? 'opacity-100 text-emerald-500 hover:bg-emerald-500/10'
+                              : rel.kind === 'incoming'
+                              ? 'opacity-100 text-amber-500 hover:bg-amber-500/10'
+                              : rel.kind === 'outgoing'
+                              ? 'opacity-100 text-zinc-400 hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
+                              : 'text-zinc-400 hover:text-[var(--brand-blue)] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
+                          }`}
+                        >
+                          {rel.kind === 'friend' ? (
+                            <UserCheck className="w-3.5 h-3.5" />
+                          ) : rel.kind === 'incoming' ? (
+                            <Check className="w-3.5 h-3.5" />
+                          ) : rel.kind === 'outgoing' ? (
+                            <Clock className="w-3.5 h-3.5" />
+                          ) : (
+                            <UserPlus className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </aside>
 
@@ -2925,29 +3526,79 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                   </div>
 
                   <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pt-3 pr-1">
-                    {users.map((u: any) => (
-                      <div key={u.id} className="flex items-center gap-2.5 p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-white/[0.05] transition-colors">
-                        <div className="relative shrink-0">
-                          {renderAvatar(u, 'w-8 h-8 text-xs')}
-                          <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#0e1015]" />
-                        </div>
-
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-semibold text-slate-900 dark:text-white text-[13px] truncate">
-                              {u.username}
-                            </span>
-                            {u.is_hand_raised && <Hand className="w-3 h-3 text-amber-500 shrink-0" />}
-                            {u.id === currentUser.id && (
-                              <span className="text-[11px] text-slate-400 dark:text-slate-500 font-normal shrink-0">
-                                you
-                              </span>
-                            )}
+                    {users.map((u: any) => {
+                      const rel = getRelationWithUser(u.id);
+                      return (
+                        <div
+                          key={u.id}
+                          onClick={() => {
+                            if (u.id !== currentUser.id) {
+                              handleChannelSelect(getDmChannelId(currentUser.id, u.id));
+                              setIsMobileMembersOpen(false);
+                            }
+                          }}
+                          className={`flex items-center gap-2.5 p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-white/[0.05] transition-colors ${
+                            u.id !== currentUser.id ? 'cursor-pointer' : ''
+                          }`}
+                        >
+                          <div className="relative shrink-0">
+                            {renderAvatar(u, 'w-8 h-8 text-xs')}
+                            <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#0e1015]" />
                           </div>
-                          {renderUserActivity(u)}
+
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-semibold text-slate-900 dark:text-white text-[13px] truncate">
+                                {u.username}
+                              </span>
+                              {u.is_hand_raised && <Hand className="w-3 h-3 text-amber-500 shrink-0" />}
+                              {u.id === currentUser.id && (
+                                <span className="text-[11px] text-slate-400 dark:text-slate-500 font-normal shrink-0">
+                                  you
+                                </span>
+                              )}
+                            </div>
+                            {renderUserActivity(u)}
+                          </div>
+
+                          {u.id !== currentUser.id && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (rel.kind === 'none') {
+                                  void handleAddFriendAction({
+                                    id: u.id,
+                                    username: u.username,
+                                    avatarColor: u.avatar_color,
+                                    avatarUrl: u.avatar_url,
+                                  });
+                                } else if (rel.kind === 'incoming') {
+                                  void acceptFriendRequest(rel.request);
+                                } else if (rel.kind === 'outgoing') {
+                                  void removeFriendRequest(rel.request.id);
+                                } else if (rel.kind === 'friend') {
+                                  handleChannelSelect(getDmChannelId(currentUser.id, u.id));
+                                  setIsMobileMembersOpen(false);
+                                }
+                              }}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-[var(--brand-blue)] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] shrink-0 cursor-pointer"
+                              title={rel.kind === 'friend' ? 'Message' : rel.kind === 'incoming' ? 'Accept' : rel.kind === 'outgoing' ? 'Requested' : 'Add friend'}
+                            >
+                              {rel.kind === 'friend' ? (
+                                <UserCheck className="w-3.5 h-3.5 text-emerald-500" />
+                              ) : rel.kind === 'incoming' ? (
+                                <Check className="w-3.5 h-3.5 text-amber-500" />
+                              ) : rel.kind === 'outgoing' ? (
+                                <Clock className="w-3.5 h-3.5" />
+                              ) : (
+                                <UserPlus className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          )}
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </aside>
               </div>
@@ -3630,6 +4281,370 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
           </div>
         )}
 
+        {/* FRIENDS & DIRECT MESSAGES HUB */}
+        {activeChannel === 'friends' && (
+          <div className="flex-1 min-h-0 flex flex-col bg-white/55 dark:bg-[#09090b]/55 overflow-hidden">
+            <header className="h-14 px-4 sm:px-6 frost-bar border-b border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between shrink-0 gap-3 overflow-x-auto scrollbar-none">
+              <div className="flex items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsMobileChannelsOpen(true)}
+                  className="md:hidden min-w-[36px] min-h-[36px] flex items-center justify-center p-2 rounded-full text-zinc-500 hover:text-zinc-950 dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                  title="Open Channels"
+                >
+                  <Menu className="w-5 h-5" />
+                </button>
+                <div className="w-7 h-7 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] flex items-center justify-center text-zinc-600 dark:text-zinc-300 shrink-0">
+                  <Users className="w-3.5 h-3.5" />
+                </div>
+                <span className="font-semibold text-zinc-950 dark:text-white text-sm sm:text-[15px]">
+                  Friends
+                </span>
+              </div>
+
+              <AnimatedTabs
+                tabs={[
+                  {
+                    id: 'online' as const,
+                    label: 'Online',
+                    badge: resolvedFriends.filter((f) => f.isOnline).length,
+                  },
+                  {
+                    id: 'all' as const,
+                    label: 'All',
+                    badge: resolvedFriends.length,
+                  },
+                  {
+                    id: 'pending' as const,
+                    label: 'Pending',
+                    badge: incomingRequests.length + outgoingRequests.length,
+                  },
+                  {
+                    id: 'add' as const,
+                    label: 'Add Friend',
+                    icon: UserPlus,
+                  },
+                ]}
+                activeTab={friendsTab}
+                onChange={setFriendsTab}
+              />
+            </header>
+
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-6">
+              <div className="max-w-3xl mx-auto space-y-4">
+                {friendActionFeedback && (
+                  <div className="px-4 py-2.5 rounded-2xl bg-emerald-500/12 border border-emerald-500/25 text-emerald-700 dark:text-emerald-300 text-xs font-medium">
+                    {friendActionFeedback}
+                  </div>
+                )}
+
+                {/* Search Input */}
+                <div className="relative">
+                  <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={friendSearchQuery}
+                    onChange={(e) => setFriendSearchQuery(e.target.value)}
+                    placeholder={
+                      friendsTab === 'add'
+                        ? 'Search players by username to add...'
+                        : 'Filter friends...'
+                    }
+                    className="w-full frost-control rounded-2xl pl-10 pr-4 py-2.5 text-sm text-zinc-900 dark:text-white placeholder-zinc-400 focus:outline-none focus:border-[var(--brand-blue)]/60"
+                  />
+                </div>
+
+                {/* ONLINE / ALL FRIENDS TAB */}
+                {(friendsTab === 'online' || friendsTab === 'all') && (() => {
+                  const q = friendSearchQuery.trim().toLowerCase();
+                  const list = resolvedFriends.filter((f) => {
+                    if (friendsTab === 'online' && !f.isOnline) return false;
+                    if (q && !f.username.toLowerCase().includes(q)) return false;
+                    return true;
+                  });
+
+                  if (list.length === 0) {
+                    return (
+                      <div className="frost-card rounded-3xl p-8 text-center space-y-3">
+                        <div className="w-12 h-12 rounded-2xl bg-black/[0.04] dark:bg-white/[0.06] flex items-center justify-center mx-auto text-zinc-400">
+                          <Users className="w-6 h-6" />
+                        </div>
+                        <div className="space-y-1">
+                          <p className="text-sm font-semibold text-zinc-900 dark:text-white">
+                            {friendsTab === 'online' ? 'No friends online right now' : 'No friends added yet'}
+                          </p>
+                          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                            Find players under Add Friend or click anyone in the online list.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setFriendsTab('add')}
+                          className="press inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--brand-blue)] text-white text-xs font-semibold cursor-pointer"
+                        >
+                          <UserPlus className="w-3.5 h-3.5" />
+                          <span>Add Friend</span>
+                        </button>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="space-y-2">
+                      {list.map((friend) => (
+                        <div
+                          key={friend.id}
+                          className="frost-card rounded-2xl p-3 sm:px-4 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="relative shrink-0">
+                              {renderAvatar(friend, 'w-10 h-10 text-xs')}
+                              <div
+                                className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ring-2 ring-white dark:ring-[#111319] ${
+                                  friend.isOnline ? 'bg-emerald-500' : 'bg-zinc-400'
+                                }`}
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-semibold text-sm text-zinc-900 dark:text-white truncate">
+                                {friend.username}
+                              </div>
+                              <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                                {friend.liveUser ? renderUserActivity(friend.liveUser) : 'Offline'}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleChannelSelect(getDmChannelId(currentUser.id, friend.id))}
+                              className="press px-3.5 py-2 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>Message</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void removeFriendship(currentUser.id, friend.id)}
+                              title="Remove friend"
+                              className="p-2 rounded-full frost-control text-zinc-500 hover:text-rose-500 transition-colors cursor-pointer"
+                            >
+                              <UserMinus className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
+
+                {/* PENDING REQUESTS TAB */}
+                {friendsTab === 'pending' && (
+                  <div className="space-y-5">
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500 px-1">
+                        Incoming · {incomingRequests.length}
+                      </div>
+                      {incomingRequests.length === 0 ? (
+                        <div className="frost-card rounded-2xl p-5 text-xs text-zinc-500 dark:text-zinc-400">
+                          No incoming friend requests.
+                        </div>
+                      ) : (
+                        incomingRequests.map((req) => (
+                          <div
+                            key={req.id}
+                            className="frost-card rounded-2xl p-3 sm:px-4 flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              {renderAvatar(
+                                {
+                                  username: req.fromName,
+                                  avatar_color: req.fromAvatarColor,
+                                  avatar_url: req.fromAvatarUrl,
+                                },
+                                'w-10 h-10 text-xs'
+                              )}
+                              <div className="min-w-0">
+                                <div className="font-semibold text-sm text-zinc-900 dark:text-white truncate">
+                                  {req.fromName}
+                                </div>
+                                <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                                  Incoming friend request
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => void acceptFriendRequest(req)}
+                                className="press px-3.5 py-2 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Accept</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void removeFriendRequest(req.id)}
+                                className="press p-2 rounded-full frost-control text-zinc-500 hover:text-rose-500 cursor-pointer"
+                                title="Decline"
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500 px-1">
+                        Sent · {outgoingRequests.length}
+                      </div>
+                      {outgoingRequests.length === 0 ? (
+                        <div className="frost-card rounded-2xl p-5 text-xs text-zinc-500 dark:text-zinc-400">
+                          No outgoing friend requests.
+                        </div>
+                      ) : (
+                        outgoingRequests.map((req) => (
+                          <div
+                            key={req.id}
+                            className="frost-card rounded-2xl p-3 sm:px-4 flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              {renderAvatar(
+                                {
+                                  username: req.toName,
+                                  avatar_color: req.toAvatarColor,
+                                  avatar_url: req.toAvatarUrl,
+                                },
+                                'w-10 h-10 text-xs'
+                              )}
+                              <div className="min-w-0">
+                                <div className="font-semibold text-sm text-zinc-900 dark:text-white truncate">
+                                  {req.toName}
+                                </div>
+                                <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                                  Waiting for response
+                                </div>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void removeFriendRequest(req.id)}
+                              className="press px-3 py-1.5 rounded-full frost-control text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-rose-500 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* ADD FRIEND / USER DISCOVERY TAB */}
+                {friendsTab === 'add' && (
+                  <div className="space-y-2">
+                    {isSearchingFriends ? (
+                      <div className="frost-card rounded-2xl p-6 text-center text-xs text-zinc-500 dark:text-zinc-400">
+                        Searching players...
+                      </div>
+                    ) : discoverUsers.length === 0 ? (
+                      <div className="frost-card rounded-2xl p-6 text-center text-xs text-zinc-500 dark:text-zinc-400">
+                        No matching players found.
+                      </div>
+                    ) : (
+                      discoverUsers.map((player) => {
+                        const rel = getRelationWithUser(player.id);
+                        const isOnline = users.some((u: any) => u.id === player.id);
+                        return (
+                          <div
+                            key={player.id}
+                            className="frost-card rounded-2xl p-3 sm:px-4 flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="relative shrink-0">
+                                {renderAvatar(
+                                  {
+                                    username: player.username,
+                                    avatar_color: player.avatarColor,
+                                    avatar_url: player.avatarUrl,
+                                  },
+                                  'w-10 h-10 text-xs'
+                                )}
+                                <div
+                                  className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ring-2 ring-white dark:ring-[#111319] ${
+                                    isOnline ? 'bg-emerald-500' : 'bg-zinc-400'
+                                  }`}
+                                />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="font-semibold text-sm text-zinc-900 dark:text-white truncate">
+                                  {player.username}
+                                </div>
+                                <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                                  {isOnline ? 'Online now' : 'Frosted member'}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              {rel.kind === 'friend' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleChannelSelect(getDmChannelId(currentUser.id, player.id))}
+                                  className="press px-3.5 py-2 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" />
+                                  <span>Message</span>
+                                </button>
+                              )}
+                              {rel.kind === 'incoming' && (
+                                <button
+                                  type="button"
+                                  onClick={() => void acceptFriendRequest(rel.request)}
+                                  className="press px-3.5 py-2 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>Accept</span>
+                                </button>
+                              )}
+                              {rel.kind === 'outgoing' && (
+                                <button
+                                  type="button"
+                                  onClick={() => void removeFriendRequest(rel.request.id)}
+                                  className="px-3.5 py-2 rounded-full frost-control text-xs font-medium text-zinc-500 dark:text-zinc-400 cursor-pointer"
+                                >
+                                  Requested
+                                </button>
+                              )}
+                              {rel.kind === 'none' && (
+                                <FoldSend
+                                  onSend={() => handleAddFriendAction(player).then(() => undefined)}
+                                  label="Add friend"
+                                  pendingLabel="Sending"
+                                  successLabel="Sent"
+                                  retryLabel="Retry"
+                                  background="var(--brand-blue)"
+                                  color="#ffffff"
+                                  width={122}
+                                  height={36}
+                                  radius={18}
+                                />
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
       </main>
 
       {/* MOBILE CHANNELS DRAWER OVERLAY */}
@@ -3663,6 +4678,29 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
               </div>
 
               <div className="mt-5 space-y-5 flex-1 min-h-0 overflow-y-auto pr-1">
+                {/* Friends Button */}
+                <div className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => handleChannelSelect('friends')}
+                    className={`press w-full px-3 py-2.5 rounded-xl flex items-center justify-between transition-colors cursor-pointer ${
+                      activeChannel === 'friends'
+                        ? 'bg-slate-900/[0.08] dark:bg-white/[0.1] text-slate-950 dark:text-white font-semibold'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Users className={`w-4 h-4 ${activeChannel === 'friends' ? 'text-[var(--brand-blue)]' : 'opacity-60'}`} />
+                      <span className="text-sm">Friends</span>
+                    </div>
+                    {incomingRequests.length > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold tabular-nums">
+                        {incomingRequests.length}
+                      </span>
+                    )}
+                  </button>
+                </div>
+
                 {/* Text Channels Section */}
                 <div className="space-y-1">
                   <div className="px-3 text-xs font-medium text-slate-400 dark:text-slate-500">
@@ -3704,6 +4742,31 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                       <span className="text-sm">General Voice</span>
                     </div>
                   </button>
+                </div>
+
+                {/* Direct Messages */}
+                <div className="space-y-1">
+                  <div className="px-3 text-xs font-medium text-slate-400 dark:text-slate-500">
+                    Direct Messages
+                  </div>
+                  {dmConversations.map((conv) => (
+                    <button
+                      key={conv.channelId}
+                      type="button"
+                      onClick={() => handleChannelSelect(conv.channelId)}
+                      className={`press w-full px-3 py-2 rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer ${
+                        activeChannel === conv.channelId
+                          ? 'bg-slate-900/[0.08] dark:bg-white/[0.1] text-slate-950 dark:text-white font-semibold'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.05]'
+                      }`}
+                    >
+                      <div className="relative shrink-0">
+                        {renderAvatar({ username: conv.username, avatar_color: conv.avatar_color, avatar_url: conv.avatar_url }, 'w-7 h-7 text-[10px]')}
+                        <div className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-white dark:ring-[#111319] ${conv.isOnline ? 'bg-emerald-500' : 'bg-zinc-400'}`} />
+                      </div>
+                      <span className="text-sm truncate">{conv.username}</span>
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -3810,8 +4873,12 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
               </label>
               <input
                 type="text"
+                maxLength={32}
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !isAvatarProcessing) saveProfile();
+                }}
                 placeholder="Enter username..."
                 className="w-full bg-slate-50 dark:bg-white/[0.04] border border-slate-200/90 dark:border-white/[0.1] text-base md:text-sm text-slate-900 dark:text-white rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-[var(--brand-blue)]/70 transition-colors font-medium"
               />
@@ -3882,6 +4949,21 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
         />
       )}
 
+      {/* Unified File Picker Modal (Frosted File Explorer + Real Device Explorer) */}
+      <FilePickerModal
+        isOpen={isChatFilePickerOpen}
+        onClose={() => setIsChatFilePickerOpen(false)}
+        onSelectFiles={(files) => {
+          if (files[0]) {
+            processSelectedFile(files[0]);
+          }
+        }}
+        multiple={false}
+        title="Attach File to Chat"
+        subtitle="Pick a file from Frosted File Explorer or upload from your device"
+      />
+
+      <WindowsContextMenu menu={chatCtxMenu} onClose={() => setChatCtxMenu(null)} />
     </div>
   );
 };

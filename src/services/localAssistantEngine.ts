@@ -3,9 +3,33 @@
 // unit/date/text utilities, coding guides, conversational memory, Frosted app awareness,
 // and live open-knowledge lookup via /api/assistant/knowledge.
 
+import {
+  parseAssistantFileArtifacts,
+  type GeneratedAssistantFile,
+  type GeneratedAssistantZip,
+} from '../utils/assistantFileBuilder';
+
 export type AssistantTone = 'balanced' | 'direct' | 'casual' | 'concise';
 export type AssistantPacing = 'natural' | 'instant';
 export type AssistantPersonality = 'friendly' | 'chill' | 'witty' | 'mentor' | 'nerd' | 'custom';
+export type AssistantModelId = 'nova-3' | 'frosted-ultra' | 'vesper-7' | 'llama-quantum';
+export type AssistantThinkingLevel = 'off' | 'low' | 'medium' | 'high';
+
+export interface AssistantModelOption {
+  id: AssistantModelId;
+  label: string;
+  tagline: string;
+}
+
+export const ASSISTANT_MODEL_OPTIONS: AssistantModelOption[] = [
+  { id: 'nova-3', label: 'Nova 3', tagline: 'Lightning fast neural assistant' },
+  { id: 'frosted-ultra', label: 'Frosted Ultra', tagline: 'Deep reasoning & logic' },
+  { id: 'vesper-7', label: 'Vesper 7', tagline: 'Creative & conversational' },
+  { id: 'llama-quantum', label: 'Llama Quantum', tagline: 'Coding & raw intelligence' },
+];
+
+const VALID_MODEL_IDS = new Set<string>(ASSISTANT_MODEL_OPTIONS.map((m) => m.id));
+
 export type AssistantVoiceId =
   | 'jarvis'
   | 'cartman'
@@ -107,12 +131,16 @@ export interface AssistantMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  thinking?: string;
   createdAt: number;
   sources?: AssistantSource[];
   searchQueries?: string[];
   followUps?: string[];
   action?: AssistantAction;
   topic?: string;
+  generatedFiles?: GeneratedAssistantFile[];
+  generatedZips?: GeneratedAssistantZip[];
+  sourceEntryIds?: Record<string, string>;
 }
 
 export interface AssistantThread {
@@ -130,6 +158,8 @@ export interface AssistantSettings {
   customPersonality: string;
   voiceId: AssistantVoiceId;
   autoSpeak: boolean;
+  modelId: AssistantModelId;
+  thinkingLevel: AssistantThinkingLevel;
 }
 
 export interface AssistantMemory {
@@ -138,13 +168,15 @@ export interface AssistantMemory {
 }
 
 export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
-  name: 'Frosted',
+  name: 'Nova 3',
   tone: 'balanced',
   pacing: 'instant',
   personality: 'chill',
   customPersonality: '',
   voiceId: 'jarvis',
   autoSpeak: true,
+  modelId: 'nova-3',
+  thinkingLevel: 'high',
 };
 
 const STORAGE_THREADS = 'frosted_assistant_threads_v1';
@@ -175,6 +207,8 @@ export function loadAssistantSettings(): AssistantSettings {
     const parsed = JSON.parse(raw);
     const rawName = typeof parsed?.name === 'string' && parsed.name.trim() ? parsed.name.trim().slice(0, 32) : '';
     const rawVoice = typeof parsed?.voiceId === 'string' ? parsed.voiceId.toLowerCase().trim() : '';
+    const rawModel = typeof parsed?.modelId === 'string' ? parsed.modelId.toLowerCase().trim() : '';
+    const rawThinking = typeof parsed?.thinkingLevel === 'string' ? parsed.thinkingLevel.toLowerCase().trim() : '';
     return {
       name: rawName || DEFAULT_ASSISTANT_SETTINGS.name,
       tone: ['balanced', 'direct', 'casual', 'concise'].includes(parsed?.tone) ? parsed.tone : 'balanced',
@@ -185,6 +219,10 @@ export function loadAssistantSettings(): AssistantSettings {
       customPersonality: typeof parsed?.customPersonality === 'string' ? parsed.customPersonality.slice(0, 120) : '',
       voiceId: VALID_VOICE_IDS.has(rawVoice) ? (rawVoice as AssistantVoiceId) : DEFAULT_ASSISTANT_SETTINGS.voiceId,
       autoSpeak: typeof parsed?.autoSpeak === 'boolean' ? parsed.autoSpeak : DEFAULT_ASSISTANT_SETTINGS.autoSpeak,
+      modelId: VALID_MODEL_IDS.has(rawModel) ? (rawModel as AssistantModelId) : DEFAULT_ASSISTANT_SETTINGS.modelId,
+      thinkingLevel: ['off', 'low', 'medium', 'high'].includes(rawThinking)
+        ? (rawThinking as AssistantThinkingLevel)
+        : DEFAULT_ASSISTANT_SETTINGS.thinkingLevel,
     };
   } catch {
     return DEFAULT_ASSISTANT_SETTINGS;
@@ -729,19 +767,22 @@ function addPersonalityAccent(text: string, settings: AssistantSettings, isKnowl
 
 export interface GenerateReplyResult {
   content: string;
+  thinking?: string;
   sources?: AssistantSource[];
   searchQueries?: string[];
   followUps?: string[];
   action?: AssistantAction;
   topic?: string;
+  generatedFiles?: GeneratedAssistantFile[];
+  generatedZips?: GeneratedAssistantZip[];
   updatedMemory?: AssistantMemory;
   delayMs: number;
 }
 
 export interface StreamCallbacks {
   onDelta?: (fullTextSoFar: string) => void;
+  onThinking?: (thinkingSoFar: string) => void;
   onSearching?: (queries: string[]) => void;
-  voiceMode?: boolean;
 }
 
 export async function generateAssistantReply(
@@ -815,13 +856,13 @@ export async function generateAssistantReply(
       message: input,
       history: history.slice(-14).map((m) => ({ role: m.role, content: m.content })),
       name: settings.name,
+      modelId: settings.modelId,
+      thinkingLevel: settings.thinkingLevel,
       personality: settings.personality,
       customPersonality: settings.customPersonality,
       tone: settings.tone,
-      voiceId: settings.voiceId,
       memory: effectiveMemory,
       stream: true,
-      voiceMode: Boolean(callbacks?.voiceMode),
     }),
   });
 
@@ -842,6 +883,7 @@ export async function generateAssistantReply(
     const decoder = new TextDecoder();
     let buffer = '';
     let accumulated = '';
+    let accumulatedThinking = '';
     let sources: AssistantSource[] = [];
     let searchQueries: string[] = [];
 
@@ -861,10 +903,17 @@ export async function generateAssistantReply(
           const qs = Array.isArray(evt.queries) ? evt.queries.filter((q: any) => typeof q === 'string' && q.trim()) : [];
           if (qs.length > 0) searchQueries = qs;
           callbacks?.onSearching?.(qs);
+        } else if (evt.type === 'thinking' && typeof evt.text === 'string' && evt.text) {
+          accumulatedThinking += evt.text;
+          callbacks?.onThinking?.(accumulatedThinking);
         } else if (evt.type === 'delta' && typeof evt.text === 'string' && evt.text) {
           accumulated += evt.text;
           callbacks?.onDelta?.(accumulated);
         } else if (evt.type === 'done') {
+          if (typeof evt.thinking === 'string' && evt.thinking.trim() && !accumulatedThinking.trim()) {
+            accumulatedThinking = evt.thinking.trim();
+            callbacks?.onThinking?.(accumulatedThinking);
+          }
           if (typeof evt.reply === 'string' && evt.reply.trim() && !accumulated.trim()) {
             accumulated = evt.reply.trim();
             callbacks?.onDelta?.(accumulated);
@@ -900,10 +949,22 @@ export async function generateAssistantReply(
       throw new Error('No response came back. Try again in a second.');
     }
 
+    const parsedArtifacts = parseAssistantFileArtifacts(finalReply, input);
+    const cleanedContent =
+      parsedArtifacts.displayContent ||
+      (parsedArtifacts.zips.length > 0
+        ? `Built **${parsedArtifacts.zips.map((z) => z.name).join(', ')}** ready to download.`
+        : parsedArtifacts.files.length > 0
+        ? `Created **${parsedArtifacts.files.map((f) => f.name).join(', ')}** ready to download.`
+        : finalReply);
+
     return {
-      content: finalReply,
+      content: cleanedContent,
+      thinking: accumulatedThinking.trim() || undefined,
       sources: sources.length > 0 ? sources : undefined,
       searchQueries: searchQueries.length > 0 ? searchQueries : undefined,
+      generatedFiles: parsedArtifacts.files.length > 0 ? parsedArtifacts.files : undefined,
+      generatedZips: parsedArtifacts.zips.length > 0 ? parsedArtifacts.zips : undefined,
       action: computeAction(),
       updatedMemory,
       delayMs: 0,
@@ -913,10 +974,22 @@ export async function generateAssistantReply(
   // Standard JSON fallback if proxy buffered response
   const data = await chatRes.json();
   if (typeof data?.reply === 'string' && data.reply.trim()) {
+    const parsedArtifacts = parseAssistantFileArtifacts(data.reply.trim(), input);
+    const cleanedContent =
+      parsedArtifacts.displayContent ||
+      (parsedArtifacts.zips.length > 0
+        ? `Built **${parsedArtifacts.zips.map((z) => z.name).join(', ')}** ready to download.`
+        : parsedArtifacts.files.length > 0
+        ? `Created **${parsedArtifacts.files.map((f) => f.name).join(', ')}** ready to download.`
+        : data.reply.trim());
+
     return {
-      content: data.reply.trim(),
+      content: cleanedContent,
+      thinking: typeof data?.thinking === 'string' && data.thinking.trim() ? data.thinking.trim() : undefined,
       sources: Array.isArray(data.sources) && data.sources.length > 0 ? data.sources : undefined,
       searchQueries: Array.isArray(data.searchQueries) && data.searchQueries.length > 0 ? data.searchQueries : undefined,
+      generatedFiles: parsedArtifacts.files.length > 0 ? parsedArtifacts.files : undefined,
+      generatedZips: parsedArtifacts.zips.length > 0 ? parsedArtifacts.zips : undefined,
       action: computeAction(),
       updatedMemory,
       delayMs: 0,

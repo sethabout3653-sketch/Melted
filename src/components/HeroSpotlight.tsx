@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Play } from 'lucide-react';
 import { GameItem } from '../types/game';
 import { ShimmerButton } from './magicui/shimmer-button';
 import { BorderBeam } from './magicui/border-beam';
+import { CardContainer } from './aceternity';
 
 interface HeroSpotlightProps {
   featuredGames: GameItem[];
@@ -60,6 +61,7 @@ export const HeroSpotlight: React.FC<HeroSpotlightProps> = React.memo(({
       onMouseLeave={() => setPaused(false)}
       className="mb-7 space-y-2.5"
     >
+      <CardContainer maxTilt={2.5}>
       <div
         onClick={() => onPlay(activeGame)}
         className="relative h-[220px] sm:h-[270px] lg:h-[296px] w-full overflow-hidden rounded-xl border border-[var(--border)] bg-zinc-950 cursor-pointer group transition-colors duration-200 hover:border-[var(--brand-blue)]/40"
@@ -162,6 +164,7 @@ export const HeroSpotlight: React.FC<HeroSpotlightProps> = React.memo(({
           </div>
         </div>
       </div>
+      </CardContainer>
 
       {/* Slim interactive slide selector strip with live scaleX progress bar */}
       {count > 1 && (

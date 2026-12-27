@@ -6,6 +6,7 @@ import { modalBackdropVariants, modalPanelVariants, popSpring } from '../utils/a
 import { Switch } from './ui/switch';
 import { Separator } from './ui/separator';
 import { Button } from './ui/button';
+import { GooeyTabs } from './animata';
 
 interface StartupTabConfigModalProps {
   isOpen: boolean;
@@ -90,37 +91,38 @@ export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
                 <label className="block text-sm font-semibold text-[var(--foreground)] mb-2.5">
                   Start on
                 </label>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {ALL_TABS.map(({ id, label, icon: Icon }) => {
-                    const isSelected = defaultTab === id;
-                    const isDisabled = disabledTabs.includes(id);
-                    return (
-                      <button
-                        key={`default-${id}`}
-                        type="button"
-                        onClick={() => {
-                          setDefaultTab(id);
-                          if (isDisabled) {
-                            setDisabledTabs((prev) => prev.filter((t) => t !== id));
-                          }
-                        }}
-                        className={`press flex items-center gap-2.5 p-3 rounded-xl border text-left transition-colors cursor-pointer ${
-                          isSelected
-                            ? 'bg-[var(--accent)] border-[var(--brand-blue)]/55 text-[var(--foreground)] font-semibold'
-                            : 'frost-control text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
-                        }`}
-                      >
-                        <Icon className={`w-4 h-4 shrink-0 ${isSelected ? 'text-[var(--brand-blue)]' : 'text-zinc-400'}`} />
-                        <span className="text-[13px] font-medium truncate">{label}</span>
-                        {isSelected && (
-                          <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} transition={popSpring} className="ml-auto shrink-0">
-                            <Check className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
-                          </motion.span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
+                <GooeyTabs
+                  activeIndex={ALL_TABS.findIndex((t) => t.id === defaultTab)}
+                  onActiveIndexChange={(idx) => {
+                    const tab = ALL_TABS[idx];
+                    if (tab) {
+                      setDefaultTab(tab.id);
+                      setDisabledTabs((prev) => prev.filter((t) => t !== tab.id));
+                    }
+                  }}
+                  className="w-full overflow-x-auto pb-1"
+                >
+                  <GooeyTabs.List aria-label="Default startup tab">
+                    {ALL_TABS.map(({ id, label, icon: Icon }, idx) => {
+                      const colors = [
+                        'bg-blue-600',
+                        'bg-purple-600',
+                        'bg-pink-600',
+                        'bg-sky-600',
+                        'bg-emerald-600',
+                        'bg-amber-600',
+                      ];
+                      return (
+                        <GooeyTabs.Tab key={`default-${id}`} color={colors[idx % colors.length]}>
+                          <GooeyTabs.Icon>
+                            <Icon />
+                          </GooeyTabs.Icon>
+                          <GooeyTabs.Label>{label}</GooeyTabs.Label>
+                        </GooeyTabs.Tab>
+                      );
+                    })}
+                  </GooeyTabs.List>
+                </GooeyTabs>
               </div>
 
               {/* Visible Sections */}

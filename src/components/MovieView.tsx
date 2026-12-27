@@ -38,6 +38,7 @@ import { MovieTitleLogo } from './MovieTitleLogo';
 import { BorderBeam } from './magicui/border-beam';
 import { ShimmerButton } from './magicui/shimmer-button';
 import { AnimatedShinyText } from './magicui/animated-shiny-text';
+import { GooeyInput } from './ui/gooey-input';
 
 import { CustomMoviePlayer } from './CustomMoviePlayer';
 import { MediaDetailModal } from './MediaDetailModal';
@@ -1036,39 +1037,29 @@ export const MovieView: React.FC<MovieViewProps> = ({
     >
       {/* Mobile / Tablet Compact Frosted Top Bar */}
       <header className="lg:hidden sticky top-0 z-30 frost-bar px-4 py-2.5 space-y-2">
-        <div className="flex items-center gap-2.5">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape' && query) {
-                  setQuery('');
-                  setCommittedQuery('');
-                }
-              }}
-              placeholder="Search movies and shows..."
-              aria-label="Search movies and shows"
-              className="frost-control w-full h-9 rounded-full pl-9 pr-9 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[var(--brand-blue)]/35"
-            />
-            {(isPendingSearchDelay || (isLoading && isSearching)) && (
-              <span className="w-3.5 h-3.5 rounded-full border-2 border-[var(--brand-blue)] border-t-transparent animate-spin absolute right-8 top-1/2 -translate-y-1/2 pointer-events-none" />
-            )}
-            {query && (
-              <button
-                type="button"
-                onClick={() => {
-                  setQuery('');
-                  setCommittedQuery('');
-                }}
-                aria-label="Clear search"
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
+        <div className="flex items-center justify-center gap-2.5">
+          <GooeyInput
+            placeholder="Search movies..."
+            value={query}
+            onValueChange={(next) => {
+              setQuery(next);
+              if (!next) setCommittedQuery('');
+            }}
+            collapsedWidth={156}
+            expandedWidth={268}
+            expandedOffset={46}
+            gooeyBlur={5}
+            classNames={{
+              buttonRow: 'h-9',
+              filterWrap: 'h-9',
+              trigger: 'h-9 text-sm px-3.5',
+              bubble: 'size-9',
+              bubbleSurface: 'size-9',
+            }}
+          />
+          {(isPendingSearchDelay || (isLoading && isSearching)) && (
+            <span className="w-4 h-4 rounded-full border-2 border-[var(--brand-blue)] border-t-transparent animate-spin shrink-0" />
+          )}
         </div>
 
         <div className="flex items-center gap-2 overflow-x-auto scrollbar-none text-xs pb-0.5">

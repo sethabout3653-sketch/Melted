@@ -16,6 +16,11 @@ import type {
   UserRank,
 } from '../server/moderationService';
 import { playNotificationSound } from '../hooks/useGlobalChat';
+import {
+  pushDesktopNotification,
+  sendBrowserSystemNotification,
+  type DesktopNotificationTone,
+} from './desktopNotifications';
 
 export type {
   LiveVoteRecord,
@@ -307,38 +312,51 @@ export function useModerationSystem(params: {
     setActiveKick(null);
   }, []);
 
+  const prevBroadcastSyncRef = useRef<{
+    chatLocked?: boolean;
+    slowmodeSeconds?: number;
+    maintenanceActive?: boolean;
+  } | null>(null);
+
+  const mapStyleToTone = (style?: ModAnnouncementStyle): DesktopNotificationTone => {
+    if (style === 'urgent') return 'urgent';
+    if (style === 'warning') return 'warning';
+    if (style === 'chill') return 'success';
+    return 'info';
+  };
+
   const pushAnnouncement = useCallback((ann: ModAnnouncementRecord) => {
-    setActiveAnnouncements((prev) => {
-      if (prev.some((x) => x.id === ann.id)) return prev;
-      return [ann, ...prev].slice(0, 3);
+    // Keep pinned announcements docked at top-center AND also push a bottom-right desktop toast on arrival
+    if (ann.pinned) {
+      setActiveAnnouncements((prev) => {
+        if (prev.some((x) => x.id === ann.id)) return prev;
+        return [ann, ...prev].slice(0, 3);
+      });
+    }
+    pushDesktopNotification({
+      id: `ann-${ann.id}`,
+      kind: 'announcement',
+      tone: mapStyleToTone(ann.style),
+      title: ann.title,
+      subtitle: `${ann.targetUsername ? 'Private Notice' : 'Broadcast'} · ${ann.from}`,
+      message: ann.message,
+      durationMs: ann.pinned ? 12000 : ann.durationMs > 0 ? ann.durationMs : 10000,
+      silent: Boolean(ann.silent),
+      forceBrowserNotify: !ann.silent,
     });
-    if (!ann.silent) {
-      playNotificationSound();
-    }
-    if (!ann.pinned && ann.durationMs > 0) {
-      const existingTimer = announcementTimersRef.current.get(ann.id);
-      if (existingTimer) window.clearTimeout(existingTimer);
-      const timer = window.setTimeout(() => {
-        announcementTimersRef.current.delete(ann.id);
-        setActiveAnnouncements((prev) => prev.filter((a) => a.id !== ann.id));
-      }, ann.durationMs);
-      announcementTimersRef.current.set(ann.id, timer);
-    }
   }, []);
 
   const pushSilentNotification = useCallback((ann: ModAnnouncementRecord) => {
-    setSilentNotifications((prev) => {
-      if (prev.some((x) => x.id === ann.id)) return prev;
-      return [ann, ...prev].slice(0, 4);
+    pushDesktopNotification({
+      id: `silent-${ann.id}`,
+      kind: 'silent_notice',
+      tone: mapStyleToTone(ann.style),
+      title: ann.title,
+      subtitle: ann.anonymous ? 'Frosted Staff' : `Notice · ${ann.from}`,
+      message: ann.message,
+      durationMs: ann.durationMs > 0 ? ann.durationMs : 9000,
+      silent: true,
     });
-    const dur = ann.durationMs > 0 ? ann.durationMs : 10000;
-    const existingTimer = silentTimersRef.current.get(ann.id);
-    if (existingTimer) window.clearTimeout(existingTimer);
-    const timer = window.setTimeout(() => {
-      silentTimersRef.current.delete(ann.id);
-      setSilentNotifications((prev) => prev.filter((a) => a.id !== ann.id));
-    }, dur);
-    silentTimersRef.current.set(ann.id, timer);
   }, []);
 
   const showVoteResults = useCallback((endedVote: LiveVoteRecord) => {
@@ -347,6 +365,11 @@ export function useModerationSystem(params: {
     if (!endedVote.silent) {
       playNotificationSound();
     }
+    sendBrowserSystemNotification(
+      'Vote Results Ready',
+      `${endedVote.question} (${endedVote.totalVotes} votes)`,
+      `vote-res-${endedVote.id}`
+    );
     if (voteResultTimerRef.current) window.clearTimeout(voteResultTimerRef.current);
     voteResultTimerRef.current = window.setTimeout(() => {
       voteResultTimerRef.current = null;
@@ -510,14 +533,41 @@ export function useModerationSystem(params: {
         if (!msg.vote.silent) {
           playNotificationSound();
         }
+        sendBrowserSystemNotification(
+          `Live Vote by ${msg.vote.createdBy}`,
+          msg.vote.question,
+          `vote-start-${msg.vote.id}`
+        );
       } else if (kind === 'VOTE_UPDATED' && msg.vote) {
         setActiveVote(msg.vote);
       } else if (kind === 'VOTE_RESULTS' && msg.vote) {
         showVoteResults(msg.vote);
       } else if (kind === 'MAINTENANCE' && msg.maintenance) {
         setMaintenanceState(msg.maintenance.active ? msg.maintenance : null);
+        pushDesktopNotification({
+          id: `maint-${msg.maintenance.updatedAt || Date.now()}`,
+          kind: 'moderation',
+          tone: msg.maintenance.active ? 'warning' : 'success',
+          title: msg.maintenance.active ? msg.maintenance.title || 'Intermission Started' : 'Intermission Ended',
+          subtitle: `Broadcast · @${msg.maintenance.by || 'Staff'}`,
+          message: msg.maintenance.active
+            ? msg.maintenance.message || 'Site access was paused briefly by an admin.'
+            : 'Everything is back open.',
+          durationMs: 9000,
+          forceBrowserNotify: true,
+        });
       } else if (kind === 'FORCE_RELOAD') {
         if (identityRef.current.usernameKey !== ADMIN_USERNAME) {
+          pushDesktopNotification({
+            id: `reload-${Date.now()}`,
+            kind: 'system',
+            tone: 'info',
+            title: 'Refreshing Frosted',
+            subtitle: `Broadcast · ${msg.by || 'Admin'}`,
+            message: msg.note || 'An admin triggered a live refresh for everyone.',
+            durationMs: 4000,
+            forceBrowserNotify: true,
+          });
           window.setTimeout(() => window.location.reload(), 1200);
         }
       } else if (kind === 'KICK') {
@@ -532,6 +582,15 @@ export function useModerationSystem(params: {
             reason: msg.reason || 'You were kicked from the session by a moderator.',
             by: msg.by || 'Moderator',
             createdAt: Date.now(),
+          });
+          pushDesktopNotification({
+            id: msg.eventId || `kick-${Date.now()}`,
+            kind: 'moderation',
+            tone: 'urgent',
+            title: 'You were kicked',
+            subtitle: `Action by ${msg.by || 'Moderator'}`,
+            message: msg.reason || 'You were kicked from the session.',
+            durationMs: 10000,
           });
         }
       } else if (kind === 'BAN' && msg.ban) {
@@ -549,26 +608,41 @@ export function useModerationSystem(params: {
           normalizeClientModKey(msg.key) === identityRef.current.usernameKey
         ) {
           setActiveBan(null);
+          pushDesktopNotification({
+            id: `unban-${Date.now()}`,
+            kind: 'moderation',
+            tone: 'success',
+            title: 'Ban lifted',
+            subtitle: 'Frosted Staff',
+            message: 'Your account suspension has been lifted.',
+            durationMs: 7000,
+          });
         }
       } else if (kind === 'UNBAN_ALL') {
         setActiveBan(null);
+        pushDesktopNotification({
+          id: `unban-all-${Date.now()}`,
+          kind: 'moderation',
+          tone: 'success',
+          title: 'All bans cleared',
+          subtitle: 'Broadcast · Frosted Staff',
+          message: 'An admin lifted all active bans.',
+          durationMs: 6500,
+        });
       } else if (kind === 'MUTE' && msg.mute) {
         if (
           identityRef.current.usernameKey !== ADMIN_USERNAME &&
           matchesCurrentUser(msg.targetUserId, msg.targetUsername, false)
         ) {
           setActiveMute(msg.mute);
-          pushSilentNotification({
+          pushDesktopNotification({
             id: `mute-${Date.now()}`,
+            kind: 'moderation',
+            tone: 'warning',
             title: 'Chat muted',
+            subtitle: `By ${msg.mute.mutedBy || 'Staff'}`,
             message: msg.mute.reason || 'A moderator muted you in community chat.',
-            style: 'warning',
-            from: 'Frosted Staff',
-            anonymous: true,
-            silent: true,
-            pinned: false,
-            durationMs: 8000,
-            createdAt: Date.now(),
+            durationMs: 8500,
           });
         }
       } else if (kind === 'UNMUTE') {
@@ -577,49 +651,59 @@ export function useModerationSystem(params: {
           normalizeClientModKey(msg.key) === identityRef.current.usernameKey
         ) {
           setActiveMute(null);
+          pushDesktopNotification({
+            id: `unmute-${Date.now()}`,
+            kind: 'moderation',
+            tone: 'success',
+            title: 'Chat unmuted',
+            subtitle: 'Frosted Staff',
+            message: 'You can send messages in community chat again.',
+            durationMs: 7000,
+          });
         }
       } else if (kind === 'UNMUTE_ALL') {
         setActiveMute(null);
+        pushDesktopNotification({
+          id: `unmute-all-${Date.now()}`,
+          kind: 'moderation',
+          tone: 'success',
+          title: 'All mutes cleared',
+          subtitle: 'Broadcast · Frosted Staff',
+          message: 'Community chat mutes have been lifted.',
+          durationMs: 6500,
+        });
       } else if (kind === 'VOICE_ACTION') {
         if (
           identityRef.current.usernameKey !== ADMIN_USERNAME &&
           matchesCurrentUser(msg.targetUserId, msg.targetUsername, false)
         ) {
           callbacksRef.current.onForceVoiceAction?.(msg.action === 'force-mute' ? 'force-mute' : 'disconnect-voice');
-          pushSilentNotification({
+          pushDesktopNotification({
             id: `va-${Date.now()}`,
+            kind: 'moderation',
+            tone: 'warning',
             title: msg.action === 'force-mute' ? 'Microphone muted' : 'Removed from voice',
+            subtitle: `By ${msg.by || 'Moderator'}`,
             message:
               msg.action === 'force-mute'
                 ? `Your mic was muted by ${msg.by || 'a moderator'}.`
                 : `You were disconnected from the voice room by ${msg.by || 'a moderator'}.`,
-            style: 'warning',
-            from: msg.by || 'Moderator',
-            anonymous: false,
-            silent: true,
-            pinned: false,
-            durationMs: 7000,
-            createdAt: Date.now(),
+            durationMs: 7500,
           });
         }
       } else if (kind === 'REDIRECT_TAB' && msg.tab) {
         if (matchesCurrentUser(msg.targetUserId, msg.targetUsername, true)) {
           callbacksRef.current.onForceCloseMedia?.();
           callbacksRef.current.onForceRedirectTab?.(msg.tab as ModRedirectTab);
-          if (msg.note) {
-            pushSilentNotification({
-              id: `redir-${Date.now()}`,
-              title: 'Redirected by moderator',
-              message: msg.note,
-              style: 'info',
-              from: msg.by || 'Moderator',
-              anonymous: false,
-              silent: true,
-              pinned: false,
-              durationMs: 7000,
-              createdAt: Date.now(),
-            });
-          }
+          pushDesktopNotification({
+            id: `redir-${Date.now()}`,
+            kind: 'moderation',
+            tone: 'info',
+            title: `Redirected to ${msg.tab}`,
+            subtitle: `${msg.targetUsername || msg.targetUserId ? 'Direct action' : 'Broadcast'} · ${msg.by || 'Moderator'}`,
+            message: msg.note || `Opened ${msg.tab} at the request of ${msg.by || 'a moderator'}.`,
+            durationMs: 7500,
+          });
         }
       }
     };
@@ -628,6 +712,42 @@ export function useModerationSystem(params: {
       const msg = (e as CustomEvent)?.detail;
       if (!msg?.state) return;
       const nextState = msg.state as PublicModState;
+      const prevSync = prevBroadcastSyncRef.current;
+      if (prevSync) {
+        if (prevSync.chatLocked !== undefined && prevSync.chatLocked !== nextState.chatLocked) {
+          pushDesktopNotification({
+            id: `chatlock-${nextState.chatLocked ? 'on' : 'off'}-${Date.now()}`,
+            kind: 'moderation',
+            tone: nextState.chatLocked ? 'warning' : 'success',
+            title: nextState.chatLocked ? 'Community chat locked' : 'Community chat unlocked',
+            subtitle: 'Broadcast · Frosted Staff',
+            message: nextState.chatLocked
+              ? 'Only moderators and admins can post in public channels right now.'
+              : 'Everyone can send messages in public channels again.',
+            durationMs: 7000,
+          });
+        }
+        if (prevSync.slowmodeSeconds !== undefined && prevSync.slowmodeSeconds !== nextState.slowmodeSeconds) {
+          pushDesktopNotification({
+            id: `slowmode-${nextState.slowmodeSeconds}-${Date.now()}`,
+            kind: 'moderation',
+            tone: 'info',
+            title: nextState.slowmodeSeconds > 0 ? `Slowmode enabled (${nextState.slowmodeSeconds}s)` : 'Slowmode disabled',
+            subtitle: 'Broadcast · Frosted Staff',
+            message:
+              nextState.slowmodeSeconds > 0
+                ? `Public chat messages are spaced by ${nextState.slowmodeSeconds} seconds.`
+                : 'Chat cooldown has been removed.',
+            durationMs: 6500,
+          });
+        }
+      }
+      prevBroadcastSyncRef.current = {
+        chatLocked: Boolean(nextState.chatLocked),
+        slowmodeSeconds: Number(nextState.slowmodeSeconds) || 0,
+        maintenanceActive: Boolean(nextState.maintenance?.active),
+      };
+
       setModState(nextState);
       setMaintenanceState(nextState.maintenance?.active ? nextState.maintenance : null);
       if (nextState.activeVote && nextState.activeVote.status === 'active') {

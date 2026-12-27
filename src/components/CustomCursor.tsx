@@ -86,18 +86,99 @@ const isEmbedElement = (target: EventTarget | null): boolean => {
   return target instanceof Element && Boolean(target.closest('iframe, embed, object, [data-frosthub-embed="true"]'));
 };
 
+function injectRuntimeCursorStyle(defaultVal: string, hoverVal: string, activeVal: string): HTMLStyleElement | null {
+  if (typeof document === 'undefined' || !document.head) return null;
+  let styleEl = document.getElementById('frost-cursor-runtime-css') as HTMLStyleElement | null;
+  if (!styleEl) {
+    styleEl = document.createElement('style');
+    styleEl.id = 'frost-cursor-runtime-css';
+    document.head.appendChild(styleEl);
+  }
+  styleEl.textContent = `
+html.has-custom-cursor,
+html.has-custom-cursor body,
+html.has-custom-cursor #root,
+html.has-custom-cursor *,
+html.has-custom-cursor *::before,
+html.has-custom-cursor *::after,
+html.has-custom-cursor .prompt-bar,
+html.has-custom-cursor .prompt-bar *,
+html.has-custom-cursor .prompt-bar__field,
+html.has-custom-cursor .prompt-bar__bar,
+html.has-custom-cursor .prompt-bar__light {
+  cursor: ${defaultVal} !important;
+}
+
+html.has-custom-cursor a,
+html.has-custom-cursor a *,
+html.has-custom-cursor button,
+html.has-custom-cursor button *,
+html.has-custom-cursor summary,
+html.has-custom-cursor summary *,
+html.has-custom-cursor label,
+html.has-custom-cursor input,
+html.has-custom-cursor textarea,
+html.has-custom-cursor select,
+html.has-custom-cursor [role="button"],
+html.has-custom-cursor [role="button"] *,
+html.has-custom-cursor [role="link"],
+html.has-custom-cursor [role="tab"],
+html.has-custom-cursor [role="slider"],
+html.has-custom-cursor [role="menuitem"],
+html.has-custom-cursor [role="option"],
+html.has-custom-cursor [contenteditable="true"],
+html.has-custom-cursor [data-clickable="true"],
+html.has-custom-cursor .cursor-pointer,
+html.has-custom-cursor .cursor-pointer *,
+html.has-custom-cursor .prompt-bar__input,
+html.has-custom-cursor .prompt-bar__tool,
+html.has-custom-cursor .prompt-bar__pick,
+html.has-custom-cursor .prompt-bar__send {
+  cursor: ${hoverVal} !important;
+}
+
+html.has-custom-cursor.frost-cursor-pressed,
+html.has-custom-cursor.frost-cursor-pressed body,
+html.has-custom-cursor.frost-cursor-pressed *,
+html.has-custom-cursor.frost-cursor-pressed *::before,
+html.has-custom-cursor.frost-cursor-pressed *::after {
+  cursor: ${activeVal} !important;
+}
+
+html.has-custom-cursor iframe,
+html.has-custom-cursor embed,
+html.has-custom-cursor object,
+html.has-custom-cursor [data-frosthub-embed="true"] {
+  cursor: auto !important;
+}
+
+html.has-custom-cursor[data-movie-cursor-hidden="true"],
+html.has-custom-cursor[data-movie-cursor-hidden="true"] *,
+html.has-custom-cursor[data-embed-cursor-hidden="true"],
+html.has-custom-cursor[data-embed-cursor-hidden="true"] *,
+html.has-custom-cursor[data-livetv-cursor-hidden="true"],
+html.has-custom-cursor[data-livetv-cursor-hidden="true"] * {
+  cursor: none !important;
+}
+`;
+  return styleEl;
+}
+
 /**
  * Hardware-composited custom cursor via native CSS cursor images.
- * Moves directly on the OS pointer plane with literal 0 ms lag and zero pointermove JS listeners.
+ * Uses direct runtime CSS injection (no CSS var indirection bugs inside containers/textareas)
+ * and supports any fine pointer / mouse device even on hybrid touchscreen laptops.
  */
 export const CustomCursor: React.FC = () => {
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
     const docEl = document.documentElement;
-    const mq = window.matchMedia('(hover: hover) and (pointer: fine)');
+    const finePrimaryMq = window.matchMedia('(hover: hover) and (pointer: fine)');
+    const anyFineMq = window.matchMedia('(any-hover: hover) and (any-pointer: fine)');
     const reduceMotionMq = window.matchMedia('(prefers-reduced-motion: reduce)');
     let active = false;
+    let sawMousePointer = false;
 
     const applyCursorVars = () => {
       try {
@@ -105,11 +186,12 @@ export const CustomCursor: React.FC = () => {
         docEl.style.setProperty('--frost-cursor-default', defaultVal);
         docEl.style.setProperty('--frost-cursor-hover', hoverVal);
         docEl.style.setProperty('--frost-cursor-active', activeVal);
+        injectRuntimeCursorStyle(defaultVal, hoverVal, activeVal);
       } catch {}
     };
 
     const updateEnabled = () => {
-      const ok = mq.matches;
+      const ok = finePrimaryMq.matches || anyFineMq.matches || sawMousePointer;
       active = ok;
       if (ok) {
         applyCursorVars();
@@ -147,31 +229,57 @@ export const CustomCursor: React.FC = () => {
       window.setTimeout(cleanup, 460);
     };
 
+    const handlePointerMoveActivate = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' || e.pointerType === 'pen') {
+        if (!sawMousePointer) {
+          sawMousePointer = true;
+          updateEnabled();
+        }
+      }
+    };
+
     const handlePointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' || e.pointerType === 'pen') {
+        if (!sawMousePointer) {
+          sawMousePointer = true;
+          updateEnabled();
+        }
+      }
       if (!active) return;
       if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
       if (isEmbedElement(e.target)) return;
-      docEl.classList.add('frost-cursor-pressed');
-      spawnRipple(e.clientX, e.clientY);
+      if (e.button === 0) {
+        docEl.classList.add('frost-cursor-pressed');
+        spawnRipple(e.clientX, e.clientY);
+      }
     };
 
     const handlePointerUp = () => {
       docEl.classList.remove('frost-cursor-pressed');
     };
 
-    mq.addEventListener?.('change', updateEnabled);
+    finePrimaryMq.addEventListener?.('change', updateEnabled);
+    anyFineMq.addEventListener?.('change', updateEnabled);
+    window.addEventListener('pointermove', handlePointerMoveActivate, { passive: true, capture: true });
     window.addEventListener('pointerdown', handlePointerDown, { passive: true, capture: true });
     window.addEventListener('pointerup', handlePointerUp, { passive: true, capture: true });
     window.addEventListener('pointercancel', handlePointerUp, { passive: true, capture: true });
+    window.addEventListener('contextmenu', handlePointerUp, { passive: true, capture: true });
+    window.addEventListener('dragend', handlePointerUp, { passive: true, capture: true });
     window.addEventListener('blur', handlePointerUp);
 
     return () => {
-      mq.removeEventListener?.('change', updateEnabled);
+      finePrimaryMq.removeEventListener?.('change', updateEnabled);
+      anyFineMq.removeEventListener?.('change', updateEnabled);
+      window.removeEventListener('pointermove', handlePointerMoveActivate, { capture: true } as any);
       window.removeEventListener('pointerdown', handlePointerDown, { capture: true } as any);
       window.removeEventListener('pointerup', handlePointerUp, { capture: true } as any);
       window.removeEventListener('pointercancel', handlePointerUp, { capture: true } as any);
+      window.removeEventListener('contextmenu', handlePointerUp, { capture: true } as any);
+      window.removeEventListener('dragend', handlePointerUp, { capture: true } as any);
       window.removeEventListener('blur', handlePointerUp);
       docEl.classList.remove('has-custom-cursor', 'frost-cursor-pressed');
+      document.getElementById('frost-cursor-runtime-css')?.remove();
     };
   }, []);
 

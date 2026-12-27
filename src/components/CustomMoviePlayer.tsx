@@ -379,21 +379,447 @@ function parseVttCues(vttText: string): ParsedCue[] {
 
   cues.sort((a, b) => a.start - b.start || a.end - b.end);
 
-  // A few providers duplicate the same cue as overlapping/near-touching
-  // entries. Collapse only exact duplicates whose time ranges overlap or
-  // touch; separate repeated dialogue later in the scene is preserved.
-  const normalized: ParsedCue[] = [];
-  for (const cue of cues) {
-    const previous = normalized[normalized.length - 1];
-    const sameText = previous && previous.text.replace(/\s+/g, ' ').trim() === cue.text.replace(/\s+/g, ' ').trim();
-    if (sameText && cue.start <= previous.end + 0.15) {
-      previous.end = Math.max(previous.end, cue.end);
-    } else {
-      normalized.push({ ...cue });
+  // 1. Cap bogus ultra-long durations, collapse overlapping/near-touching exact
+  //    duplicates, trim stale ends when a newer non-simultaneous cue arrives,
+  //    and strip rolling carried-over lines/word prefixes.
+  const cleaned: ParsedCue[] = [];
+  for (const raw of cues) {
+    const flatText = raw.text.replace(/\s+/g, ' ').trim();
+    if (!flatText) continue;
+
+    // Clean any repeated line or duplicate/rolling phrase inside a single cue
+    const intraCleaned = stripIntraCueDuplicatePhrase(raw.text);
+    const intraLines = deduplicateLiveCueLines(intraCleaned.split('\n'));
+    const dedupedText = intraLines.join('\n').trim();
+    if (!dedupedText) continue;
+
+    const flatLen = dedupedText.replace(/\s+/g, ' ').length;
+    const maxSaneDur = Math.max(5, Math.min(12, flatLen * 0.14 + 2.5));
+    const cue: ParsedCue = {
+      start: raw.start,
+      end: raw.end - raw.start > maxSaneDur && flatLen < 120 ? raw.start + maxSaneDur : raw.end,
+      text: dedupedText,
+    };
+
+    const previous = cleaned[cleaned.length - 1];
+    if (previous) {
+      const prevNorm = normalizeCueCompare(previous.text);
+      const currNorm = normalizeCueCompare(cue.text);
+
+      // Collapse exact duplicates whose time ranges overlap or sit nearly back-to-back
+      if (prevNorm && prevNorm === currNorm && cue.start <= previous.end + 0.35) {
+        previous.end = Math.max(previous.end, cue.end);
+        continue;
+      }
+
+      // Drop partial echo cue when its text is already contained inside the previous cue
+      if (
+        prevNorm &&
+        currNorm &&
+        currNorm.length >= 8 &&
+        cue.start <= previous.end + 0.5 &&
+        prevNorm.includes(currNorm)
+      ) {
+        previous.end = Math.max(previous.end, cue.end);
+        continue;
+      }
+
+      // If a simultaneous/near-simultaneous cue expands the previous cue, upgrade in place
+      if (
+        prevNorm &&
+        currNorm &&
+        prevNorm.length >= 8 &&
+        cue.start - previous.start <= 0.15 &&
+        currNorm.includes(prevNorm)
+      ) {
+        previous.text = cue.text;
+        previous.end = Math.max(previous.end, cue.end);
+        continue;
+      }
+
+      // Trim the previous cue's end when a genuinely new cue starts (>0.15s later)
+      // so old words never linger behind or reappear after the newer cue finishes.
+      if (cue.start - previous.start > 0.15 && previous.end > cue.start) {
+        previous.end = cue.start;
+      }
+
+      // Strip rolling carried-over lines/word prefixes from consecutive cues
+      if (cue.start - previous.start <= 6 && cue.start <= previous.end + 0.5) {
+        const stripped = stripRollingOverlapFromNextCue(previous.text, cue.text);
+        if (stripped) cue.text = stripIntraCueDuplicatePhrase(stripped);
+        else continue;
+      }
+    }
+
+    if (cue.end > cue.start + 0.04) {
+      cleaned.push(cue);
     }
   }
 
-  return normalized;
+  // 2. Split overly long single cues (>84 chars or >2 lines) proportionally into
+  //    crisp sequential 1-2 line segments so long dialogue tracks speech instead
+  //    of holding or repeating the same huge block of words on screen.
+  const out: ParsedCue[] = [];
+  for (const cue of cleaned) {
+    const segments = splitLongCueText(cue.text);
+    if (segments.length <= 1) {
+      out.push(cue);
+      continue;
+    }
+    const totalDur = cue.end - cue.start;
+    const weights = segments.map((s) => Math.max(1, s.replace(/\s+/g, '').length));
+    const totalWeight = weights.reduce((a, b) => a + b, 0);
+    let cursor = cue.start;
+    for (let i = 0; i < segments.length; i++) {
+      const segDur = i === segments.length - 1 ? cue.end - cursor : (totalDur * weights[i]) / totalWeight;
+      const segEnd = i === segments.length - 1 ? cue.end : Math.min(cue.end, cursor + Math.max(0.25, segDur));
+      if (segEnd > cursor + 0.04) {
+        out.push({ start: cursor, end: segEnd, text: segments[i] });
+      }
+      cursor = segEnd;
+    }
+  }
+
+  return out;
+}
+
+function isFlixHqStreamSynced(cap: MovieCaption): boolean {
+  return (
+    cap.source === 'vn-flixhq' ||
+    /flixhq\s*stream\s*synced/i.test(cap.release || '')
+  );
+}
+
+function isStreamSyncedCaption(cap: MovieCaption): boolean {
+  return (
+    cap.source === 'hls' ||
+    isFlixHqStreamSynced(cap) ||
+    /stream\s*synced/i.test(cap.release || '') ||
+    /^vn-/i.test(cap.source || '')
+  );
+}
+
+function sortCaptionsStreamSyncedFirst(list: MovieCaption[]): MovieCaption[] {
+  return [...list].sort((a, b) => {
+    const rank = (c: MovieCaption) => {
+      if (isFlixHqStreamSynced(c) && !/forced/i.test(c.label || '')) return 0;
+      if (c.source === 'hls' && !/forced/i.test(c.label || '')) return 1;
+      if (isStreamSyncedCaption(c) && !/forced/i.test(c.label || '')) return 2;
+      if (isStreamSyncedCaption(c)) return 3;
+      if (/^(en|eng|english)$/i.test(c.lang || '') || /\benglish\b/i.test(c.label || '')) return 4;
+      return 5;
+    };
+    return rank(a) - rank(b);
+  });
+}
+
+function normalizeCueCompare(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripWordPrefixOverlap(prevText: string, nextText: string, minOverlapWords = 3): string {
+  const prevWords = prevText.trim().split(/\s+/).filter(Boolean);
+  const nextWords = nextText.trim().split(/\s+/).filter(Boolean);
+  if (prevWords.length === 0 || nextWords.length <= 1) return nextText;
+
+  const prevNorm = prevWords.map((w) => normalizeCueCompare(w));
+  const nextNorm = nextWords.map((w) => normalizeCueCompare(w));
+  const maxCheck = Math.min(prevNorm.length, nextNorm.length - 1, 14);
+
+  for (let k = maxCheck; k >= minOverlapWords; k--) {
+    let matches = true;
+    for (let i = 0; i < k; i++) {
+      const pw = prevNorm[prevNorm.length - k + i];
+      const nw = nextNorm[i];
+      if (!pw || !nw || pw !== nw) {
+        matches = false;
+        break;
+      }
+    }
+    if (matches) {
+      return nextWords.slice(k).join(' ').trim();
+    }
+  }
+  return nextText;
+}
+
+function stripRollingOverlapFromNextCue(prevText: string, nextText: string): string {
+  const prevLines = prevText.split('\n').map((l) => l.trim()).filter(Boolean);
+  const nextLines = nextText.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (prevLines.length === 0 || nextLines.length === 0) return nextText;
+
+  const prevNormLines = new Set(prevLines.map(normalizeCueCompare).filter(Boolean));
+  let filtered = nextLines;
+
+  // Drop leading lines that duplicate the previous cue when newer lines exist
+  if (filtered.length > 1) {
+    let drop = 0;
+    while (drop < filtered.length - 1) {
+      const norm = normalizeCueCompare(filtered[drop]);
+      if (norm && prevNormLines.has(norm)) drop++;
+      else break;
+    }
+    if (drop > 0) filtered = filtered.slice(drop);
+  }
+
+  // Handle single-line progressive/rolling cues where the end of the previous
+  // cue repeats at the start of the next cue (e.g. CEA-608/YT-style captions).
+  const prevLast = prevLines[prevLines.length - 1] || '';
+  const prevLastNorm = normalizeCueCompare(prevLast);
+  const firstNorm = normalizeCueCompare(filtered[0] || '');
+  if (prevLastNorm && firstNorm && firstNorm !== prevLastNorm) {
+    if (filtered.length === 1 && firstNorm.startsWith(prevLastNorm) && firstNorm.length > prevLastNorm.length + 2) {
+      const trimmed = stripWordPrefixOverlap(prevLast, filtered[0], 2);
+      if (trimmed && trimmed !== filtered[0]) return trimmed;
+    }
+    const overlapped = stripWordPrefixOverlap(prevLast, filtered[0], 3);
+    if (overlapped && overlapped !== filtered[0]) {
+      filtered = [overlapped, ...filtered.slice(1)];
+    }
+  }
+
+  return filtered.join('\n').trim();
+}
+
+function wrapIntoTwoBalancedLines(text: string, maxCharsPerLine = 42): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (flat.length <= maxCharsPerLine) return flat;
+  const words = flat.split(' ');
+  const mid = Math.ceil(flat.length / 2);
+  let bestIdx = -1;
+  let bestDist = Infinity;
+  let acc = 0;
+  for (let i = 0; i < words.length - 1; i++) {
+    acc += words[i].length + (i > 0 ? 1 : 0);
+    // Prefer splitting after punctuation near the midpoint
+    const punctBonus = /[,;:.!?—-]$/.test(words[i]) ? 8 : 0;
+    const dist = Math.abs(acc - mid) - punctBonus;
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  if (bestIdx < 0) return flat;
+  return `${words.slice(0, bestIdx + 1).join(' ')}\n${words.slice(bestIdx + 1).join(' ')}`;
+}
+
+function splitLongCueText(rawText: string, maxCharsPerCue = 84): string[] {
+  const lines = rawText.split('\n').map((l) => l.trim()).filter(Boolean);
+  const flat = lines.join(' ').replace(/\s+/g, ' ').trim();
+  if (!flat) return [];
+  if (flat.length <= maxCharsPerCue && lines.length <= 2) {
+    return [lines.join('\n')];
+  }
+
+  // Keep distinct multi-speaker dialogue lines together unless overly long
+  const hasSpeakerDashes = lines.filter((l) => l.startsWith('-')).length >= 2;
+  if (hasSpeakerDashes && flat.length <= 120 && lines.length <= 2) {
+    return [lines.join('\n')];
+  }
+
+  // Break into natural sentence/clause chunks first, then pack into <=84 char beats
+  const clauses = flat.match(/[^.!?]+[.!?]+|[^.!?]+$/g)?.map((s) => s.trim()).filter(Boolean) || [flat];
+  const chunks: string[] = [];
+  let current = '';
+
+  const pushWordSplit = (text: string) => {
+    const words = text.split(/\s+/).filter(Boolean);
+    let buf = '';
+    for (const w of words) {
+      const candidate = buf ? `${buf} ${w}` : w;
+      if (candidate.length > maxCharsPerCue && buf) {
+        chunks.push(wrapIntoTwoBalancedLines(buf));
+        buf = w;
+      } else {
+        buf = candidate;
+      }
+    }
+    if (buf) chunks.push(wrapIntoTwoBalancedLines(buf));
+  };
+
+  for (const clause of clauses) {
+    const candidate = current ? `${current} ${clause}` : clause;
+    if (candidate.length <= maxCharsPerCue) {
+      current = candidate;
+    } else {
+      if (current) {
+        chunks.push(wrapIntoTwoBalancedLines(current));
+        current = '';
+      }
+      if (clause.length > maxCharsPerCue) {
+        pushWordSplit(clause);
+      } else {
+        current = clause;
+      }
+    }
+  }
+  if (current) chunks.push(wrapIntoTwoBalancedLines(current));
+  return chunks.length > 0 ? chunks : [wrapIntoTwoBalancedLines(flat)];
+}
+
+function getLongCueSegmentAtTime(rawText: string, start: number, end: number, now: number): string {
+  const segments = splitLongCueText(rawText);
+  if (segments.length <= 1 || !(end > start)) return segments[0] || rawText;
+  const totalDur = end - start;
+  const weights = segments.map((s) => Math.max(1, s.replace(/\s+/g, '').length));
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
+  const progress = Math.max(0, Math.min(0.9999, (now - start) / totalDur));
+  let acc = 0;
+  for (let i = 0; i < segments.length; i++) {
+    acc += weights[i] / totalWeight;
+    if (progress < acc) return segments[i];
+  }
+  return segments[segments.length - 1];
+}
+
+function stripIntraCueDuplicatePhrase(text: string): string {
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return '';
+
+  type Tok = { raw: string; norm: string; lineIdx: number };
+  const tokens: Tok[] = [];
+  for (let li = 0; li < lines.length; li++) {
+    const words = lines[li].split(/\s+/).filter(Boolean);
+    for (const w of words) {
+      const n = normalizeCueCompare(w);
+      if (n) tokens.push({ raw: w, norm: n, lineIdx: li });
+    }
+  }
+  if (tokens.length < 6) return lines.join('\n');
+
+  const rebuild = (kept: Tok[]): string => {
+    const outLines: string[] = [];
+    let curLine = -1;
+    let buf: string[] = [];
+    for (const t of kept) {
+      if (curLine !== -1 && t.lineIdx !== curLine) {
+        if (buf.length > 0) outLines.push(buf.join(' '));
+        buf = [];
+      }
+      curLine = t.lineIdx;
+      buf.push(t.raw);
+    }
+    if (buf.length > 0) outLines.push(buf.join(' '));
+    return outLines.join('\n').trim();
+  };
+
+  const normsEqual = (aStart: number, bStart: number, len: number): boolean => {
+    for (let i = 0; i < len; i++) {
+      if (tokens[aStart + i].norm !== tokens[bStart + i].norm) return false;
+    }
+    return true;
+  };
+
+  // 1. Exact back-to-back repeated half (e.g. "we need to go we need to go")
+  if (tokens.length % 2 === 0) {
+    const half = tokens.length / 2;
+    if (half >= 3 && normsEqual(0, half, half)) {
+      return rebuild(tokens.slice(0, half));
+    }
+  }
+
+  // 2. Trailing phrase echoes the start of the SAME cue (min 3 words)
+  //    Fixes: "That's what Kyle's little\nbrother is alright. That's what Kyle's little"
+  //    ->     "That's what Kyle's little\nbrother is alright."
+  const maxPrefixLen = Math.min(Math.floor(tokens.length / 2), 18);
+  for (let len = maxPrefixLen; len >= 3; len--) {
+    const tailStart = tokens.length - len;
+    if (normsEqual(0, tailStart, len)) {
+      const charCount = tokens
+        .slice(tailStart)
+        .map((t) => t.norm)
+        .join(' ').length;
+      if (charCount >= 8) {
+        return rebuild(tokens.slice(0, tailStart));
+      }
+    }
+  }
+
+  // 3. Trailing phrase echoes the start of the preceding sentence inside the same cue
+  for (let s = 1; s <= tokens.length - 3; s++) {
+    if (!/[.!?]["'”’)\]]*$/.test(tokens[s - 1].raw)) continue;
+    let sentStart = 0;
+    for (let p = s - 2; p >= 0; p--) {
+      if (/[.!?]["'”’)\]]*$/.test(tokens[p].raw)) {
+        sentStart = p + 1;
+        break;
+      }
+    }
+    const tailLen = tokens.length - s;
+    if (tailLen >= 3 && tailLen <= 14 && sentStart + tailLen <= s && normsEqual(sentStart, s, tailLen)) {
+      const charCount = tokens
+        .slice(s)
+        .map((t) => t.norm)
+        .join(' ').length;
+      if (charCount >= 8) {
+        return rebuild(tokens.slice(0, s));
+      }
+    }
+  }
+
+  // 4. Trailing phrase echoes the start of any earlier line in a multi-line cue
+  const lineStartIndices: number[] = [0];
+  for (let i = 1; i < tokens.length; i++) {
+    if (tokens[i].lineIdx !== tokens[i - 1].lineIdx) lineStartIndices.push(i);
+  }
+  if (lineStartIndices.length > 1) {
+    for (let len = Math.min(Math.floor(tokens.length / 2), 14); len >= 3; len--) {
+      const tailStart = tokens.length - len;
+      const charCount = tokens
+        .slice(tailStart)
+        .map((t) => t.norm)
+        .join(' ').length;
+      if (charCount < 8) continue;
+      for (const startIdx of lineStartIndices) {
+        if (startIdx + len <= tailStart && normsEqual(startIdx, tailStart, len)) {
+          return rebuild(tokens.slice(0, tailStart));
+        }
+      }
+    }
+  }
+
+  // 5. Exact adjacent repeated phrase (3+ words) anywhere inside the cue
+  for (let len = Math.min(Math.floor(tokens.length / 2), 10); len >= 3; len--) {
+    for (let i = 0; i + len * 2 <= tokens.length; i++) {
+      if (normsEqual(i, i + len, len)) {
+        const charCount = tokens
+          .slice(i, i + len)
+          .map((t) => t.norm)
+          .join(' ').length;
+        if (charCount >= 10) {
+          return rebuild([...tokens.slice(0, i + len), ...tokens.slice(i + len * 2)]);
+        }
+      }
+    }
+  }
+
+  return lines.join('\n');
+}
+
+function deduplicateRepeatedHalfLine(line: string): string {
+  return stripIntraCueDuplicatePhrase(line);
+}
+
+function dropContainedCueItems<T extends { text: string }>(items: T[]): T[] {
+  if (items.length <= 1) return items;
+  const norms = items.map((c) => normalizeCueCompare(c.text));
+  return items.filter((_item, idx) => {
+    const n = norms[idx];
+    if (!n) return false;
+    return !norms.some((other, otherIdx) => {
+      if (otherIdx === idx || !other) return false;
+      if (other.length > n.length && other.includes(n) && n.length >= 6) return true;
+      if (other.length === n.length && other === n && otherIdx < idx) return true;
+      return false;
+    });
+  });
 }
 
 function getActiveCueTextAtTime(cues: ParsedCue[], effectiveTime: number): string | null {
@@ -413,48 +839,82 @@ function getActiveCueTextAtTime(cues: ParsedCue[], effectiveTime: number): strin
   }
   if (idx < 0) return null;
 
-  // Strict [start, end) check prevents back-to-back cues (e.g. 2ms gap) from stacking on top of each other
+  // Strict [start, end) check prevents back-to-back cues from stacking.
   const active: ParsedCue[] = [];
-  for (let i = idx; i >= 0 && effectiveTime - cues[i].start <= 10; i--) {
+  for (let i = idx; i >= 0 && effectiveTime - cues[i].start <= 15; i--) {
     if (effectiveTime >= cues[i].start && effectiveTime < cues[i].end) {
       active.unshift(cues[i]);
     }
   }
   if (active.length === 0) return null;
 
-  // Only keep the latest cue, plus any genuine simultaneous cue starting within 0.15s of it
+  // Only keep the latest active cue plus any genuine simultaneous cue within 0.15s
   const latestCue = active[active.length - 1];
-  const primaryGroup = active.filter((c) => Math.abs(c.start - latestCue.start) <= 0.15);
+  const primaryGroup = dropContainedCueItems(
+    active.filter((c) => Math.abs(c.start - latestCue.start) <= 0.15)
+  );
 
   const rawLines: string[] = [];
   for (const cue of primaryGroup) {
-    for (const rawLine of cue.text.split('\n')) {
+    const cleaned = stripIntraCueDuplicatePhrase(cue.text);
+    for (const rawLine of cleaned.split('\n')) {
       const trimmed = rawLine.trim();
       if (trimmed) rawLines.push(trimmed);
     }
   }
   const deduped = deduplicateLiveCueLines(rawLines);
-  return deduped.length > 0 ? deduped.slice(-3).join('\n') : null;
+  return deduped.length > 0 ? stripIntraCueDuplicatePhrase(deduped.slice(-2).join('\n')) : null;
 }
 
 function deduplicateLiveCueLines(lines: string[]): string[] {
+  const joinedCleaned = stripIntraCueDuplicatePhrase(lines.join('\n'));
+  const sourceLines = joinedCleaned ? joinedCleaned.split('\n') : lines;
   const result: string[] = [];
-  for (const raw of lines) {
-    const trimmed = raw.trim();
+  const seenNorm = new Set<string>();
+
+  for (const raw of sourceLines) {
+    const trimmed = deduplicateRepeatedHalfLine(raw.trim());
     if (!trimmed) continue;
+    const norm = normalizeCueCompare(trimmed);
+    if (!norm) continue;
+
+    // Exact normalized duplicate anywhere in the current cue group
+    if (seenNorm.has(norm)) continue;
+
+    // Drop line if already contained inside any earlier longer line in the group
+    const containedInEarlier = result.some((prev) => {
+      const prevNorm = normalizeCueCompare(prev);
+      return prevNorm.length >= norm.length && prevNorm.includes(norm);
+    });
+    if (containedInEarlier) continue;
+
     const last = result[result.length - 1];
     if (last) {
-      if (last === trimmed) continue;
-      // Drop earlier partial line if the newer rolling cue extends it
-      if (trimmed.toLowerCase().startsWith(last.toLowerCase()) && trimmed.length > last.length) {
+      const lastNorm = normalizeCueCompare(last);
+      // Drop earlier partial line if the newer rolling line extends it
+      if (norm.startsWith(lastNorm) && norm.length > lastNorm.length) {
+        seenNorm.delete(lastNorm);
+        seenNorm.add(norm);
         result[result.length - 1] = trimmed;
         continue;
       }
-      if (last.toLowerCase().includes(trimmed.toLowerCase())) continue;
+      // Trim rolling word overlap (min 3 words) so the start of the new line
+      // does not repeat the end of the previous line.
+      const withoutOverlap = stripWordPrefixOverlap(last, trimmed, 3);
+      if (withoutOverlap !== trimmed) {
+        const overNorm = normalizeCueCompare(withoutOverlap);
+        if (!overNorm || seenNorm.has(overNorm)) continue;
+        seenNorm.add(overNorm);
+        result.push(withoutOverlap);
+        continue;
+      }
     }
-    if (!result.includes(trimmed)) result.push(trimmed);
+
+    seenNorm.add(norm);
+    result.push(trimmed);
   }
-  return result.slice(-3);
+
+  return result.slice(-2);
 }
 
 function mergeUniqueCaptions(
@@ -873,6 +1333,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const lastSeekAtRef = useRef<number>(0);
   const isSeekingMainRef = useRef<boolean>(false);
   const lastHlsStartLoadAtRef = useRef<number>(0);
+  const lastHlsProgressAtRef = useRef<number>(0);
   const effectiveDurationRef = useRef<number>(0);
 
   const [fetchedSeasons, setFetchedSeasons] = useState<NonNullable<WatchmodeMedia['seasons']>>([]);
@@ -1113,19 +1574,29 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
+  const lastSubEpisodeKeyRef = useRef<string>('');
+  const userManuallySelectedCaptionRef = useRef<boolean>(false);
+  const captionRefererMapRef = useRef<Map<string, string>>(new Map());
+
   // ---------- Load Subtitles from Engine (Per Episode & Synchronized) ----------
   useEffect(() => {
     let cancelled = false;
-    // Reset previous episode subtitle cues immediately, keeping any HLS embedded tracks for the active stream
-    setCaptionCues([]);
-    setActiveCueText(null);
-    setCaptionsList((prev) => prev.filter((c) => c.source === 'hls'));
+    const isNewEpisode = lastSubEpisodeKeyRef.current !== activeEpisodeKey;
+    if (isNewEpisode) {
+      lastSubEpisodeKeyRef.current = activeEpisodeKey;
+      userManuallySelectedCaptionRef.current = false;
+      captionRefererMapRef.current.clear();
+      setCaptionCues([]);
+      setActiveCueText(null);
+      setCaptionsList((prev) => prev.filter((c) => c.source === 'hls'));
+    }
 
     const resolvedImdb = enrichedMedia.imdb_id || media.imdb_id || null;
-    const resolvedTmdb = enrichedMedia.tmdb_id || media.tmdb_id || null;
+    const resolvedTmdb = enrichedMedia.tmdb_id || media.tmdb_id || (/^\d+$/.test(String(media.id || '')) ? String(media.id) : null);
     const subTargetId = String(resolvedImdb || resolvedTmdb || media.id || '').trim();
     const subParams = new URLSearchParams();
     if (resolvedImdb) subParams.set('imdb', String(resolvedImdb));
+    if (resolvedTmdb) subParams.set('tmdb', String(resolvedTmdb));
     const subTitle = enrichedMedia.title || enrichedMedia.name || media.title || media.name || title || '';
     if (subTitle) subParams.set('title', subTitle);
     const subQs = subParams.toString() ? `?${subParams.toString()}` : '';
@@ -1146,18 +1617,28 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
         let nextCaptionToSelect: string | null = null;
         setCaptionsList((prev) => {
-          const hlsTracks = prev.filter((c) => c.source === 'hls');
-          const merged = mergeUniqueCaptions(hlsTracks, apiCaps);
+          // Always preserve HLS and stream-synced captions (like FlixHQ Stream Synced) across refreshes/servers
+          const keepTracks = prev.filter(isStreamSyncedCaption);
+          const merged = sortCaptionsStreamSyncedFirst(mergeUniqueCaptions(keepTracks, apiCaps));
 
           const currId = selectedCaptionIdRef.current;
-          // Auto-rebind accurately (prefers stream-synced HLS tracks first, then top-ranked retail WEB-DL/BluRay)
-          if (preferredSubtitleLangRef.current && preferredSubtitleLangRef.current !== 'off') {
-            const preferred = merged.find((c) => c.source === 'hls' && !/forced/i.test(c.label)) || merged[0];
+          const pickBest = () =>
+            merged.find((c) => isFlixHqStreamSynced(c) && !/forced/i.test(c.label || '')) ||
+            merged.find((c) => c.source === 'hls' && !/forced/i.test(c.label || '')) ||
+            merged.find((c) => isStreamSyncedCaption(c) && !/forced/i.test(c.label || '')) ||
+            merged[0];
+
+          if (
+            !userManuallySelectedCaptionRef.current &&
+            preferredSubtitleLangRef.current &&
+            preferredSubtitleLangRef.current !== 'off'
+          ) {
+            const preferred = pickBest();
             nextCaptionToSelect = preferred ? preferred.id : 'off';
           } else if (currId !== 'off') {
             const stillExists = merged.some((c) => c.id === currId);
             if (!stillExists) {
-              const preferred = merged.find((c) => c.source === 'hls' && !/forced/i.test(c.label)) || merged[0];
+              const preferred = pickBest();
               nextCaptionToSelect = preferred ? preferred.id : 'off';
             }
           }
@@ -1172,7 +1653,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [media.id, media.imdb_id, media.tmdb_id, enrichedMedia.imdb_id, enrichedMedia.tmdb_id, enrichedMedia.title, enrichedMedia.name, title, isTV, season, episode]);
+  }, [activeEpisodeKey, media.id, media.imdb_id, media.tmdb_id, enrichedMedia.imdb_id, enrichedMedia.tmdb_id, enrichedMedia.title, enrichedMedia.name, title, isTV, season, episode]);
 
   // ---------- Flush Watch Progress on Refresh / Tab Hide / Close ----------
   const flushLatestProgressNow = useCallback(() => {
@@ -1382,8 +1863,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       const harvestCaptions = (list: ResolvedMovieStream[]) => {
         const extraCaps: MovieCaption[] = [];
         for (const s of list) {
+          const streamRef = s.headers?.Referer || '';
           if (Array.isArray(s.captions)) {
             for (const c of s.captions) {
+              if (streamRef && c.url && !captionRefererMapRef.current.has(c.url)) {
+                captionRefererMapRef.current.set(c.url, streamRef);
+              }
               if (/^(en|eng|english)$/i.test(c.lang || '') || /\benglish\b/i.test(c.label || '')) {
                 extraCaps.push(c);
               }
@@ -1391,16 +1876,34 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           }
         }
         if (extraCaps.length) {
+          let nextToSelect: string | null = null;
           setCaptionsList((prev) => {
-            const merged = mergeUniqueCaptions(extraCaps, prev);
-            if (preferredSubtitleLangRef.current && preferredSubtitleLangRef.current !== 'off') {
-              const bestStream = extraCaps.find((c) => !/forced/i.test(c.label || '')) || extraCaps[0];
-              if (bestStream && selectedCaptionIdRef.current === 'off') {
-                setSelectedCaptionId(bestStream.id);
+            const merged = sortCaptionsStreamSyncedFirst(mergeUniqueCaptions(extraCaps, prev));
+            if (
+              !userManuallySelectedCaptionRef.current &&
+              preferredSubtitleLangRef.current &&
+              preferredSubtitleLangRef.current !== 'off'
+            ) {
+              const currCap = merged.find((c) => c.id === selectedCaptionIdRef.current);
+              const bestFlix = merged.find((c) => isFlixHqStreamSynced(c) && !/forced/i.test(c.label || ''));
+              const bestStream =
+                bestFlix ||
+                extraCaps.find((c) => !/forced/i.test(c.label || '')) ||
+                extraCaps[0];
+              if (
+                bestStream &&
+                (selectedCaptionIdRef.current === 'off' ||
+                  !currCap ||
+                  (!isFlixHqStreamSynced(currCap) && isFlixHqStreamSynced(bestStream)))
+              ) {
+                nextToSelect = bestStream.id;
               }
             }
             return merged;
           });
+          if (nextToSelect) {
+            setSelectedCaptionId(nextToSelect);
+          }
         }
       };
 
@@ -2095,6 +2598,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     let seekRecoveryTimer: number | null = null;
     let seekSecondaryTimer: number | null = null;
     let seekMaxResetTimer: number | null = null;
+    let seekHardReloadedForAt = 0;
 
     const clearSeekRecoveryTimers = () => {
       if (seekRecoveryTimer !== null) {
@@ -2111,9 +2615,29 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       }
     };
 
-    const tryUnstickSeekOrBuffer = () => {
+    const isTimeInBuffered = (cur: number, pad = 0.2): boolean => {
+      try {
+        if (!video.buffered) return false;
+        for (let i = 0; i < video.buffered.length; i++) {
+          if (cur >= video.buffered.start(i) - pad && cur <= video.buffered.end(i) + pad) {
+            return true;
+          }
+        }
+      } catch {}
+      return false;
+    };
+
+    const tryUnstickSeekOrBuffer = (allowHardRecover = false) => {
       if (cancelled || video.ended || isPrerollActiveRef.current) return;
       const cur = video.currentTime;
+      const now = Date.now();
+
+      // Never abort an actively downloading/appending HLS fragment — killing a
+      // healthy segment fetch mid-flight is the #1 cause of scrubbing freezes.
+      if (hlsRef.current && now - lastHlsProgressAtRef.current < 2200 && !allowHardRecover) {
+        return;
+      }
+
       // Nudge past tiny keyframe/PTS gaps up to 3.5s ahead if buffered exists just beyond cur
       if (video.buffered && video.buffered.length > 0) {
         for (let i = 0; i < video.buffered.length; i++) {
@@ -2126,20 +2650,55 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             } catch {}
             return;
           }
-          if (cur >= start - 0.1 && cur < end - 0.25 && !hasUserPausedRef.current) {
-            safelyPlayVideo();
+          if (cur >= start - 0.1 && cur < end - 0.25) {
+            if (!hasUserPausedRef.current && video.paused) safelyPlayVideo();
             return;
           }
         }
       }
-      // If unbuffered at seek target, force HLS to flush queue and load target segment
-      if (hlsRef.current && Date.now() - lastHlsStartLoadAtRef.current > 900) {
-        lastHlsStartLoadAtRef.current = Date.now();
-        try {
-          hlsRef.current.stopLoad();
-          hlsRef.current.startLoad(cur > 0 ? cur : -1);
-          if (!hasUserPausedRef.current) safelyPlayVideo();
-        } catch {}
+
+      // HLS recovery: gently restart load only when truly stalled at an unbuffered position
+      if (hlsRef.current) {
+        if (allowHardRecover && !isTimeInBuffered(cur, 0.35)) {
+          lastHlsStartLoadAtRef.current = now;
+          try {
+            hlsRef.current.recoverMediaError();
+            hlsRef.current.startLoad(cur > 0 ? cur : -1);
+            if (!hasUserPausedRef.current) safelyPlayVideo();
+          } catch {}
+          return;
+        }
+        if (now - lastHlsStartLoadAtRef.current > 2400) {
+          lastHlsStartLoadAtRef.current = now;
+          try {
+            hlsRef.current.startLoad(cur > 0 ? cur : -1);
+            if (!hasUserPausedRef.current) safelyPlayVideo();
+          } catch {}
+        }
+        return;
+      }
+
+      // Progressive MP4 / native HLS seek recovery: nudge off a stuck keyframe
+      // or reload once at the exact target timestamp if completely wedged.
+      if (video.seeking && isFinite(cur)) {
+        const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : effectiveDurationRef.current;
+        if (!allowHardRecover) {
+          const nudge = dur > 0 && cur >= dur - 0.5 ? Math.max(0, cur - 0.12) : cur + 0.08;
+          try {
+            video.currentTime = nudge;
+            if (!hasUserPausedRef.current) safelyPlayVideo();
+          } catch {}
+        } else if (seekHardReloadedForAt !== lastSeekAtRef.current) {
+          seekHardReloadedForAt = lastSeekAtRef.current;
+          const resumeAt = Math.max(0, dur > 0 ? Math.min(dur - 0.2, cur) : cur);
+          pendingSeekTimeRef.current = resumeAt;
+          resumeTargetRef.current = resumeAt;
+          initialResumeHandled.current = false;
+          try {
+            video.load();
+            if (!hasUserPausedRef.current) safelyPlayVideo();
+          } catch {}
+        }
       }
     };
 
@@ -2147,6 +2706,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if (Math.abs(video.currentTime - lastSeenTime) > 0.04) {
         lastSeenTime = video.currentTime;
         lastProgressAt = Date.now();
+        lastHlsProgressAtRef.current = Date.now();
         if (!video.seeking && isSeekingMainRef.current) {
           isSeekingMainRef.current = false;
           clearSeekRecoveryTimers();
@@ -2154,33 +2714,41 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       }
     };
     const onSeekingMain = () => {
+      const seekStamp = Date.now();
       isSeekingMainRef.current = true;
-      lastSeekAtRef.current = Date.now();
-      lastProgressAt = Date.now();
+      lastSeekAtRef.current = seekStamp;
+      lastProgressAt = seekStamp;
       clearSeekRecoveryTimers();
-      // Pause preview HLS contention while main stream seeks
+
+      // Immediately pause hover preview requests & timers so main seek gets full
+      // bandwidth, proxy worker capacity, and hardware decoder priority.
+      if (hoverSeekTimerRef.current) {
+        window.clearTimeout(hoverSeekTimerRef.current);
+        hoverSeekTimerRef.current = null;
+      }
+      previewTargetTimeRef.current = null;
       if (previewHlsRef.current) {
         try { previewHlsRef.current.stopLoad(); } catch {}
       }
-      // Fast kick if browser sits stuck in seeking waiting for a distant keyframe/TCP stall
+
+      // Let HLS/browser fetch naturally first; only step in if truly stuck.
       seekRecoveryTimer = window.setTimeout(() => {
-        if (cancelled) return;
+        if (cancelled || lastSeekAtRef.current !== seekStamp) return;
         if (video.seeking || video.readyState < 3) {
-          tryUnstickSeekOrBuffer();
+          tryUnstickSeekOrBuffer(false);
         }
-      }, 1100);
+      }, 3200);
       seekSecondaryTimer = window.setTimeout(() => {
-        if (cancelled) return;
+        if (cancelled || lastSeekAtRef.current !== seekStamp) return;
         if (video.seeking || video.readyState < 3) {
-          isSeekingMainRef.current = false;
-          tryUnstickSeekOrBuffer();
+          tryUnstickSeekOrBuffer(true);
         }
-      }, 2800);
+      }, 6500);
       seekMaxResetTimer = window.setTimeout(() => {
-        if (!cancelled) {
+        if (!cancelled && lastSeekAtRef.current === seekStamp) {
           isSeekingMainRef.current = false;
         }
-      }, 4500);
+      }, 8500);
     };
     const onWaitingMain = () => {
       if (cancelled || isPrerollActiveRef.current) return;
@@ -2188,9 +2756,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         seekRecoveryTimer = window.setTimeout(() => {
           seekRecoveryTimer = null;
           if (!cancelled && !video.paused && video.readyState < 3) {
-            tryUnstickSeekOrBuffer();
+            tryUnstickSeekOrBuffer(false);
           }
-        }, 1400);
+        }, 2600);
       }
     };
     video.addEventListener('timeupdate', onTimeUpdate);
@@ -2329,6 +2897,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       isSeekingMainRef.current = false;
       clearSeekRecoveryTimers();
       lastProgressAt = Date.now();
+      lastHlsProgressAtRef.current = Date.now();
       tryApplyDesiredSeek();
       if (!hasUserPausedRef.current && video.paused && !isPrerollActiveRef.current) {
         safelyPlayVideo();
@@ -2371,6 +2940,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           maxBufferLength: isLite ? 18 : 42,
           maxMaxBufferLength: isLite ? 32 : 84,
           maxBufferHole: 2.5,
+          maxSeekHole: 4,
+          highBufferWatchdogPeriod: 2,
           nudgeMaxRetry: 12,
           nudgeOffset: 0.15,
           fragLoadingTimeOut: 12000,
@@ -2391,6 +2962,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           subtitleDisplay: false,
         } as any);
         hlsRef.current = hls;
+        hls.on(Hls.Events.FRAG_LOADED, () => {
+          lastHlsProgressAtRef.current = Date.now();
+          lastProgressAt = Date.now();
+        });
+        hls.on(Hls.Events.FRAG_BUFFERED, () => {
+          lastHlsProgressAtRef.current = Date.now();
+          lastProgressAt = Date.now();
+        });
         hls.loadSource(proxied);
         hls.attachMedia(video);
 
@@ -2505,8 +3084,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR ||
               data.details === Hls.ErrorDetails.BUFFER_NUDGE_ON_STALL
             ) {
-              // Avoid aborting an active segment fetch inside the first 900ms after seek
-              if ((video.seeking || isSeekingMainRef.current) && Date.now() - lastSeekAtRef.current < 900) {
+              // Give active post-seek fragment fetches plenty of time to finish
+              if (
+                (video.seeking || isSeekingMainRef.current) &&
+                Date.now() - lastSeekAtRef.current < 3500
+              ) {
+                return;
+              }
+              if (Date.now() - lastHlsProgressAtRef.current < 2200) {
                 return;
               }
               const cur = video.currentTime;
@@ -2515,7 +3100,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 for (let i = 0; i < video.buffered.length; i++) {
                   const start = video.buffered.start(i);
                   const end = video.buffered.end(i);
-                  if (start > cur && start - cur <= 2.2) {
+                  if (start > cur && start - cur <= 2.5) {
                     try {
                       video.currentTime = start + 0.04;
                       if (!hasUserPausedRef.current) safelyPlayVideo();
@@ -2529,17 +3114,15 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                     break;
                   }
                 }
-                if (!foundGap && hlsRef.current && Date.now() - lastHlsStartLoadAtRef.current > 1200) {
+                if (!foundGap && hlsRef.current && Date.now() - lastHlsStartLoadAtRef.current > 2400) {
                   lastHlsStartLoadAtRef.current = Date.now();
                   try {
-                    hlsRef.current.stopLoad();
                     hlsRef.current.startLoad(cur);
                   } catch {}
                 }
-              } else if (hlsRef.current && Date.now() - lastHlsStartLoadAtRef.current > 1200) {
+              } else if (hlsRef.current && Date.now() - lastHlsStartLoadAtRef.current > 2400) {
                 lastHlsStartLoadAtRef.current = Date.now();
                 try {
-                  hlsRef.current.stopLoad();
                   hlsRef.current.startLoad(cur > 0 ? cur : -1);
                   if (!hasUserPausedRef.current) safelyPlayVideo();
                 } catch {}
@@ -2682,7 +3265,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     if (!caption || !caption.url) return;
 
     let cancelled = false;
-    const vttProxyUrl = `/api/movie-server/caption?url=${encodeURIComponent(caption.url)}`;
+    const hintReferer = captionRefererMapRef.current.get(caption.url) || '';
+    const vttProxyUrl =
+      `/api/movie-server/caption?url=${encodeURIComponent(caption.url)}` +
+      (hintReferer ? `&referer=${encodeURIComponent(hintReferer)}` : '') +
+      `&v=3`;
 
     fetch(vttProxyUrl)
       .then((r) => (r.ok ? r.text() : ''))
@@ -2791,21 +3378,41 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       }
 
       if (matchedTrack && matchedTrack.activeCues && matchedTrack.activeCues.length > 0) {
-        const rawLines: string[] = [];
+        const now = video.currentTime;
+        const uniqueActive: Array<{ startTime: number; endTime: number; text: string }> = [];
+        const seenCueKeys = new Set<string>();
+
         for (let j = 0; j < matchedTrack.activeCues.length; j++) {
           const cue = matchedTrack.activeCues[j] as VTTCue;
-          const now = video.currentTime;
           if (now < cue.startTime || now >= cue.endTime) continue;
           const cleaned = cleanCaptionText(cue.text || '');
-          if (cleaned) {
-            for (const line of cleaned.split('\n')) {
+          if (!cleaned) continue;
+          const key = `${Math.round(cue.startTime * 100)}:${Math.round(cue.endTime * 100)}:${normalizeCueCompare(cleaned)}`;
+          if (seenCueKeys.has(key)) continue;
+          seenCueKeys.add(key);
+          uniqueActive.push({ startTime: cue.startTime, endTime: cue.endTime, text: cleaned });
+        }
+
+        if (uniqueActive.length > 0) {
+          uniqueActive.sort((a, b) => a.startTime - b.startTime || a.endTime - b.endTime);
+          const latestStart = uniqueActive[uniqueActive.length - 1].startTime;
+          // Show only the newest cue group and drop any partial echo cue contained in a fuller cue
+          const primaryGroup = dropContainedCueItems(
+            uniqueActive.filter((c) => Math.abs(c.startTime - latestStart) <= 0.15)
+          );
+
+          const rawLines: string[] = [];
+          for (const cue of primaryGroup) {
+            const intraCleaned = stripIntraCueDuplicatePhrase(cue.text);
+            const seg = getLongCueSegmentAtTime(intraCleaned, cue.startTime, cue.endTime, now);
+            for (const line of seg.split('\n')) {
               if (line.trim()) rawLines.push(line.trim());
             }
           }
+          activeLines = deduplicateLiveCueLines(rawLines);
         }
-        activeLines = deduplicateLiveCueLines(rawLines);
       }
-      const combined = activeLines.join('\n') || null;
+      const combined = activeLines.length > 0 ? stripIntraCueDuplicatePhrase(activeLines.join('\n')) : null;
       setActiveCueText((prev) => (prev === combined ? prev : combined));
       return;
     }
@@ -3032,52 +3639,29 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       video.duration && isFinite(video.duration) && video.duration > 0
         ? video.duration
         : effectiveDurationRef.current;
-    const maxTime = hasValidDuration ? activeDur : Math.max(baseTime + Math.max(0, delta), 0);
+    const maxTime = hasValidDuration
+      ? Math.max(0, activeDur > 1 ? activeDur - 0.15 : activeDur)
+      : Math.max(baseTime + Math.max(0, delta), 0);
     const nextPos = Math.max(0, Math.min(maxTime, baseTime + delta));
 
     lastManualSeekRef.current = { time: nextPos, at: now };
     lastSeekAtRef.current = now;
     isSeekingMainRef.current = true;
     setCurrentTime(nextPos);
+    if (hoverSeekTimerRef.current) {
+      window.clearTimeout(hoverSeekTimerRef.current);
+      hoverSeekTimerRef.current = null;
+    }
+    previewTargetTimeRef.current = null;
     if (previewHlsRef.current) {
       try { previewHlsRef.current.stopLoad(); } catch {}
     }
-    let inBuffered = false;
-    try {
-      for (let i = 0; i < video.buffered.length; i++) {
-        if (nextPos >= video.buffered.start(i) - 0.5 && nextPos <= video.buffered.end(i) + 0.5) {
-          inBuffered = true;
-          break;
-        }
-      }
-    } catch {}
     try {
       video.currentTime = nextPos;
+      if (!hasUserPausedRef.current && video.paused) {
+        void video.play().catch(() => {});
+      }
     } catch {}
-    if (!inBuffered && hlsRef.current) {
-      window.setTimeout(() => {
-        if (!videoRef.current || !hlsRef.current) return;
-        const v = videoRef.current;
-        if (Math.abs(v.currentTime - nextPos) > 15) return;
-        let hasBuf = false;
-        try {
-          for (let i = 0; i < v.buffered.length; i++) {
-            if (nextPos >= v.buffered.start(i) - 0.5 && nextPos <= v.buffered.end(i) + 0.5) {
-              hasBuf = true;
-              break;
-            }
-          }
-        } catch {}
-        if (!hasBuf && (v.seeking || v.readyState < 3)) {
-          lastHlsStartLoadAtRef.current = Date.now();
-          try {
-            hlsRef.current.stopLoad();
-            hlsRef.current.startLoad(nextPos);
-            if (!hasUserPausedRef.current && v.paused) void v.play().catch(() => {});
-          } catch {}
-        }
-      }, 280);
-    }
 
     if (activeDur > 0 && nextPos >= 5) {
       lastSavedTime.current = nextPos;
@@ -3247,21 +3831,29 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     setShowSettingsMenu(false);
   };
 
-  // ---------- Timeline Scrubbing (Pointer-based release seek + clean far-jump HLS recovery) ----------
+  // ---------- Timeline Scrubbing (Pointer-capture release seek without aborting HLS fetches) ----------
   const handleTimelinePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (isPrerollActiveRef.current) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const totalDur = effectiveDurationRef.current || duration;
     if (!totalDur || !isFinite(totalDur)) return;
     e.preventDefault();
-    const rect = e.currentTarget.getBoundingClientRect();
-    let latestTarget = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * totalDur;
+    const trackEl = e.currentTarget;
+    const pointerId = e.pointerId;
+    try {
+      trackEl.setPointerCapture(pointerId);
+    } catch {}
+
+    const rect = trackEl.getBoundingClientRect();
+    const safeMax = Math.max(0, totalDur > 1 ? totalDur - 0.15 : totalDur);
+    let latestTarget = Math.max(0, Math.min(safeMax, Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * totalDur));
 
     // Immediately quiet hover/warm preview requests so scrubbing has full network/decoder priority
     if (hoverSeekTimerRef.current) {
       window.clearTimeout(hoverSeekTimerRef.current);
       hoverSeekTimerRef.current = null;
     }
+    previewTargetTimeRef.current = null;
     if (previewHlsRef.current) {
       try { previewHlsRef.current.stopLoad(); } catch {}
     }
@@ -3274,7 +3866,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     const onPointerMove = (moveEvent: PointerEvent) => {
       const p = Math.max(0, Math.min(1, (moveEvent.clientX - rect.left) / rect.width));
-      latestTarget = p * totalDur;
+      latestTarget = Math.max(0, Math.min(safeMax, p * totalDur));
       setCurrentTime(latestTarget);
       setHoverPosition(p * 100);
       setHoverTime(latestTarget);
@@ -3284,9 +3876,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if (!isScrubbingRef.current) return;
       isScrubbingRef.current = false;
       setIsScrubbing(false);
+      try {
+        trackEl.releasePointerCapture(pointerId);
+      } catch {}
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', commitScrubSeek);
       window.removeEventListener('pointercancel', commitScrubSeek);
+      window.removeEventListener('blur', commitScrubSeek);
 
       const video = videoRef.current;
       if (video) {
@@ -3297,51 +3893,23 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         lastManualSeekRef.current = { time: latestTarget, at: now };
         lastSeekAtRef.current = now;
         isSeekingMainRef.current = true;
+        if (hoverSeekTimerRef.current) {
+          window.clearTimeout(hoverSeekTimerRef.current);
+          hoverSeekTimerRef.current = null;
+        }
+        previewTargetTimeRef.current = null;
         if (previewHlsRef.current) {
           try { previewHlsRef.current.stopLoad(); } catch {}
         }
 
-        let inBuffered = false;
         try {
-          for (let i = 0; i < video.buffered.length; i++) {
-            if (latestTarget >= video.buffered.start(i) - 0.5 && latestTarget <= video.buffered.end(i) + 0.5) {
-              inBuffered = true;
-              break;
-            }
+          // Let HLS.js / the browser handle the seek natively without aborting
+          // its own newly started fragment fetch 260ms later.
+          video.currentTime = latestTarget;
+          if (!hasUserPausedRef.current && video.paused) {
+            void video.play().catch(() => {});
           }
         } catch {}
-
-        try {
-          video.currentTime = latestTarget;
-        } catch {}
-
-        // For far/unbuffered jumps, actively flush stale HLS queue and start fetching target segment
-        if (!inBuffered && hlsRef.current) {
-          window.setTimeout(() => {
-            if (!videoRef.current || !hlsRef.current) return;
-            const v = videoRef.current;
-            if (lastSeekAtRef.current !== now) return;
-            let nowBuffered = false;
-            try {
-              for (let i = 0; i < v.buffered.length; i++) {
-                if (latestTarget >= v.buffered.start(i) - 0.5 && latestTarget <= v.buffered.end(i) + 0.5) {
-                  nowBuffered = true;
-                  break;
-                }
-              }
-            } catch {}
-            if (!nowBuffered && (v.seeking || v.readyState < 3)) {
-              lastHlsStartLoadAtRef.current = Date.now();
-              try {
-                hlsRef.current.stopLoad();
-                hlsRef.current.startLoad(latestTarget);
-                if (!hasUserPausedRef.current && v.paused) void v.play().catch(() => {});
-              } catch {}
-            }
-          }, 260);
-        } else if (!hasUserPausedRef.current && video.paused) {
-          void video.play().catch(() => {});
-        }
 
         if (totalDur > 0 && latestTarget >= 5) {
           lastSavedTime.current = latestTarget;
@@ -3355,6 +3923,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', commitScrubSeek);
     window.addEventListener('pointercancel', commitScrubSeek);
+    window.addEventListener('blur', commitScrubSeek);
   };
 
   const handleTimelineMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -3833,6 +4402,21 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     }
 
     if (!pv) return;
+    // Never contend with the main video for network sockets or hardware decoders
+    // while scrubbing, seeking, buffering, or within 2.5s of a recent seek.
+    if (
+      isScrubbingRef.current ||
+      isSeekingMainRef.current ||
+      Date.now() - lastSeekAtRef.current < 2500 ||
+      (mainVideo && (mainVideo.seeking || mainVideo.readyState < 3))
+    ) {
+      if (hoverSeekTimerRef.current) {
+        window.clearTimeout(hoverSeekTimerRef.current);
+        hoverSeekTimerRef.current = null;
+      }
+      return;
+    }
+
     // Skip seeking network if we already have an exact <=1.5s cached frame
     if (hasTightHit) {
       let veryClose = false;
@@ -3845,7 +4429,15 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     if (pv.readyState < 1) return;
 
     const triggerSeek = (target: number) => {
-      if (pv.readyState < 1) return;
+      if (
+        pv.readyState < 1 ||
+        isScrubbingRef.current ||
+        isSeekingMainRef.current ||
+        Date.now() - lastSeekAtRef.current < 2500 ||
+        (videoRef.current && (videoRef.current.seeking || videoRef.current.readyState < 3))
+      ) {
+        return;
+      }
       const phls = previewHlsRef.current;
       let alreadyBuffered = false;
       try {
@@ -3901,7 +4493,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         if (hoverPositionRef.current !== null && previewTargetTimeRef.current !== null) {
           triggerSeek(previewTargetTimeRef.current);
         }
-      }, isBufferedNow ? 35 : 95);
+      }, isBufferedNow ? 45 : 140);
     }
   }, [hoverTime, hoverPosition, duration]);
 
@@ -4832,6 +5424,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        userManuallySelectedCaptionRef.current = true;
                         setSelectedCaptionId('off');
                         preferredSubtitleLangRef.current = 'off';
                         setShowCaptionsMenu(false);
@@ -4849,6 +5442,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                         key={cap.id}
                         type="button"
                         onClick={() => {
+                          userManuallySelectedCaptionRef.current = true;
                           setSelectedCaptionId(cap.id);
                           preferredSubtitleLangRef.current = cap.lang || 'en';
                           setShowCaptionsMenu(false);
@@ -4860,7 +5454,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                         <div className="min-w-0 pr-2">
                           <p className="truncate">{cap.label}</p>
                           {cap.release && (
-                            <p className={`text-[11px] font-normal truncate ${cap.source === 'hls' ? 'text-sky-300' : 'text-white/45'}`}>
+                            <p className={`text-[11px] font-normal truncate ${isStreamSyncedCaption(cap) ? 'text-sky-300' : 'text-white/45'}`}>
                               {cap.release}
                             </p>
                           )}

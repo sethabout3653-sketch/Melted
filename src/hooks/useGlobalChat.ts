@@ -7,6 +7,12 @@ import {
   testFirestoreConnection,
 } from '../services/firebase';
 import { signInAnonymously, onAuthStateChanged } from 'firebase/auth';
+import { extractDmPeerId } from '../services/friendsService';
+import {
+  dismissDesktopNotificationsByPrefix,
+  playDesktopNotificationChime,
+  pushDesktopNotification,
+} from '../services/desktopNotifications';
 
 export interface InAppNotification {
   id: string;
@@ -20,38 +26,9 @@ export interface InAppNotification {
   channel_id: string;
 }
 
-// Pure Web Audio API chime generator
+// Unified desktop notification chime (+0.3 boosted two-tone bell chime)
 export function playNotificationSound() {
-  try {
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-
-    // Harmonic Chime Note 1: E5 (659.25 Hz)
-    const osc1 = ctx.createOscillator();
-    const gain1 = ctx.createGain();
-    osc1.type = 'sine';
-    osc1.frequency.setValueAtTime(659.25, now);
-    gain1.gain.setValueAtTime(0.18, now);
-    gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-    osc1.connect(gain1);
-    gain1.connect(ctx.destination);
-    osc1.start(now);
-    osc1.stop(now + 0.28);
-
-    // Harmonic Chime Note 2: B5 (987.77 Hz)
-    const osc2 = ctx.createOscillator();
-    const gain2 = ctx.createGain();
-    osc2.type = 'sine';
-    osc2.frequency.setValueAtTime(987.77, now + 0.08);
-    gain2.gain.setValueAtTime(0.22, now + 0.08);
-    gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
-    osc2.connect(gain2);
-    gain2.connect(ctx.destination);
-    osc2.start(now + 0.08);
-    osc2.stop(now + 0.38);
-  } catch {}
+  playDesktopNotificationChime();
 }
 
 export function useGlobalChat({ 
@@ -158,16 +135,19 @@ export function useGlobalChat({
           avatar_url: session.avatarUrl !== undefined ? session.avatarUrl : prev.avatar_url,
         }));
       } else {
-        const fallbackId = (() => {
-          try {
-            return localStorage.getItem('frosthub_chat_user_id');
-          } catch {
-            return null;
-          }
-        })();
-        if (fallbackId) {
-          setCurrentUser((prev) => ({ ...prev, id: fallbackId }));
-        }
+        try {
+          const fallbackId = localStorage.getItem('frosthub_chat_user_id');
+          const fallbackName = localStorage.getItem('frosthub_chat_username');
+          const fallbackColor = localStorage.getItem('frosthub_chat_usercolor');
+          const fallbackAvatar = localStorage.getItem('frosthub_chat_avatar_url') || '';
+          setCurrentUser((prev) => ({
+            ...prev,
+            id: fallbackId || prev.id,
+            username: fallbackName || prev.username,
+            avatar_color: fallbackColor || prev.avatar_color,
+            avatar_url: fallbackAvatar,
+          }));
+        } catch {}
       }
     };
     window.addEventListener('storage', handleStorage);
@@ -191,19 +171,28 @@ export function useGlobalChat({
   const updateUserRef = useRef(updateUser);
   updateUserRef.current = updateUser;
 
-  const lastMessageId = useRef<string | null>(null);
+  const seenMessageIdsRef = useRef<Set<string>>(new Set());
+  const seenChannelClearsRef = useRef<Record<string, number>>({});
+  const hasInitializedClearsRef = useRef<boolean>(false);
   const registeredKeyRef = useRef<string>('');
   const pageStartTimeRef = useRef<number>(Date.now());
   const hasInitializedMessagesRef = useRef<boolean>(false);
 
   // Call & notification state
   const [activeChannel, setActiveChannel] = useState<string>('text-general');
-  // In-app message notification state
+  // In-app message notification state (kept for compatibility & active-channel auto-dismiss)
   const [activeNotification, setActiveNotification] = useState<InAppNotification | null>(null);
 
   const dismissNotification = useCallback(() => {
     setActiveNotification(null);
   }, []);
+
+  // Auto-dismiss bottom-right chat notifications for whichever channel the user opens
+  useEffect(() => {
+    if (isChatTabActive && activeChannel) {
+      dismissDesktopNotificationsByPrefix(`chat-${activeChannel}-`);
+    }
+  }, [isChatTabActive, activeChannel]);
 
   // Sync user profile with server when user connects or identity/profile attributes change
   // (Channel switches are sent via updateUser to avoid duplicate REGISTER_USER join storms)
@@ -215,68 +204,135 @@ export function useGlobalChat({
     }
   }, [isConnected, currentUser.id, currentUser.username, currentUser.avatar_color, currentUser.avatar_url, registerUser]);
 
-  // Message notifications: Only trigger for NEW messages sent during the active session!
-  // Prevents historical messages sent an hour ago from triggering sounds or toasts when entering the site.
+  // Desktop notifications for ALL incoming chat messages & Direct Messages sent during active session
   useEffect(() => {
-    if (messages.length === 0) return;
-    const lastMessage = messages[messages.length - 1];
-
-    // On initial cold page load / first snapshot: mark initialized and do NOT fire notifications
-    if (!hasInitializedMessagesRef.current) {
+    if (messages.length === 0) {
       hasInitializedMessagesRef.current = true;
-      lastMessageId.current = lastMessage.id;
       return;
     }
 
-    if (lastMessage.id !== lastMessageId.current) {
-      lastMessageId.current = lastMessage.id;
+    if (!hasInitializedMessagesRef.current) {
+      hasInitializedMessagesRef.current = true;
+      messages.forEach((m) => {
+        if (m?.id) seenMessageIdsRef.current.add(m.id);
+      });
+      return;
+    }
 
-      const messageCreatedAt = Number(lastMessage.created_at) || 0;
-      const isCreatedDuringSession = messageCreatedAt >= pageStartTimeRef.current - 2000;
-      const isFresh = (Date.now() - messageCreatedAt) < 15000;
+    const newlyArrived = messages.filter((m) => m?.id && !seenMessageIdsRef.current.has(m.id));
+    if (newlyArrived.length === 0) return;
 
-      // Check channel type for notification targeting
-      const isDmMsg = lastMessage.channel_id.startsWith('dm-') && lastMessage.channel_id.includes(currentUser.id);
-      const isGeneralMsg = lastMessage.channel_id === 'text-general' || lastMessage.channel_id === 'general';
-
-      if (isCreatedDuringSession && isFresh && lastMessage.sender_id !== currentUser.id && lastMessage.sender_name !== 'FrostHub System') {
-        if (isDmMsg) {
-          playNotificationSound();
-          setActiveNotification({
-            id: lastMessage.id,
-            sender_name: lastMessage.sender_name,
-            avatar_color: lastMessage.avatar_color,
-            avatar_url: lastMessage.sender_avatar_url,
-            content: lastMessage.content || (lastMessage.attachment_type ? `Sent an ${lastMessage.attachment_type}` : 'Sent a private message'),
-            timestamp: lastMessage.timestamp,
-            attachment_type: lastMessage.attachment_type,
-            attachment_name: lastMessage.attachment_name,
-            channel_id: lastMessage.channel_id,
-          });
-        } else if (isGeneralMsg && !isChatTabActive) {
-          playNotificationSound();
-          setActiveNotification({
-            id: lastMessage.id,
-            sender_name: lastMessage.sender_name,
-            avatar_color: lastMessage.avatar_color,
-            avatar_url: lastMessage.sender_avatar_url,
-            content: lastMessage.content,
-            timestamp: lastMessage.timestamp,
-            attachment_type: lastMessage.attachment_type,
-            attachment_name: lastMessage.attachment_name,
-            channel_id: lastMessage.channel_id,
-          });
-        }
-
-        if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && (isDmMsg || (!isChatTabActive && isGeneralMsg))) {
-          new Notification(isDmMsg ? `Private Message from ${lastMessage.sender_name}` : 'New Message', {
-            body: `${lastMessage.sender_name}: ${lastMessage.content || (lastMessage.attachment_type ? `Sent an ${lastMessage.attachment_type}` : 'Sent a message')}`,
-            icon: '/apple-touch-icon.png'
-          });
-        }
+    newlyArrived.forEach((m) => seenMessageIdsRef.current.add(m.id));
+    if (seenMessageIdsRef.current.size > 1500) {
+      const iter = seenMessageIdsRef.current.values();
+      for (let i = 0; i < 400; i++) {
+        const val = iter.next().value;
+        if (!val) break;
+        seenMessageIdsRef.current.delete(val);
       }
     }
-  }, [messages, currentUser.id, isChatTabActive]);
+
+    for (const msg of newlyArrived) {
+      const messageCreatedAt = Number(msg.created_at) || 0;
+      const isCreatedDuringSession = messageCreatedAt >= pageStartTimeRef.current - 4000;
+      const isFresh = Date.now() - messageCreatedAt < 30000;
+      if (!isCreatedDuringSession || !isFresh) continue;
+      if (msg.sender_id === currentUser.id || msg.sender_name === 'FrostHub System') continue;
+
+      const ch = msg.channel_id || 'text-general';
+      const isDm = ch.startsWith('dm-');
+      if (isDm) {
+        const isMyDm = extractDmPeerId(ch, currentUser.id) !== null;
+        if (!isMyDm) continue;
+      }
+
+      const viewingSameChannel =
+        isChatTabActive &&
+        (activeChannel === ch ||
+          ((ch === 'text-general' || ch === 'general') && activeChannel === 'text-general'));
+      if (viewingSameChannel) continue;
+
+      const fallbackBody = msg.attachment_type
+        ? `Sent ${msg.attachment_type === 'image' ? 'an image' : msg.attachment_type}`
+        : isDm
+          ? 'Sent a private message'
+          : 'Sent a message';
+
+      const notifPayload: InAppNotification = {
+        id: msg.id,
+        sender_name: msg.sender_name,
+        avatar_color: msg.avatar_color,
+        avatar_url: msg.sender_avatar_url,
+        content: msg.content || fallbackBody,
+        timestamp: msg.timestamp,
+        attachment_type: msg.attachment_type,
+        attachment_name: msg.attachment_name,
+        channel_id: ch,
+      };
+      setActiveNotification(notifPayload);
+
+      const channelLabel = isDm
+        ? 'Direct Message'
+        : `#${ch.replace(/^text-/, '')}`;
+
+      pushDesktopNotification({
+        id: `chat-${ch}-${msg.id}`,
+        kind: isDm ? 'dm' : 'chat',
+        tone: isDm ? 'info' : 'default',
+        title: msg.sender_name,
+        subtitle: `${channelLabel} · ${msg.timestamp || 'Just now'}`,
+        message: msg.content || '',
+        senderName: msg.sender_name,
+        avatarColor: msg.avatar_color,
+        avatarUrl: msg.sender_avatar_url,
+        attachmentType: msg.attachment_type,
+        attachmentName: msg.attachment_name,
+        channelId: ch,
+        durationMs: isDm ? 9000 : 7500,
+        forceBrowserNotify: true,
+      });
+    }
+  }, [messages, currentUser.id, isChatTabActive, activeChannel]);
+
+  // Desktop notifications when someone clears a DM or chat channel
+  useEffect(() => {
+    const clears = chat.channelClears || {};
+    if (!hasInitializedClearsRef.current) {
+      hasInitializedClearsRef.current = true;
+      Object.entries(clears).forEach(([cid, info]) => {
+        if (info?.cleared_at) seenChannelClearsRef.current[cid] = info.cleared_at;
+      });
+      return;
+    }
+
+    Object.entries(clears).forEach(([cid, info]) => {
+      if (!info?.cleared_at) return;
+      const prevAt = seenChannelClearsRef.current[cid] || 0;
+      if (info.cleared_at <= prevAt) return;
+      seenChannelClearsRef.current[cid] = info.cleared_at;
+
+      if (info.cleared_by === currentUser.id) return;
+      if (Date.now() - info.cleared_at > 30000) return;
+      const isDm = cid.startsWith('dm-');
+      if (isDm && extractDmPeerId(cid, currentUser.id) === null) {
+        return;
+      }
+
+      const actor = info.cleared_by_name || 'Someone';
+      pushDesktopNotification({
+        id: `clear-${cid}-${info.cleared_at}`,
+        kind: 'channel_cleared',
+        tone: 'warning',
+        title: `${actor} deleted all messages`,
+        subtitle: isDm ? 'Direct Message' : `#${cid.replace(/^text-/, '')}`,
+        message: isDm
+          ? `${actor} cleared all messages in your direct message conversation.`
+          : `${actor} cleared all messages in #${cid.replace(/^text-/, '')}.`,
+        channelId: cid,
+        durationMs: 7500,
+      });
+    });
+  }, [chat.channelClears, currentUser.id]);
 
   const [micError, setMicError] = useState<string | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);

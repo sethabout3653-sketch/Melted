@@ -3,7 +3,9 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
   Compass,
+  FileText,
   Film,
+  FolderOpen,
   Gamepad2,
   MessageCircle,
   MessageSquare,
@@ -50,7 +52,9 @@ interface PaletteItem {
 const NAV_COMMANDS: { id: AppTab; label: string; subtitle: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'games', label: 'Games', subtitle: 'Browse library & spotlight', icon: Gamepad2 },
   { id: 'movies', label: 'Movies & Shows', subtitle: 'Watchlist, genres & cinema', icon: Film },
-  { id: 'music', label: 'Music', subtitle: 'Listen, albums & lyrics', icon: Music },
+  { id: 'music', label: 'Music', subtitle: 'Discover, library & lyrics', icon: Music },
+  { id: 'files', label: 'Files', subtitle: 'Upload, browse & downloaded files', icon: FolderOpen },
+  { id: 'notepad', label: 'Notepad', subtitle: 'Write & edit text notes', icon: FileText },
   { id: 'tv', label: 'Live TV', subtitle: 'Live channels & guide', icon: Tv },
   { id: 'chat', label: 'Community', subtitle: 'Chat & voice channels', icon: MessageSquare },
   { id: 'assistant', label: 'Assistant', subtitle: 'Quick answers & help', icon: MessageCircle },

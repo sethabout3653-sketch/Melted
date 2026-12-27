@@ -1642,31 +1642,41 @@ export async function scrapeMovieCaptions(
   tmdbId: string,
   season?: number | string,
   episode?: number | string,
-  extra?: { imdbId?: string | null; title?: string | null }
+  extra?: { imdbId?: string | null; title?: string | null; tmdbId?: string | null }
 ): Promise<MovieCaption[]> {
   const cleanId = String(tmdbId || '').trim();
+  const explicitTmdb = extra?.tmdbId && /^\d+$/.test(extra.tmdbId.trim()) ? extra.tmdbId.trim() : null;
+  const numericTmdb = explicitTmdb || (/^\d+$/.test(cleanId) ? cleanId : null);
   const explicitImdb = extra?.imdbId && /^tt\d+$/i.test(extra.imdbId.trim()) ? extra.imdbId.trim().toLowerCase() : null;
   const cleanTitle = (extra?.title || '').trim();
-  const cacheKey = `${type}:${explicitImdb || cleanId}:${cleanTitle.toLowerCase()}:${season ?? ''}:${episode ?? ''}`;
+  const cacheKey = `${type}:${explicitImdb || cleanId}:${numericTmdb || ''}:${cleanTitle.toLowerCase()}:${season ?? ''}:${episode ?? ''}`;
   const hit = captionCache.get(cacheKey);
   if (hit && Date.now() - hit.at < (hit.captions.length > 0 ? CACHE_TTL : 15_000)) return hit.captions;
+
+  // Always fetch FlixHQ Stream Synced captions in parallel so every server gets them
+  const flixHqPromise: Promise<MovieCaption[]> = numericTmdb
+    ? import('./vidnestExtractors')
+        .then((m) => m.fetchFlixHqCaptions(type, numericTmdb, season, episode))
+        .catch(() => [] as MovieCaption[])
+    : Promise.resolve([] as MovieCaption[]);
 
   let imdbId: string | null = explicitImdb;
   if (!imdbId && /^tt\d+$/i.test(cleanId)) {
     imdbId = cleanId.toLowerCase();
   }
-  if (!imdbId && /^\d+$/.test(cleanId)) {
-    imdbId = await resolveImdbIdFromTmdb(type, cleanId);
+  if (!imdbId && numericTmdb) {
+    imdbId = await resolveImdbIdFromTmdb(type, numericTmdb);
   }
   if (!imdbId && cleanTitle) {
     imdbId = await resolveImdbIdByTitle(type, cleanTitle);
   }
-  if (!imdbId && /^\d+$/.test(cleanId)) {
-    imdbId = await resolveImdbIdFromTmdb(type === 'tv' ? 'movie' : 'tv', cleanId);
+  if (!imdbId && numericTmdb) {
+    imdbId = await resolveImdbIdFromTmdb(type === 'tv' ? 'movie' : 'tv', numericTmdb);
   }
   if (!imdbId) {
-    captionCache.set(cacheKey, { at: Date.now(), captions: [] });
-    return [];
+    const flixCapsOnly = await flixHqPromise;
+    captionCache.set(cacheKey, { at: Date.now(), captions: flixCapsOnly });
+    return flixCapsOnly;
   }
 
   const target =
@@ -1825,6 +1835,19 @@ export async function scrapeMovieCaptions(
     }
   } catch {}
 
+  // Prepend FlixHQ Stream Synced captions at the very top so every server always shows them first
+  const flixHqCaps = await flixHqPromise;
+  if (flixHqCaps.length > 0) {
+    const seenMergedUrls = new Set<string>();
+    const combined: MovieCaption[] = [];
+    for (const c of [...flixHqCaps, ...captions]) {
+      if (!c?.url || seenMergedUrls.has(c.url)) continue;
+      seenMergedUrls.add(c.url);
+      combined.push(c);
+    }
+    captions = combined;
+  }
+
   captionCache.set(cacheKey, { at: Date.now(), captions });
   return captions;
 }
@@ -1895,6 +1918,104 @@ function cleanCuePayload(raw: string): string {
     .trim();
 }
 
+function normalizeSubCompare(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripIntraCueDuplicatePhraseServer(text: string): string {
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return '';
+
+  type Tok = { raw: string; norm: string; lineIdx: number };
+  const tokens: Tok[] = [];
+  for (let li = 0; li < lines.length; li++) {
+    for (const w of lines[li].split(/\s+/).filter(Boolean)) {
+      const n = normalizeSubCompare(w);
+      if (n) tokens.push({ raw: w, norm: n, lineIdx: li });
+    }
+  }
+  if (tokens.length < 6) return lines.join('\n');
+
+  const rebuild = (kept: Tok[]): string => {
+    const outLines: string[] = [];
+    let curLine = -1;
+    let buf: string[] = [];
+    for (const t of kept) {
+      if (curLine !== -1 && t.lineIdx !== curLine) {
+        if (buf.length > 0) outLines.push(buf.join(' '));
+        buf = [];
+      }
+      curLine = t.lineIdx;
+      buf.push(t.raw);
+    }
+    if (buf.length > 0) outLines.push(buf.join(' '));
+    return outLines.join('\n').trim();
+  };
+
+  const normsEqual = (aStart: number, bStart: number, len: number): boolean => {
+    for (let i = 0; i < len; i++) {
+      if (tokens[aStart + i].norm !== tokens[bStart + i].norm) return false;
+    }
+    return true;
+  };
+
+  if (tokens.length % 2 === 0) {
+    const half = tokens.length / 2;
+    if (half >= 3 && normsEqual(0, half, half)) {
+      return rebuild(tokens.slice(0, half));
+    }
+  }
+
+  for (let len = Math.min(Math.floor(tokens.length / 2), 18); len >= 3; len--) {
+    const tailStart = tokens.length - len;
+    if (normsEqual(0, tailStart, len)) {
+      const charCount = tokens.slice(tailStart).map((t) => t.norm).join(' ').length;
+      if (charCount >= 8) return rebuild(tokens.slice(0, tailStart));
+    }
+  }
+
+  for (let s = 1; s <= tokens.length - 3; s++) {
+    if (!/[.!?]["'”’)\]]*$/.test(tokens[s - 1].raw)) continue;
+    let sentStart = 0;
+    for (let p = s - 2; p >= 0; p--) {
+      if (/[.!?]["'”’)\]]*$/.test(tokens[p].raw)) {
+        sentStart = p + 1;
+        break;
+      }
+    }
+    const tailLen = tokens.length - s;
+    if (tailLen >= 3 && tailLen <= 14 && sentStart + tailLen <= s && normsEqual(sentStart, s, tailLen)) {
+      const charCount = tokens.slice(s).map((t) => t.norm).join(' ').length;
+      if (charCount >= 8) return rebuild(tokens.slice(0, s));
+    }
+  }
+
+  return lines.join('\n');
+}
+
+function stripRollingPrefixLines(prevText: string, nextText: string): string {
+  const prevLines = prevText.split('\n').map((l) => l.trim()).filter(Boolean);
+  const nextLines = nextText.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (prevLines.length === 0 || nextLines.length <= 1) return nextText;
+  const prevNormSet = new Set(prevLines.map(normalizeSubCompare).filter(Boolean));
+  // Only drop leading lines that exactly match the immediately preceding cue
+  // when there is still fresh text remaining in the new cue.
+  let dropCount = 0;
+  while (dropCount < nextLines.length - 1) {
+    const n = normalizeSubCompare(nextLines[dropCount]);
+    if (n && prevNormSet.has(n)) dropCount++;
+    else break;
+  }
+  return dropCount > 0 ? nextLines.slice(dropCount).join('\n') : nextText;
+}
+
 export function convertSubtitleTextToVtt(rawText: string, offsetSec = 0): string {
   const clean = rawText.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
   if (!clean) return 'WEBVTT\n\n';
@@ -1918,39 +2039,134 @@ export function convertSubtitleTextToVtt(rawText: string, offsetSec = 0): string
       parsedCues.push({ start: sShifted, end: eShifted, settings: '', text });
     }
   } else {
-    const body = clean.replace(/^WEBVTT[^\n]*\n+/i, '');
-    const blocks = body.split(/\n{2,}/);
+    // Line-by-line parser so SRT/VTT files that omit blank separator lines
+    // never collapse into one giant lingering cue.
+    const lines = clean.split('\n');
     const timingRe =
       /^(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}|\d{1,2}:\d{2}[,.]\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}|\d{1,2}:\d{2}[,.]\d{1,3})(.*)$/;
-
-    for (const block of blocks) {
-      const lines = block.split('\n').map((l) => l.trimEnd());
-      const firstLine = (lines[0] || '').trim();
-      if (/^(?:NOTE|STYLE|REGION)\b/i.test(firstLine)) continue;
-      let idx = 0;
-      while (idx < lines.length && (/^\d+$/.test(lines[idx].trim()) || (!timingRe.test(lines[idx].trim()) && idx === 0 && lines.length > 1 && timingRe.test(lines[1].trim())))) {
-        idx++;
+    let pending: { start: number; end: number; settings: string; lines: string[] } | null = null;
+    const commit = () => {
+      if (!pending) return;
+      const payload = cleanCuePayload(pending.lines.join('\n'));
+      if (payload && !isSubtitleSpamLine(payload)) {
+        parsedCues.push({
+          start: pending.start,
+          end: pending.end,
+          settings: pending.settings,
+          text: payload,
+        });
       }
-      if (idx >= lines.length) continue;
-      const match = lines[idx].trim().match(timingRe);
-      if (!match) continue;
-      const start = parseTimestampToSeconds(match[1]);
-      const end = parseTimestampToSeconds(match[2]);
-      if (start === null || end === null) continue;
-      const sShifted = Math.max(0, start + shift);
-      const eShifted = Math.max(0, end + shift);
-      if (eShifted <= sShifted) continue;
-      const settings = match[3]?.trim() ? ' ' + match[3].trim() : '';
-      const payload = cleanCuePayload(lines.slice(idx + 1).join('\n'));
-      if (!payload || isSubtitleSpamLine(payload)) continue;
-      parsedCues.push({ start: sShifted, end: eShifted, settings, text: payload });
+      pending = null;
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      const match = line.match(timingRe);
+      if (match) {
+        commit();
+        const start = parseTimestampToSeconds(match[1]);
+        const end = parseTimestampToSeconds(match[2]);
+        if (start !== null && end !== null) {
+          const sShifted = Math.max(0, start + shift);
+          const eShifted = Math.max(0, end + shift);
+          if (eShifted > sShifted) {
+            const settings = match[3]?.trim() ? ' ' + match[3].trim() : '';
+            pending = { start: sShifted, end: eShifted, settings, lines: [] };
+          }
+        }
+        continue;
+      }
+      if (!line) {
+        commit();
+        continue;
+      }
+      if (/^(?:WEBVTT|NOTE|STYLE|REGION)\b/i.test(line)) {
+        commit();
+        continue;
+      }
+      if (/^\d+$/.test(line)) {
+        let nextIdx = i + 1;
+        while (nextIdx < lines.length && !lines[nextIdx].trim()) nextIdx++;
+        if (nextIdx < lines.length && timingRe.test(lines[nextIdx].trim())) {
+          commit();
+          continue;
+        }
+      }
+      if (pending) pending.lines.push(line);
     }
+    commit();
   }
 
   parsedCues.sort((a, b) => a.start - b.start || a.end - b.end);
 
+  const normalized: Array<{ start: number; end: number; settings: string; text: string }> = [];
+  for (const raw of parsedCues) {
+    const cleanedIntra = stripIntraCueDuplicatePhraseServer(raw.text);
+    if (!cleanedIntra) continue;
+    const flatLen = cleanedIntra.replace(/\s+/g, ' ').length;
+    const maxSaneDur = Math.max(5, Math.min(12, flatLen * 0.14 + 2.5));
+    const cue = {
+      ...raw,
+      text: cleanedIntra,
+      end: raw.end - raw.start > maxSaneDur && flatLen < 120 ? raw.start + maxSaneDur : raw.end,
+    };
+
+    const prev = normalized[normalized.length - 1];
+    if (prev) {
+      const prevNorm = normalizeSubCompare(prev.text);
+      const currNorm = normalizeSubCompare(cue.text);
+
+      // Collapse exact duplicates that overlap or sit nearly back-to-back
+      if (prevNorm && prevNorm === currNorm && cue.start <= prev.end + 0.35) {
+        prev.end = Math.max(prev.end, cue.end);
+        continue;
+      }
+
+      // Drop partial echo cue when its text is already contained inside the previous cue
+      if (
+        prevNorm &&
+        currNorm &&
+        currNorm.length >= 8 &&
+        cue.start <= prev.end + 0.5 &&
+        prevNorm.includes(currNorm)
+      ) {
+        prev.end = Math.max(prev.end, cue.end);
+        continue;
+      }
+
+      // Upgrade near-simultaneous cue when the newer one expands the previous cue
+      if (
+        prevNorm &&
+        currNorm &&
+        prevNorm.length >= 8 &&
+        cue.start - prev.start <= 0.15 &&
+        currNorm.includes(prevNorm)
+      ) {
+        prev.text = cue.text;
+        prev.end = Math.max(prev.end, cue.end);
+        continue;
+      }
+
+      // Trim stale overlapping end time when a genuinely new cue arrives
+      // (>0.15s later), preserving simultaneous two-speaker captions.
+      if (cue.start - prev.start > 0.15 && prev.end > cue.start) {
+        prev.end = cue.start;
+      }
+
+      // Drop carried-over rolling lines when the newer cue already carries fresh words
+      if (cue.start - prev.start <= 5 && cue.start <= prev.end + 0.5) {
+        const trimmed = stripRollingPrefixLines(prev.text, cue.text);
+        if (trimmed !== cue.text) cue.text = stripIntraCueDuplicatePhraseServer(trimmed);
+      }
+    }
+
+    if (cue.end > cue.start + 0.04 && cue.text.trim()) {
+      normalized.push(cue);
+    }
+  }
+
   const out: string[] = ['WEBVTT', ''];
-  for (const c of parsedCues) {
+  for (const c of normalized) {
     out.push(`${formatSecondsToVtt(c.start)} --> ${formatSecondsToVtt(c.end)}${c.settings}\n${c.text}\n`);
   }
   return out.join('\n');
@@ -1989,14 +2205,64 @@ export async function handleMovieCaptionProxy(request: Request): Promise<Respons
     return new Response('Disallowed caption URL', { status: 400, headers: corsHeaders });
   }
 
-  try {
-    const upstream = await fetch(targetUrl, {
-      headers: { 'User-Agent': UA, Accept: '*/*' },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(10000),
+  const rawReferer = (reqUrl.searchParams.get('referer') || '').trim();
+  const safeReferer = (() => {
+    if (!rawReferer) return null;
+    try {
+      const refUrl = new URL(rawReferer);
+      if ((refUrl.protocol === 'http:' || refUrl.protocol === 'https:') && !isDisallowedHost(refUrl.hostname)) {
+        return refUrl;
+      }
+    } catch {}
+    return null;
+  })();
+
+  const headerAttempts: Array<Record<string, string>> = [];
+  if (safeReferer) {
+    headerAttempts.push({
+      'User-Agent': UA,
+      Accept: '*/*',
+      Referer: safeReferer.href,
+      Origin: safeReferer.origin,
     });
-    if (!upstream.ok) {
-      return new Response('Upstream subtitle error', { status: upstream.status, headers: corsHeaders });
+  }
+  headerAttempts.push({ 'User-Agent': UA, Accept: '*/*' });
+  headerAttempts.push({
+    'User-Agent': UA,
+    Accept: '*/*',
+    Referer: 'https://vidnest.fun/',
+    Origin: 'https://vidnest.fun',
+  });
+  headerAttempts.push({
+    'User-Agent': UA,
+    Accept: '*/*',
+    Referer: `${parsed.origin}/`,
+    Origin: parsed.origin,
+  });
+
+  try {
+    let upstream: Response | null = null;
+    for (const hdrs of headerAttempts) {
+      try {
+        const res = await fetch(targetUrl, {
+          headers: hdrs,
+          redirect: 'follow',
+          signal: AbortSignal.timeout(9000),
+        });
+        if (res.ok) {
+          upstream = res;
+          break;
+        }
+        if (!upstream) upstream = res;
+        if (res.status !== 401 && res.status !== 403 && res.status !== 406 && res.status !== 404) {
+          break;
+        }
+      } catch {
+        // try next header variant
+      }
+    }
+    if (!upstream || !upstream.ok) {
+      return new Response('Upstream subtitle error', { status: upstream?.status || 502, headers: corsHeaders });
     }
     const buf = new Uint8Array(await upstream.arrayBuffer());
     let text = new TextDecoder('utf-8', { fatal: false }).decode(buf);
