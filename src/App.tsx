@@ -1661,6 +1661,7 @@ function MainPortalApp() {
             onOpenWallpaper={handleOpenThemeSelector}
             onToggleTheme={toggleTheme}
             theme={theme}
+            drapeBackground={themeConfig.bgMode === 'drape'}
             onTileWindows={tileWindows}
             onCascadeWindows={cascadeWindows}
             onShowDesktop={showDesktop}

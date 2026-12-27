@@ -27,7 +27,8 @@ import {
   Maximize2,
   Type,
   Contrast,
-  Globe
+  Globe,
+  Waves
 } from 'lucide-react';
 import { 
   ThemeConfig, 
@@ -39,6 +40,7 @@ import {
 } from '../hooks/useThemeConfig';
 import { ColorWheelPicker } from './ColorWheelPicker';
 import { FontSettingsSection } from './FontSettingsSection';
+import DrapeBackground from './ui/drape-background';
 
 const THEME_TAB_IDS = ['accent', 'radius', 'background', 'typography', 'tabSpoofing'] as const;
 const THEME_TAB_COLORS = [
@@ -437,7 +439,7 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                   <label className="text-xs font-medium text-slate-500 dark:text-slate-400 block mb-3">
                     Background style
                   </label>
-                  <div className="grid grid-cols-3 gap-2 p-1 bg-slate-100 dark:bg-white/[0.04] rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-1 bg-slate-100 dark:bg-white/[0.04] rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
                     <button
                       onClick={() => onUpdateConfig({ bgMode: 'solid' })}
                       className={`press py-2 px-3 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer ${
@@ -468,8 +470,48 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                     >
                       <span>Image</span>
                     </button>
+                    <button
+                      onClick={() => onUpdateConfig({ bgMode: 'drape' })}
+                      className={`press py-2 px-3 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer ${
+                        config.bgMode === 'drape'
+                          ? 'bg-white dark:bg-white/[0.12] text-slate-900 dark:text-white shadow-sm'
+                          : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                      }`}
+                    >
+                      <span>Drape</span>
+                    </button>
                   </div>
                 </div>
+
+                {/* DRAPE MODE */}
+                {config.bgMode === 'drape' && (
+                  <div className="space-y-4">
+                    <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] overflow-hidden">
+                      <DrapeBackground
+                        className="!min-h-0 h-52 w-full"
+                        interactive={false}
+                        wind={1}
+                      >
+                        {null}
+                      </DrapeBackground>
+                    </div>
+                    <div className="rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/80 dark:bg-white/[0.03] p-4 space-y-2">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
+                        <Waves className="w-4 h-4 text-[var(--brand-blue)]" />
+                        <span>Drape curtain</span>
+                      </div>
+                      <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                        A live pleated curtain hangs across your desktop and sways in a soft breeze.
+                        Sweep your cursor through the fabric to push it, or grab a fold and pull it
+                        around. It follows light and dark mode automatically.
+                      </p>
+                      <p className="text-[11px] leading-relaxed text-slate-500/80 dark:text-slate-400/80">
+                        Settles on its own when left alone. With reduced motion or Performance Lite,
+                        it hangs still and leaves the desktop pointer alone.
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 {/* SOLID MODE */}
                 {config.bgMode === 'solid' && (

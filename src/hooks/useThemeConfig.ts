@@ -19,7 +19,7 @@ export interface ThemeConfig {
   accentHover: string;
   accentGlow: string;
   radius: 'sharp' | 'standard' | 'balanced' | 'soft' | 'pill';
-  bgMode: 'solid' | 'gradient' | 'image';
+  bgMode: 'solid' | 'gradient' | 'image' | 'drape';
   bgSolidColor: string;
   bgGradientPreset: GradientPresetId;
   bgImageUrl: string;
@@ -147,7 +147,7 @@ export const DEFAULT_THEME_CONFIG: ThemeConfig = {
   accentHover: '#0284c7',
   accentGlow: 'rgba(14, 165, 233, 0.28)',
   radius: 'balanced',
-  bgMode: 'solid',
+  bgMode: 'drape',
   bgSolidColor: '#090d16',
   bgGradientPreset: 'glacier',
   bgImageUrl: '',

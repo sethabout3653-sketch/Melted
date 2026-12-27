@@ -17,7 +17,6 @@ import {
   Layers,
   LayoutGrid,
   Library,
-  LogOut,
   LucideIcon,
   Maximize2,
   MessageCircle,
@@ -51,6 +50,11 @@ import { Dock, DockIcon } from './ui/dock';
 import { type FloatingDockItem } from './ui/floating-dock';
 import { WindowsContextMenu, type WindowsContextMenuState } from './WindowsContextMenu';
 import { Separator } from './ui/separator';
+import DrapeBackground from './ui/drape-background';
+import ProfileDropdown, {
+  type Account as DropdownAccount,
+  type ProfileMenuItem,
+} from './ui/profile-dropdown';
 import {
   AnimatedTooltip,
   BackgroundGradient,
@@ -283,6 +287,40 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
     setOpenMenu(null);
     fn();
   };
+
+  // Real signed-in account fed into the KokonutUI account menu.
+  const dropdownAccounts: DropdownAccount[] = frostedAccount
+    ? [
+        {
+          id: frostedAccount.uid || `acct-${frostedAccount.username}`,
+          name: frostedAccount.displayName || frostedAccount.username,
+          email: `@${frostedAccount.username}${rankLabel ? ` · ${rankLabel}` : ''}`,
+          avatarUrl: frostedAccount.avatarUrl || undefined,
+          avatarColor: frostedAccount.avatarColor || undefined,
+          plan: rankLabel ?? undefined,
+        },
+      ]
+    : [];
+
+  const accountMenuItems: ProfileMenuItem[] = [
+    {
+      label: 'Profile',
+      icon: <User className="size-4" />,
+      onSelect: () =>
+        closeAndRun(() => (onOpenProfileSettings ? onOpenProfileSettings() : onOpenStartupConfig())),
+    },
+    {
+      label: 'Wallpaper',
+      icon: <ImageIcon className="size-4" />,
+      onSelect: () => closeAndRun(onOpenThemeSelector),
+    },
+    {
+      label: 'Settings',
+      icon: <Settings className="size-4" />,
+      value: `${MOD_KEY},`,
+      onSelect: () => closeAndRun(onOpenStartupConfig),
+    },
+  ];
 
   const controlQuickApps: HoverEffectItem[] = visibleApps.slice(0, 6).map((entry) => {
     const Icon = entry.icon;
@@ -753,40 +791,29 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
                 exit="exit"
                 className="absolute right-0 top-full mt-1.5 w-[312px] z-[520]"
               >
-                <BackgroundGradient className="p-3.5 space-y-3 shadow-2xl">
-                  {/* Account Row */}
-                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-black/[0.07] dark:border-white/[0.08]">
+                <BackgroundGradient containerClassName="overflow-visible" className="p-3.5 space-y-3 shadow-2xl">
+                  {/* Account Menu (KokonutUI ProfileDropdown wired to the real Frosted account) */}
+                  <div className="pb-2 border-b border-black/[0.07] dark:border-white/[0.08]">
                     {frostedAccount ? (
-                      <button
-                        type="button"
-                        onClick={() => closeAndRun(() => (onOpenProfileSettings ? onOpenProfileSettings() : onOpenStartupConfig()))}
-                        title="Customize profile"
-                        className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-lg -m-1 p-1 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
-                      >
-                        {frostedAccount.avatarUrl ? (
-                          <img
-                            src={frostedAccount.avatarUrl}
-                            alt={frostedAccount.displayName || frostedAccount.username}
-                            className="w-8 h-8 rounded-full object-cover shrink-0"
-                          />
-                        ) : (
-                          <span
-                            className="w-8 h-8 rounded-full text-white text-xs font-semibold flex items-center justify-center shrink-0"
-                            style={{ backgroundColor: frostedAccount.avatarColor || 'var(--brand-blue)' }}
-                          >
-                            {(frostedAccount.displayName || frostedAccount.username).charAt(0).toUpperCase()}
-                          </span>
-                        )}
-                        <div className="min-w-0">
-                          <p className="text-[12.5px] font-semibold text-zinc-900 dark:text-white truncate">
-                            {frostedAccount.displayName || frostedAccount.username}
-                          </p>
-                          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
-                            @{frostedAccount.username}
-                            {rankLabel ? ` · ${rankLabel}` : ''}
-                          </p>
-                        </div>
-                      </button>
+                      <ProfileDropdown
+                        accounts={dropdownAccounts}
+                        defaultAccountId={dropdownAccounts[0]?.id}
+                        items={accountMenuItems}
+                        theme={theme}
+                        defaultTheme={theme}
+                        onThemeChange={(next) => {
+                          const resolved: 'light' | 'dark' =
+                            next === 'system'
+                              ? window.matchMedia('(prefers-color-scheme: dark)').matches
+                                ? 'dark'
+                                : 'light'
+                              : next;
+                          if (resolved !== theme) onToggleTheme();
+                        }}
+                        holdDuration={900}
+                        onAddAccount={() => closeAndRun(() => onOpenAuthModal?.('login'))}
+                        onSignOut={() => closeAndRun(() => onFrostedSignOut?.())}
+                      />
                     ) : (
                       <button
                         type="button"
@@ -795,17 +822,6 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
                       >
                         <User className="w-4 h-4" />
                         <span>Sign in to Frosted</span>
-                      </button>
-                    )}
-                    {frostedAccount && onFrostedSignOut && (
-                      <button
-                        type="button"
-                        title="Sign out"
-                        aria-label="Sign out"
-                        onClick={() => closeAndRun(onFrostedSignOut)}
-                        className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                      >
-                        <LogOut className="w-3.5 h-3.5" />
                       </button>
                     )}
                   </div>
@@ -912,6 +928,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
                     </button>
                   </div>
                 </BackgroundGradient>
+  );
               </motion.div>
             )}
           </AnimatePresence>
@@ -2352,6 +2369,8 @@ interface MacDesktopCanvasProps {
   onOpenWallpaper: () => void;
   onToggleTheme: () => void;
   theme: 'light' | 'dark';
+  /** When the Drape wallpaper is active, render the live cloth behind the icons. */
+  drapeBackground?: boolean;
   onTileWindows: () => void;
   onCascadeWindows: () => void;
   onShowDesktop: () => void;
@@ -2376,6 +2395,7 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
   onOpenWallpaper,
   onToggleTheme,
   theme,
+  drapeBackground = false,
   onTileWindows,
   onCascadeWindows,
   onShowDesktop,
@@ -2386,6 +2406,10 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
 }) => {
   const [ctxMenu, setCtxMenu] = useState<WindowsContextMenuState | null>(null);
   const [selectedIconId, setSelectedIconId] = useState<string | null>(null);
+  const perfLite = useMemo(
+    () => typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite'),
+    []
+  );
 
   const handleDesktopContextMenu = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
@@ -2514,8 +2538,19 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
       onContextMenu={handleDesktopContextMenu}
       className="absolute inset-0 select-none"
     >
+      {/* Drape wallpaper: a live curtain behind the icons that can be pushed and grabbed */}
+      {drapeBackground && (
+        <DrapeBackground
+          aria-hidden="true"
+          className="absolute inset-0 z-0 h-full w-full !min-h-0"
+          interactive={!perfLite}
+          wind={perfLite ? 0 : 1}
+          pleat={34}
+        />
+      )}
+
       {/* Windows-Style Desktop Shortcut Icons Grid */}
-      <div className="hidden sm:flex flex-col flex-wrap content-start gap-2.5 p-4 h-[calc(100%-6.5rem)] w-fit pointer-events-auto">
+      <div className="relative z-10 hidden sm:flex flex-col flex-wrap content-start gap-2.5 p-4 h-[calc(100%-6.5rem)] w-fit pointer-events-auto">
         {desktopShortcuts.map((entry) => {
           const Icon = entry.icon;
           const isSelected = selectedIconId === entry.id;

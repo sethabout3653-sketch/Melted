@@ -150,6 +150,18 @@ export const AppCanvasBackground: React.FC<AppCanvasBackgroundProps> = React.mem
     );
   }
 
+  if (bgMode === 'drape') {
+    // The live pleated curtain is rendered inside the desktop surface so the
+    // cursor can actually push and grab the fabric. This layer is just its base
+    // color for the edges and for the moment before the cloth settles.
+    return (
+      <div
+        className="fixed inset-0 pointer-events-none z-0 overflow-hidden"
+        style={{ backgroundColor: isDark ? '#09090b' : '#f4f4f5' }}
+      />
+    );
+  }
+
   if (bgMode === 'gradient') {
     const preset = BG_GRADIENT_PRESETS.find((g) => g.id === bgGradientPreset) || BG_GRADIENT_PRESETS[0];
     return (

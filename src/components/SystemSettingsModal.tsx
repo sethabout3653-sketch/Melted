@@ -20,6 +20,7 @@ import {
   Type,
   Upload,
   User,
+  Waves,
   X,
 } from 'lucide-react';
 import type { AppTab } from './AppSidebar';
@@ -43,6 +44,7 @@ import { ColorWheelPicker } from './ColorWheelPicker';
 import { Switch } from './ui/switch';
 import { Button } from './ui/button';
 import { PlaceholdersAndVanishInput } from './ui/placeholders-and-vanish-input';
+import DrapeBackground from './ui/drape-background';
 import { Slider } from './animate-ui';
 import { GooeyTabs } from './animata';
 import { BorderBeam } from './magicui/border-beam';
@@ -901,10 +903,17 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                       <div className="flex justify-center sm:justify-start">
                         <GooeyTabs
                           activeIndex={
-                            config.bgMode === 'solid' ? 0 : config.bgMode === 'gradient' ? 1 : 2
+                            config.bgMode === 'solid'
+                              ? 0
+                              : config.bgMode === 'gradient'
+                                ? 1
+                                : config.bgMode === 'image'
+                                  ? 2
+                                  : 3
                           }
                           onActiveIndexChange={(idx) => {
-                            const mode = idx === 0 ? 'solid' : idx === 1 ? 'gradient' : 'image';
+                            const mode =
+                              idx === 0 ? 'solid' : idx === 1 ? 'gradient' : idx === 2 ? 'image' : 'drape';
                             onUpdateConfig({ bgMode: mode });
                           }}
                         >
@@ -926,6 +935,12 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                                 <ImageIcon />
                               </GooeyTabs.Icon>
                               <GooeyTabs.Label>Wallpaper</GooeyTabs.Label>
+                            </GooeyTabs.Tab>
+                            <GooeyTabs.Tab color="bg-teal-600">
+                              <GooeyTabs.Icon>
+                                <Waves />
+                              </GooeyTabs.Icon>
+                              <GooeyTabs.Label>Drape</GooeyTabs.Label>
                             </GooeyTabs.Tab>
                           </GooeyTabs.List>
                         </GooeyTabs>
@@ -1108,6 +1123,37 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                                 </Slider.Track>
                               </Slider.Control>
                             </Slider.Root>
+                          </div>
+                        </div>
+                      )}
+
+                      {config.bgMode === 'drape' && (
+                        <div className="space-y-4">
+                          <div className="rounded-xl border border-[var(--border)] overflow-hidden">
+                            <DrapeBackground
+                              className="!min-h-0 h-44 w-full"
+                              interactive={false}
+                              wind={1}
+                            >
+                              {null}
+                            </DrapeBackground>
+                          </div>
+                          <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-2">
+                            <div className="flex items-center gap-2">
+                              <Waves className="w-4 h-4 text-[var(--brand-blue)]" />
+                              <p className="text-sm font-semibold text-[var(--foreground)]">
+                                Drape curtain
+                              </p>
+                            </div>
+                            <p className="text-xs leading-relaxed text-[var(--muted-foreground)]">
+                              A live pleated curtain hangs across your desktop and sways in a soft breeze.
+                              Sweep your cursor through the fabric to push it, or grab a fold and pull it
+                              around. It follows light and dark mode automatically.
+                            </p>
+                            <p className="text-[11px] leading-relaxed text-[var(--muted-foreground)]">
+                              The cloth settles quietly on its own. With reduced motion or Performance
+                              Lite enabled, it hangs still and leaves the desktop pointer alone.
+                            </p>
                           </div>
                         </div>
                       )}
