@@ -156,18 +156,16 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
           <motion.div
             animate={
               animateEntrance
-                ? { y: [0, -5, 0, 4, 0], rotate: [0, 4, 0, -4, 0] }
+                ? { y: [0, -5, 0], rotate: [0, 3, 0] }
                 : undefined
             }
             transition={
               animateEntrance
                 ? { 
-                    duration: 10, 
+                    duration: 8, 
                     repeat: Infinity, 
-                    ease: [0.25, 0.46, 0.45, 0.94],
-                    type: 'spring',
-                    stiffness: 80,
-                    damping: 15
+                    ease: 'easeInOut',
+                    type: 'tween'
                   }
                 : undefined
             }
