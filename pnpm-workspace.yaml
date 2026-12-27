@@ -8,5 +8,6 @@ allowBuilds:
   esbuild: set this to true or false
   msedge-tts: set this to true or false
   protobufjs: set this to true or false
+  '@movie-web/providers@file:vendor/providers': set this to true or false
 minimumReleaseAgeExclude:
   - '@hugeicons/core-free-icons@4.5.2'
