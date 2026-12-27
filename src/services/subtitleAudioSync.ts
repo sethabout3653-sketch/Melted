@@ -1,11 +1,13 @@
 /**
- * Real-time audio-to-subtitle alignment engine.
+ * Read-only audio/subtitle alignment diagnostics.
  *
- * Reads live audio from the active <video> element behind the scenes using the
- * Web Audio API (preferring non-invasive captureStream so native playback audio
- * is never hijacked or silenced), distinguishes speech from background music and
- * silence, and gently locks external subtitle cues to spoken dialogue using a
- * sliding-window cross-correlation over spoken cues (ignoring music/SFX cues).
+ * This service analyzes the audio from the active <video> element and checks
+ * whether subtitle cues overlap likely spoken dialogue. It NEVER changes cue
+ * timestamps, applies a subtitle offset, or persists an offset to storage.
+ *
+ * Important limitation: acoustic analysis can estimate speech-vs-music activity,
+ * but it cannot transcribe dialogue or prove that the words in a subtitle file
+ * are correct. Use a subtitle track from the correct release/episode for that.
  */
 
 export interface SyncableCue {
@@ -15,7 +17,6 @@ export interface SyncableCue {
 }
 
 export type AudioSceneMode = 'idle' | 'silence' | 'music' | 'speech';
-
 export type SubtitleSyncPhase = 'off' | 'listening' | 'synced' | 'manual';
 
 export interface AudioFrameStats {
@@ -27,19 +28,77 @@ export interface AudioFrameStats {
 }
 
 interface ActivitySample {
-  t: number; // video.currentTime (seconds)
-  speech: number; // 0..1
-  music: number; // 0..1
+  /** Original video.currentTime. Never shifted. */
+  t: number;
+  speech: number;
+  music: number;
 }
 
-const NON_DIALOGUE_CUE_RE =
-  /^(?:\s*(?:[♪♫♬]+|\[[^\]]*\]|\([^)]*\))\s*)+$/i;
+interface CueIndex {
+  cues: SyncableCue[];
+  starts: number[];
+  prefixMaxEnd: number[];
+}
 
-const MUSIC_LABEL_RE =
-  /[♪♫♬]|\b(?:music\s+(?:playing|continues|fades|stops|swells|begins)|instrumental|song\s+playing|singing|score|theme\s+music|applause|cheering|laughter|sighs?|groans?|grunts?|sobbing|crying|gasps?|panting|coughing|footsteps|gunshots?|explosions?|siren|bell\s+rings|phone\s+rings)\b/i;
+const MAX_ACTIVITY_SAMPLES = 900;
+const MAX_SPEECH_ONSETS = 48;
+const FFT_SIZE = 2048;
+const AUDIO_ACTIVE_HOLD_MS = 1400;
+const SEEK_JUMP_MIN_SEC = 1.25;
+const ALIGNMENT_MIN_SAMPLES = 28;
+const ALIGNMENT_MIN_SPEECH_SAMPLES = 8;
+const ALIGNMENT_MIN_CONFIDENCE = 0.58;
 
-const OFFSET_STORAGE_PREFIX = 'frosthub_sub_sync_v1_';
+const NON_DIALOGUE_ONLY_RE =
+  /^(?:\s*(?:[♪♫♬]+|\[[^\]]*\]|\([^)]*\)|\{[^}]*\})\s*)+$/u;
 
+const STAGE_DIRECTION_RE = /\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|[♪♫♬]+/gu;
+
+const NON_SPEECH_LABEL_RE =
+  /\b(?:music\s+(?:playing|continues|fades|stops|swells|begins)|instrumental|song\s+playing|theme\s+music|applause|cheering|laughter|laughing|sighs?|groans?|grunts?|sobbing|crying|gasps?|panting|coughing|footsteps|gunshots?|explosions?|siren|bell\s+rings|phone\s+rings)\b/iu;
+
+const LEGACY_OFFSET_STORAGE_PREFIX = 'frosthub_sub_sync_v1_';
+
+function clamp(value: number, min = 0, max = 1): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function safeNumber(value: unknown, fallback = 0): number {
+  const number = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(number) ? number : fallback;
+}
+
+function stripCueMarkup(value: string): string {
+  return value
+    .replace(/<\/?(?:i|b|u|font|c|v|lang|ruby|rt)(?:\s[^>]*)?>/giu, ' ')
+    .replace(/<[^>]*>/gu, ' ')
+    .replace(/\\[Nn]/gu, ' ')
+    .replace(/&nbsp;|&#160;/giu, ' ')
+    .replace(/&amp;/giu, '&')
+    .replace(/&lt;/giu, '<')
+    .replace(/&gt;/giu, '>')
+    .replace(/&quot;/giu, '"')
+    .replace(/&#39;|&apos;/giu, "'")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
+function hasSpokenWords(text: string): boolean {
+  const withoutDirections = text.replace(STAGE_DIRECTION_RE, ' ').replace(/[♪♫♬]/gu, ' ');
+  const words = withoutDirections.match(/[\p{L}\p{N}][\p{L}\p{N}'’\-]*/gu) || [];
+  if (words.length === 0) return false;
+
+  // Keep actual dialogue even when a cue also contains a short stage direction.
+  // Exclude short captions that only label music/SFX.
+  if (NON_SPEECH_LABEL_RE.test(text) && words.length <= 2) return false;
+  return true;
+}
+
+/**
+ * Legacy key builder retained so older imports do not break. This version does
+ * not read or write subtitle offsets; all timings remain the source timestamps.
+ */
 export function buildSubtitleSyncStorageKey(
   mediaId: string | number,
   isTV: boolean,
@@ -47,80 +106,127 @@ export function buildSubtitleSyncStorageKey(
   episode: number,
   provider?: string
 ): string {
-  const prov = (provider || 'auto').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24);
-  return `${OFFSET_STORAGE_PREFIX}${isTV ? `tv_${mediaId}_${season}_${episode}` : `mv_${mediaId}`}_${prov}`;
+  const safeProvider = String(provider || 'auto')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/gu, '')
+    .slice(0, 24);
+  const safeMediaId = String(mediaId).replace(/[^a-zA-Z0-9_-]/gu, '_');
+  return `${LEGACY_OFFSET_STORAGE_PREFIX}${isTV ? `tv_${safeMediaId}_${season}_${episode}` : `mv_${safeMediaId}`}_${safeProvider}`;
 }
 
-export function loadSavedSubtitleOffset(storageKey: string): number | null {
+/**
+ * Deprecated compatibility function. Old saved offsets are intentionally
+ * ignored so stale values such as -1.5 or +0.5 can never shift subtitles.
+ */
+export function loadSavedSubtitleOffset(_storageKey: string): number | null {
+  return null;
+}
+
+/**
+ * Deprecated compatibility function. Automatic and manual offset persistence
+ * are intentionally disabled. Subtitle cue timestamps are never rewritten.
+ */
+export function saveSubtitleOffset(_storageKey: string, _offsetSec: number): void {
+  // Intentionally empty: source subtitle timing must remain unchanged.
+}
+
+/** Optional cleanup helper for removing one stale legacy value from storage. */
+export function clearSavedSubtitleOffset(storageKey: string): void {
   try {
-    const raw = localStorage.getItem(storageKey);
-    if (!raw) return null;
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed) || Math.abs(parsed) > 120) return null;
-    return Math.round(parsed * 50) / 50;
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(storageKey);
   } catch {
-    return null;
+    // Storage may be unavailable in private browsing or server rendering.
   }
 }
 
-export function saveSubtitleOffset(storageKey: string, offsetSec: number): void {
-  try {
-    if (!Number.isFinite(offsetSec) || Math.abs(offsetSec) > 120) return;
-    const rounded = Math.round(offsetSec * 50) / 50;
-    if (Math.abs(rounded) < 0.02) {
-      localStorage.removeItem(storageKey);
-    } else {
-      localStorage.setItem(storageKey, String(rounded));
-    }
-  } catch {}
-}
-
-/** Filters cues down to genuine spoken dialogue (excludes pure music / SFX markers). */
+/**
+ * Filters to cues containing actual words while preserving each cue's original
+ * start/end values and text. Input objects are not mutated.
+ */
 export function extractSpokenCues(cues: SyncableCue[]): SyncableCue[] {
-  const out: SyncableCue[] = [];
+  if (!Array.isArray(cues) || cues.length === 0) return [];
+
+  const valid: SyncableCue[] = [];
   for (const cue of cues) {
-    const flat = cue.text.replace(/\s+/g, ' ').trim();
-    if (!flat || flat.length < 2) continue;
-    if (NON_DIALOGUE_CUE_RE.test(flat)) continue;
-    // Strip bracketed stage notes and music symbols to verify real words remain
-    const wordsOnly = flat
-      .replace(/\[[^\]]*\]|\([^)]*\)|[♪♫♬]+/g, ' ')
-      .replace(/[^a-zA-Z0-9\s']/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (wordsOnly.length < 2) continue;
-    if (MUSIC_LABEL_RE.test(flat) && wordsOnly.split(' ').length <= 2) continue;
-    out.push(cue);
+    if (!cue || typeof cue.text !== 'string') continue;
+    const start = safeNumber(cue.start, Number.NaN);
+    const end = safeNumber(cue.end, Number.NaN);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) continue;
+
+    const cleanedText = stripCueMarkup(cue.text);
+    if (!cleanedText || NON_DIALOGUE_ONLY_RE.test(cleanedText) || !hasSpokenWords(cleanedText)) continue;
+
+    // Preserve the exact cue times. Only use cleaned text for analysis.
+    valid.push({ start, end, text: cue.text });
   }
-  return out;
+
+  // Stable chronological ordering without merging or deduplicating repeated lines.
+  return valid
+    .map((cue, index) => ({ cue, index }))
+    .sort((a, b) => a.cue.start - b.cue.start || a.cue.end - b.cue.end || a.index - b.index)
+    .map(({ cue }) => cue);
 }
 
-/** Returns true if a given video time falls inside a spoken cue mask. */
-function isTimeInSpokenCue(cues: SyncableCue[], t: number, pad = 0.08): boolean {
-  if (cues.length === 0) return false;
-  let lo = 0;
-  let hi = cues.length - 1;
-  let idx = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (cues[mid].start - pad <= t) {
-      idx = mid;
-      lo = mid + 1;
+function createCueIndex(cues: SyncableCue[]): CueIndex {
+  const starts = new Array<number>(cues.length);
+  const prefixMaxEnd = new Array<number>(cues.length);
+  let maximumEnd = Number.NEGATIVE_INFINITY;
+
+  for (let i = 0; i < cues.length; i++) {
+    starts[i] = cues[i].start;
+    maximumEnd = Math.max(maximumEnd, cues[i].end);
+    prefixMaxEnd[i] = maximumEnd;
+  }
+
+  return { cues, starts, prefixMaxEnd };
+}
+
+/**
+ * Interval lookup that handles overlapping and long-duration cues. The prefix
+ * maximum avoids the old arbitrary 12-second backward-scan cutoff.
+ */
+function isTimeInSpokenCue(index: CueIndex, time: number, pad = 0.08): boolean {
+  const { cues, starts, prefixMaxEnd } = index;
+  if (cues.length === 0 || !Number.isFinite(time)) return false;
+
+  const targetStart = time + pad;
+  let low = 0;
+  let high = starts.length - 1;
+  let rightmost = -1;
+
+  while (low <= high) {
+    const middle = (low + high) >>> 1;
+    if (starts[middle] <= targetStart) {
+      rightmost = middle;
+      low = middle + 1;
     } else {
-      hi = mid - 1;
+      high = middle - 1;
     }
   }
-  if (idx < 0) return false;
-  for (let i = idx; i >= 0 && t - cues[i].start <= 12; i--) {
-    if (t >= cues[i].start - pad && t <= cues[i].end + pad) {
-      return true;
-    }
+
+  if (rightmost < 0) return false;
+
+  const earliestAllowedEnd = time - pad;
+  for (let i = rightmost; i >= 0 && prefixMaxEnd[i] >= earliestAllowedEnd; i--) {
+    const cue = cues[i];
+    if (time >= cue.start - pad && time <= cue.end + pad) return true;
   }
+
   return false;
 }
 
-// Keep a single { ctx, source } per HTMLMediaElement (Web Audio forbids creating two,
-// and closing a context that owns a MediaElementAudioSourceNode permanently breaks its audio).
+function makeFloatArray(length: number): Float32Array {
+  return new Float32Array(Math.max(0, length));
+}
+
+function getAudioContextConstructor(): typeof AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as Window & typeof globalThis & { webkitAudioContext?: typeof AudioContext };
+  return win.AudioContext || win.webkitAudioContext || null;
+}
+
+// A given media element can only be passed to createMediaElementSource once.
+// Keep the source node and context together so remounts reuse that binding.
 const elementSourceMap = new WeakMap<
   HTMLMediaElement,
   { ctx: AudioContext; source: MediaElementAudioSourceNode }
@@ -133,157 +239,187 @@ export class SubtitleAudioSyncEngine {
   private sourceNode: AudioNode | null = null;
   private attachedVideo: HTMLMediaElement | null = null;
   private connectedViaElementSource = false;
+  private attachRetryAfterMs = 0;
+  private disabledReason: string | null = null;
 
-  private freqData: Float32Array<ArrayBuffer> = new Float32Array(new ArrayBuffer(0));
-  private timeData: Float32Array<ArrayBuffer> = new Float32Array(new ArrayBuffer(0));
-  private prevMag: Float32Array | null = null;
+  private freqData = makeFloatArray(0);
+  private timeData = makeFloatArray(0);
+  private previousMagnitude: Float32Array | null = null;
 
-  private noiseFloor = 0.004;
+  private noiseFloor = 0.0018;
   private smoothedSpeech = 0;
   private smoothedMusic = 0;
   private currentMode: AudioSceneMode = 'idle';
-  private audioActive = false;
+  private lastAudibleAtMs = 0;
 
   private samples: ActivitySample[] = [];
   private speechOnsets: number[] = [];
+  private consecutiveSpeechFrames = 0;
+  private consecutiveNonSpeechFrames = 0;
   private wasInSpeechBurst = false;
   private lastSampleVideoTime = -1;
-  private earliestSampleTime: number | null = null;
-  private firstSpeechOnsetTime: number | null = null;
-  private lastCorrelationWallMs = 0;
-  private consecutiveSpeechFrames = 0;
+  private lastSampleWallMs = 0;
   private totalNonSilentFrames = 0;
+  private alignmentConfidence = 0;
+  private alignmentLocked = false;
 
-  // Speech-level onset history to detect the first real dialogue burst after silence/music
   private spokenCues: SyncableCue[] = [];
-  private currentOffset = 0;
-  private lockCount = 0;
-  private disabledReason: string | null = null;
+  private spokenCueIndex: CueIndex = createCueIndex([]);
 
+  /** Cues are indexed for analysis only. Their source timestamps never change. */
   public setCues(cues: SyncableCue[]): void {
     this.spokenCues = extractSpokenCues(cues);
-    this.lockCount = 0;
+    this.spokenCueIndex = createCueIndex(this.spokenCues);
+    this.alignmentConfidence = 0;
+    this.alignmentLocked = false;
   }
 
-  public setCurrentOffset(offsetSec: number): void {
-    this.currentOffset = Number.isFinite(offsetSec) ? offsetSec : 0;
+  /**
+   * Legacy compatibility method. It intentionally ignores every value.
+   * This prevents any prior integration from reintroducing offset adjustments.
+   */
+  public setCurrentOffset(_offsetSec: number): void {
+    // Intentionally no-op. All cue lookups use video.currentTime directly.
+  }
+
+  /** The only supported subtitle offset is exactly zero. */
+  public getCurrentOffset(): number {
+    return 0;
   }
 
   public resetHistory(): void {
     this.samples = [];
     this.speechOnsets = [];
+    this.consecutiveSpeechFrames = 0;
+    this.consecutiveNonSpeechFrames = 0;
     this.wasInSpeechBurst = false;
     this.lastSampleVideoTime = -1;
-    this.earliestSampleTime = null;
-    this.firstSpeechOnsetTime = null;
-    this.lockCount = 0;
-    this.consecutiveSpeechFrames = 0;
+    this.lastSampleWallMs = 0;
+    this.totalNonSilentFrames = 0;
+    this.lastAudibleAtMs = 0;
+    this.smoothedSpeech = 0;
+    this.smoothedMusic = 0;
+    this.currentMode = 'idle';
+    this.alignmentConfidence = 0;
+    this.alignmentLocked = false;
+    this.noiseFloor = 0.0018;
+    this.previousMagnitude = this.analyser ? makeFloatArray(this.analyser.frequencyBinCount) : null;
   }
 
+  /**
+   * Attaches an analysis-only tap. captureStream is preferred. A same-origin
+   * MediaElementAudioSource fallback is used only when captureStream is absent;
+   * that source is always connected directly to the destination so playback
+   * audio is not muted. Subtitle timestamps are never touched here.
+   */
   public attach(video: HTMLMediaElement): boolean {
     if (this.attachedVideo === video && this.analyser) return true;
+    if (typeof window === 'undefined' || !video) return false;
+
     this.detach();
     this.disabledReason = null;
 
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioCtx) {
+    const AudioContextConstructor = getAudioContextConstructor();
+    if (!AudioContextConstructor) {
       this.disabledReason = 'unsupported';
       return false;
     }
 
     try {
-      // Reuse existing element context if one was already bound to this <video>
       const existingBinding = elementSourceMap.get(video);
-      let ctx: AudioContext;
+      let context: AudioContext;
+
       if (existingBinding && existingBinding.ctx.state !== 'closed') {
-        ctx = existingBinding.ctx;
-        this.audioCtx = ctx;
+        context = existingBinding.ctx;
+        this.audioCtx = context;
         this.ownsAudioCtx = false;
+      } else if (this.audioCtx && this.audioCtx.state !== 'closed') {
+        context = this.audioCtx;
       } else {
-        if (this.audioCtx && this.audioCtx.state !== 'closed') {
-          ctx = this.audioCtx;
-        } else {
-          ctx = new AudioCtx();
-          this.audioCtx = ctx;
-          this.ownsAudioCtx = true;
-        }
+        context = new AudioContextConstructor();
+        this.audioCtx = context;
+        this.ownsAudioCtx = true;
       }
 
-      if (ctx.state === 'suspended') {
-        void ctx.resume().catch(() => {});
+      if (context.state === 'suspended') {
+        void context.resume().catch(() => {});
       }
 
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 1024;
-      // Snappy ~20ms time constant for crisp syllable/dialogue onset detection
-      analyser.smoothingTimeConstant = 0.28;
+      const analyser = context.createAnalyser();
+      analyser.fftSize = FFT_SIZE;
+      analyser.smoothingTimeConstant = 0.12;
+      analyser.minDecibels = -100;
+      analyser.maxDecibels = -10;
 
-      // Strategy 1 (preferred): captureStream() — reads live PCM without ever touching native audio output.
       let attached = false;
-      if (!existingBinding) {
-        const captureFn = (video as any).captureStream || (video as any).mozCaptureStream;
-        if (typeof captureFn === 'function') {
+      const captureFn = (video as any).captureStream || (video as any).mozCaptureStream;
+
+      if (!existingBinding && typeof captureFn === 'function') {
+        try {
+          const captured = captureFn.call(video) as MediaStream;
+          const audioTracks = captured?.getAudioTracks?.() || [];
+          if (audioTracks.length > 0) {
+            const audioOnlyStream = new MediaStream(audioTracks);
+            const streamSource = context.createMediaStreamSource(audioOnlyStream);
+            streamSource.connect(analyser);
+            this.sourceNode = streamSource;
+            this.connectedViaElementSource = false;
+            attached = true;
+          }
+        } catch {
+          // Some browsers or protected streams do not expose capturable audio.
+        }
+      }
+
+      if (!attached) {
+        const sourceUrl = video.currentSrc || video.src || '';
+        const sameOriginSource =
+          !sourceUrl ||
+          sourceUrl.startsWith('blob:') ||
+          sourceUrl.startsWith('/') ||
+          sourceUrl.startsWith(window.location.origin);
+
+        // Do not create a MediaElementAudioSourceNode for cross-origin streams.
+        if (sameOriginSource) {
           try {
-            const captured: MediaStream = captureFn.call(video);
-            const audioTracks = captured?.getAudioTracks?.() || [];
-            if (audioTracks.length > 0) {
-              const streamOnlyAudio = new MediaStream(audioTracks);
-              const streamSrc = ctx.createMediaStreamSource(streamOnlyAudio);
-              streamSrc.connect(analyser);
-              this.sourceNode = streamSrc;
-              this.connectedViaElementSource = false;
-              attached = true;
+            let binding = existingBinding;
+            if (!binding) {
+              const elementSource = context.createMediaElementSource(video);
+              elementSource.connect(context.destination);
+              binding = { ctx: context, source: elementSource };
+              elementSourceMap.set(video, binding);
+              this.ownsAudioCtx = false;
             }
+
+            binding.source.connect(analyser);
+            this.sourceNode = binding.source;
+            this.connectedViaElementSource = true;
+            attached = true;
           } catch {
-            // Cross-origin or stream not ready yet; try safe parallel fallback below.
+            // Another part of the app may already own the element's source node.
           }
         }
       }
 
-      // Strategy 2: MediaElementAudioSourceNode in parallel tap mode (NEVER route playback through analyser).
-      // Only attach when the AudioContext is actually running (or already bound) so autoplay policies never mute video.
       if (!attached) {
-        const srcUrl = video.currentSrc || video.src || '';
-        const isSafeSameOrigin =
-          !srcUrl ||
-          srcUrl.startsWith('blob:') ||
-          srcUrl.startsWith('/') ||
-          srcUrl.startsWith(window.location.origin);
-
-        if (isSafeSameOrigin) {
-          if (ctx.state === 'suspended') {
-            void ctx.resume().catch(() => {});
-          }
-          let binding = existingBinding;
-          if (!binding) {
-            const elSource = ctx.createMediaElementSource(video);
-            // Always connect source directly to destination so native playback audio is never blocked or silenced
-            elSource.connect(ctx.destination);
-            binding = { ctx, source: elSource };
-            elementSourceMap.set(video, binding);
-            this.ownsAudioCtx = false;
-          }
-          // Parallel analysis tap — safe to disconnect later without ever interrupting audio output
-          binding.source.connect(analyser);
-          this.sourceNode = binding.source;
-          this.connectedViaElementSource = true;
-          attached = true;
-        }
-      }
-
-      if (!attached) {
-        // Leave disabledReason null so we can retry gently once playback/context is ready
+        this.attachRetryAfterMs = performance.now() + 2500;
+        try {
+          analyser.disconnect();
+        } catch {}
         return false;
       }
 
       this.analyser = analyser;
       this.attachedVideo = video;
-      this.freqData = new Float32Array(new ArrayBuffer(analyser.frequencyBinCount * 4));
-      this.timeData = new Float32Array(new ArrayBuffer(analyser.fftSize * 4));
-      this.prevMag = new Float32Array(analyser.frequencyBinCount);
+      this.freqData = makeFloatArray(analyser.frequencyBinCount);
+      this.timeData = makeFloatArray(analyser.fftSize);
+      this.previousMagnitude = makeFloatArray(analyser.frequencyBinCount);
+      this.attachRetryAfterMs = 0;
+      this.disabledReason = null;
       return true;
     } catch {
       this.disabledReason = 'blocked';
+      this.attachRetryAfterMs = performance.now() + 3000;
       return false;
     }
   }
@@ -298,31 +434,38 @@ export class SubtitleAudioSyncEngine {
     try {
       if (this.sourceNode && this.analyser) {
         if (this.connectedViaElementSource) {
-          // Only disconnect the parallel analyser branch — keep source -> destination intact!
+          // Remove only the analyser branch. Preserve source -> destination.
           try {
             this.sourceNode.disconnect(this.analyser);
           } catch {}
         } else {
           try {
-            this.sourceNode.disconnect();
-          } catch {}
+            this.sourceNode.disconnect(this.analyser);
+          } catch {
+            try {
+              this.sourceNode.disconnect();
+            } catch {}
+          }
         }
       }
-      if (this.analyser) {
-        try {
-          this.analyser.disconnect();
-        } catch {}
-      }
-    } catch {}
-    this.analyser = null;
-    this.sourceNode = null;
-    this.attachedVideo = null;
-    this.connectedViaElementSource = false;
+      try {
+        this.analyser?.disconnect();
+      } catch {}
+    } finally {
+      this.analyser = null;
+      this.sourceNode = null;
+      this.attachedVideo = null;
+      this.connectedViaElementSource = false;
+      this.freqData = makeFloatArray(0);
+      this.timeData = makeFloatArray(0);
+      this.previousMagnitude = null;
+    }
   }
 
   public dispose(): void {
     this.detach();
-    // Never close an AudioContext that owns a MediaElementAudioSourceNode, or remounts will go silent.
+    // Never close a context that may own a MediaElementAudioSourceNode. Closing
+    // it can permanently silence that media element for the lifetime of the page.
     if (this.audioCtx && this.ownsAudioCtx && this.audioCtx.state !== 'closed') {
       try {
         void this.audioCtx.close().catch(() => {});
@@ -331,457 +474,383 @@ export class SubtitleAudioSyncEngine {
     this.audioCtx = null;
     this.ownsAudioCtx = false;
     this.samples = [];
+    this.speechOnsets = [];
     this.spokenCues = [];
-    this.prevMag = null;
+    this.spokenCueIndex = createCueIndex([]);
+    this.disabledReason = null;
+    this.resetHistory();
   }
 
-  /**
-   * Samples one real-time frame from the video audio stream, classifies
-   * speech vs music vs silence, and appends it to the correlation window.
-   */
+  private returnIdleStats(): AudioFrameStats {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const audioActive = now - this.lastAudibleAtMs <= AUDIO_ACTIVE_HOLD_MS;
+    return {
+      mode: 'idle',
+      speechProb: this.smoothedSpeech,
+      musicProb: this.smoothedMusic,
+      energy: 0,
+      audioActive,
+    };
+  }
+
+  /** Samples one audio frame and classifies it as speech, music, or silence. */
   public sample(video: HTMLMediaElement): AudioFrameStats {
-    if (this.disabledReason || !this.attachedVideo || this.attachedVideo !== video) {
-      // Retry attaching lazily once stream actually starts producing audio tracks
-      if (!this.disabledReason && video.readyState >= 2 && !video.paused) {
-        this.attach(video);
-      }
+    if (!video || video.paused || video.ended || video.muted || video.volume <= 0) {
+      this.currentMode = 'idle';
+      return this.returnIdleStats();
     }
 
-    if (!this.analyser || !this.audioCtx || video.paused || video.ended || video.muted) {
-      return {
-        mode: 'idle',
-        speechProb: 0,
-        musicProb: 0,
-        energy: 0,
-        audioActive: this.audioActive,
-      };
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if ((!this.analyser || this.attachedVideo !== video) && nowMs >= this.attachRetryAfterMs) {
+      this.attach(video);
+    }
+
+    if (!this.analyser || !this.audioCtx || this.attachedVideo !== video) {
+      this.currentMode = 'idle';
+      return this.returnIdleStats();
     }
 
     if (this.audioCtx.state === 'suspended') {
       void this.audioCtx.resume().catch(() => {});
+      this.currentMode = 'idle';
+      return this.returnIdleStats();
     }
 
-    const t = video.currentTime;
-    if (this.lastSampleVideoTime >= 0 && Math.abs(t - this.lastSampleVideoTime) > 2.5) {
-      // User seeked — clear old sample window while preserving currentOffset so playback re-aligns in <1s
-      this.samples = [];
-      this.speechOnsets = [];
-      this.wasInSpeechBurst = false;
-      this.lockCount = 0;
-      this.earliestSampleTime = t;
-      this.firstSpeechOnsetTime = null;
-      this.consecutiveSpeechFrames = 0;
-      this.lastCorrelationWallMs = 0;
-    }
-    if (this.earliestSampleTime === null || t < this.earliestSampleTime) {
-      this.earliestSampleTime = t;
-    }
-    this.lastSampleVideoTime = t;
+    const videoTime = safeNumber(video.currentTime, -1);
+    if (videoTime < 0) return this.returnIdleStats();
 
-    this.analyser.getFloatTimeDomainData(this.timeData);
-    this.analyser.getFloatFrequencyData(this.freqData);
+    // Detect seeks and discontinuities using elapsed wall time and playback rate.
+    // Normal speed changes are accounted for; subtitle time itself is not altered.
+    if (this.lastSampleVideoTime >= 0 && this.lastSampleWallMs > 0) {
+      const elapsedSec = Math.max(0, (nowMs - this.lastSampleWallMs) / 1000);
+      const expectedTime = this.lastSampleVideoTime + elapsedSec * Math.max(0.05, safeNumber(video.playbackRate, 1));
+      const discontinuity =
+        video.seeking ||
+        videoTime < this.lastSampleVideoTime - 0.15 ||
+        Math.abs(videoTime - expectedTime) > Math.max(SEEK_JUMP_MIN_SEC, elapsedSec * 2.5);
 
-    // 1. RMS energy
-    let sumSq = 0;
-    let zcr = 0;
-    let prev = this.timeData[0] || 0;
+      if (discontinuity) this.resetHistory();
+    }
+
+    this.lastSampleVideoTime = videoTime;
+    this.lastSampleWallMs = nowMs;
+
+    try {
+      this.analyser.getFloatTimeDomainData(this.timeData);
+      this.analyser.getFloatFrequencyData(this.freqData);
+    } catch {
+      this.currentMode = 'idle';
+      return this.returnIdleStats();
+    }
+
+    // Time-domain energy and zero-crossing rate.
+    let sumSquares = 0;
+    let zeroCrossings = 0;
+    let previous = this.timeData[0] || 0;
+
     for (let i = 0; i < this.timeData.length; i++) {
-      const v = this.timeData[i];
-      sumSq += v * v;
-      if ((v >= 0 && prev < 0) || (v < 0 && prev >= 0)) zcr++;
-      prev = v;
+      const value = this.timeData[i] || 0;
+      sumSquares += value * value;
+      if ((value >= 0 && previous < 0) || (value < 0 && previous >= 0)) zeroCrossings++;
+      previous = value;
     }
-    const rms = Math.sqrt(sumSq / Math.max(1, this.timeData.length));
-    const zcrRate = zcr / Math.max(1, this.timeData.length);
 
-    if (rms > 0.00025) {
-      this.audioActive = true;
+    const rms = Math.sqrt(sumSquares / Math.max(1, this.timeData.length));
+    const zeroCrossingRate = zeroCrossings / Math.max(1, this.timeData.length);
+
+    if (rms < this.noiseFloor) {
+      this.noiseFloor = this.noiseFloor * 0.94 + rms * 0.06;
+    } else if (rms < this.noiseFloor * 2.4) {
+      this.noiseFloor = this.noiseFloor * 0.997 + rms * 0.003;
+    }
+
+    const activeThreshold = Math.max(0.00075, this.noiseFloor * 2.8);
+    const audible = rms >= activeThreshold * 0.72;
+    if (audible) {
+      this.lastAudibleAtMs = nowMs;
       this.totalNonSilentFrames++;
     }
 
-    // Adaptive noise floor (tracks quiet background slowly downward, jumps down fast)
-    if (rms < this.noiseFloor) {
-      this.noiseFloor = this.noiseFloor * 0.85 + rms * 0.15;
-    } else if (rms < this.noiseFloor * 2.2) {
-      this.noiseFloor = this.noiseFloor * 0.992 + rms * 0.008;
-    }
-    const activeThresh = Math.max(0.0055, this.noiseFloor * 2.6);
-
-    // 2. Band energies from FFT (in linear magnitude space)
-    const sr = this.audioCtx.sampleRate || 48000;
-    const binHz = sr / this.analyser.fftSize;
-    const bins = this.freqData.length;
-
-    let lowEnergy = 0;
-    let vocalEnergy = 0;
-    let highEnergy = 0;
-    let totalEnergy = 0;
+    // Frequency-band energy and positive spectral flux.
+    const sampleRate = this.audioCtx.sampleRate || 48000;
+    const binHz = sampleRate / FFT_SIZE;
+    let totalPower = 0;
+    let lowPower = 0;
+    let bodyPower = 0;
+    let presencePower = 0;
+    let highPower = 0;
     let flux = 0;
-    let logMagSum = 0;
-    let linMagSum = 0;
-    let countedBins = 0;
+    let magnitudeSum = 0;
+    let logMagnitudeSum = 0;
+    let flatnessBins = 0;
+    const previousMagnitude = this.previousMagnitude;
 
-    const prevMag = this.prevMag;
-    for (let i = 1; i < bins; i++) {
+    for (let i = 1; i < this.freqData.length; i++) {
       const hz = i * binHz;
-      if (hz > 10000) break;
-      const db = this.freqData[i];
-      // Clamp floor at -95 dB and convert to linear amplitude
-      const mag = db > -95 ? Math.pow(10, db / 20) : 0;
-      const pow = mag * mag;
-      totalEnergy += pow;
+      if (hz > 9000) break;
 
-      if (hz >= 45 && hz < 240) lowEnergy += pow;
-      else if (hz >= 280 && hz <= 3400) vocalEnergy += pow;
-      else if (hz > 3800 && hz <= 9500) highEnergy += pow;
+      const decibels = this.freqData[i];
+      const magnitude = Number.isFinite(decibels) && decibels > -100
+        ? Math.pow(10, decibels / 20)
+        : 0;
+      const power = magnitude * magnitude;
+      totalPower += power;
 
-      if (prevMag) {
-        const diff = mag - prevMag[i];
-        if (diff > 0) flux += diff;
-        prevMag[i] = mag;
+      if (hz >= 55 && hz < 250) lowPower += power;
+      else if (hz >= 250 && hz < 1000) bodyPower += power;
+      else if (hz >= 1000 && hz <= 4000) presencePower += power;
+      else if (hz > 4000 && hz <= 9000) highPower += power;
+
+      if (previousMagnitude) {
+        const difference = magnitude - previousMagnitude[i];
+        if (difference > 0) flux += difference;
+        previousMagnitude[i] = magnitude;
       }
 
-      if (hz >= 150 && hz <= 6500 && mag > 1e-6) {
-        logMagSum += Math.log(mag);
-        linMagSum += mag;
-        countedBins++;
+      if (hz >= 180 && hz <= 6500 && magnitude > 1e-7) {
+        magnitudeSum += magnitude;
+        logMagnitudeSum += Math.log(magnitude);
+        flatnessBins++;
       }
     }
 
-    const eps = 1e-9;
-    const vocalRatio = vocalEnergy / (totalEnergy + eps);
-    const lowRatio = lowEnergy / (totalEnergy + eps);
-    const highRatio = highEnergy / (totalEnergy + eps);
-    const flatness =
-      countedBins > 0 && linMagSum > 0
-        ? Math.exp(logMagSum / countedBins) / (linMagSum / countedBins)
+    const epsilon = 1e-10;
+    const lowRatio = lowPower / (totalPower + epsilon);
+    const bodyRatio = bodyPower / (totalPower + epsilon);
+    const presenceRatio = presencePower / (totalPower + epsilon);
+    const highRatio = highPower / (totalPower + epsilon);
+    const vocalBandRatio = (bodyPower + presencePower) / (totalPower + epsilon);
+    const spectralFlatness =
+      flatnessBins > 0 && magnitudeSum > 0
+        ? Math.exp(logMagnitudeSum / flatnessBins) / (magnitudeSum / flatnessBins)
         : 1;
-    const normEnergy = Math.min(1, rms / 0.14);
+    const normalizedFlux = flux / (magnitudeSum + 0.002);
+    const normalizedEnergy = clamp(rms / 0.12);
 
-    // 3. Speech vs Music scoring (real acoustic cues):
-    // - Speech: concentrated in 280-3400 Hz, moderate ZCR (0.03-0.22), low flatness (formants),
-    //   syllabic flux modulation, and NOT dominated by sub-bass.
-    // - Music: steady sustained energy (lower relative flux), stronger low-bass or wide highs,
-    //   or sustained harmonic chords across a broad band.
     let rawSpeech = 0;
     let rawMusic = 0;
 
-    if (rms >= activeThresh) {
-      const vocalScore = Math.max(0, Math.min(1, (vocalRatio - 0.30) / 0.42));
-      const bassPenalty = Math.max(0, Math.min(1, (lowRatio - 0.32) / 0.35));
-      const formantScore = Math.max(0, Math.min(1, (0.58 - flatness) / 0.38));
-      const zcrGood = zcrRate >= 0.02 && zcrRate <= 0.25 ? 1 : 0.45;
-      const fluxRatio = flux / (linMagSum + 0.005);
-      const syllabicScore = Math.max(0, Math.min(1, (fluxRatio - 0.06) / 0.28));
+    if (rms >= activeThreshold) {
+      const vocalBandScore = clamp((vocalBandRatio - 0.24) / 0.56);
+      const bodyPresenceBalance = clamp(1 - Math.abs(bodyRatio - presenceRatio) / 0.75);
+      const formantScore = clamp((0.78 - spectralFlatness) / 0.62);
+      const zeroCrossingScore = clamp(1 - Math.abs(zeroCrossingRate - 0.105) / 0.19);
+      const syllabicFluxScore = clamp((normalizedFlux - 0.018) / 0.19);
+      const bassPenalty = clamp((lowRatio - 0.38) / 0.48);
+      const broadHighPenalty = clamp((highRatio - 0.36) / 0.52);
 
-      rawSpeech = Math.max(
-        0,
-        Math.min(
-          1,
-          vocalScore * 0.42 +
-            formantScore * 0.24 +
-            syllabicScore * 0.22 +
-            zcrGood * 0.12 -
-            bassPenalty * 0.34
-        )
+      rawSpeech = clamp(
+        vocalBandScore * 0.32 +
+        bodyPresenceBalance * 0.10 +
+        formantScore * 0.20 +
+        zeroCrossingScore * 0.13 +
+        syllabicFluxScore * 0.17 +
+        normalizedEnergy * 0.08 -
+        bassPenalty * 0.17 -
+        broadHighPenalty * 0.08
       );
 
-      const steadyScore = Math.max(0, Math.min(1, (0.18 - fluxRatio) / 0.14));
-      const fullBandScore = Math.max(0, Math.min(1, (lowRatio + highRatio) * 1.15));
-      rawMusic = Math.max(
-        0,
-        Math.min(
-          1,
-          fullBandScore * 0.45 +
-            steadyScore * 0.30 +
-            Math.max(0, 1 - vocalScore) * 0.25 -
-            Math.max(0, rawSpeech - 0.55) * 0.55
-        )
+      const steadyMusicScore = clamp((0.15 - normalizedFlux) / 0.13);
+      const broadSpectrumScore = clamp((lowRatio + highRatio - 0.18) / 0.65);
+      const musicWithoutVocalScore = clamp(1 - vocalBandScore);
+      rawMusic = clamp(
+        steadyMusicScore * 0.34 +
+        broadSpectrumScore * 0.34 +
+        musicWithoutVocalScore * 0.32 -
+        rawSpeech * 0.28
       );
+
+      // A strong speech signature takes precedence over accompaniment. This is
+      // deliberately conservative because classification is only diagnostic.
+      if (rawSpeech >= 0.56) rawMusic *= 0.72;
     }
 
-    // Fast asymmetric smoothing: fast attack on speech onset, gentle decay during inter-word pauses
-    const speechAttack = rawSpeech > this.smoothedSpeech ? 0.68 : 0.42;
-    this.smoothedSpeech = this.smoothedSpeech * (1 - speechAttack) + rawSpeech * speechAttack;
-    this.smoothedMusic = this.smoothedMusic * 0.65 + rawMusic * 0.35;
+    // Fast attack and slower release reduce flickering between syllables.
+    const speechSmoothing = rawSpeech > this.smoothedSpeech ? 0.58 : 0.22;
+    const musicSmoothing = rawMusic > this.smoothedMusic ? 0.38 : 0.20;
+    this.smoothedSpeech = clamp(this.smoothedSpeech * (1 - speechSmoothing) + rawSpeech * speechSmoothing);
+    this.smoothedMusic = clamp(this.smoothedMusic * (1 - musicSmoothing) + rawMusic * musicSmoothing);
 
-    let nextMode: AudioSceneMode = 'silence';
-    if (rms < activeThresh * 0.85) {
+    let nextMode: AudioSceneMode;
+    if (rms < activeThreshold * 0.82) {
       nextMode = 'silence';
-    } else if (this.smoothedSpeech >= 0.44 && this.smoothedSpeech >= this.smoothedMusic * 0.9) {
+    } else if (this.smoothedSpeech >= 0.49 && this.smoothedSpeech >= this.smoothedMusic * 0.88) {
       nextMode = 'speech';
-    } else if (this.smoothedMusic >= 0.44) {
+    } else if (this.smoothedMusic >= 0.50) {
       nextMode = 'music';
+    } else if (this.smoothedSpeech >= 0.37) {
+      nextMode = 'speech';
     } else {
-      nextMode = this.smoothedSpeech > this.smoothedMusic ? 'speech' : 'music';
+      nextMode = 'music';
     }
+
     this.currentMode = nextMode;
 
     if (nextMode === 'speech') {
       this.consecutiveSpeechFrames++;
+      this.consecutiveNonSpeechFrames = 0;
       if (!this.wasInSpeechBurst && this.consecutiveSpeechFrames >= 2) {
         this.wasInSpeechBurst = true;
-        this.speechOnsets.push(t);
-        if (this.speechOnsets.length > 48) {
-          this.speechOnsets.splice(0, this.speechOnsets.length - 48);
+        this.speechOnsets.push(videoTime);
+        if (this.speechOnsets.length > MAX_SPEECH_ONSETS) {
+          this.speechOnsets.splice(0, this.speechOnsets.length - MAX_SPEECH_ONSETS);
         }
       }
     } else {
-      this.consecutiveSpeechFrames = Math.max(0, this.consecutiveSpeechFrames - 1);
-      if (this.consecutiveSpeechFrames === 0) {
+      this.consecutiveNonSpeechFrames++;
+      if (this.consecutiveNonSpeechFrames >= 3) {
+        this.consecutiveSpeechFrames = 0;
         this.wasInSpeechBurst = false;
+      } else {
+        this.consecutiveSpeechFrames = Math.max(0, this.consecutiveSpeechFrames - 1);
       }
     }
 
-    // Append to sliding window (~50s worth at ~18Hz = max 950 samples)
     this.samples.push({
-      t,
+      t: videoTime,
       speech: nextMode === 'speech' ? this.smoothedSpeech : this.smoothedSpeech * 0.25,
       music: this.smoothedMusic,
     });
-    if (this.samples.length > 950) {
-      this.samples.splice(0, this.samples.length - 950);
+
+    if (this.samples.length > MAX_ACTIVITY_SAMPLES) {
+      this.samples.splice(0, this.samples.length - MAX_ACTIVITY_SAMPLES);
     }
 
-    // Record earliest sustained spoken-dialogue onset (e.g. right after an unofficial Peacock/studio preroll bumper)
-    if (this.firstSpeechOnsetTime === null && this.consecutiveSpeechFrames >= 2) {
-      let burstStart = t;
-      for (let i = this.samples.length - 1; i >= Math.max(0, this.samples.length - 12); i--) {
-        const s = this.samples[i];
-        if (s.speech >= 0.34 && s.music < 0.72) {
-          burstStart = s.t;
-        } else {
-          break;
-        }
-      }
-      this.firstSpeechOnsetTime = burstStart;
-    }
-
+    const audioActive = nowMs - this.lastAudibleAtMs <= AUDIO_ACTIVE_HOLD_MS;
     return {
-      mode: this.currentMode,
+      mode: nextMode,
       speechProb: this.smoothedSpeech,
       musicProb: this.smoothedMusic,
-      energy: normEnergy,
-      audioActive: this.audioActive,
+      energy: normalizedEnergy,
+      audioActive,
     };
   }
 
   /**
-   * Estimates delay caused by an unofficial baked-in preroll bumper (e.g., Peacock Originals,
-   * studio fanfares, recaps) or missing preroll between the stream and external subtitles.
-   */
-  private detectPrerollShiftCandidate(): number | null {
-    if (
-      this.spokenCues.length === 0 ||
-      this.firstSpeechOnsetTime === null ||
-      this.earliestSampleTime === null
-    ) {
-      return null;
-    }
-    const firstCueStart = this.spokenCues[0].start;
-    // Only use first-speech heuristic when we observed audio near playback start (not mid-movie seeks)
-    if (this.earliestSampleTime > Math.max(30, firstCueStart + 15) || this.firstSpeechOnsetTime > 360) {
-      return null;
-    }
-    const delta = Math.round((this.firstSpeechOnsetTime - firstCueStart) * 5) / 5;
-    if ((delta >= 1.2 && delta <= 75) || (delta <= -1.2 && delta >= -45)) {
-      return delta;
-    }
-    return null;
-  }
-
-  /**
-   * Computes optimal subtitle offset using cross-correlation between real-time
-   * detected speech bursts and spoken subtitle cue masks, adapting automatically
-   * to unofficial prerolls (like Peacock Originals bumpers) and intro timing shifts.
+   * Read-only alignment check at the source timestamps (offset is always zero).
+   * The legacy method name is retained for compatibility with existing imports.
+   * It reports confidence only when enough audio/cue evidence is present.
    */
   public computeBestOffset(options?: {
     force?: boolean;
     maxSearchSec?: number;
     stepSec?: number;
   }): { offset: number; confidence: number } | null {
-    if (this.spokenCues.length < 3 || !this.audioActive) return null;
-    const nowMs = Date.now();
-    const force = Boolean(options?.force);
+    void options?.maxSearchSec;
+    void options?.stepSec;
 
-    // Check every 380ms while unlocked (~0.8s initial/post-seek lock) and 900ms while tracking drift
-    const minIntervalMs = this.lockCount === 0 ? 380 : 900;
-    if (!force && nowMs - this.lastCorrelationWallMs < minIntervalMs) return null;
-    this.lastCorrelationWallMs = nowMs;
-
-    let speechSamples = 0;
-    let nonSpeechSamples = 0;
-    let speechSegments = 0;
-    let inSeg = false;
-    for (const s of this.samples) {
-      const isSp = s.speech >= 0.44 && s.music < 0.72;
-      if (isSp) {
-        speechSamples++;
-        if (!inSeg) {
-          speechSegments++;
-          inSeg = true;
-        }
-      } else {
-        nonSpeechSamples++;
-        inSeg = false;
-      }
-    }
-
-    const prerollCandidate = this.detectPrerollShiftCandidate();
-    const hasQuickPrerollSignal =
-      this.lockCount === 0 &&
-      prerollCandidate !== null &&
-      this.samples.length >= 14 &&
-      speechSamples >= 4 &&
-      nonSpeechSamples >= 6;
-
-    const minSamples = force ? 14 : hasQuickPrerollSignal ? 14 : this.lockCount === 0 ? 20 : 32;
-    if (this.samples.length < minSamples) return null;
-
-    if (
-      speechSamples < (force || hasQuickPrerollSignal ? 4 : this.lockCount === 0 ? 6 : 8) ||
-      nonSpeechSamples < 6 ||
-      speechSegments < 1
-    ) {
+    if (this.spokenCues.length < 3 || this.samples.length < (options?.force ? 18 : ALIGNMENT_MIN_SAMPLES)) {
+      this.alignmentConfidence = 0;
+      this.alignmentLocked = false;
       return null;
     }
 
-    // Keep bumper/intro music frames so showing spoken dialogue captions during a
-    // studio/Peacock bumper is properly penalized and shifted onto actual speech.
-    const activeSamples = this.samples;
-    const center = this.currentOffset;
+    let speechSampleCount = 0;
+    let cueSampleCount = 0;
+    let matchedSpeechCount = 0;
+    let nonSpeechCueCount = 0;
+    let speechSegments = 0;
+    let inSpeechSegment = false;
+    let confidenceWeight = 0;
+    let matchWeight = 0;
 
-    const scoreShift = (shift: number): number => {
-      let weightedHit = 0;
-      let weightedMiss = 0;
-      let cueActiveCount = 0;
-      let speechTotal = 0;
+    for (const sample of this.samples) {
+      const isSpeech = sample.speech >= 0.46 && sample.music < 0.86;
+      const cueActive = isTimeInSpokenCue(this.spokenCueIndex, sample.t, 0.06);
 
-      for (const s of activeSamples) {
-        const cueActive = isTimeInSpokenCue(this.spokenCues, s.t - shift, 0.04);
-        const sp = s.speech;
-        speechTotal += sp;
+      if (isSpeech) {
+        speechSampleCount++;
+        if (!inSpeechSegment) speechSegments++;
+        inSpeechSegment = true;
         if (cueActive) {
-          cueActiveCount++;
-          weightedHit += sp;
-          // Spoken cue appearing over silence OR pure bumper/intro music is a timing mismatch
-          if (sp < 0.22) {
-            weightedMiss += s.music >= 0.58 ? 0.34 : 0.42;
-          }
-        } else {
-          // Real spoken dialogue happening outside any spoken subtitle line
-          if (sp > 0.56 && s.music < 0.68) {
-            weightedMiss += sp * 0.55;
-          }
+          matchedSpeechCount++;
+          matchWeight += sample.speech;
         }
+      } else {
+        inSpeechSegment = false;
       }
 
-      if (cueActiveCount === 0 || speechTotal < 1e-3) return -1;
-      const recall = weightedHit / speechTotal;
-      const precision = weightedHit / Math.max(1, cueActiveCount * 0.68);
-      return (recall * 0.58 + Math.min(1, precision) * 0.42) - weightedMiss / activeSamples.length;
-    };
-
-    const currentScore = scoreShift(center);
-    // Re-widen automatically if current offset drifts out of alignment (e.g. post-seek or preroll)
-    const driftedBadly = this.lockCount >= 1 && this.samples.length >= 28 && currentScore < 0.28;
-    const wide = this.lockCount === 0 || force || driftedBadly;
-
-    let bestShift = center;
-    let bestScore = currentScore;
-
-    const step = options?.stepSec ?? (wide ? 0.2 : 0.05);
-    const startShift = wide ? -(options?.maxSearchSec ?? 30) : center - (options?.maxSearchSec ?? 1.8);
-    const endShift = wide ? (options?.maxSearchSec ?? 75) : center + (options?.maxSearchSec ?? 1.8);
-
-    const evaluateCandidate = (rawShift: number) => {
-      const candidate = Math.round(rawShift * 50) / 50; // 20 ms precision
-      const tieBias = Math.abs(candidate - center) * 0.001 + Math.abs(candidate) * 0.0002;
-      const sc = scoreShift(candidate) - tieBias;
-      if (sc > bestScore) {
-        bestScore = sc;
-        bestShift = candidate;
+      if (cueActive) {
+        cueSampleCount++;
+        if (!isSpeech && sample.music < 0.35) nonSpeechCueCount++;
       }
-    };
 
-    for (let s = startShift; s <= endShift + 0.0001; s += step) {
-      evaluateCandidate(s);
+      confidenceWeight += sample.speech;
     }
 
-    // Fine 0.04s scan right around any detected unofficial preroll delay candidate
-    if (wide && prerollCandidate !== null) {
-      for (let s = prerollCandidate - 2.0; s <= prerollCandidate + 2.0001; s += 0.04) {
-        evaluateCandidate(s);
-      }
+    if (speechSampleCount < ALIGNMENT_MIN_SPEECH_SAMPLES || speechSegments < 2 || cueSampleCount < 5) {
+      this.alignmentConfidence = 0;
+      this.alignmentLocked = false;
+      return null;
     }
 
-    // Speech-onset edge snapping: compare clean dialogue burst onsets against nearby cue starts
-    if (this.speechOnsets.length > 0) {
-      const onsetAnchor = this.speechOnsets[this.speechOnsets.length - 1];
-      const approxCueTime = onsetAnchor - bestShift;
-      for (const cue of this.spokenCues) {
-        if (Math.abs(cue.start - approxCueTime) <= 1.2) {
-          const edgeShift = onsetAnchor - cue.start;
-          evaluateCandidate(edgeShift);
-          evaluateCandidate(edgeShift - 0.04);
-          evaluateCandidate(edgeShift + 0.04);
-        }
-      }
-    }
+    const recall = matchedSpeechCount / Math.max(1, speechSampleCount);
+    const precision = matchedSpeechCount / Math.max(1, cueSampleCount);
+    const f1 = precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : 0;
+    const cueMismatchPenalty = nonSpeechCueCount / Math.max(1, cueSampleCount);
+    const meanSpeech = matchWeight / Math.max(1, matchedSpeechCount);
+    const evidenceFactor = clamp(speechSampleCount / 24) * clamp(confidenceWeight / Math.max(1, this.samples.length) / 0.34);
 
-    // Final 20 ms (0.02s) polish around top match for near-0 ms lip/voice alignment
-    const topCenter = bestShift;
-    for (let s = topCenter - 0.36; s <= topCenter + 0.3601; s += 0.02) {
-      evaluateCandidate(s);
-    }
+    const confidence = clamp(
+      f1 * 0.68 +
+      meanSpeech * 0.20 +
+      evidenceFactor * 0.12 -
+      cueMismatchPenalty * 0.10
+    );
 
-    const minConfidence = force ? 0.20 : hasQuickPrerollSignal ? 0.24 : this.lockCount > 0 ? 0.26 : 0.28;
-    const minImprovement = force ? 0.018 : hasQuickPrerollSignal ? 0.025 : this.lockCount > 0 ? 0.012 : 0.025;
+    this.alignmentConfidence = confidence;
+    this.alignmentLocked = confidence >= ALIGNMENT_MIN_CONFIDENCE;
 
-    if (bestScore >= minConfidence && bestScore > currentScore + minImprovement) {
-      this.currentOffset = bestShift;
-      this.lockCount++;
-      return { offset: bestShift, confidence: Math.max(0, Math.min(1, bestScore)) };
-    }
+    if (!this.alignmentLocked) return null;
 
-    // Even if offset stays unchanged, confirm lock if current alignment strongly matches dialogue
-    if (currentScore >= 0.44 && this.lockCount === 0) {
-      this.lockCount = 1;
-      return { offset: center, confidence: Math.max(0, Math.min(1, currentScore)) };
-    }
-
-    return null;
+    // Critical: never return a measured offset. The only valid offset is zero.
+    return { offset: 0, confidence };
   }
 
   /**
-   * Finds the next spoken dialogue line timestamp from subtitle cues,
-   * skipping silence and pure music cues (only called on explicit user action).
+   * Returns the exact original timestamp of the next spoken cue. No lead-in,
+   * offset, or anticipatory seek is added.
    */
   public findNextSpeechTime(videoCurrentTime: number): number | null {
-    const cues = this.spokenCues;
-    if (cues.length === 0) return null;
-    const targetSubTime = videoCurrentTime - this.currentOffset;
-    for (const cue of cues) {
-      if (cue.start > targetSubTime + 0.6) {
-        return Math.max(0, cue.start + this.currentOffset - 0.15);
+    if (!Number.isFinite(videoCurrentTime) || this.spokenCues.length === 0) return null;
+    const target = Math.max(0, videoCurrentTime);
+
+    let low = 0;
+    let high = this.spokenCues.length - 1;
+    let nextIndex = this.spokenCues.length;
+
+    while (low <= high) {
+      const middle = (low + high) >>> 1;
+      if (this.spokenCues[middle].start > target) {
+        nextIndex = middle;
+        high = middle - 1;
+      } else {
+        low = middle + 1;
       }
     }
-    return null;
+
+    return nextIndex < this.spokenCues.length ? this.spokenCues[nextIndex].start : null;
   }
 
   public getIsAudioActive(): boolean {
-    return this.audioActive;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    return now - this.lastAudibleAtMs <= AUDIO_ACTIVE_HOLD_MS;
   }
 
   public getCurrentMode(): AudioSceneMode {
     return this.currentMode;
   }
 
+  /** True means the original subtitle timestamps show reasonable speech overlap. */
   public isLocked(): boolean {
-    return this.lockCount > 0;
+    return this.alignmentLocked;
+  }
+
+  public getAlignmentConfidence(): number {
+    return this.alignmentConfidence;
   }
 
   public hasEnoughContrastForDebug(): boolean {
-    return this.totalNonSilentFrames >= 8;
+    return this.totalNonSilentFrames >= 8 && this.speechOnsets.length >= 2;
   }
 }

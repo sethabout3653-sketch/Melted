@@ -4,12 +4,6 @@ import { AnimatePresence, motion } from 'motion/react';
 import Hls from 'hls.js';
 import { popoverVariants } from '../utils/animations';
 import {
-  SubtitleAudioSyncEngine,
-  buildSubtitleSyncStorageKey,
-  loadSavedSubtitleOffset,
-  saveSubtitleOffset,
-} from '../services/subtitleAudioSync';
-import {
   Play,
   Pause,
   RotateCcw,
@@ -308,41 +302,98 @@ function cleanCaptionText(raw: string): string {
 }
 
 function parseVttCues(vttText: string): ParsedCue[] {
-  const clean = vttText.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
-  const blocks = clean.split(/\n{2,}/);
+  const clean = vttText.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const lines = clean.split('\n');
   const cues: ParsedCue[] = [];
-  const timeRegex = /^(\d{1,2}:)?(\d{2}):(\d{2})[.,](\d{1,3})\s*-->\s*(\d{1,2}:)?(\d{2}):(\d{2})[.,](\d{1,3})/;
 
-  for (const block of blocks) {
-    const lines = block.split('\n').map((l) => l.trim());
-    if (lines.length === 0 || /^(?:NOTE|STYLE|REGION)\b/i.test(lines[0])) continue;
-    let timeIndex = 0;
-    while (timeIndex < lines.length && /^\d+$/.test(lines[timeIndex])) timeIndex++;
-    if (timeIndex >= lines.length) continue;
+  // Accept both WebVTT/SRT timestamps with hours (00:00:01.250) and
+  // timestamps without hours (00:01.250). Cue settings after the end time
+  // are allowed, e.g. "align:start position:50%".
+  const timeRegex = /^(?:(\d{1,2}):)?(\d{2}):(\d{2})[.,](\d{1,3})\s*-->\s*(?:(\d{1,2}):)?(\d{2}):(\d{2})[.,](\d{1,3})(?:\s+.*)?$/;
 
-    const m = lines[timeIndex].match(timeRegex);
-    if (!m) continue;
+  const parsePart = (hrs: string | undefined, mins: string, secs: string, ms: string) => {
+    const h = hrs ? parseInt(hrs, 10) : 0;
+    const min = parseInt(mins, 10);
+    const sec = parseInt(secs, 10);
+    const milli = parseInt(ms.padEnd(3, '0'), 10);
+    return h * 3600 + min * 60 + sec + milli / 1000;
+  };
 
-    const parsePart = (hrs: string | undefined, mins: string, secs: string, ms: string) => {
-      const h = hrs ? parseInt(hrs.replace(':', ''), 10) : 0;
-      const min = parseInt(mins, 10);
-      const s = parseInt(secs, 10);
-      const milli = parseInt(ms.padEnd(3, '0'), 10);
-      return h * 3600 + min * 60 + s + milli / 1000;
-    };
+  let pending: { start: number; end: number; lines: string[] } | null = null;
 
-    const start = parsePart(m[1], m[2], m[3], m[4]);
-    const end = parsePart(m[5], m[6], m[7], m[8]);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
-    const text = cleanCaptionText(lines.slice(timeIndex + 1).join('\n'));
-    if (!text) continue;
-    const flat = text.replace(/\s+/g, ' ');
-    if (flat.length <= 160 && CLIENT_SUB_SPAM_RE.test(flat)) continue;
+  const commitCue = () => {
+    if (!pending) return;
+    const text = cleanCaptionText(pending.lines.join('\n'));
+    if (text && pending.end > pending.start) {
+      const flat = text.replace(/\s+/g, ' ');
+      if (!(flat.length <= 160 && CLIENT_SUB_SPAM_RE.test(flat))) {
+        cues.push({ start: pending.start, end: pending.end, text });
+      }
+    }
+    pending = null;
+  };
 
-    cues.push({ start, end, text });
+  // Parse line-by-line instead of splitting only on blank blocks. Some
+  // subtitle providers omit cue-separating blank lines; treating the whole
+  // remainder as one cue makes the first subtitle stay on screen forever.
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+    const line = lines[lineIndex].trim();
+    const match = line.match(timeRegex);
+
+    if (match) {
+      commitCue();
+      const start = parsePart(match[1], match[2], match[3], match[4]);
+      const end = parsePart(match[5], match[6], match[7], match[8]);
+      if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+        pending = { start, end, lines: [] };
+      }
+      continue;
+    }
+
+    if (!line) {
+      commitCue();
+      continue;
+    }
+
+    // Headers, NOTE blocks and styling metadata are not subtitle dialogue.
+    if (/^(?:WEBVTT|NOTE|STYLE|REGION)\b/i.test(line)) {
+      commitCue();
+      continue;
+    }
+
+    // Cue identifiers can appear between a cue's text and the next
+    // timestamp when a provider omits blank separators. Detect them by
+    // looking ahead, so they never get appended to the previous dialogue.
+    let nextNonEmptyIndex = lineIndex + 1;
+    while (nextNonEmptyIndex < lines.length && !lines[nextNonEmptyIndex].trim()) {
+      nextNonEmptyIndex++;
+    }
+    if (/^\d+$/.test(line) && nextNonEmptyIndex < lines.length && timeRegex.test(lines[nextNonEmptyIndex].trim())) {
+      commitCue();
+      continue;
+    }
+
+    if (pending) pending.lines.push(line);
   }
+  commitCue();
+
   cues.sort((a, b) => a.start - b.start || a.end - b.end);
-  return cues;
+
+  // A few providers duplicate the same cue as overlapping/near-touching
+  // entries. Collapse only exact duplicates whose time ranges overlap or
+  // touch; separate repeated dialogue later in the scene is preserved.
+  const normalized: ParsedCue[] = [];
+  for (const cue of cues) {
+    const previous = normalized[normalized.length - 1];
+    const sameText = previous && previous.text.replace(/\s+/g, ' ').trim() === cue.text.replace(/\s+/g, ' ').trim();
+    if (sameText && cue.start <= previous.end + 0.15) {
+      previous.end = Math.max(previous.end, cue.end);
+    } else {
+      normalized.push({ ...cue });
+    }
+  }
+
+  return normalized;
 }
 
 function getActiveCueTextAtTime(cues: ParsedCue[], effectiveTime: number): string | null {
@@ -767,17 +818,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const [activeCueText, setActiveCueText] = useState<string | null>(null);
   const [captionFontSize, setCaptionFontSize] = useState<'small' | 'medium' | 'large'>('medium');
   const preferredSubtitleLangRef = useRef<string | null>(null);
-
-  // Automatic subtitle timing offset (real-time audio speech alignment + preroll adaptation)
-  const [subtitleOffset, setSubtitleOffset] = useState<number>(0);
-  const subtitleOffsetRef = useRef<number>(0);
-  subtitleOffsetRef.current = subtitleOffset;
   const selectedCaptionIdRef = useRef<string>('off');
   selectedCaptionIdRef.current = selectedCaptionId;
+
+  // Subtitle cues always use the timestamps supplied by their subtitle source.
+  // No automatic or saved timing offset is applied by this player.
   const failedCaptionIdsRef = useRef<Set<string>>(new Set());
-  const subtitleSyncEngineRef = useRef<SubtitleAudioSyncEngine | null>(null);
-  const [syncToast, setSyncToast] = useState<string | null>(null);
-  const syncToastTimeoutRef = useRef<number | null>(null);
 
   // Menus & Dialogs
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
@@ -836,53 +882,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const [loadingSeasonEpisodes, setLoadingSeasonEpisodes] = useState(false);
   const [showEpisodesModal, setShowEpisodesModal] = useState(false);
 
-  const subtitleSyncStorageKey = useMemo(
-    () =>
-      buildSubtitleSyncStorageKey(
-        media.id,
-        isTV,
-        season,
-        episode,
-        streams[currentStreamIndex]?.provider || providerHint || 'auto'
-      ),
-    [media.id, isTV, season, episode, streams, currentStreamIndex, providerHint]
-  );
-
-  const nudgeSubtitleOffset = useCallback((deltaSec: number) => {
-    setSubtitleOffset((prev) => {
-      const next = Math.round((prev + deltaSec) * 20) / 20; // 0.05s precision
-      subtitleOffsetRef.current = next;
-      saveSubtitleOffset(subtitleSyncStorageKey, next);
-      subtitleSyncEngineRef.current?.setCurrentOffset(next);
-      setSyncToast(`Subtitle Sync: ${next > 0 ? `+${next.toFixed(1)}s (Delayed)` : next < 0 ? `${next.toFixed(1)}s (Earlier)` : '0.0s (Normal)'}`);
-      if (syncToastTimeoutRef.current) window.clearTimeout(syncToastTimeoutRef.current);
-      syncToastTimeoutRef.current = window.setTimeout(() => setSyncToast(null), 1800);
-      return next;
-    });
-  }, [subtitleSyncStorageKey]);
-
-  const resetSubtitleOffset = useCallback(() => {
-    setSubtitleOffset(0);
-    subtitleOffsetRef.current = 0;
-    saveSubtitleOffset(subtitleSyncStorageKey, 0);
-    subtitleSyncEngineRef.current?.setCurrentOffset(0);
-    setSyncToast('Subtitle Sync: Reset (0.0s)');
-    if (syncToastTimeoutRef.current) window.clearTimeout(syncToastTimeoutRef.current);
-    syncToastTimeoutRef.current = window.setTimeout(() => setSyncToast(null), 1800);
-  }, [subtitleSyncStorageKey]);
-
-  // Reset failed caption cache & restore saved offset when switching stream/episode
+  // Clear failed-track state when the active episode or stream changes.
   useEffect(() => {
     failedCaptionIdsRef.current.clear();
-    const saved = loadSavedSubtitleOffset(subtitleSyncStorageKey);
-    if (saved !== null) {
-      setSubtitleOffset(saved);
-      subtitleSyncEngineRef.current?.setCurrentOffset(saved);
-    } else {
-      setSubtitleOffset(0);
-      subtitleSyncEngineRef.current?.setCurrentOffset(0);
-    }
-  }, [subtitleSyncStorageKey]);
+  }, [activeEpisodeKey, currentStreamIndex]);
 
   useEffect(() => {
     setModalSeason(season);
@@ -2154,7 +2157,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       isSeekingMainRef.current = true;
       lastSeekAtRef.current = Date.now();
       lastProgressAt = Date.now();
-      subtitleSyncEngineRef.current?.resumeIfNeeded();
       clearSeekRecoveryTimers();
       // Pause preview HLS contention while main stream seeks
       if (previewHlsRef.current) {
@@ -2304,7 +2306,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if (video.videoHeight > 0) {
         setDetectedHeight(video.videoHeight);
       }
-      subtitleSyncEngineRef.current?.resumeIfNeeded();
       tryApplyDesiredSeek();
       ensureInitialContinueWatchingEntry();
     };
@@ -2721,89 +2722,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     };
   }, [selectedCaptionId, captionsList]);
 
-  // ---------- Behind-the-Scenes Real-Time Audio Speech/Music Subtitle Auto-Sync ----------
-  useEffect(() => {
-    const engine = subtitleSyncEngineRef.current || new SubtitleAudioSyncEngine();
-    subtitleSyncEngineRef.current = engine;
-    return () => {
-      engine.dispose();
-      subtitleSyncEngineRef.current = null;
-    };
-  }, []);
+  // ---------- Exact Source-Timestamp Caption Sync (No Offset Adjustment) ----------
 
-  useEffect(() => {
-    const engine = subtitleSyncEngineRef.current;
-    if (!engine) return;
-    engine.resetHistory();
-    engine.setCurrentOffset(subtitleOffsetRef.current);
-  }, [subtitleSyncStorageKey]);
-
-  useEffect(() => {
-    const engine = subtitleSyncEngineRef.current;
-    if (!engine) return;
-    engine.setCues(captionCues);
-    engine.setCurrentOffset(subtitleOffsetRef.current);
-  }, [captionCues]);
-
-  useEffect(() => {
-    subtitleSyncEngineRef.current?.setCurrentOffset(subtitleOffset);
-  }, [subtitleOffset]);
-
-  useEffect(() => {
-    const engine = subtitleSyncEngineRef.current;
-    const video = videoRef.current;
-    if (!engine || !video) return;
-    if (selectedCaptionId === 'off' || selectedCaptionId.startsWith('hls-sub-') || isPrerollActive) {
-      return;
-    }
-
-    const intervalMs = typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite') ? 110 : 55;
-
-    // Rewind/seek guard: keep the subtitle offset frozen at its current value while
-    // the user rewinds or seeks, and only re-correct after playback has been stable.
-    let lastVideoTime = video.currentTime;
-    let stableSinceMs = performance.now();
-
-    const timer = window.setInterval(() => {
-      const stats = engine.sample(video);
-      const nowMs = performance.now();
-      const t = video.currentTime;
-
-      // Detect rewinds/seeks (time jumps or the element is mid-seek): freeze the offset.
-      if (video.seeking || Math.abs(t - lastVideoTime) > 0.5) {
-        stableSinceMs = nowMs;
-      }
-      lastVideoTime = t;
-
-      // Require ~2.5s of continuous, non-seeked playback before auto-correcting again
-      // so the offset stays frozen while rewinding/fast-forwarding instead of
-      // chasing garbage from a half-filled correlation window.
-      if (nowMs - stableSinceMs < 2500) return;
-
-      if (captionCues.length >= 3 && stats.audioActive && !video.paused && !video.muted) {
-        const result = engine.computeBestOffset();
-        // Only move the offset when the match is extremely confident (near-certain).
-        // Anything less and the offset stays exactly where it is (0 or its saved value).
-        if (result && result.confidence >= 0.75 && engine.isLocked()) {
-          setSubtitleOffset((prev) => {
-            if (Math.abs(result.offset - prev) < 0.02) return prev;
-            saveSubtitleOffset(subtitleSyncStorageKey, result.offset);
-            return result.offset;
-          });
-        } else if (result) {
-          // Rejected as not-100%-certain: snap the engine back to the applied offset
-          // so its internal state never drifts away from what's actually on screen.
-          engine.setCurrentOffset(subtitleOffsetRef.current);
-        }
-      }
-    }, intervalMs);
-
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [selectedCaptionId, captionCues, isPrerollActive, subtitleSyncStorageKey]);
-
-  // ---------- High-Precision 0 ms Display-Frame Caption Sync (External + Embedded HLS + Offset) ----------
   const syncActiveMovieCue = useCallback(() => {
     if (isPrerollActiveRef.current || selectedCaptionId === 'off') {
       setActiveCueText(null);
@@ -2822,27 +2742,45 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       const selectedCap = captionsList.find((c) => c.id === selectedCaptionId);
       let activeLines: string[] = [];
 
-      // Find the matching textTrack by label/lang or fallback to active index
+      // Match the exact selected HLS caption first. Avoid silently choosing a
+      // different English track just because it appears first in textTracks.
       let matchedTrack: TextTrack | null = null;
-      if (selectedCap) {
+      const selectedLabel = (selectedCap?.label || '').trim().toLowerCase();
+      const selectedLang = (selectedCap?.lang || 'en').trim().toLowerCase();
+
+      if (selectedLabel) {
         for (let i = 0; i < tracks.length; i++) {
-          const t = tracks[i];
-          const tLang = (t.language || '').toLowerCase();
-          const tLabel = (t.label || '').toLowerCase();
-          const cLabel = (selectedCap.label || '').toLowerCase();
-          if (tLabel && (cLabel.includes(tLabel) || tLabel.includes(cLabel))) {
-            matchedTrack = t;
+          const trackLabel = (tracks[i].label || '').trim().toLowerCase();
+          if (trackLabel && (trackLabel === selectedLabel || selectedLabel.includes(trackLabel) || trackLabel.includes(selectedLabel))) {
+            matchedTrack = tracks[i];
             break;
-          }
-          if (!matchedTrack && (tLang.startsWith('en') || tLabel.includes('english'))) {
-            matchedTrack = t;
           }
         }
       }
+
       if (!matchedTrack && Number.isFinite(targetIdx) && tracks[targetIdx]) {
-        matchedTrack = tracks[targetIdx];
+        const indexedTrack = tracks[targetIdx];
+        const indexedLang = (indexedTrack.language || '').toLowerCase();
+        if (!indexedLang || indexedLang === selectedLang || indexedLang.startsWith(selectedLang)) {
+          matchedTrack = indexedTrack;
+        }
       }
-      if (!matchedTrack) matchedTrack = tracks[0] || null;
+
+      if (!matchedTrack) {
+        for (let i = 0; i < tracks.length; i++) {
+          const trackLang = (tracks[i].language || '').toLowerCase();
+          if (trackLang === selectedLang || trackLang.startsWith(selectedLang)) {
+            matchedTrack = tracks[i];
+            break;
+          }
+        }
+      }
+      // Never fall back to an unrelated track: that can make an old or
+      // different subtitle stream appear to repeat the same line.
+      if (!matchedTrack) {
+        setActiveCueText(null);
+        return;
+      }
 
       for (let i = 0; i < tracks.length; i++) {
         if (tracks[i] === matchedTrack) {
@@ -2856,6 +2794,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         const rawLines: string[] = [];
         for (let j = 0; j < matchedTrack.activeCues.length; j++) {
           const cue = matchedTrack.activeCues[j] as VTTCue;
+          const now = video.currentTime;
+          if (now < cue.startTime || now >= cue.endTime) continue;
           const cleaned = cleanCaptionText(cue.text || '');
           if (cleaned) {
             for (const line of cleaned.split('\n')) {
@@ -2871,15 +2811,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     }
 
     if (captionCues.length > 0) {
-      const effectiveTime = video.currentTime - subtitleOffsetRef.current;
-      const nextText = getActiveCueTextAtTime(captionCues, effectiveTime);
+      const nextText = getActiveCueTextAtTime(captionCues, video.currentTime);
       setActiveCueText((prev) => (prev === nextText ? prev : nextText));
     } else {
       setActiveCueText(null);
     }
   }, [selectedCaptionId, captionCues, captionsList]);
 
-  // Continuous requestAnimationFrame 0 ms sync loop + instant seek/offset updates (no React re-render unless text changes)
+  // Continuous requestAnimationFrame sync loop (no React re-render unless text changes)
   useEffect(() => {
     syncActiveMovieCue();
     if (selectedCaptionId === 'off' || isPrerollActive) return;
@@ -2949,7 +2888,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         }
       }
     };
-  }, [syncActiveMovieCue, selectedCaptionId, isPrerollActive, subtitleOffset]);
+  }, [syncActiveMovieCue, selectedCaptionId, isPrerollActive]);
 
   // ---------- Sync Current Time with Caption Cues & Continue Watching ----------
   const handleTimeUpdate = () => {
@@ -3247,7 +3186,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       setSelectedCaptionId('off');
       preferredSubtitleLangRef.current = 'off';
     } else if (captionsList.length > 0) {
-      subtitleSyncEngineRef.current?.resumeIfNeeded();
       const en =
         captionsList.find((c) => /^(en|eng|english)$/i.test(c.lang || '') || /english/i.test(c.label || '')) ||
         captionsList[0];
@@ -4216,7 +4154,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             }
             hasUserPausedRef.current = false;
             setIsPlaying(true);
-            subtitleSyncEngineRef.current?.resumeIfNeeded();
           }}
           onPause={handlePause}
           onEnded={() => {
@@ -4446,14 +4383,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             >
               Start over
             </button>
-          </div>
-        )}
-
-        {/* Subtitle Sync Offset Feedback Toast */}
-        {syncToast && (
-          <div className="absolute top-20 left-1/2 -translate-x-1/2 z-40 bg-black/85 backdrop-blur-md rounded-full px-4 py-2 border border-white/20 text-xs font-semibold text-amber-300 shadow-2xl flex items-center gap-2 pointer-events-none animate-in fade-in zoom-in-95 duration-150">
-            <Subtitles className="w-3.5 h-3.5 text-white/80" />
-            <span>{syncToast}</span>
           </div>
         )}
 
@@ -4890,13 +4819,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   {selectedCaptionId !== 'off' && (
                     <div className="mx-1 mb-2 p-2 rounded-xl bg-white/[0.07] border border-white/10 space-y-1.5 shrink-0">
                       <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-medium text-white/80">Timing Sync</span>
-                        <span className={`font-semibold ${subtitleOffset !== 0 ? 'text-amber-300' : 'text-white/60'}`}>
-                          {subtitleOffset > 0 ? `+${subtitleOffset.toFixed(1)}s (Delayed)` : subtitleOffset < 0 ? `${subtitleOffset.toFixed(1)}s (Earlier)` : '0.0s (In Sync)'}
-                        </span>
+                        <span className="font-medium text-white/80">Subtitle Timing</span>
+                        <span className="font-semibold text-white/60">Original timestamps</span>
                       </div>
                       <p className="text-[10px] text-white/40 text-center">
-                        Auto-sync active: subtitles adjust automatically to dialogue
+                        Automatic timing changes are disabled. The player uses the subtitle file's timestamps as provided.
                       </p>
                     </div>
                   )}
@@ -4922,7 +4849,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                         key={cap.id}
                         type="button"
                         onClick={() => {
-                          subtitleSyncEngineRef.current?.resumeIfNeeded();
                           setSelectedCaptionId(cap.id);
                           preferredSubtitleLangRef.current = cap.lang || 'en';
                           setShowCaptionsMenu(false);
