@@ -298,9 +298,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               {/* Results list */}
               <div ref={listRef} className="max-h-[56vh] overflow-y-auto p-2 space-y-2.5">
                 {grouped.length === 0 ? (
-                  <div className="py-12 text-center text-sm text-[var(--muted-foreground)]">
+                  <motion.div
+                    key="cmd-empty"
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.18 }}
+                    className="py-12 text-center text-sm text-[var(--muted-foreground)]"
+                  >
                     Nothing matched &ldquo;{query}&rdquo;
-                  </div>
+                  </motion.div>
                 ) : (
                   grouped.map(([group, entries]) => (
                     <div key={group} className="space-y-0.5">
@@ -311,9 +317,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                         const isActive = flatIndex === activeIndex;
                         const Icon = item.icon;
                         return (
-                          <button
+                          <motion.button
                             key={item.id}
                             type="button"
+                            initial={{ opacity: 0, y: 5 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{
+                              duration: 0.14,
+                              delay: Math.min(flatIndex, 6) * 0.014,
+                              ease: [0.22, 1, 0.36, 1],
+                            }}
                             onMouseEnter={() => setActiveIndex(flatIndex)}
                             onClick={item.onSelect}
                             className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-xl text-left transition-colors duration-100 cursor-pointer ${
@@ -349,12 +362,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                                 </p>
                               )}
                             </div>
-                            <ArrowRight
-                              className={`w-3.5 h-3.5 shrink-0 text-[var(--brand-blue)] transition-opacity ${
-                                isActive ? 'opacity-100' : 'opacity-0'
-                              }`}
-                            />
-                          </button>
+                            <motion.span
+                              aria-hidden="true"
+                              animate={{ x: isActive ? 0 : -4, opacity: isActive ? 1 : 0 }}
+                              transition={snappySpring}
+                              className="shrink-0 text-[var(--brand-blue)]"
+                            >
+                              <ArrowRight className="w-3.5 h-3.5" />
+                            </motion.span>
+                          </motion.button>
                         );
                       })}
                     </div>

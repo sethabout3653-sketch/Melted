@@ -16,6 +16,9 @@ import { popoverVariants, frostIconSwap } from '../utils/animations';
 import { Separator } from './ui/separator';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
+import { NumberTicker } from './magicui/number-ticker';
+import { BorderBeam } from './magicui/border-beam';
+import { snappySpring } from '../utils/animations';
 
 interface BatteryManagerLike extends EventTarget {
   charging: boolean;
@@ -322,8 +325,9 @@ export const DeviceStatusWidget: React.FC<{ placement?: 'bottom-right' | 'top-le
         {battery && BatteryIcon && (
           <span className="flex items-center gap-1 pl-2 border-l border-black/[0.08] dark:border-white/[0.1]">
             <BatteryIcon className={`w-4 h-4 shrink-0 ${batteryColorClass}`} />
-            <span className={battery.level <= 20 && !battery.charging ? 'text-rose-500 font-semibold' : ''}>
-              {battery.level}%
+            <span className={`inline-flex items-baseline ${battery.level <= 20 && !battery.charging ? 'text-rose-500 font-semibold' : ''}`}>
+              <NumberTicker value={battery.level} />
+              <span>%</span>
             </span>
           </span>
         )}
@@ -342,8 +346,9 @@ export const DeviceStatusWidget: React.FC<{ placement?: 'bottom-right' | 'top-le
               placement === 'top-left'
                 ? 'bottom-full left-0 mb-2 origin-bottom-left'
                 : 'top-full right-0 mt-2 origin-top-right'
-            } w-72 p-4 rounded-xl border border-[var(--border)] bg-[var(--popover)] shadow-xl z-[120] space-y-4`}
+            } w-72 p-4 rounded-xl border border-[var(--border)] bg-[var(--popover)] shadow-xl z-[120] space-y-4 overflow-hidden`}
           >
+            <BorderBeam size={90} duration={7} borderWidth={1} />
             {/* Header: Clock & Date */}
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -376,8 +381,9 @@ export const DeviceStatusWidget: React.FC<{ placement?: 'bottom-right' | 'top-le
                     </div>
                   </div>
                 </div>
-                <span className="text-sm font-semibold tabular-nums text-zinc-950 dark:text-white shrink-0">
-                  {battery.level}%
+                <span className="text-sm font-semibold tabular-nums text-zinc-950 dark:text-white shrink-0 inline-flex items-baseline">
+                  <NumberTicker value={battery.level} />
+                  <span>%</span>
                 </span>
               </div>
             )}
@@ -401,17 +407,45 @@ export const DeviceStatusWidget: React.FC<{ placement?: 'bottom-right' | 'top-le
                 )}
               </div>
 
+              {/* Active timer progress */}
+              <AnimatePresence initial={false}>
+                {hasActiveTimer && (
+                  <motion.div
+                    key="timer-progress"
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={{ duration: 0.2 }}
+                    className="overflow-hidden"
+                  >
+                    <div className="h-1.5 w-full rounded-full bg-black/[0.07] dark:bg-white/[0.1] overflow-hidden">
+                      <motion.div
+                        className={`h-full w-full origin-left rounded-full ${
+                          timerDone ? 'bg-amber-500' : 'bg-[var(--brand-blue)]'
+                        }`}
+                        initial={false}
+                        animate={{ scaleX: 1 - Math.max(0, Math.min(1, timerRemaining / Math.max(1, timerDuration))) }}
+                        transition={{ type: 'spring', stiffness: 160, damping: 28, mass: 0.6 }}
+                      />
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
               {/* Quick preset buttons */}
               <div className="grid grid-cols-5 gap-1.5">
                 {PRESETS.map((p) => (
-                  <button
+                  <motion.button
                     key={p.label}
                     type="button"
+                    whileHover={{ y: -1 }}
+                    whileTap={{ scale: 0.94 }}
+                    transition={snappySpring}
                     onClick={() => startTimer(p.seconds)}
                     className="h-8 rounded-lg border border-[var(--border)] bg-[var(--secondary)]/60 hover:bg-[var(--accent)] hover:border-[var(--brand-blue)]/40 text-xs font-medium text-[var(--foreground)] cursor-pointer transition-colors"
                   >
                     {p.label}
-                  </button>
+                  </motion.button>
                 ))}
               </div>
 

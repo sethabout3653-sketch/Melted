@@ -148,7 +148,8 @@ export const GameCard: React.FC<GameCardProps> = React.memo(({
         {/* Favorite toggle with tactile spring bounce */}
         <motion.button
           type="button"
-          whileTap={{ scale: 0.78 }}
+          whileTap={{ scale: 0.8 }}
+          transition={{ type: 'spring', stiffness: 520, damping: 22, mass: 0.45 }}
           onClick={(e) => {
             e.stopPropagation();
             onToggleFavorite(game.id);
@@ -161,7 +162,7 @@ export const GameCard: React.FC<GameCardProps> = React.memo(({
           }`}
           title={isFavorite ? 'Remove from saved' : 'Save game'}
         >
-          <Heart className={`w-3.5 h-3.5 transition-transform duration-150 ${isFavorite ? 'fill-current scale-110' : ''}`} />
+          <Heart className={`w-3.5 h-3.5 transition-colors duration-150 ${isFavorite ? 'fill-current' : ''}`} />
         </motion.button>
 
         {/* Smooth hover play overlay with springy center pop */}

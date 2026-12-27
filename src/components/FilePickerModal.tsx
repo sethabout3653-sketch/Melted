@@ -278,9 +278,11 @@ export const FilePickerModal: React.FC<FilePickerModalProps> = ({
 
                   <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
                     {FOLDER_FILTERS.map((f) => (
-                      <button
+                      <motion.button
                         key={f.id}
                         type="button"
+                        whileTap={{ scale: 0.95 }}
+                        transition={{ type: 'spring', stiffness: 520, damping: 32, mass: 0.5 }}
                         onClick={() => setFolderFilter(f.id)}
                         className={`px-3 py-1.5 rounded-xl text-xs font-medium shrink-0 transition-colors cursor-pointer ${
                           folderFilter === f.id
@@ -289,7 +291,7 @@ export const FilePickerModal: React.FC<FilePickerModalProps> = ({
                         }`}
                       >
                         {f.label}
-                      </button>
+                      </motion.button>
                     ))}
                   </div>
 
@@ -317,9 +319,11 @@ export const FilePickerModal: React.FC<FilePickerModalProps> = ({
                       {filteredEntries.map((entry) => {
                         const isSelected = selectedIds.includes(entry.id);
                         return (
-                          <button
+                          <motion.button
                             key={entry.id}
                             type="button"
+                            whileTap={{ scale: 0.98 }}
+                            transition={{ type: 'spring', stiffness: 480, damping: 32, mass: 0.5 }}
                             onClick={() => toggleSelect(entry.id)}
                             className={`text-left group p-3 rounded-2xl border transition-all cursor-pointer flex items-center gap-3 ${
                               isSelected
@@ -334,16 +338,31 @@ export const FilePickerModal: React.FC<FilePickerModalProps> = ({
                                 {formatBytes(entry.size)}
                               </p>
                             </div>
-                            <div
+                            <motion.div
+                              animate={{ scale: isSelected ? 1 : 0.9 }}
+                              transition={{ type: 'spring', stiffness: 560, damping: 26, mass: 0.45 }}
                               className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
                                 isSelected
                                   ? 'bg-[var(--brand-blue)] border-[var(--brand-blue)] text-white'
                                   : 'border-zinc-300 dark:border-zinc-600 bg-transparent'
                               }`}
                             >
-                              {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                            </div>
-                          </button>
+                              <AnimatePresence initial={false}>
+                                {isSelected && (
+                                  <motion.span
+                                    key="check"
+                                    initial={{ scale: 0, opacity: 0 }}
+                                    animate={{ scale: 1, opacity: 1 }}
+                                    exit={{ scale: 0, opacity: 0 }}
+                                    transition={{ type: 'spring', stiffness: 600, damping: 24, mass: 0.4 }}
+                                    className="flex items-center justify-center"
+                                  >
+                                    <Check className="w-3 h-3 stroke-[3]" />
+                                  </motion.span>
+                                )}
+                              </AnimatePresence>
+                            </motion.div>
+                          </motion.button>
                         );
                       })}
                     </div>
@@ -367,9 +386,13 @@ export const FilePickerModal: React.FC<FilePickerModalProps> = ({
                       : 'border-black/[0.12] dark:border-white/[0.12] bg-black/[0.02] dark:bg-white/[0.02]'
                   }`}
                 >
-                  <div className="w-14 h-14 rounded-2xl bg-[var(--brand-blue)]/15 text-[var(--brand-blue)] flex items-center justify-center mb-4">
+                  <motion.div
+                    animate={{ y: dragActive ? -5 : 0, scale: dragActive ? 1.06 : 1 }}
+                    transition={{ type: 'spring', stiffness: 420, damping: 24, mass: 0.5 }}
+                    className="w-14 h-14 rounded-2xl bg-[var(--brand-blue)]/15 text-[var(--brand-blue)] flex items-center justify-center mb-4"
+                  >
                     <Upload className="w-7 h-7" />
-                  </div>
+                  </motion.div>
                   <h4 className="text-zinc-950 dark:text-white font-semibold text-base mb-1">
                     Upload from Real File Explorer
                   </h4>

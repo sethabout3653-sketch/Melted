@@ -173,16 +173,24 @@ export const WindowsContextMenu: React.FC<WindowsContextMenuProps> = ({ menu, on
             }
             const Icon = item.icon;
             return (
-              <button
+              <motion.button
                 key={item.id}
                 type="button"
                 role="menuitem"
                 disabled={item.disabled}
+                initial={{ opacity: 0, y: -2 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{
+                  duration: 0.1,
+                  delay: Math.min(idx, 6) * 0.012,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                whileTap={{ scale: 0.97 }}
                 onClick={() => {
                   onClose();
                   item.onSelect?.();
                 }}
-                className={`w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg text-[12.5px] font-medium transition-colors cursor-pointer text-left disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap ${
+                className={`group/menu-item w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg text-[12.5px] font-medium transition-colors cursor-pointer text-left disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap ${
                   item.danger
                     ? 'text-rose-600 dark:text-rose-400 hover:bg-rose-500/12'
                     : 'text-zinc-800 dark:text-zinc-100 hover:bg-[var(--brand-blue)] hover:text-white'
@@ -190,7 +198,7 @@ export const WindowsContextMenu: React.FC<WindowsContextMenuProps> = ({ menu, on
               >
                 <span className="flex items-center gap-2.5 min-w-0">
                   {Icon ? (
-                    <Icon className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                    <Icon className="w-3.5 h-3.5 shrink-0 opacity-80 transition-transform duration-150 group-hover/menu-item:scale-110" />
                   ) : (
                     <span className="w-3.5 h-3.5 shrink-0" />
                   )}
@@ -201,7 +209,7 @@ export const WindowsContextMenu: React.FC<WindowsContextMenuProps> = ({ menu, on
                     {item.shortcut}
                   </span>
                 )}
-              </button>
+              </motion.button>
             );
           })}
         </motion.div>

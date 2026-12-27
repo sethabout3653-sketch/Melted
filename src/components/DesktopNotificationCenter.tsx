@@ -266,6 +266,7 @@ const DesktopToastCard: React.FC<{
       initial={{ opacity: 0, x: 24, y: 10, scale: 0.96 }}
       animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
       exit={{ opacity: 0, x: 24, scale: 0.96 }}
+      whileHover={{ y: -2 }}
       transition={{ duration: 0.2, ease: smoothEase }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
@@ -310,15 +311,17 @@ const DesktopToastCard: React.FC<{
                 {item.title}
               </div>
             </div>
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.88 }}
+              transition={{ type: 'spring', stiffness: 520, damping: 28, mass: 0.4 }}
               onClick={handleDismiss}
               aria-label="Dismiss notification"
               title="Dismiss"
               className="w-6 h-6 -mr-1 -mt-0.5 rounded-md flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
             >
               <X className="w-3.5 h-3.5" />
-            </button>
+            </motion.button>
           </div>
 
           {item.message ? (

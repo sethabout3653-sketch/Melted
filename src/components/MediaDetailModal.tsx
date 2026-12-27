@@ -624,24 +624,29 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                     const key = `${src.source_id}-${src.type}-${src.region}`;
                     if (href) {
                       return (
-                        <a
+                        <motion.a
                           key={key}
                           href={href}
                           target="_blank"
                           rel="noopener noreferrer"
+                          whileHover={{ y: -2, scale: 1.02 }}
+                          whileTap={{ scale: 0.97 }}
+                          transition={{ type: 'spring', stiffness: 480, damping: 30, mass: 0.5 }}
                           className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 hover:border-white/25 transition-colors cursor-pointer"
                         >
                           {inner}
-                        </a>
+                        </motion.a>
                       );
                     }
                     return (
-                      <div
+                      <motion.div
                         key={key}
+                        whileHover={{ y: -2, scale: 1.02 }}
+                        transition={{ type: 'spring', stiffness: 480, damping: 30, mass: 0.5 }}
                         className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/5 border border-white/10"
                       >
                         {inner}
-                      </div>
+                      </motion.div>
                     );
                   })}
                 </div>

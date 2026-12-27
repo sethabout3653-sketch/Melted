@@ -7,6 +7,7 @@ import { Switch } from './ui/switch';
 import { Separator } from './ui/separator';
 import { Button } from './ui/button';
 import { GooeyTabs } from './animata';
+import { BorderBeam } from './magicui/border-beam';
 
 interface StartupTabConfigModalProps {
   isOpen: boolean;
@@ -73,6 +74,7 @@ export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
             exit="exit"
             className="relative w-full max-w-lg rounded-xl border border-[var(--border)] bg-[var(--background)] shadow-2xl p-6 text-[var(--foreground)] overflow-hidden flex flex-col max-h-[90vh]"
           >
+            <BorderBeam size={140} duration={8} borderWidth={1.25} />
             <div className="flex items-center gap-3 pb-4">
               <div className="w-10 h-10 rounded-xl bg-[var(--accent)] border border-[var(--brand-blue)]/25 flex items-center justify-center text-[var(--brand-blue)] shrink-0">
                 <Sliders className="w-5 h-5" />
@@ -140,7 +142,7 @@ export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
                     const isEnabled = !disabledTabs.includes(id);
                     const isDefault = defaultTab === id;
                     return (
-                      <div
+                      <motion.div
                         key={`filter-${id}`}
                         onClick={() => !isDefault && toggleTabFilter(id)}
                         className={`flex items-center justify-between px-3.5 py-3 transition-colors ${
@@ -152,9 +154,16 @@ export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
                         }`}
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-8 h-8 rounded-lg bg-[var(--secondary)] text-[var(--foreground)] flex items-center justify-center shrink-0">
+                          <motion.div
+                            animate={{
+                              scale: isEnabled ? 1 : 0.92,
+                              opacity: isEnabled ? 1 : 0.6,
+                            }}
+                            transition={popSpring}
+                            className="w-8 h-8 rounded-lg bg-[var(--secondary)] text-[var(--foreground)] flex items-center justify-center shrink-0"
+                          >
                             <Icon className="w-4 h-4" />
-                          </div>
+                          </motion.div>
                           <div className="min-w-0">
                             <div className="text-sm font-medium text-[var(--foreground)] flex items-center gap-2">
                               <span>{label}</span>
@@ -175,7 +184,7 @@ export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
                             aria-label={`Toggle ${label} tab`}
                           />
                         </div>
-                      </div>
+                      </motion.div>
                     );
                   })}
                 </div>

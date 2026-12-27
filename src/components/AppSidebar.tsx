@@ -209,12 +209,13 @@ export const DesktopSidebar: React.FC<NavigationProps> = React.memo((props) => {
               const isActive = currentTab === id && !(id === 'games' && showFavoritesOnly);
               const isLocked = lockedTabs.includes(id) && (isModerator || isAdmin || isHeadAdmin);
               return (
-                <button
+                <motion.button
                   key={id}
                   type="button"
+                  whileTap={{ scale: 0.98 }}
                   onClick={() => onTabChange(id)}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`relative w-full h-9 px-2.5 rounded-lg flex items-center gap-2.5 text-[13px] transition-colors duration-150 cursor-pointer text-left active:scale-[0.98] ${
+                  className={`relative w-full h-9 px-2.5 rounded-lg flex items-center gap-2.5 text-[13px] transition-colors duration-150 cursor-pointer text-left ${
                     isActive
                       ? 'text-[var(--foreground)] font-semibold'
                       : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)]/60 font-medium'
@@ -228,11 +229,17 @@ export const DesktopSidebar: React.FC<NavigationProps> = React.memo((props) => {
                       className="absolute inset-0 rounded-lg bg-[var(--accent)] border border-[var(--brand-blue)]/20"
                     />
                   )}
-                  <Icon
-                    className={`relative z-10 w-4 h-4 shrink-0 transition-colors duration-150 ${
-                      isActive ? 'text-[var(--brand-blue)]' : 'text-[var(--muted-foreground)]'
-                    }`}
-                  />
+                  <motion.span
+                    animate={{ scale: isActive ? 1.06 : 1 }}
+                    transition={{ type: 'spring', stiffness: 480, damping: 24, mass: 0.45 }}
+                    className="relative z-10 flex shrink-0 items-center justify-center"
+                  >
+                    <Icon
+                      className={`w-4 h-4 transition-colors duration-150 ${
+                        isActive ? 'text-[var(--brand-blue)]' : 'text-[var(--muted-foreground)]'
+                      }`}
+                    />
+                  </motion.span>
                   <span className="relative z-10 truncate flex-1">
                     {id === 'mod' && (isHeadAdmin || isAdmin) ? 'Admin' : label}
                   </span>
@@ -247,7 +254,7 @@ export const DesktopSidebar: React.FC<NavigationProps> = React.memo((props) => {
                   {(id === 'mod' || id === 'ranks') && isHeadAdmin && (
                     <Crown className="relative z-10 w-3 h-3 text-amber-500 shrink-0" />
                   )}
-                </button>
+                </motion.button>
               );
             })}
           </nav>
