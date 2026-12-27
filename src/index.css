@@ -1547,6 +1547,48 @@ html.perf-lite .shadow-xl {
   will-change: transform;
 }
 
+/* ---- Frosted motion system: ambient crystals & edge refraction (compositor-only) ---- */
+
+/* Ice crystal drift: falls with a lateral drift and a gentle sway — never linear-lockstep */
+@keyframes frostParticleDrift {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0;
+  }
+  8% {
+    opacity: var(--p-opacity, 0.5);
+  }
+  50% {
+    transform: translate3d(calc(var(--p-drift, 30px) * 0.5 + var(--p-sway, 12px)), 55vh, 0);
+  }
+  92% {
+    opacity: var(--p-opacity, 0.5);
+  }
+  100% {
+    transform: translate3d(var(--p-drift, 30px), 112vh, 0);
+    opacity: 0;
+  }
+}
+
+/* Edge beams: a sliver of light traveling along a frosted panel rim */
+@keyframes frostBeamEdge {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(260%, 0, 0);
+  }
+}
+
+@keyframes frostBeamSideV {
+  0% {
+    transform: translate3d(0, -100%, 0);
+  }
+  100% {
+    transform: translate3d(0, 260%, 0);
+  }
+}
+
 @keyframes frostShinyText {
   0%, 90%, 100% {
     background-position: calc(-100% - var(--shiny-width, 110px)) 0;

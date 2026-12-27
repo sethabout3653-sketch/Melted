@@ -12,3 +12,5 @@ export { Lens } from './lens';
 export { FlipWords } from './flip-words';
 export { FocusCards, type FocusCardItem } from './focus-cards';
 export { HoverEffect, type HoverEffectItem } from './card-hover-effect';
+export { FrostGlassCard } from './frost-glass-card';
+export { FrostParticles } from './frost-particles';

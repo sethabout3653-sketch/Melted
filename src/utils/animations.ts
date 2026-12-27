@@ -9,6 +9,9 @@ export const frostExitEase = [0.4, 0, 0.7, 1] as const;
 // Gentle velvety ease for cinematic media fades
 export const cinemaEase = [0.22, 1, 0.36, 1] as const;
 
+// Soft "refraction" curve — a barely-perceptible settle that reads as glass flexing
+export const frostRefractionEase = [0.16, 1, 0.3, 1] as const;
+
 // Unified alias
 export const smoothEase = glacialEase;
 
@@ -44,6 +47,57 @@ export const driftSpring: Transition = {
   mass: 0.9,
 };
 
+// ---------------------------------------------------------------------------
+// Frosted motion vocabulary — organic, glass-weighted springs.
+// These add a touch of settle/oversoot so movement reads as physical glass
+// rather than a linear, robotic tween. All are compositor-only (transform/opacity).
+// ---------------------------------------------------------------------------
+
+// Signature frosted spring: a whisper of overshoot, like ice settling on a table.
+export const frostSpring: Transition = {
+  type: 'spring',
+  stiffness: 300,
+  damping: 24,
+  mass: 0.9,
+  restDelta: 0.001,
+};
+
+// Heavier, slower frosted spring for large panels and modals (weighty glass).
+export const frostHeavySpring: Transition = {
+  type: 'spring',
+  stiffness: 220,
+  damping: 26,
+  mass: 1.1,
+  restDelta: 0.001,
+};
+
+// Light, quick frosted spring for chips, badges, and small controls.
+export const frostLightSpring: Transition = {
+  type: 'spring',
+  stiffness: 420,
+  damping: 30,
+  mass: 0.5,
+  restDelta: 0.001,
+};
+
+// Silky, near-zero-overshoot glide for sheens, shimmer sweeps, and light refraction.
+export const frostSheenSpring: Transition = {
+  type: 'spring',
+  stiffness: 180,
+  damping: 30,
+  mass: 0.7,
+  restDelta: 0.002,
+};
+
+// Ambient drift spring — very soft, for floating frost particles and idle motion.
+export const frostDriftSpring: Transition = {
+  type: 'spring',
+  stiffness: 120,
+  damping: 22,
+  mass: 1.2,
+  restDelta: 0.004,
+};
+
 export const hoverTransition: Transition = {
   type: 'tween',
   duration: 0.2,
@@ -54,6 +108,13 @@ export const cardHover = {
   scale: 1.016,
   y: -3,
   transition: hoverTransition,
+};
+
+// Frosted card hover — a touch more lift + a hint of tilt for a "glass slab" feel.
+export const frostCardHover = {
+  scale: 1.02,
+  y: -4,
+  transition: frostLightSpring,
 };
 
 export const entryVariants: Variants = {
@@ -308,3 +369,159 @@ export const tabTransitionsByView: Record<string, Variants> = {
 export function getTabTransition(tab: string): Variants {
   return tabTransitionsByView[tab] || directionalTabVariants;
 }
+
+// ---------------------------------------------------------------------------
+// Frosted glass variants — organic entrance/exit motion tuned for glass panels.
+// ---------------------------------------------------------------------------
+
+// Frosted card entrance: rises like a pane of glass catching light, with a whisper of settle.
+export const frostCardIn: Variants = {
+  hidden: { opacity: 0, y: 16, scale: 0.97 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    scale: 1,
+    transition: frostSpring,
+  },
+  exit: {
+    opacity: 0,
+    y: 8,
+    scale: 0.985,
+    transition: { duration: 0.16, ease: frostExitEase },
+  },
+};
+
+// Frosted staggered grid — cards cascade in like frost crystals forming.
+export const frostGridContainer: Variants = {
+  hidden: { opacity: 0 },
+  visible: {
+    opacity: 1,
+    transition: {
+      staggerChildren: 0.035,
+      delayChildren: 0.02,
+    },
+  },
+};
+
+export const frostGridItem: Variants = {
+  hidden: { opacity: 0, y: 14, scale: 0.975 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    scale: 1,
+    transition: frostSpring,
+  },
+};
+
+// Frosted modal — a weighty glass slab dropping into place with a soft landing.
+export const frostModalVariants: Variants = {
+  hidden: { opacity: 0, scale: 0.94, y: 20 },
+  visible: {
+    opacity: 1,
+    scale: 1,
+    y: 0,
+    transition: frostHeavySpring,
+  },
+  exit: {
+    opacity: 0,
+    scale: 0.97,
+    y: 10,
+    transition: { duration: 0.15, ease: frostExitEase },
+  },
+};
+
+// Frosted backdrop — a slow, cinematic blur-in that feels like frost spreading.
+export const frostBackdropVariants: Variants = {
+  hidden: { opacity: 0 },
+  visible: { opacity: 1, transition: { duration: 0.24, ease: glacialEase } },
+  exit: { opacity: 0, transition: { duration: 0.16, ease: frostExitEase } },
+};
+
+// Frosted popover — a light glass chip dropping in with a gentle bounce.
+export const frostPopoverVariants: Variants = {
+  hidden: { opacity: 0, y: -8, scale: 0.95 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    scale: 1,
+    transition: frostLightSpring,
+  },
+  exit: {
+    opacity: 0,
+    y: -5,
+    scale: 0.97,
+    transition: { duration: 0.12, ease: frostExitEase },
+  },
+};
+
+// Frosted toast — a small glass pill sliding up with a soft settle.
+export const frostToastVariants: Variants = {
+  hidden: { opacity: 0, y: 24, scale: 0.94 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    scale: 1,
+    transition: frostSpring,
+  },
+  exit: {
+    opacity: 0,
+    y: 12,
+    scale: 0.96,
+    transition: { duration: 0.14, ease: frostExitEase },
+  },
+};
+
+// Frosted sheen sweep — light refracting across a glass surface on hover.
+export const frostSheenVariants: Variants = {
+  initial: { x: '-120%', skewX: '-20deg', opacity: 0 },
+  hover: {
+    x: '220%',
+    skewX: '-20deg',
+    opacity: [0, 1, 1, 0],
+    transition: {
+      x: { duration: 0.7, ease: frostRefractionEase },
+      opacity: { duration: 0.7, times: [0, 0.15, 0.85, 1] },
+    },
+  },
+};
+
+// Frosted icon morph — a crystalline swap with a hint of rotation (ice forming).
+export const frostCrystalSwap: Variants = {
+  initial: { opacity: 0, scale: 0.7, rotate: -30 },
+  animate: {
+    opacity: 1,
+    scale: 1,
+    rotate: 0,
+    transition: frostLightSpring,
+  },
+  exit: {
+    opacity: 0,
+    scale: 0.7,
+    rotate: 30,
+    transition: { duration: 0.12, ease: frostExitEase },
+  },
+};
+
+// Frosted float — ambient idle drift for decorative glass elements.
+export const frostFloat: Variants = {
+  animate: {
+    y: [0, -6, 0],
+    transition: {
+      duration: 4,
+      ease: 'easeInOut',
+      repeat: Infinity,
+      repeatType: 'loop',
+    },
+  },
+};
+
+// Frosted reveal — content emerging from frost (opacity + slight blur-free scale).
+export const frostReveal: Variants = {
+  hidden: { opacity: 0, y: 10, scale: 0.985 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    scale: 1,
+    transition: { duration: 0.32, ease: frostRefractionEase },
+  },
+};
