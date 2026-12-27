@@ -6,22 +6,28 @@ interface ShimmerButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 }
 
 /**
- * Magic UI-style button with a crisp sweeping specular sheen on hover
- * and subtle frosted edge highlight.
+ * Tactile button with a crisp hover-triggered GPU transform sheen and springy active press.
+ * Zero idle animation overhead.
  */
 export const ShimmerButton = React.forwardRef<HTMLButtonElement, ShimmerButtonProps>(
-  ({ className, shimmerColor = 'rgba(255,255,255,0.45)', children, ...props }, ref) => {
+  ({ className, children, shimmerColor = 'rgba(255,255,255,0.28)', ...props }, ref) => {
     return (
       <button
         ref={ref}
-        style={{ '--shimmer-color': shimmerColor } as React.CSSProperties}
         className={cn(
-          'frost-shine-btn group relative inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer select-none overflow-hidden rounded-full px-5 h-10 text-sm font-semibold transition-[transform,background-color,box-shadow,opacity] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.955] disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-blue)]',
+          'group/shimmer relative overflow-hidden inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer select-none rounded-lg px-4 h-9 text-sm font-medium transition-[background-color,transform,opacity] duration-150 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]/50',
           className
         )}
         {...props}
       >
-        {children}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -translate-x-[150%] skew-x-[-20deg] transition-transform duration-500 ease-out group-hover/shimmer:translate-x-[350%]"
+          style={{
+            background: `linear-gradient(90deg, transparent, ${shimmerColor}, transparent)`,
+          }}
+        />
+        <span className="relative z-10 inline-flex items-center gap-2">{children}</span>
       </button>
     );
   }

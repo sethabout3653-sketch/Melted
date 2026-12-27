@@ -1,5 +1,4 @@
-import React, { useCallback, useRef } from 'react';
-import { motion, useMotionTemplate, useMotionValue } from 'motion/react';
+import React, { useRef, useCallback } from 'react';
 import { cn } from '../../lib/utils';
 
 interface MagicCardProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -9,58 +8,80 @@ interface MagicCardProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 /**
- * Magic UI-style interactive glass card with a smooth cursor-following radial spotlight
- * and subtle border illumination. Zero React re-renders on pointer move.
+ * 60 FPS interactive MagicCard with RAF-throttled CSS-var spotlight (zero React re-renders).
  */
 export const MagicCard: React.FC<MagicCardProps> = ({
   children,
   className,
-  gradientSize = 220,
+  gradientSize = 240,
   gradientColor = 'var(--brand-blue)',
   gradientOpacity = 0.14,
+  onPointerMove,
+  onPointerEnter,
+  onPointerLeave,
   ...props
 }) => {
-  const cardRef = useRef<HTMLDivElement>(null);
-  const mouseX = useMotionValue(-gradientSize);
-  const mouseY = useMotionValue(-gradientSize);
+  const ref = useRef<HTMLDivElement | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const posRef = useRef({ x: 0, y: 0 });
 
-  const handlePointerMove = useCallback(
+  const handleMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (e.pointerType !== 'mouse' || !cardRef.current) return;
-      const rect = cardRef.current.getBoundingClientRect();
-      mouseX.set(e.clientX - rect.left);
-      mouseY.set(e.clientY - rect.top);
+      onPointerMove?.(e);
+      const el = ref.current;
+      if (!el || document.documentElement.classList.contains('perf-lite')) return;
+      const rect = el.getBoundingClientRect();
+      posRef.current = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      if (rafRef.current !== null) return;
+      rafRef.current = window.requestAnimationFrame(() => {
+        rafRef.current = null;
+        el.style.setProperty('--mx', `${posRef.current.x}px`);
+        el.style.setProperty('--my', `${posRef.current.y}px`);
+      });
     },
-    [mouseX, mouseY]
+    [onPointerMove]
   );
 
-  const handlePointerLeave = useCallback(() => {
-    mouseX.set(-gradientSize);
-    mouseY.set(-gradientSize);
-  }, [mouseX, mouseY, gradientSize]);
+  const handleEnter = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      onPointerEnter?.(e);
+      ref.current?.style.setProperty('--mc-op', String(gradientOpacity));
+    },
+    [gradientOpacity, onPointerEnter]
+  );
 
-  const background = useMotionTemplate`radial-gradient(${gradientSize}px circle at ${mouseX}px ${mouseY}px, ${gradientColor}, transparent 78%)`;
+  const handleLeave = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      onPointerLeave?.(e);
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      ref.current?.style.setProperty('--mc-op', '0');
+    },
+    [onPointerLeave]
+  );
 
   return (
     <div
-      ref={cardRef}
-      onPointerMove={handlePointerMove}
-      onPointerLeave={handlePointerLeave}
+      ref={ref}
+      onPointerMove={handleMove}
+      onPointerEnter={handleEnter}
+      onPointerLeave={handleLeave}
       className={cn(
-        'group relative overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] transition-[border-color,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]',
+        'relative overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] transition-colors duration-200 hover:border-[var(--foreground)]/25',
         className
       )}
       {...props}
     >
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -inset-px rounded-[inherit] opacity-0 transition-opacity duration-300 group-hover:opacity-100"
-      >
-        <motion.div
-          className="h-full w-full rounded-[inherit]"
-          style={{ background, opacity: gradientOpacity }}
-        />
-      </div>
+        className="pointer-events-none absolute inset-0 transition-opacity duration-300"
+        style={{
+          opacity: 'var(--mc-op, 0)',
+          background: `radial-gradient(${gradientSize}px circle at var(--mx, 50%) var(--my, 50%), ${gradientColor}, transparent 72%)`,
+        }}
+      />
       <div className="relative z-10 h-full w-full">{children}</div>
     </div>
   );

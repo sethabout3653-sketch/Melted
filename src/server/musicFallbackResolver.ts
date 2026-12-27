@@ -348,7 +348,9 @@ async function resolveTranscodings(
         t?.url &&
         !t?.snipped &&
         !String(t?.preset || '').includes('cbc') &&
-        !String(t?.url || '').includes('cbc-encrypted')
+        !String(t?.url || '').includes('cbc-encrypted') &&
+        !String(t?.format?.protocol || '').includes('ctr-encrypted') &&
+        !String(t?.url || '').includes('ctr-encrypted')
     )
     .sort((a, b) => {
       const aOpus = /opus/i.test(`${a?.preset || ''} ${a?.format?.mime_type || ''} ${a?.url || ''}`) ? 1 : 0;
@@ -421,7 +423,9 @@ export async function searchSoundCloudTracks(query: string, limit = 16): Promise
             (t?.format?.protocol === 'progressive' ||
               (t?.format?.protocol === 'hls' &&
                 !String(t?.preset || '').includes('cbc') &&
-                !String(t?.url || '').includes('cbc-encrypted')))
+                !String(t?.url || '').includes('cbc-encrypted') &&
+                !String(t?.format?.protocol || '').includes('ctr-encrypted') &&
+                !String(t?.url || '').includes('ctr-encrypted')))
         );
         if (!hasPlayableNonSnipped) continue;
 
@@ -573,16 +577,18 @@ export async function searchSaavnTracks(query: string, limit = 15): Promise<Cata
   const cleanQ = query.trim();
   if (!cleanQ) return [];
   const endpoints = [
-    `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${encodeURIComponent(cleanQ)}&limit=${Math.min(25, Math.max(8, limit))}`,
-    `https://saavn.dev/api/search/songs?query=${encodeURIComponent(cleanQ)}&limit=${Math.min(25, Math.max(8, limit))}`,
+    `https://jiosavan-api-with-playlist.vercel.app/api/search/songs?query=${encodeURIComponent(cleanQ)}&limit=${Math.min(25, Math.max(8, limit))}`,
+    `https://saavn.sumit.co/api/search/songs?query=${encodeURIComponent(cleanQ)}&limit=${Math.min(25, Math.max(8, limit))}`,
   ];
   for (const endpoint of endpoints) {
     try {
       const res = await fetch(endpoint, {
         headers: { 'User-Agent': UA, Accept: 'application/json' },
-        signal: AbortSignal.timeout(3400),
+        signal: AbortSignal.timeout(4200),
       });
       if (!res.ok) continue;
+      const ct = String(res.headers.get('content-type') || '').toLowerCase();
+      if (!ct.includes('json')) continue;
       const data = (await res.json()) as { data?: { results?: any[] } };
       const results = Array.isArray(data?.data?.results) ? data.data.results : [];
       if (!results.length) continue;
@@ -724,8 +730,8 @@ export async function resolveSaavnAudio(
   if (!q.trim()) return null;
 
   const endpoints = [
-    `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${encodeURIComponent(q)}&limit=12`,
-    `https://saavn.dev/api/search/songs?query=${encodeURIComponent(q)}&limit=12`,
+    `https://jiosavan-api-with-playlist.vercel.app/api/search/songs?query=${encodeURIComponent(q)}&limit=12`,
+    `https://saavn.sumit.co/api/search/songs?query=${encodeURIComponent(q)}&limit=12`,
   ];
 
   const wantsClean = /\b(?:clean|radio edit|edited)\b/i.test(title);
@@ -734,9 +740,11 @@ export async function resolveSaavnAudio(
     try {
       const res = await fetch(endpoint, {
         headers: { 'User-Agent': UA, Accept: 'application/json' },
-        signal: AbortSignal.timeout(3400),
+        signal: AbortSignal.timeout(4200),
       });
       if (!res.ok) continue;
+      const ct = String(res.headers.get('content-type') || '').toLowerCase();
+      if (!ct.includes('json')) continue;
       const data = (await res.json()) as { data?: { results?: any[] } };
       const results = Array.isArray(data?.data?.results) ? data.data.results : [];
       if (results.length === 0) continue;
@@ -879,7 +887,9 @@ export async function resolveSoundCloudAudio(
               (t?.format?.protocol === 'progressive' ||
                 (t?.format?.protocol === 'hls' &&
                   !String(t?.preset || '').includes('cbc') &&
-                  !String(t?.url || '').includes('cbc-encrypted')))
+                  !String(t?.url || '').includes('cbc-encrypted') &&
+                  !String(t?.format?.protocol || '').includes('ctr-encrypted') &&
+                  !String(t?.url || '').includes('ctr-encrypted')))
           );
         })
         .map((tr) => {

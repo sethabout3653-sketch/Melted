@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { DbUser, DbMessage } from '../server/wsDatabase';
 import { io, Socket } from 'socket.io-client';
-import { db, auth } from './firebase';
+import { db, auth, testFirestoreConnection } from './firebase';
 import {
   collection,
   doc,
@@ -12,7 +12,6 @@ import {
   orderBy,
   limit,
   getDocs,
-  getDocFromServer,
   writeBatch,
 } from 'firebase/firestore';
 
@@ -379,19 +378,9 @@ export function useWebSocketDatabase(currentUser: {
     let unsubscribeDeletions: (() => void) | null = null;
     let cancelled = false;
 
-    const testConnection = async () => {
-      try {
-        await getDocFromServer(doc(db, 'test', 'connection'));
-      } catch (error) {
-        if (error instanceof Error && error.message.includes('the client is offline')) {
-          console.error('Please check your Firebase configuration.');
-        }
-      }
-    };
-
     const setupFirebase = () => {
       try {
-        void testConnection();
+        void testFirestoreConnection();
         if (cancelled) return;
         setIsFirebaseActive(true);
 

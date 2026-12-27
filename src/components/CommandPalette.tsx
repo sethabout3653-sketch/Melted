@@ -9,11 +9,9 @@ import {
   MessageSquare,
   Moon,
   Music,
-  Palette,
   Play,
   Search,
-  Shuffle,
-  Sliders,
+  Settings,
   Sun,
   Tv,
   X,
@@ -21,7 +19,7 @@ import {
 import { GameItem } from '../types/game';
 import type { AppTab } from './AppSidebar';
 import { modalBackdropVariants, snappySpring } from '../utils/animations';
-import { BorderBeam } from './magicui/border-beam';
+import { MovingBorderFrame } from './aceternity';
 import { scorePartialTitleMatch } from '../services/watchmodeService';
 
 interface CommandPaletteProps {
@@ -110,17 +108,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
     const actions: PaletteItem[] = [
       {
-        id: 'act-surprise',
-        group: 'Actions',
-        title: 'Surprise me',
-        subtitle: 'Launch a random game right now',
-        icon: Shuffle,
-        onSelect: () => {
-          onRandomGame();
-          onClose();
-        },
-      },
-      {
         id: 'act-theme',
         group: 'Actions',
         title: theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode',
@@ -132,22 +119,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         },
       },
       {
-        id: 'act-customize',
+        id: 'act-settings',
         group: 'Actions',
-        title: 'Customize theme & font',
-        subtitle: 'Colors, background, typography',
-        icon: Palette,
-        onSelect: () => {
-          onOpenThemeSelector();
-          onClose();
-        },
-      },
-      {
-        id: 'act-startup',
-        group: 'Actions',
-        title: 'Startup & tabs',
-        subtitle: 'Choose default tab and visibility',
-        icon: Sliders,
+        title: 'Settings',
+        subtitle: 'General, appearance, wallpaper, typography & cloaking',
+        icon: Settings,
         onSelect: () => {
           onOpenStartupConfig();
           onClose();
@@ -280,118 +256,127 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label="Quick switcher"
-            className="frost-modal relative w-full max-w-[560px] rounded-3xl overflow-hidden text-zinc-900 dark:text-zinc-100"
+            className="w-full max-w-[560px]"
           >
-            <BorderBeam size={160} duration={12} borderWidth={1.2} />
-            {/* Input row */}
-            <div className="flex items-center gap-3 px-4 sm:px-5 h-14 border-b border-black/[0.07] dark:border-white/[0.08]">
-              <Search className="w-4 h-4 text-zinc-400 dark:text-zinc-500 shrink-0" />
-              <input
-                ref={inputRef}
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Jump to a game, tab, or action..."
-                className="flex-1 bg-transparent text-[15px] text-zinc-900 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none"
-              />
-              {query ? (
-                <button
-                  type="button"
-                  onClick={() => setQuery('')}
-                  aria-label="Clear"
-                  className="p-1.5 rounded-full text-zinc-400 hover:text-zinc-800 dark:hover:text-white cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              ) : (
-                <kbd className="hidden sm:inline-flex items-center px-1.5 h-5 rounded-md border border-black/10 dark:border-white/15 text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
-                  Esc
-                </kbd>
-              )}
-            </div>
+            <MovingBorderFrame
+              duration={11}
+              borderWidth={1}
+              className="rounded-2xl shadow-2xl"
+              innerClassName="rounded-[15px] bg-[var(--background)] text-[var(--foreground)]"
+            >
+              {/* Input row */}
+              <div className="flex items-center gap-3 px-4 h-12 border-b border-[var(--border)]">
+                <Search className="w-4 h-4 text-[var(--muted-foreground)] shrink-0" />
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Jump to a game, tab, or action..."
+                  className="flex-1 bg-transparent text-[14px] text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus:outline-none"
+                />
+                {query ? (
+                  <button
+                    type="button"
+                    onClick={() => setQuery('')}
+                    aria-label="Clear"
+                    className="p-1.5 rounded-lg text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer transition-colors"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <kbd className="hidden sm:inline-flex items-center px-1.5 h-5 rounded border border-[var(--border)] bg-[var(--secondary)] text-[10px] font-mono font-medium text-[var(--muted-foreground)]">
+                    Esc
+                  </kbd>
+                )}
+              </div>
 
-            {/* Results list */}
-            <div ref={listRef} className="max-h-[58vh] overflow-y-auto p-2.5 space-y-3">
-              {grouped.length === 0 ? (
-                <div className="py-12 text-center text-sm text-zinc-500 dark:text-zinc-400">
-                  Nothing matched &ldquo;{query}&rdquo;
-                </div>
-              ) : (
-                grouped.map(([group, entries]) => (
-                  <div key={group} className="space-y-0.5">
-                    <div className="px-3 pb-1 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                      {group}
-                    </div>
-                    {entries.map(({ item, flatIndex }) => {
-                      const isActive = flatIndex === activeIndex;
-                      const Icon = item.icon;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onMouseEnter={() => setActiveIndex(flatIndex)}
-                          onClick={item.onSelect}
-                          className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-left transition-colors duration-100 cursor-pointer ${
-                            isActive
-                              ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
-                              : 'text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
-                          }`}
-                        >
-                          {item.thumb ? (
-                            <img
-                              src={item.thumb}
-                              alt=""
-                              loading="lazy"
-                              decoding="async"
-                              className="w-9 h-9 rounded-lg object-cover shrink-0 bg-zinc-200 dark:bg-zinc-800"
-                            />
-                          ) : (
-                            <span
-                              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                                isActive
-                                  ? 'bg-white/15 dark:bg-black/10'
-                                  : 'bg-black/[0.05] dark:bg-white/[0.07]'
-                              }`}
-                            >
-                              <Icon className="w-4 h-4" />
-                            </span>
-                          )}
-                          <div className="flex-1 min-w-0">
-                            <p className="text-[13.5px] font-medium truncate">{item.title}</p>
-                            {item.subtitle && (
-                              <p
-                                className={`text-[11.5px] truncate ${
+              {/* Results list */}
+              <div ref={listRef} className="max-h-[56vh] overflow-y-auto p-2 space-y-2.5">
+                {grouped.length === 0 ? (
+                  <div className="py-12 text-center text-sm text-[var(--muted-foreground)]">
+                    Nothing matched &ldquo;{query}&rdquo;
+                  </div>
+                ) : (
+                  grouped.map(([group, entries]) => (
+                    <div key={group} className="space-y-0.5">
+                      <div className="px-2.5 pb-1 text-[11px] font-medium text-[var(--muted-foreground)]">
+                        {group}
+                      </div>
+                      {entries.map(({ item, flatIndex }) => {
+                        const isActive = flatIndex === activeIndex;
+                        const Icon = item.icon;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onMouseEnter={() => setActiveIndex(flatIndex)}
+                            onClick={item.onSelect}
+                            className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-xl text-left transition-colors duration-100 cursor-pointer ${
+                              isActive
+                                ? 'bg-[var(--accent)] text-[var(--foreground)]'
+                                : 'text-[var(--foreground)]/85 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+                            }`}
+                          >
+                            {item.thumb ? (
+                              <img
+                                src={item.thumb}
+                                alt=""
+                                loading="lazy"
+                                decoding="async"
+                                className="w-8 h-8 rounded-lg object-cover shrink-0 bg-[var(--secondary)] border border-[var(--border)]"
+                              />
+                            ) : (
+                              <span
+                                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
                                   isActive
-                                    ? 'text-white/75 dark:text-zinc-600'
-                                    : 'text-zinc-500 dark:text-zinc-400'
+                                    ? 'bg-[var(--brand-blue)]/15 text-[var(--brand-blue)]'
+                                    : 'bg-[var(--secondary)] text-[var(--muted-foreground)]'
                                 }`}
                               >
-                                {item.subtitle}
-                              </p>
+                                <Icon className="w-4 h-4" />
+                              </span>
                             )}
-                          </div>
-                          <ArrowRight
-                            className={`w-3.5 h-3.5 shrink-0 transition-opacity ${
-                              isActive ? 'opacity-85' : 'opacity-0'
-                            }`}
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))
-              )}
-            </div>
-
-            {/* Quiet footer hints */}
-            <div className="hidden sm:flex items-center justify-between px-5 py-2.5 border-t border-black/[0.06] dark:border-white/[0.07] text-[11px] text-zinc-500 dark:text-zinc-400">
-              <div className="flex items-center gap-3">
-                <span>↑↓ Move</span>
-                <span>↵ Open</span>
-                <span>Esc Close</span>
+                            <div className="flex-1 min-w-0">
+                              <p className="text-[13.5px] font-medium truncate">{item.title}</p>
+                              {item.subtitle && (
+                                <p className="text-[11.5px] truncate text-[var(--muted-foreground)]">
+                                  {item.subtitle}
+                                </p>
+                              )}
+                            </div>
+                            <ArrowRight
+                              className={`w-3.5 h-3.5 shrink-0 text-[var(--brand-blue)] transition-opacity ${
+                                isActive ? 'opacity-100' : 'opacity-0'
+                              }`}
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))
+                )}
               </div>
-              <span className="tabular-nums">{games.length.toLocaleString()} games ready</span>
-            </div>
+
+              {/* Quiet footer hints with Origin UI keycaps */}
+              <div className="hidden sm:flex items-center justify-between px-4 py-2.5 border-t border-[var(--border)] bg-[var(--secondary)]/35 text-[11px] text-[var(--muted-foreground)]">
+                <div className="flex items-center gap-3">
+                  <span className="inline-flex items-center gap-1">
+                    <kbd className="px-1 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] font-mono text-[10px]">↑↓</kbd>
+                    <span>Move</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <kbd className="px-1 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] font-mono text-[10px]">↵</kbd>
+                    <span>Open</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <kbd className="px-1 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] font-mono text-[10px]">Esc</kbd>
+                    <span>Close</span>
+                  </span>
+                </div>
+                <span className="tabular-nums">{games.length.toLocaleString()} games ready</span>
+              </div>
+            </MovingBorderFrame>
           </motion.div>
         </motion.div>
       )}

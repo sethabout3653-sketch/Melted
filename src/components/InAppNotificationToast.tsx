@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { X, FileText, Image as ImageIcon, Music, Video as VideoIcon } from 'lucide-react';
 import { InAppNotification } from '../hooks/useGlobalChat';
 import { toastVariants } from '../utils/animations';
-import { BorderBeam } from './magicui/border-beam';
+import { MovingBorderFrame } from './aceternity';
 
 interface InAppNotificationToastProps {
   notification: InAppNotification | null;
@@ -64,46 +64,52 @@ export const InAppNotificationToast: React.FC<InAppNotificationToastProps> = ({
           animate="visible"
           exit="exit"
           whileHover={{ y: -2, scale: 1.01 }}
-          className="frost-toast fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] lg:bottom-6 left-1/2 -translate-x-1/2 z-[300] w-[calc(100vw-1.5rem)] max-w-sm rounded-2xl p-3 sm:p-3.5 flex items-center justify-between gap-3 overflow-hidden"
+          className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] lg:bottom-6 left-1/2 -translate-x-1/2 z-[300] w-[calc(100vw-1.5rem)] max-w-sm"
         >
-          <BorderBeam size={100} duration={8} borderWidth={1} />
-          <button
-            type="button"
-            onClick={() => {
-              onOpenChat();
-              onDismiss();
-            }}
-            className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+          <MovingBorderFrame
+            duration={7}
+            borderWidth={1}
+            className="rounded-xl shadow-2xl"
+            innerClassName="relative rounded-[11px] bg-[var(--background)] p-3 flex items-center justify-between gap-3 overflow-hidden"
           >
-            <div className="min-w-0 flex-1">
-              <div className="text-xs sm:text-sm font-semibold text-[var(--foreground)] truncate">
-                {notification.sender_name}
-              </div>
-              {notification.content ? (
-                <div className="text-xs text-[var(--muted-foreground)] truncate mt-0.5">
-                  {notification.content}
+            <button
+              type="button"
+              onClick={() => {
+                onOpenChat();
+                onDismiss();
+              }}
+              className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="text-xs sm:text-sm font-semibold text-[var(--foreground)] truncate">
+                  {notification.sender_name}
                 </div>
-              ) : (
-                <div className="mt-0.5">{renderAttachmentHint()}</div>
-              )}
-            </div>
-          </button>
+                {notification.content ? (
+                  <div className="text-xs text-[var(--muted-foreground)] truncate mt-0.5">
+                    {notification.content}
+                  </div>
+                ) : (
+                  <div className="mt-0.5">{renderAttachmentHint()}</div>
+                )}
+              </div>
+            </button>
 
-          <button
-            type="button"
-            onClick={onDismiss}
-            aria-label="Dismiss notification"
-            className="press min-w-[34px] min-h-[34px] flex items-center justify-center rounded-xl hover:bg-black/[0.06] dark:hover:bg-white/[0.09] text-zinc-400 hover:text-[var(--foreground)] transition-colors cursor-pointer shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
+            <button
+              type="button"
+              onClick={onDismiss}
+              aria-label="Dismiss notification"
+              className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-[var(--secondary)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
 
-          <motion.div
-            initial={{ scaleX: 1 }}
-            animate={{ scaleX: 0 }}
-            transition={{ duration: 6, ease: 'linear' }}
-            className="absolute bottom-0 inset-x-0 h-[2px] origin-left bg-[var(--brand-blue)]/65 pointer-events-none"
-          />
+            <motion.div
+              initial={{ scaleX: 1 }}
+              animate={{ scaleX: 0 }}
+              transition={{ duration: 6, ease: 'linear' }}
+              className="absolute bottom-0 inset-x-0 h-[2px] origin-left bg-[var(--brand-blue)] pointer-events-none"
+            />
+          </MovingBorderFrame>
         </motion.div>
       )}
     </AnimatePresence>

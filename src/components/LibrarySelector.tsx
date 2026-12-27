@@ -3,7 +3,6 @@ import { Check, ChevronDown } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { GameLibrarySelection } from '../types/game';
 import { popSpring, popoverVariants } from '../utils/animations';
-import { BorderBeam } from './magicui/border-beam';
 
 interface LibrarySelectorProps {
   selectedLibrary: GameLibrarySelection;
@@ -54,16 +53,16 @@ export const LibrarySelector: React.FC<LibrarySelectorProps> = React.memo(({
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         aria-label={`Select game library (current: ${activeLabel})`}
-        className={`frost-control press flex items-center gap-2 h-10 px-4 rounded-full text-sm font-medium cursor-pointer whitespace-nowrap ${
+        className={`flex items-center justify-between gap-2 h-9 px-3 rounded-lg border text-[13px] font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]/40 ${
           isOpen || selectedLibrary !== 'all'
-            ? 'border-[var(--brand-blue)]/45 text-[var(--foreground)]'
-            : 'text-zinc-700 dark:text-zinc-200'
+            ? 'border-[var(--brand-blue)]/50 bg-[var(--accent)]/60 text-[var(--foreground)]'
+            : 'border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] hover:bg-[var(--secondary)]'
         }`}
       >
         <span>{activeLabel}</span>
         <ChevronDown
-          className={`w-4 h-4 text-[var(--muted-foreground)] transition-transform duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-            isOpen ? 'rotate-180 text-[var(--brand-blue)]' : ''
+          className={`w-3.5 h-3.5 text-[var(--muted-foreground)] transition-transform duration-150 ${
+            isOpen ? 'rotate-180 text-[var(--foreground)]' : ''
           }`}
         />
       </button>
@@ -77,9 +76,8 @@ export const LibrarySelector: React.FC<LibrarySelectorProps> = React.memo(({
             initial="hidden"
             animate="visible"
             exit="exit"
-            className="frost-popover absolute right-0 top-full mt-2 w-44 rounded-2xl p-1.5 z-[120] origin-top-right overflow-hidden"
+            className="absolute right-0 top-full mt-1.5 w-44 rounded-lg border border-[var(--border)] bg-[var(--background)] shadow-lg p-1 z-[120] origin-top-right"
           >
-            <BorderBeam size={80} duration={10} borderWidth={1} />
             {LIBRARIES.map((lib) => {
               const isSelected = selectedLibrary === lib.id;
               return (
@@ -92,10 +90,10 @@ export const LibrarySelector: React.FC<LibrarySelectorProps> = React.memo(({
                     onSelectLibrary(lib.id);
                     setIsOpen(false);
                   }}
-                  className={`press w-full text-left px-3 py-2 rounded-xl text-[13.5px] font-medium transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                  className={`w-full text-left px-2.5 py-2 rounded-lg text-[13px] transition-colors cursor-pointer flex items-center justify-between gap-2 ${
                     isSelected
-                      ? 'bg-[var(--accent)] text-[var(--foreground)] font-semibold'
-                      : 'text-zinc-600 hover:bg-black/[0.045] hover:text-zinc-950 dark:text-zinc-300 dark:hover:bg-white/[0.07] dark:hover:text-white'
+                      ? 'bg-[var(--accent)] text-[var(--foreground)] font-medium'
+                      : 'text-[var(--muted-foreground)] hover:bg-black/[0.04] hover:text-[var(--foreground)] dark:hover:bg-white/[0.06]'
                   }`}
                 >
                   <span>{lib.label}</span>

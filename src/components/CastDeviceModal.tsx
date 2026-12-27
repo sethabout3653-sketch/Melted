@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Cast, X, Tv, RefreshCw, Power, Play, Pause, Loader2, MonitorUp, Link2, Check, Send, Maximize2 } from 'lucide-react';
 import { castService, useCastState, type CastMediaPayload, type DiscoveredCastDevice } from '../services/castService';
 import { modalBackdropVariants, modalPanelVariants, frostInlineReveal } from '../utils/animations';
-import { BorderBeam } from './magicui/border-beam';
+import { MovingBorderFrame } from './aceternity';
 import { ShimmerButton } from './magicui/shimmer-button';
 
 interface CastDeviceModalProps {
@@ -291,10 +291,15 @@ export const CastDeviceModal: React.FC<CastDeviceModalProps> = ({
           initial="hidden"
           animate="visible"
           exit="exit"
-          className="frost-modal-dark relative w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl text-white"
+          className="w-full max-w-sm"
           onClick={(e) => e.stopPropagation()}
         >
-          <BorderBeam size={120} duration={11} borderWidth={1.2} />
+          <MovingBorderFrame
+            duration={10}
+            borderWidth={1}
+            className="rounded-2xl shadow-2xl"
+            innerClassName="rounded-[15px] max-h-[90vh] overflow-y-auto bg-zinc-950 text-white"
+          >
           {/* Header */}
           <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.08]">
             <div className="flex items-center gap-2.5">
@@ -659,6 +664,7 @@ export const CastDeviceModal: React.FC<CastDeviceModalProps> = ({
             )}
           </div>
         </div>
+        </MovingBorderFrame>
       </motion.div>
     </motion.div>
       )}

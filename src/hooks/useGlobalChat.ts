@@ -4,10 +4,9 @@ import { useWebRTC } from '../services/useWebRTC';
 import { useInstantMediaRelay } from '../services/instantMediaRelay';
 import {
   auth,
-  db,
+  testFirestoreConnection,
 } from '../services/firebase';
 import { signInAnonymously, onAuthStateChanged } from 'firebase/auth';
-import { doc, getDocFromServer } from 'firebase/firestore';
 
 export interface InAppNotification {
   id: string;
@@ -116,13 +115,7 @@ export function useGlobalChat({
           console.info('[Firebase] Anonymous sign-in skipped or disabled (auth/admin-restricted-operation). App is fully operational via WebSocket/local mode.');
         }
       } else if (user) {
-        try {
-          await getDocFromServer(doc(db, 'test', 'connection'));
-        } catch (error: any) {
-          if (error?.message?.includes('offline')) {
-            console.error('Firebase is offline. Falling back to WebSocket.');
-          }
-        }
+        void testFirestoreConnection();
       }
     });
     return () => unsub();

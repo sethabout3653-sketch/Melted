@@ -6,7 +6,6 @@ import { modalBackdropVariants, modalPanelVariants, popSpring } from '../utils/a
 import { Switch } from './ui/switch';
 import { Separator } from './ui/separator';
 import { Button } from './ui/button';
-import { BorderBeam } from './magicui/border-beam';
 
 interface StartupTabConfigModalProps {
   isOpen: boolean;
@@ -63,7 +62,7 @@ export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
           initial="hidden"
           animate="visible"
           exit="exit"
-          className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm select-none"
+          className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/75 select-none"
         >
           <motion.div
             key="startup-modal-panel"
@@ -71,10 +70,8 @@ export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
             initial="hidden"
             animate="visible"
             exit="exit"
-            className="frost-modal relative w-full max-w-lg rounded-3xl p-6 text-[var(--foreground)] overflow-hidden flex flex-col max-h-[90vh]"
+            className="relative w-full max-w-lg rounded-xl border border-[var(--border)] bg-[var(--background)] shadow-2xl p-6 text-[var(--foreground)] overflow-hidden flex flex-col max-h-[90vh]"
           >
-            <BorderBeam size={130} duration={12} borderWidth={1.2} />
-
             <div className="flex items-center gap-3 pb-4">
               <div className="w-10 h-10 rounded-xl bg-[var(--accent)] border border-[var(--brand-blue)]/25 flex items-center justify-center text-[var(--brand-blue)] shrink-0">
                 <Sliders className="w-5 h-5" />
@@ -136,7 +133,7 @@ export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
                     {ALL_TABS.length - disabledTabs.length} of {ALL_TABS.length} shown
                   </span>
                 </div>
-                <div className="space-y-1.5">
+                <div className="rounded-xl border border-[var(--border)] divide-y divide-[var(--border)] overflow-hidden">
                   {ALL_TABS.map(({ id, label, icon: Icon, description }) => {
                     const isEnabled = !disabledTabs.includes(id);
                     const isDefault = defaultTab === id;
@@ -144,16 +141,16 @@ export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
                       <div
                         key={`filter-${id}`}
                         onClick={() => !isDefault && toggleTabFilter(id)}
-                        className={`flex items-center justify-between p-3 rounded-xl border transition-colors ${
+                        className={`flex items-center justify-between px-3.5 py-3 transition-colors ${
                           isDefault
-                            ? 'bg-black/[0.03] dark:bg-white/[0.04] border-[var(--border)] cursor-default'
+                            ? 'bg-[var(--secondary)]/45 cursor-default'
                             : isEnabled
-                              ? 'border-[var(--border)] hover:bg-black/[0.03] dark:hover:bg-white/[0.04] cursor-pointer'
-                              : 'border-[var(--border)] opacity-55 hover:opacity-80 cursor-pointer'
+                              ? 'hover:bg-[var(--secondary)]/55 cursor-pointer'
+                              : 'opacity-55 hover:opacity-80 cursor-pointer'
                         }`}
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-8 h-8 rounded-lg bg-black/[0.05] dark:bg-white/[0.06] text-[var(--foreground)] flex items-center justify-center shrink-0">
+                          <div className="w-8 h-8 rounded-lg bg-[var(--secondary)] text-[var(--foreground)] flex items-center justify-center shrink-0">
                             <Icon className="w-4 h-4" />
                           </div>
                           <div className="min-w-0">

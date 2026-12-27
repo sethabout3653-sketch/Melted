@@ -12,6 +12,7 @@ import {
 import { useFontConfig } from '../hooks/useFontConfig';
 import { FontPresetId, ModernCleanBodyFont, ModernCleanHeadingWeight } from '../services/fontStorage';
 import { frostInlineReveal, popSpring } from '../utils/animations';
+import { SpotlightCard } from './aceternity';
 
 interface FontSettingsSectionProps {
   className?: string;
@@ -61,7 +62,7 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Type className="w-4 h-4 text-[var(--brand-blue)]" />
-          <h4 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+          <h4 className="text-sm font-semibold text-[var(--foreground)]">
             Fonts &amp; typography
           </h4>
         </div>
@@ -69,11 +70,11 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
           <button
             type="button"
             onClick={resetToDefaultFont}
-            className="text-[11px] font-bold text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center gap-1 transition-colors cursor-pointer"
+            className="text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] flex items-center gap-1 transition-colors cursor-pointer"
             title="Reset font to default"
           >
             <RotateCcw className="w-3 h-3" />
-            <span>Reset Font</span>
+            <span>Reset font</span>
           </button>
         )}
       </div>
@@ -343,9 +344,10 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
       )}
       </AnimatePresence>
 
-      {/* Live Font & Math Preview Box */}
-      <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
-        <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+      {/* Live Font & Math Preview Card — Aceternity SpotlightCard */}
+      <SpotlightCard className="p-4 rounded-xl border border-[var(--border)] bg-[var(--card)]">
+        <div className="space-y-2">
+        <div className="flex items-center justify-between text-xs font-medium text-[var(--muted-foreground)]">
           <span>Preview</span>
           <span className="text-[var(--brand-blue)] font-semibold">
             {fontConfig.preset === 'custom'
@@ -358,7 +360,7 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
 
         {/* Heading Preview */}
         <div 
-          className="text-base text-slate-900 dark:text-white"
+          className="text-base text-[var(--foreground)]"
           style={{
             fontFamily: 'var(--app-font-heading)',
             fontWeight: 'var(--app-font-heading-weight)',
@@ -369,25 +371,26 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
 
         {/* Body Text Preview */}
         <p 
-          className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed"
+          className="text-xs text-[var(--muted-foreground)] leading-relaxed"
           style={{ fontFamily: 'var(--app-font-family)' }}
         >
           The quick brown fox jumps over the lazy dog. 0123456789.
         </p>
 
         {/* Math Equation Isolation Notice & Preview */}
-        <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px]">
-          <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+        <div className="pt-2 border-t border-[var(--border)] flex items-center justify-between text-[11px]">
+          <div className="flex items-center gap-1.5 text-[var(--muted-foreground)]">
             <Calculator className="w-3.5 h-3.5 text-amber-500" />
             <span>Math preview:</span>
           </div>
-          <div className="katex text-xs text-slate-800 dark:text-slate-200">
+          <div className="katex text-xs text-[var(--foreground)]">
             <span>x = </span>
             <span className="font-serif italic">-b &plusmn; &radic;(b&sup2; - 4ac)</span>
             <span> / 2a</span>
           </div>
         </div>
-      </div>
+        </div>
+      </SpotlightCard>
     </div>
   );
 };

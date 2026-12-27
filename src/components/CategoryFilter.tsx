@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
-import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
+import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { ArrowUpDown, Grid3x3, LayoutGrid, Shuffle } from 'lucide-react';
 import { GameCategory } from '../types/game';
 import { frostIconSwap, snappySpring } from '../utils/animations';
+import { AnimatedTabs } from './aceternity';
 
 export type GridDensity = 'comfortable' | 'compact';
 
@@ -43,11 +44,16 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = React.memo(({
 }) => {
   const [shuffleKey, setShuffleKey] = useState(0);
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (e.deltaY !== 0) {
-      e.currentTarget.scrollLeft += e.deltaY;
-    }
-  };
+  const visibleTabs = useMemo(
+    () =>
+      CATEGORIES.filter((cat) => (categoryCounts[cat.id] || 0) > 0 || cat.id === 'Favorites').map(
+        (cat) => ({
+          id: cat.id,
+          label: cat.label,
+        })
+      ),
+    [categoryCounts]
+  );
 
   const handleReshuffleClick = () => {
     setShuffleKey((k) => k + 1);
@@ -56,42 +62,13 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = React.memo(({
 
   return (
     <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-      {/* Segmented frosted pill dock with calm, high-contrast sliding capsule */}
-      <LayoutGroup id="game-category-tabs">
-        <div
-          onWheel={handleWheel}
-          className="frost-popover flex overflow-x-auto scrollbar-none touch-pan-x items-center gap-0.5 p-1 rounded-2xl flex-1 min-w-0"
-        >
-          {CATEGORIES.map((cat) => {
-            const isSelected = selectedCategory === cat.id;
-            const count = categoryCounts[cat.id] || 0;
-
-            if (count === 0 && cat.id !== 'Favorites') return null;
-
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => onSelectCategory(cat.id)}
-                className={`relative flex items-center gap-1.5 cursor-pointer px-3.5 py-1.5 rounded-xl text-[13px] whitespace-nowrap shrink-0 transition-colors duration-150 ${
-                  isSelected
-                    ? 'text-white dark:text-zinc-950 font-semibold'
-                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white font-medium'
-                }`}
-              >
-                {isSelected && (
-                  <motion.span
-                    layoutId="game-category-pill"
-                    transition={snappySpring}
-                    className="pointer-events-none absolute inset-0 rounded-xl bg-zinc-900 dark:bg-white shadow-sm"
-                  />
-                )}
-                <span className="relative z-10">{cat.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </LayoutGroup>
+      <AnimatedTabs
+        layoutId="game-category-tabs"
+        tabs={visibleTabs}
+        activeTab={selectedCategory}
+        onChange={onSelectCategory}
+        className="flex-1 min-w-0"
+      />
 
       {/* Sort, Shuffle & Grid Density controls */}
       <div className="flex items-center justify-end gap-1.5 shrink-0">
@@ -100,25 +77,24 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = React.memo(({
             value={sortBy}
             onChange={(e) => onSortChange(e.target.value as any)}
             aria-label="Sort games"
-            className="frost-popover appearance-none text-[var(--foreground)] font-medium pl-3.5 pr-8 py-2 rounded-2xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-blue)]/30 cursor-pointer text-[13px] min-h-[38px]"
+            className="appearance-none h-9 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)]/60 text-[var(--foreground)] font-medium pl-3 pr-8 focus:outline-none focus:ring-2 focus:ring-[var(--ring)]/30 cursor-pointer text-[13px] transition-colors"
           >
-            <option value="random" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">Shuffled</option>
-            <option value="popular" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">Popular</option>
-            <option value="alpha-asc" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">A to Z</option>
-            <option value="alpha-desc" className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white">Z to A</option>
+            <option value="random" className="bg-[var(--background)] text-[var(--foreground)]">Shuffled</option>
+            <option value="popular" className="bg-[var(--background)] text-[var(--foreground)]">Popular</option>
+            <option value="alpha-asc" className="bg-[var(--background)] text-[var(--foreground)]">A to Z</option>
+            <option value="alpha-desc" className="bg-[var(--background)] text-[var(--foreground)]">Z to A</option>
           </select>
-          <ArrowUpDown className="w-3.5 h-3.5 text-[var(--muted-foreground)] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <ArrowUpDown className="w-3.5 h-3.5 text-[var(--muted-foreground)] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         </div>
         {sortBy === 'random' && onReshuffle && (
           <motion.button
             type="button"
-            whileTap={{ scale: 0.9 }}
-            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.94 }}
             transition={snappySpring}
             onClick={handleReshuffleClick}
             title="Shuffle again"
             aria-label="Shuffle game order"
-            className="frost-popover flex items-center justify-center w-[38px] h-[38px] rounded-2xl text-zinc-700 hover:text-[var(--foreground)] dark:text-zinc-300 cursor-pointer transition-colors"
+            className="flex items-center justify-center w-9 h-9 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer transition-colors"
           >
             <Shuffle key={shuffleKey} className={`w-3.5 h-3.5 ${shuffleKey > 0 ? 'frost-spin-once' : ''}`} />
           </motion.button>
@@ -126,13 +102,12 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = React.memo(({
         {onDensityChange && (
           <motion.button
             type="button"
-            whileTap={{ scale: 0.9 }}
-            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.94 }}
             transition={snappySpring}
             onClick={() => onDensityChange(density === 'compact' ? 'comfortable' : 'compact')}
             title={density === 'compact' ? 'Switch to comfortable grid' : 'Switch to compact grid'}
             aria-label="Toggle grid density"
-            className="frost-popover hidden sm:flex items-center justify-center w-[38px] h-[38px] rounded-2xl text-zinc-700 hover:text-[var(--foreground)] dark:text-zinc-300 cursor-pointer transition-colors"
+            className="hidden sm:flex items-center justify-center w-9 h-9 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer transition-colors"
           >
             <AnimatePresence mode="wait" initial={false}>
               {density === 'compact' ? (

@@ -14,6 +14,8 @@ import {
 } from 'lucide-react';
 import { popoverVariants, frostIconSwap } from '../utils/animations';
 import { Separator } from './ui/separator';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
 
 interface BatteryManagerLike extends EventTarget {
   charging: boolean;
@@ -86,7 +88,7 @@ function playGentleChime() {
  * Calm, unobtrusive live clock + real device battery readout + built-in countdown timer.
  * Uses only real browser Battery Status API (omits battery cleanly when unsupported).
  */
-export const DeviceStatusWidget: React.FC = React.memo(() => {
+export const DeviceStatusWidget: React.FC<{ placement?: 'bottom-right' | 'top-left' }> = React.memo(({ placement = 'bottom-right' }) => {
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState<number>(() => Date.now());
   const [battery, setBattery] = useState<BatteryInfo | null>(null);
@@ -281,12 +283,12 @@ export const DeviceStatusWidget: React.FC = React.memo(() => {
         }}
         aria-label="Clock, timer, and battery status"
         aria-expanded={open}
-        className={`press flex items-center gap-2 sm:gap-2.5 h-8 sm:h-9 px-2.5 sm:px-3 rounded-full text-[12px] sm:text-[13px] font-medium tabular-nums whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+        className={`flex items-center gap-2 sm:gap-2.5 h-9 px-2.5 sm:px-3 rounded-lg border text-[12px] sm:text-[13px] font-medium tabular-nums whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
           timerDone
-            ? 'frost-timer-pulse bg-amber-500/15 text-amber-600 dark:text-amber-300'
+            ? 'frost-timer-pulse border-amber-500/35 bg-amber-500/15 text-amber-600 dark:text-amber-300'
             : hasActiveTimer
-              ? 'bg-[var(--brand-blue)]/12 text-[var(--brand-blue)]'
-              : 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.045] dark:text-zinc-300 dark:hover:text-white dark:hover:bg-white/[0.07]'
+              ? 'border-[var(--brand-blue)]/35 bg-[var(--brand-blue)]/10 text-[var(--brand-blue)]'
+              : 'border-transparent text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)]'
         }`}
       >
         {/* Timer readout when active, otherwise live clock */}
@@ -336,15 +338,19 @@ export const DeviceStatusWidget: React.FC = React.memo(() => {
             initial="hidden"
             animate="visible"
             exit="exit"
-            className="frost-popover absolute top-full right-0 mt-2.5 w-72 p-4 rounded-2xl z-[70] space-y-4 origin-top-right"
+            className={`absolute ${
+              placement === 'top-left'
+                ? 'bottom-full left-0 mb-2 origin-bottom-left'
+                : 'top-full right-0 mt-2 origin-top-right'
+            } w-72 p-4 rounded-xl border border-[var(--border)] bg-[var(--popover)] shadow-xl z-[120] space-y-4`}
           >
             {/* Header: Clock & Date */}
             <div className="flex items-start justify-between gap-2">
               <div>
-                <div className="text-2xl font-semibold tracking-tight text-zinc-950 dark:text-white tabular-nums leading-tight">
+                <div className="text-2xl font-semibold tracking-tight text-[var(--foreground)] tabular-nums leading-tight">
                   {timeLabel}
                 </div>
-                <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 flex items-center gap-1.5">
+                <div className="text-xs text-[var(--muted-foreground)] mt-0.5 flex items-center gap-1.5">
                   <Clock className="w-3 h-3" />
                   <span>{dateLabel}</span>
                 </div>
@@ -353,7 +359,7 @@ export const DeviceStatusWidget: React.FC = React.memo(() => {
                 type="button"
                 onClick={() => setOpen(false)}
                 aria-label="Close"
-                className="p-1.5 -mr-1 -mt-1 rounded-full text-zinc-400 hover:text-zinc-900 hover:bg-black/[0.05] dark:hover:text-white dark:hover:bg-white/[0.08] cursor-pointer"
+                className="p-1.5 -mr-1 -mt-1 rounded-lg text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)] cursor-pointer transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -402,7 +408,7 @@ export const DeviceStatusWidget: React.FC = React.memo(() => {
                     key={p.label}
                     type="button"
                     onClick={() => startTimer(p.seconds)}
-                    className="frost-control press h-8 rounded-full text-xs font-medium text-[var(--foreground)] cursor-pointer"
+                    className="h-8 rounded-lg border border-[var(--border)] bg-[var(--secondary)]/60 hover:bg-[var(--accent)] hover:border-[var(--brand-blue)]/40 text-xs font-medium text-[var(--foreground)] cursor-pointer transition-colors"
                   >
                     {p.label}
                   </button>
@@ -411,7 +417,7 @@ export const DeviceStatusWidget: React.FC = React.memo(() => {
 
               {/* Custom minutes input */}
               <form onSubmit={handleCustomSubmit} className="flex items-center gap-2">
-                <input
+                <Input
                   type="number"
                   min={1}
                   max={1440}
@@ -420,24 +426,22 @@ export const DeviceStatusWidget: React.FC = React.memo(() => {
                   onChange={(e) => setCustomMinutes(e.target.value)}
                   placeholder="Custom minutes"
                   aria-label="Custom timer minutes"
-                  className="flex-1 min-w-0 h-9 px-3 rounded-full bg-black/[0.04] dark:bg-white/[0.06] text-xs text-zinc-900 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-[var(--brand-blue)]/30"
+                  className="flex-1 min-w-0 h-9 rounded-lg text-xs"
                 />
-                <button
-                  type="submit"
-                  className="press h-9 px-3.5 rounded-full bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold transition-colors cursor-pointer shrink-0"
-                >
+                <Button type="submit" size="sm" className="h-9 px-3.5 rounded-lg text-xs shrink-0">
                   Set
-                </button>
+                </Button>
               </form>
 
               {/* Active timer play/pause/reset */}
               {hasActiveTimer && (
                 <div className="flex items-center gap-2">
                   {!timerDone && (
-                    <button
+                    <Button
                       type="button"
+                      size="sm"
                       onClick={toggleTimer}
-                      className="press flex-1 h-9 rounded-full bg-[var(--brand-blue)] text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-90"
+                      className="flex-1 h-9 rounded-lg text-xs"
                     >
                       {isRunning ? (
                         <>
@@ -450,18 +454,18 @@ export const DeviceStatusWidget: React.FC = React.memo(() => {
                           <span>Resume</span>
                         </>
                       )}
-                    </button>
+                    </Button>
                   )}
-                  <button
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="sm"
                     onClick={resetTimer}
-                    className={`press h-9 px-4 rounded-full bg-black/[0.05] hover:bg-black/[0.1] dark:bg-white/[0.07] dark:hover:bg-white/[0.12] text-xs font-medium text-zinc-700 dark:text-zinc-200 flex items-center justify-center gap-1.5 cursor-pointer ${
-                      timerDone ? 'flex-1' : ''
-                    }`}
+                    className={`h-9 rounded-lg text-xs ${timerDone ? 'flex-1' : 'px-3.5'}`}
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>{timerDone ? 'Dismiss' : 'Reset'}</span>
-                  </button>
+                  </Button>
                 </div>
               )}
             </div>

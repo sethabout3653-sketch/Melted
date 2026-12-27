@@ -1,0 +1,5 @@
+packages:
+  - '.'
+allowBuilds:
+  '@movie-web/providers@https://codeload.github.com/sussy-code/providers/tar.gz/b53ad8a399bd342e68c10501b45a6a1f635a5812': true
+  '@movie-web/providers': true

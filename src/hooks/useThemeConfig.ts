@@ -1,5 +1,19 @@
 import { useState, useEffect, useCallback } from 'react';
 
+export type GradientPresetId =
+  | 'aurora'
+  | 'cosmic'
+  | 'glacier'
+  | 'sunset'
+  | 'matrix'
+  | 'sequoia'
+  | 'pacific'
+  | 'lavender'
+  | 'graphite'
+  | 'rose'
+  | 'amber'
+  | 'obsidian';
+
 export interface ThemeConfig {
   accentColor: string;
   accentHover: string;
@@ -7,7 +21,7 @@ export interface ThemeConfig {
   radius: 'sharp' | 'standard' | 'balanced' | 'soft' | 'pill';
   bgMode: 'solid' | 'gradient' | 'image';
   bgSolidColor: string;
-  bgGradientPreset: 'aurora' | 'cosmic' | 'glacier' | 'sunset' | 'matrix';
+  bgGradientPreset: GradientPresetId;
   bgImageUrl: string;
   bgBlur: number; // 0 to 20px
   bgOverlayOpacity: number; // 0.1 to 0.95
@@ -38,28 +52,94 @@ export const RADIUS_PRESETS = [
 export const BG_SOLID_PRESETS = [
   { name: 'Charcoal (Default)', color: '#090d16' },
   { name: 'True Black', color: '#000000' },
+  { name: 'Graphite Gray', color: '#18181b' },
   { name: 'Midnight Ink', color: '#0b0e14' },
   { name: 'Deep Navy', color: '#0a1128' },
-  { name: 'Plum Dusk', color: '#120c18' },
+  { name: 'Slate Blue', color: '#0f172a' },
+  { name: 'Deep Teal', color: '#09181a' },
   { name: 'Forest Night', color: '#0a1310' },
+  { name: 'Plum Dusk', color: '#120c18' },
   { name: 'Warm Espresso', color: '#14100d' },
+  { name: 'Soft Stone', color: '#f4f4f5' },
   { name: 'Warm Paper', color: '#fafaf9' },
 ];
 
-export const BG_GRADIENT_PRESETS = [
-  { id: 'aurora', name: 'Soft Aurora', css: 'radial-gradient(ellipse 90% 60% at 15% 0%, color-mix(in srgb, var(--brand-blue) 12%, #11141c), var(--brand-navy-bg) 65%), radial-gradient(ellipse 70% 50% at 88% 100%, color-mix(in srgb, var(--brand-blue) 8%, transparent), transparent 70%)' },
-  { id: 'cosmic', name: 'Evening Dusk', css: 'radial-gradient(circle at 50% 10%, color-mix(in srgb, var(--brand-blue) 14%, #141320), var(--brand-navy-bg) 70%)' },
-  { id: 'glacier', name: 'Mist', css: 'radial-gradient(ellipse 85% 55% at 50% 0%, color-mix(in srgb, var(--brand-blue) 11%, #131720), var(--brand-navy-bg) 72%)' },
-  { id: 'sunset', name: 'Warm Horizon', css: 'radial-gradient(ellipse 80% 55% at 80% 5%, color-mix(in srgb, var(--brand-blue) 12%, #1e1318), var(--brand-navy-bg) 70%)' },
-  { id: 'matrix', name: 'Pine Canopy', css: 'radial-gradient(circle at 25% 15%, color-mix(in srgb, var(--brand-blue) 12%, #0c1a16), var(--brand-navy-bg) 75%)' },
-] as const;
+export const BG_GRADIENT_PRESETS: readonly { id: GradientPresetId; name: string; css: string }[] = [
+  {
+    id: 'aurora',
+    name: 'Soft Aurora',
+    css: 'radial-gradient(ellipse 90% 60% at 15% 0%, color-mix(in srgb, var(--brand-blue) 18%, #111827), #090d16 65%), radial-gradient(ellipse 70% 50% at 88% 100%, color-mix(in srgb, var(--brand-blue) 12%, transparent), transparent 70%)',
+  },
+  {
+    id: 'glacier',
+    name: 'Glacier Mist',
+    css: 'radial-gradient(ellipse 85% 55% at 50% 0%, color-mix(in srgb, var(--brand-blue) 22%, #0e1624), #080c14 72%)',
+  },
+  {
+    id: 'cosmic',
+    name: 'Evening Dusk',
+    css: 'radial-gradient(circle at 48% 12%, #251c3f 0%, #121226 52%, #08090f 100%)',
+  },
+  {
+    id: 'sunset',
+    name: 'Sonoma Sunset',
+    css: 'radial-gradient(ellipse 80% 58% at 78% 10%, #4b1d32 0%, #1f1422 54%, #0b0c12 100%)',
+  },
+  {
+    id: 'sequoia',
+    name: 'Sequoia Twilight',
+    css: 'linear-gradient(155deg, #1b2838 0%, #1d3540 35%, #2b1e2e 72%, #0b0e14 100%)',
+  },
+  {
+    id: 'pacific',
+    name: 'Big Sur Pacific',
+    css: 'linear-gradient(160deg, #0b2c44 0%, #104b68 42%, #18233a 76%, #080c14 100%)',
+  },
+  {
+    id: 'lavender',
+    name: 'Monterey Dusk',
+    css: 'radial-gradient(ellipse 75% 55% at 25% 18%, #3b2a66 0%, #1c1938 50%, #090b12 100%)',
+  },
+  {
+    id: 'matrix',
+    name: 'Pine Canopy',
+    css: 'radial-gradient(circle at 25% 15%, #11362a 0%, #0b1c17 55%, #070c0b 100%)',
+  },
+  {
+    id: 'rose',
+    name: 'Rose Quartz',
+    css: 'radial-gradient(ellipse 80% 60% at 65% 12%, #4e2236 0%, #24131c 52%, #0c090e 100%)',
+  },
+  {
+    id: 'amber',
+    name: 'Golden Hour',
+    css: 'radial-gradient(ellipse 80% 55% at 70% 10%, #4f2c12 0%, #21150f 55%, #0a090c 100%)',
+  },
+  {
+    id: 'graphite',
+    name: 'Space Graphite',
+    css: 'linear-gradient(145deg, #27272a 0%, #18181b 50%, #09090b 100%)',
+  },
+  {
+    id: 'obsidian',
+    name: 'Obsidian Wave',
+    css: 'radial-gradient(ellipse 75% 50% at 50% 105%, #1f2937 0%, #0d1117 55%, #05070a 100%)',
+  },
+];
 
 export const BG_IMAGE_PRESETS = [
-  { name: 'Deep Space Nebula', url: 'https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?q=80&w=1600' },
   { name: 'Frosted Crystal', url: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?q=80&w=1600' },
-  { name: 'Neon Cyber Grid', url: 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?q=80&w=1600' },
+  { name: 'Deep Space Nebula', url: 'https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?q=80&w=1600' },
   { name: 'Abstract Dark Waves', url: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=1600' },
+  { name: 'Northern Lights', url: 'https://images.unsplash.com/photo-1483347756197-71ef80e95f73?q=80&w=1600' },
+  { name: 'Sierra Peaks', url: 'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?q=80&w=1600' },
+  { name: 'Alpine Lake', url: 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?q=80&w=1600' },
+  { name: 'Desert Dunes', url: 'https://images.unsplash.com/photo-1509316975850-ff9c5deb0cd9?q=80&w=1600' },
+  { name: 'Misty Pines', url: 'https://images.unsplash.com/photo-1448375240586-882707db888b?q=80&w=1600' },
+  { name: 'Ocean Twilight', url: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?q=80&w=1600' },
   { name: 'Starfield Void', url: 'https://images.unsplash.com/photo-1538370965046-79c0d6907d47?q=80&w=1600' },
+  { name: 'Neon Cyber Grid', url: 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?q=80&w=1600' },
+  { name: 'Minimalist Horizon', url: 'https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?q=80&w=1600' },
 ];
 
 export const DEFAULT_THEME_CONFIG: ThemeConfig = {

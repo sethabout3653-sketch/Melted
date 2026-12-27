@@ -1,38 +1,42 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Search, X } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import React, { useState, useEffect } from 'react';
+import { Heart } from 'lucide-react';
 import { LibrarySelector } from './LibrarySelector';
 import { GameLibrarySelection } from '../types/game';
-import { popSpring } from '../utils/animations';
-import { Input } from './ui/input';
+import { GooeyInput } from './ui/gooey-input';
 
 interface GamesToolbarProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   selectedLibrary: GameLibrarySelection;
   onSelectLibrary: (lib: GameLibrarySelection) => void;
+  showFavoritesOnly?: boolean;
+  onToggleFavoritesOnly?: () => void;
+  savedCount?: number;
 }
 
 /**
- * Inline search and library selector rendered inside the Games page,
- * styled with subtle shadcn/ui borders and fluid Frosted micro-interactions.
+ * Inline search, Saved Games filter, and library selector rendered inside the Games workspace bar,
+ * powered by Aceternity's liquid metaball GooeyInput with `/` shortcut support.
  */
 export const GamesToolbar: React.FC<GamesToolbarProps> = React.memo(({
   searchQuery,
   onSearchChange,
   selectedLibrary,
   onSelectLibrary,
+  showFavoritesOnly = false,
+  onToggleFavoritesOnly,
+  savedCount = 0,
 }) => {
-  const [localVal, setLocalVal] = useState(searchQuery);
-  const [focused, setFocused] = useState(false);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [open, setOpen] = useState(Boolean(searchQuery));
 
+  // Keep expanded whenever an active search query exists
   useEffect(() => {
-    if (!focused || searchQuery === '') {
-      setLocalVal(searchQuery);
+    if (searchQuery && !open) {
+      setOpen(true);
     }
-  }, [searchQuery, focused]);
+  }, [searchQuery, open]);
 
+  // Press `/` anywhere on the Games screen to expand & focus GooeyInput
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -46,74 +50,61 @@ export const GamesToolbar: React.FC<GamesToolbarProps> = React.memo(({
         return;
       }
       e.preventDefault();
-      inputRef.current?.focus();
+      setOpen(true);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value;
-    setLocalVal(val);
-    onSearchChange(val);
-  };
-
-  const handleClear = () => {
-    setLocalVal('');
-    onSearchChange('');
-    inputRef.current?.focus();
-  };
-
   return (
-    <div className="flex items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
-      <div className="relative flex-1 sm:w-72 md:w-80 min-w-0 group">
-        <Search
-          className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none transition-[color,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-            focused
-              ? 'text-[var(--brand-blue)] scale-105'
-              : 'text-zinc-400 dark:text-zinc-500 group-hover:text-zinc-600 dark:group-hover:text-zinc-300'
+    <div className="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
+      <GooeyInput
+        placeholder="Search..."
+        value={searchQuery}
+        open={open}
+        onValueChange={onSearchChange}
+        onOpenChange={setOpen}
+        collapsedWidth={122}
+        expandedWidth={224}
+        expandedOffset={46}
+        gooeyBlur={5}
+        classNames={{
+          buttonRow: 'h-9',
+          filterWrap: 'h-9',
+          trigger: 'h-9 text-[13px] px-3.5',
+          bubble: 'size-9',
+          bubbleSurface: 'size-9',
+        }}
+      />
+      {onToggleFavoritesOnly && (
+        <button
+          type="button"
+          onClick={onToggleFavoritesOnly}
+          aria-pressed={showFavoritesOnly}
+          title={showFavoritesOnly ? 'Show all games' : 'Show saved games'}
+          className={`h-9 px-3 rounded-full inline-flex items-center gap-1.5 text-[12.5px] font-medium border transition-colors cursor-pointer shrink-0 ${
+            showFavoritesOnly
+              ? 'bg-rose-500/15 border-rose-500/40 text-rose-600 dark:text-rose-400'
+              : 'bg-[var(--card)] border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)]'
           }`}
-        />
-        <Input
-          ref={inputRef}
-          type="text"
-          value={localVal}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          onChange={handleChange}
-          placeholder="Search games..."
-          aria-label="Search games"
-          className="frost-control w-full h-10 text-sm text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] rounded-full pl-10 pr-10 focus-visible:outline-none focus-visible:border-[var(--brand-blue)]/60 focus-visible:ring-2 focus-visible:ring-[var(--brand-blue)]/20"
-        />
-        <AnimatePresence mode="wait" initial={false}>
-          {localVal ? (
-            <motion.button
-              key="clear-btn"
-              initial={{ opacity: 0, scale: 0.7, rotate: -45 }}
-              animate={{ opacity: 1, scale: 1, rotate: 0 }}
-              exit={{ opacity: 0, scale: 0.7, rotate: 45 }}
-              transition={popSpring}
-              type="button"
-              onClick={handleClear}
-              aria-label="Clear search"
-              className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full text-zinc-400 hover:text-zinc-800 hover:bg-black/[0.06] dark:hover:text-white dark:hover:bg-white/10 transition-colors cursor-pointer"
+        >
+          <Heart
+            className={`w-3.5 h-3.5 shrink-0 ${showFavoritesOnly ? 'fill-current' : ''}`}
+          />
+          <span>Saved</span>
+          {savedCount > 0 && (
+            <span
+              className={`text-[10.5px] tabular-nums px-1.5 py-0.2 rounded-full ${
+                showFavoritesOnly
+                  ? 'bg-rose-500/20 text-rose-600 dark:text-rose-300'
+                  : 'bg-black/[0.06] dark:bg-white/[0.08] text-[var(--muted-foreground)]'
+              }`}
             >
-              <X className="w-3.5 h-3.5" />
-            </motion.button>
-          ) : !focused ? (
-            <motion.kbd
-              key="shortcut-hint"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.14 }}
-              className="hidden sm:inline-flex items-center justify-center absolute right-3 top-1/2 -translate-y-1/2 min-w-[20px] h-5 px-1.5 rounded-md border border-[var(--border)] bg-black/[0.03] dark:bg-white/[0.05] text-[10px] font-medium text-[var(--muted-foreground)] pointer-events-none select-none"
-            >
-              /
-            </motion.kbd>
-          ) : null}
-        </AnimatePresence>
-      </div>
+              {savedCount}
+            </span>
+          )}
+        </button>
+      )}
       <LibrarySelector selectedLibrary={selectedLibrary} onSelectLibrary={onSelectLibrary} />
     </div>
   );

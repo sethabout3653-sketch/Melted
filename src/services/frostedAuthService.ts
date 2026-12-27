@@ -1,5 +1,5 @@
-import { doc, getDoc, getDocFromServer, setDoc, updateDoc } from 'firebase/firestore';
-import { auth, db } from './firebase';
+import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import { auth, db, testFirestoreConnection } from './firebase';
 
 export enum OperationType {
   CREATE = 'create',
@@ -93,18 +93,8 @@ try {
   }
 } catch {}
 
-let connectionTested = false;
-
 export async function testFirestoreAccountConnection(): Promise<void> {
-  if (connectionTested) return;
-  connectionTested = true;
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
+  await testFirestoreConnection();
 }
 
 export function normalizeUsernameKey(rawUsername: string): string {
