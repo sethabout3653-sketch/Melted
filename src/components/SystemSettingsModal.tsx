@@ -45,6 +45,7 @@ import { Button } from './ui/button';
 import { PlaceholdersAndVanishInput } from './ui/placeholders-and-vanish-input';
 import { Slider } from './animate-ui';
 import { GooeyTabs } from './animata';
+import { BorderBeam } from './magicui/border-beam';
 
 export type SettingsSectionId =
   | 'profile'
@@ -365,6 +366,7 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
             transition={{ type: 'spring', stiffness: 360, damping: 28, mass: 0.65 }}
             className="relative w-full max-w-[820px] h-[min(620px,90dvh)] rounded-2xl border border-black/15 dark:border-white/[0.12] bg-[var(--background)] text-[var(--foreground)] shadow-[0_32px_90px_-18px_rgba(0,0,0,0.72)] overflow-hidden flex flex-col md:flex-row"
           >
+            <BorderBeam size={160} duration={8} borderWidth={1.25} />
             {/* Classic macOS System Settings Left Sidebar */}
             <aside className="hidden md:flex w-[226px] shrink-0 flex-col border-r border-[var(--border)] bg-zinc-100/90 dark:bg-[#11131a] p-3 gap-3 select-none">
               <div className="flex items-center justify-between px-1 pt-0.5">

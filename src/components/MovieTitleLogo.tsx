@@ -137,10 +137,9 @@ export const MovieTitleLogo: React.FC<MovieTitleLogoProps> = ({
         fetchPriority={fetchPriority}
         referrerPolicy="no-referrer"
         onError={handleImgError}
-        initial={{ opacity: 0, y: 8, scale: 0.97 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        whileHover={{ scale: 1.035 }}
-        transition={{ type: 'spring', stiffness: 320, damping: 24, mass: 0.6 }}
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
         className={`${imgSizeClass} drop-shadow-[0_2px_12px_rgba(0,0,0,0.95)] ${className}`}
       />
     );
@@ -173,8 +172,7 @@ export const MovieTitleLogo: React.FC<MovieTitleLogoProps> = ({
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      whileHover={{ scale: 1.02 }}
-      transition={{ type: 'spring', stiffness: 300, damping: 26, mass: 0.65 }}
+      transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
       className={`inline-flex flex-col select-none ${
         isHero || isModal ? 'items-start text-left' : 'items-center text-center'
       } ${className}`}

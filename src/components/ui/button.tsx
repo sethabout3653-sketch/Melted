@@ -48,12 +48,14 @@ export interface ButtonProps
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant, size, asChild = false, children, ...props }, ref) => {
+    const isEmphasized = variant === 'default' || variant === 'accent';
+
     return (
       <AnimateButton
         ref={ref}
         asChild={asChild}
-        hoverScale={props.disabled ? 1 : 1.025}
-        tapScale={props.disabled ? 1 : 0.96}
+        hoverScale={props.disabled ? 1 : 1.02}
+        tapScale={props.disabled ? 1 : 0.97}
         transition={{ type: 'spring', stiffness: 520, damping: 30, mass: 0.5 }}
         className={cn(buttonVariants({ variant, size, className }))}
         {...(props as any)}
@@ -62,14 +64,13 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
           children
         ) : (
           <>
-            {/* Magic UI style shimmer sweep */}
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -translate-x-[150%] skew-x-[-20deg] bg-gradient-to-r from-transparent via-white/25 to-transparent transition-transform duration-700 ease-out group-hover/btn:translate-x-[350%]"
-            />
-            <span className="relative z-10 inline-flex items-center justify-center gap-2">
-              {children}
-            </span>
+            {isEmphasized && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -translate-x-[160%] skew-x-[-20deg] bg-gradient-to-r from-transparent via-white/20 to-transparent transition-transform duration-700 ease-out group-hover/btn:translate-x-[340%] motion-reduce:hidden"
+              />
+            )}
+            {children}
           </>
         )}
       </AnimateButton>

@@ -5,6 +5,7 @@ import { Tv, Cast, Maximize2, Minimize2, Volume2, VolumeX, ArrowRight } from 'lu
 import type { CastCaptionTrack } from '../services/castService';
 import { BlurFade } from './magicui/blur-fade';
 import { BorderBeam } from './magicui/border-beam';
+import { SpotlightCard } from './aceternity';
 
 interface RoomMedia {
   url: string;
@@ -461,19 +462,25 @@ export const CastReceiverView: React.FC<CastReceiverViewProps> = ({ initialRoomP
             initial={{ opacity: 0, y: 14, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ delay: 0.22, type: 'spring', stiffness: 280, damping: 26 }}
-            className="relative mt-7 w-full rounded-2xl bg-white/[0.04] border border-white/10 p-6 overflow-hidden"
+            className="relative mt-7 w-full rounded-2xl overflow-hidden"
           >
-            <BorderBeam size={72} duration={6} borderWidth={1} colorFrom="var(--brand-blue)" colorTo="rgba(255,255,255,0.85)" />
-            <p className="text-xs text-white/50">Display room code</p>
-            <motion.p
-              key={roomCode}
-              initial={{ opacity: 0, y: 8, filter: 'blur(4px)' }}
-              animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-              transition={{ type: 'spring', stiffness: 300, damping: 24 }}
-              className="text-4xl sm:text-5xl font-bold tracking-[0.22em] text-white tabular-nums mt-2"
+            <SpotlightCard
+              spotlightColor="rgba(255,255,255,0.10)"
+              spotlightSize={260}
+              className="rounded-2xl border-white/10 bg-white/[0.04] p-6"
             >
-              {roomCode || '······'}
-            </motion.p>
+              <p className="text-xs text-white/50">Display room code</p>
+              <motion.p
+                key={roomCode}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ type: 'spring', stiffness: 300, damping: 24 }}
+                className="text-4xl sm:text-5xl font-bold tracking-[0.22em] text-white tabular-nums mt-2"
+              >
+                {roomCode || '······'}
+              </motion.p>
+            </SpotlightCard>
+            <BorderBeam size={72} duration={6} borderWidth={1} colorFrom="var(--brand-blue)" colorTo="rgba(255,255,255,0.85)" />
           </motion.div>
 
           <motion.form

@@ -29,9 +29,8 @@ export const EsrbBadge: React.FC<EsrbBadgeProps> = ({ rating, className = '' }) 
 
   const src = rating.badgeUrl || rating.officialBadgeUrl;
   const motionProps = {
-    whileHover: { scale: 1.08, rotate: -2 },
-    whileTap: { scale: 0.95 },
-    transition: { type: 'spring' as const, stiffness: 420, damping: 22 },
+    whileHover: { scale: 1.05 },
+    transition: { type: 'spring' as const, stiffness: 420, damping: 26 },
   };
 
   if (!src || imgError) {

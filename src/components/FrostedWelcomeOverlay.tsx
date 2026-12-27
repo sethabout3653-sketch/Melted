@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { MagneticButton } from './aceternity';
 import {
   Camera,
   Check,
@@ -376,13 +377,13 @@ export const FrostedWelcomeOverlay: React.FC<FrostedWelcomeOverlayProps> = ({
                   Welcome to Frosted
                 </h1>
 
-                <button
+                <MagneticButton
                   type="button"
                   onClick={() => setStep('account')}
                   className={`${primaryBtnClass} bg-white text-black hover:bg-white/90 min-w-[140px]`}
                 >
                   Continue
-                </button>
+                </MagneticButton>
               </motion.div>
             )}
 
@@ -461,13 +462,13 @@ export const FrostedWelcomeOverlay: React.FC<FrostedWelcomeOverlayProps> = ({
                     >
                       Back
                     </button>
-                    <button
+                    <MagneticButton
                       type="submit"
                       disabled={authBusy}
                       className={`${primaryBtnClass} bg-white text-black hover:bg-white/90`}
                     >
                       {authBusy ? 'Please wait…' : 'Continue'}
-                    </button>
+                    </MagneticButton>
                   </div>
                 </form>
 
@@ -611,14 +612,14 @@ export const FrostedWelcomeOverlay: React.FC<FrostedWelcomeOverlayProps> = ({
                   >
                     Back
                   </button>
-                  <button
+                  <MagneticButton
                     type="button"
                     onClick={() => setStep('profile')}
                     className={`${primaryBtnClass} text-white hover:opacity-90`}
                     style={{ backgroundColor: 'var(--brand-blue)' }}
                   >
                     Continue
-                  </button>
+                  </MagneticButton>
                 </div>
               </motion.div>
             )}
@@ -778,7 +779,7 @@ export const FrostedWelcomeOverlay: React.FC<FrostedWelcomeOverlayProps> = ({
                   >
                     Back
                   </button>
-                  <button
+                  <MagneticButton
                     type="button"
                     onClick={handleProfileContinue}
                     disabled={profileBusy}
@@ -786,7 +787,7 @@ export const FrostedWelcomeOverlay: React.FC<FrostedWelcomeOverlayProps> = ({
                     style={{ backgroundColor: 'var(--brand-blue)' }}
                   >
                     {profileBusy ? 'Saving…' : 'Continue'}
-                  </button>
+                  </MagneticButton>
                 </div>
               </motion.div>
             )}
@@ -895,14 +896,14 @@ export const FrostedWelcomeOverlay: React.FC<FrostedWelcomeOverlayProps> = ({
                   >
                     Back
                   </button>
-                  <button
+                  <MagneticButton
                     type="button"
                     onClick={handleFinished}
                     className={`${primaryBtnClass} text-white hover:opacity-90`}
                     style={{ backgroundColor: 'var(--brand-blue)' }}
                   >
                     Finished
-                  </button>
+                  </MagneticButton>
                 </div>
               </motion.div>
             )}

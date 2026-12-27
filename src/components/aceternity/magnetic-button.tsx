@@ -24,6 +24,7 @@ export const MagneticButton: React.FC<MagneticButtonProps> = ({
   onPointerLeave,
   ...rest
 }) => {
+  const { style, ...buttonRest } = rest;
   const ref = useRef<HTMLButtonElement | null>(null);
   const rawX = useMotionValue(0);
   const rawY = useMotionValue(0);
@@ -51,13 +52,13 @@ export const MagneticButton: React.FC<MagneticButtonProps> = ({
   return (
     <motion.button
       ref={ref}
-      type={rest.type || 'button'}
-      style={{ x, y, willChange: 'transform' }}
+      type={buttonRest.type || 'button'}
+      style={{ x, y, willChange: 'transform', ...(style as any) }}
       whileTap={{ scale: 0.96 }}
       onPointerMove={handleMove}
       onPointerLeave={handleLeave}
       className={cn('cursor-pointer', className)}
-      {...(rest as any)}
+      {...(buttonRest as any)}
     >
       {children}
     </motion.button>

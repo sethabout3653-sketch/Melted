@@ -107,9 +107,13 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
       onClick={onClick}
       initial={{ opacity: 0, y: 5 }}
       animate={{ opacity: 1, y: 0 }}
-      whileHover={onClick ? { scale: 1.025 } : undefined}
-      whileTap={onClick ? { scale: 0.97 } : undefined}
-      transition={{ type: 'spring', stiffness: 320, damping: 26, mass: 0.6 }}
+      variants={{
+        rest: { scale: 1 },
+        hover: { scale: onClick ? 1.02 : 1 },
+      }}
+      whileHover="hover"
+      whileTap={onClick ? { scale: 0.98 } : undefined}
+      transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
       className={`frosthub-logo group/logo inline-flex flex-col items-center justify-center select-none leading-none ${onClick ? 'cursor-pointer' : ''} ${className}`}
       style={{ fontFamily: 'var(--app-font-family)' }}
     >
@@ -119,12 +123,12 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
       >
         <motion.span
           className="inline-flex shrink-0"
-          whileHover={{ rotate: 120 }}
-          transition={{ type: 'spring', stiffness: 200, damping: 16 }}
+          variants={{ rest: { rotate: 0 }, hover: { rotate: 90 } }}
+          transition={{ type: 'spring', stiffness: 220, damping: 18, mass: 0.6 }}
         >
           <FrostedSnowflake
             strokeWidthScale={1.08}
-            className={`shrink-0 text-slate-900 dark:text-white transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/logo:rotate-[60deg] group-hover/logo:scale-105 ${sizeClasses.icon}`}
+            className={`shrink-0 text-slate-900 dark:text-white ${sizeClasses.icon}`}
           />
         </motion.span>
         <span

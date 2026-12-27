@@ -38,13 +38,9 @@ const Switch = React.forwardRef<
       >
         <SwitchPrimitives.Thumb asChild>
           <motion.span
-            animate={{
-              x: isChecked ? 16 : 2,
-              scale: isChecked ? 1 : 0.92,
-              rotate: isChecked ? 0 : -8,
-            }}
-            whileTap={{ scale: 0.82 }}
-            transition={{ type: 'spring', stiffness: 560, damping: 28, mass: 0.45 }}
+            animate={{ x: isChecked ? 17 : 2 }}
+            whileTap={{ scale: 0.9 }}
+            transition={{ type: 'spring', stiffness: 560, damping: 30, mass: 0.45 }}
             className="block h-4 w-4 rounded-full bg-white shadow-sm ring-0 will-change-transform"
           />
         </SwitchPrimitives.Thumb>
