@@ -2550,7 +2550,7 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
       )}
 
       {/* Windows-Style Desktop Shortcut Icons Grid */}
-      <div className="relative z-10 hidden sm:flex flex-col flex-wrap content-start gap-2.5 p-4 h-[calc(100%-6.5rem)] w-fit pointer-events-auto">
+      <div className="relative z-10 sm:flex flex-col flex-wrap content-start gap-2.5 p-4 h-[calc(100%-6.5rem)] w-fit">
         {desktopShortcuts.map((entry) => {
           const Icon = entry.icon;
           const isSelected = selectedIconId === entry.id;
@@ -2601,7 +2601,7 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
               }`}
             >
               <span
-                className="w-10 h-10 rounded-xl flex items-center justify-center text-white shadow-md transition-transform duration-150 group-hover:scale-105"
+                className="w-10 h-10 rounded-xl bg-zinc-700/90 text-white flex items-center justify-center shadow-md transition-transform duration-150 group-hover:scale-105"
                 style={{ backgroundColor: entry.accent }}
               >
                 <Icon className="w-5 h-5" />
@@ -2612,52 +2612,6 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
             </button>
           );
         })}
-
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            setSelectedIconId('settings');
-            onOpenSettings();
-          }}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            setSelectedIconId('settings');
-            setCtxMenu({
-              x: e.clientX,
-              y: e.clientY,
-              title: 'Settings',
-              items: [
-                {
-                  id: 'dicon-open-settings',
-                  label: 'Open Settings',
-                  icon: Settings,
-                  onSelect: onOpenSettings,
-                },
-                { id: 'dicon-sep-settings', separator: true },
-                {
-                  id: 'dicon-personalize-settings',
-                  label: 'Personalize Wallpaper…',
-                  icon: ImageIcon,
-                  onSelect: onOpenWallpaper,
-                },
-              ],
-            });
-          }}
-          className={`group w-[76px] py-2 px-1.5 rounded-xl flex flex-col items-center gap-1.5 transition-colors cursor-pointer ${
-            selectedIconId === 'settings'
-              ? 'bg-white/22 dark:bg-white/14 ring-1 ring-white/30 backdrop-blur-md'
-              : 'hover:bg-white/14 dark:hover:bg-white/[0.08] hover:backdrop-blur-sm'
-          }`}
-        >
-          <span className="w-10 h-10 rounded-xl bg-zinc-700/90 text-white flex items-center justify-center shadow-md transition-transform duration-150 group-hover:scale-105">
-            <Settings className="w-5 h-5" />
-          </span>
-          <span className="text-[11px] font-medium text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] text-center leading-tight">
-            Settings
-          </span>
-        </button>
       </div>
 
       {/* Windows-Style Desktop Context Menu */}
