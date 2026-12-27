@@ -139,7 +139,13 @@ export const MovieTitleLogo: React.FC<MovieTitleLogoProps> = ({
         onError={handleImgError}
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+        transition={{ 
+          duration: 0.5, 
+          ease: [0.25, 0.46, 0.45, 0.94],
+          type: 'spring',
+          stiffness: 200,
+          damping: 25
+        }}
         className={`${imgSizeClass} drop-shadow-[0_2px_12px_rgba(0,0,0,0.95)] ${className}`}
       />
     );
@@ -172,7 +178,13 @@ export const MovieTitleLogo: React.FC<MovieTitleLogoProps> = ({
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+      transition={{ 
+        duration: 0.5, 
+        ease: [0.25, 0.46, 0.45, 0.94],
+        type: 'spring',
+        stiffness: 200,
+        damping: 25
+      }}
       className={`inline-flex flex-col select-none ${
         isHero || isModal ? 'items-start text-left' : 'items-center text-center'
       } ${className}`}
@@ -225,7 +237,14 @@ export const MovieTitleLogo: React.FC<MovieTitleLogoProps> = ({
         <motion.div
           initial={{ scaleX: 0, opacity: 0 }}
           animate={{ scaleX: 1, opacity: 0.8 }}
-          transition={{ delay: 0.12, duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ 
+            delay: 0.12, 
+            duration: 0.5, 
+            ease: [0.25, 0.46, 0.45, 0.94],
+            type: 'spring',
+            stiffness: 300,
+            damping: 20
+          }}
           className={`h-[1.5px] w-8 sm:w-12 mt-1 rounded-full bg-gradient-to-r from-transparent ${theme.ruleColor} to-transparent opacity-80`}
         />
       )}

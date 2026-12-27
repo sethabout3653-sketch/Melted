@@ -109,11 +109,17 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
       animate={{ opacity: 1, y: 0 }}
       variants={{
         rest: { scale: 1 },
-        hover: { scale: onClick ? 1.02 : 1 },
+        hover: { scale: onClick ? 1.03 : 1.02 },
       }}
       whileHover="hover"
-      whileTap={onClick ? { scale: 0.98 } : undefined}
-      transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+      whileTap={onClick ? { scale: 0.95 } : undefined}
+      transition={{ 
+        type: 'spring', 
+        stiffness: 400, 
+        damping: 25, 
+        mass: 0.9,
+        duration: 0.3
+      }}
       className={`frosthub-logo group/logo inline-flex flex-col items-center justify-center select-none leading-none ${onClick ? 'cursor-pointer' : ''} ${className}`}
       style={{ fontFamily: 'var(--app-font-family)' }}
     >
@@ -123,8 +129,16 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
       >
         <motion.span
           className="inline-flex shrink-0"
-          variants={{ rest: { rotate: 0 }, hover: { rotate: 90 } }}
-          transition={{ type: 'spring', stiffness: 220, damping: 18, mass: 0.6 }}
+          animate={{ rotate: 0 }}
+          whileHover={{ rotate: 15 }}
+          whileTap={{ rotate: -5 }}
+          transition={{ 
+            type: 'spring', 
+            stiffness: 300, 
+            damping: 20, 
+            mass: 0.8,
+            duration: 0.4
+          }}
         >
           <FrostedSnowflake
             strokeWidthScale={1.08}
@@ -142,7 +156,14 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
         <motion.span
           initial={{ opacity: 0, y: 3 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.08, duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ 
+            delay: 0.08, 
+            duration: 0.4, 
+            ease: [0.25, 0.46, 0.45, 0.94],
+            type: 'spring',
+            stiffness: 300,
+            damping: 20
+          }}
           className={`frosthub-logo-community text-slate-500 dark:text-slate-400 font-medium ${sizeClasses.community}`}
           style={{
             fontFamily: 'var(--app-font-family)',

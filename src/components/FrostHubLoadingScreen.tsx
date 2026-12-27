@@ -113,7 +113,13 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
       onClick={triggerExit}
       initial={false}
       animate={{ opacity: isFading && !holdBlackOnComplete ? 0 : 1 }}
-      transition={{ duration: IS_BOOT_PERF_LITE ? 0.15 : 0.4, ease: [0.16, 1, 0.3, 1] }}
+      transition={{ 
+        duration: IS_BOOT_PERF_LITE ? 0.15 : 0.5, 
+        ease: [0.25, 0.46, 0.45, 0.94],
+        type: 'spring',
+        stiffness: 200,
+        damping: 25
+      }}
       className={`fixed inset-0 z-[99999] flex flex-col items-center justify-center bg-[#000000] select-none overflow-hidden ${
         isFading && !holdBlackOnComplete ? 'pointer-events-none' : ''
       }`}
@@ -122,7 +128,13 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
         className="relative z-10 flex flex-col items-center justify-center gap-14 sm:gap-16"
         initial={false}
         animate={{ opacity: isFading ? 0 : 1, scale: isFading ? 0.96 : 1 }}
-        transition={{ duration: IS_BOOT_PERF_LITE ? 0.15 : 0.4, ease: [0.16, 1, 0.3, 1] }}
+        transition={{ 
+          duration: IS_BOOT_PERF_LITE ? 0.15 : 0.5, 
+          ease: [0.25, 0.46, 0.45, 0.94],
+          type: 'spring',
+          stiffness: 200,
+          damping: 25
+        }}
       >
         {/* Pure crisp white hexagonal snowflake — zero color glow or neon aura */}
         <motion.div
@@ -131,7 +143,13 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
           animate={{ opacity: 1, scale: 1, rotate: 0 }}
           transition={
             animateEntrance
-              ? { type: 'spring', stiffness: 180, damping: 16, mass: 0.8 }
+              ? { 
+                  type: 'spring', 
+                  stiffness: 200, 
+                  damping: 20, 
+                  mass: 0.9,
+                  duration: 0.8
+                }
               : { duration: 0.01 }
           }
         >
@@ -143,7 +161,14 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
             }
             transition={
               animateEntrance
-                ? { duration: 9, repeat: Infinity, ease: 'easeInOut' }
+                ? { 
+                    duration: 10, 
+                    repeat: Infinity, 
+                    ease: [0.25, 0.46, 0.45, 0.94],
+                    type: 'spring',
+                    stiffness: 80,
+                    damping: 15
+                  }
                 : undefined
             }
             className="will-change-transform"
@@ -172,10 +197,13 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
                     initial={{ rotate: 180, opacity: 0 }}
                     animate={{ rotate: [180, 540], opacity: [0, 1, 1, 1] }}
                     transition={{
-                      duration: 3.2,
+                      duration: 4,
                       delay: delayMs / 1000,
                       repeat: Infinity,
-                      ease: 'easeOut',
+                      ease: [0.25, 0.46, 0.45, 0.94],
+                      type: 'spring',
+                      stiffness: 100,
+                      damping: 15
                     }}
                   >
                     <span
@@ -200,7 +228,14 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
                   transition={
                     prefersReduced
                       ? undefined
-                      : { duration: 1.1, repeat: Infinity, ease: 'linear' }
+                      : { 
+                          duration: 1.5, 
+                          repeat: Infinity, 
+                          ease: [0.25, 0.46, 0.45, 0.94],
+                          type: 'spring',
+                          stiffness: 150,
+                          damping: 20
+                        }
                   }
                 />
               )}
