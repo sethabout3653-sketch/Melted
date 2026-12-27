@@ -16,6 +16,14 @@ const SPINNER_DURATION_MS = IS_BOOT_PERF_LITE ? 0 : 5000;
 const BOOT_DURATION_MS = IS_BOOT_PERF_LITE ? 220 : SPINNER_DELAY_MS + SPINNER_DURATION_MS;
 const FADE_DURATION_MS = IS_BOOT_PERF_LITE ? 150 : 400;
 
+// Calculate progress value (0-100)
+const getProgressValue = () => {
+  if (!showSpinner) return 0;
+  const elapsed = Date.now() - SPINNER_DELAY_MS;
+  const progress = Math.min(100, Math.max(0, (elapsed / SPINNER_DURATION_MS) * 100));
+  return progress;
+};
+
 export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
   onComplete,
   holdBlackOnComplete = false,
@@ -169,9 +177,7 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
               transition={{ duration: 0.5, ease: [0.25, 0.46, 0.45, 0.94] }}
               className="space-y-2"
             >
-              <Progress 
-                value={Math.min(100, ((Date.now() - SPINNER_DELAY_MS) / SPINNER_DURATION_MS) * 100)} 
-              />
+              <Progress value={getProgressValue()} />
               <motion.div
                 className="flex justify-between items-center text-xs text-white/70"
                 initial={{ opacity: 0 }}
@@ -184,7 +190,7 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
                   animate={{ opacity: 1 }}
                   transition={{ delay: 0.3, duration: 0.3 }}
                 >
-                  {Math.min(100, Math.floor(((Date.now() - SPINNER_DELAY_MS) / SPINNER_DURATION_MS) * 100))}%
+                  {Math.floor(getProgressValue())}%
                 </motion.span>
               </motion.div>
             </motion.div>

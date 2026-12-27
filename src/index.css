@@ -1605,6 +1605,15 @@ html.perf-lite .shadow-xl {
   contain: layout style paint;
 }
 
+/* Aceternity UI components custom styles */
+.backface-hidden {
+  backface-visibility: hidden;
+}
+
+.perspective-1000 {
+  perspective: 1000px;
+}
+
 /* Always hide native browser <video> cue rendering so custom overlays never stack on top of native captions */
 video::cue {
   color: transparent !important;
