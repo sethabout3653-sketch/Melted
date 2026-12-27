@@ -1311,6 +1311,35 @@ function MainPortalApp() {
   const snapWindowLeft = useCallback((windowId: string) => snapWindowHalf(windowId, 'left'), [snapWindowHalf]);
   const snapWindowRight = useCallback((windowId: string) => snapWindowHalf(windowId, 'right'), [snapWindowHalf]);
 
+  // Standard operating-system window shortcuts: Mod+W close, Mod+M minimize, Mod+` cycle windows.
+  useEffect(() => {
+    const onWindowKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === 'w') {
+        if (!focusedWindowId) return;
+        e.preventDefault();
+        closeWindow(focusedWindowId);
+      } else if (key === 'm') {
+        if (!focusedWindowId) return;
+        e.preventDefault();
+        minimizeWindow(focusedWindowId);
+      } else if (e.key === '`') {
+        const visible = windows
+          .filter((w) => !w.minimized)
+          .sort((a, b) => b.zIndex - a.zIndex);
+        if (visible.length < 2) return;
+        e.preventDefault();
+        const currentIdx = visible.findIndex((w) => w.id === focusedWindowId);
+        const nextWin = visible[(currentIdx + 1) % visible.length];
+        if (nextWin) focusWindow(nextWin.id);
+      }
+    };
+    window.addEventListener('keydown', onWindowKeyDown);
+    return () => window.removeEventListener('keydown', onWindowKeyDown);
+  }, [windows, focusedWindowId, closeWindow, minimizeWindow, focusWindow]);
+
   const handleMusicSectionChange = useCallback(
     (_section: 'discover' | 'library' | 'album' | 'artist' | 'search', label?: string) => {
       if (!label) return;
@@ -1747,7 +1776,11 @@ function MainPortalApp() {
                       >
       {tab.app === 'chat' ? (
           <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full">
-            <ChatView globalChat={globalChat} initialChannel={targetChatChannel} />
+            <ChatView
+              globalChat={globalChat}
+              initialChannel={targetChatChannel}
+              canModerate={moderation.isModerator || moderation.isAdmin || moderation.isHeadAdmin}
+            />
           </div>
         ) : tab.app === 'assistant' ? (
           <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">

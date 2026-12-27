@@ -1446,10 +1446,20 @@ export function useWebSocketDatabase(currentUser: {
       setMessages((prev) => prev.filter((m) => m && m.id !== messageId));
       broadcastChannelRef.current?.postMessage({ type: 'SYNC_DELETIONS', deletedId: messageId });
 
-      // 2. WebSocket + HTTP deletion relay (0ms)
-      safeSend({ type: 'SQL_DELETE', table: 'messages', id: messageId });
+      // 2. WebSocket + HTTP deletion relay (0ms). Sender + requester IDs let the server
+      // enforce that only the author or a moderator/admin/head admin can delete a message.
+      const deleteAuth = {
+        sender_id: targetMsg?.sender_id,
+        requester_id: u?.id,
+        requester_name: u?.username,
+      };
+      safeSend({ type: 'SQL_DELETE', table: 'messages', id: messageId, ...deleteAuth });
       if (!isTransportConnected()) {
-        apiFetch(`/api/ws-db/message/${encodeURIComponent(messageId)}`, { method: 'DELETE' }).catch(() => {});
+        apiFetch(`/api/ws-db/message/${encodeURIComponent(messageId)}`, {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(deleteAuth),
+        }).catch(() => {});
       }
 
       if (isLastInDm && targetChannelId) {
@@ -1503,7 +1513,13 @@ export function useWebSocketDatabase(currentUser: {
       broadcastChannelRef.current?.postMessage({ type: 'SYNC_CLEAR_CHANNEL', ...clearInfo });
 
       // 2. WebSocket live relay (0ms)
-      safeSend({ type: 'SQL_DELETE_CHANNEL', table: 'messages', ...clearInfo });
+      safeSend({
+        type: 'SQL_DELETE_CHANNEL',
+        table: 'messages',
+        ...clearInfo,
+        requester_id: u?.id,
+        requester_name: u?.username,
+      });
       if (!isTransportConnected()) {
         apiFetch(`/api/ws-db/channel-messages/${encodeURIComponent(channelId)}`, {
           method: 'DELETE',

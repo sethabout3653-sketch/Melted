@@ -76,6 +76,8 @@ import {
 interface ChatViewProps {
   globalChat: any;
   initialChannel?: string | null;
+  /** True only for moderators, admins, and head admins. Controls moderation of other users' messages. */
+  canModerate?: boolean;
 }
 import { GiphyFetch } from '@giphy/js-fetch-api';
 
@@ -1363,7 +1365,7 @@ const ChatInputForm: React.FC<ChatInputFormProps> = React.memo(({
   );
 });
 
-export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }) => {
+export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel, canModerate = false }) => {
   const {
     currentUser,
     setCurrentUser,
@@ -1481,6 +1483,25 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
 
   const { activeChannel, setActiveChannel } = globalChat;
   const [showMicPermissionModal, setShowMicPermissionModal] = useState(false);
+
+  // Members can only delete their own messages. Moderators, admins, and head admins
+  // can moderate (delete) anyone's messages in community channels and DMs.
+  const canDeleteMessage = useCallback(
+    (msg: any) => {
+      if (!msg) return false;
+      if (canModerate) return true;
+      return Boolean(msg.sender_id && msg.sender_id === currentUser?.id);
+    },
+    [canModerate, currentUser?.id]
+  );
+
+  const handleDeleteMessage = useCallback(
+    (msg: any) => {
+      if (!canDeleteMessage(msg)) return;
+      deleteMessage(msg.id);
+    },
+    [canDeleteMessage, deleteMessage]
+  );
 
   useEffect(() => {
     if (initialChannel) {
@@ -2591,13 +2612,17 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                             icon: MessageCircle,
                             onSelect: () => handleChannelSelect(conv.channelId),
                           },
-                          {
-                            id: 'clear-dm',
-                            label: 'Delete all messages',
-                            icon: Trash2,
-                            danger: true,
-                            onSelect: () => deleteChannelMessages(conv.channelId),
-                          },
+                          ...(canModerate
+                            ? [
+                                {
+                                  id: 'clear-dm',
+                                  label: 'Delete all messages',
+                                  icon: Trash2,
+                                  danger: true,
+                                  onSelect: () => deleteChannelMessages(conv.channelId),
+                                },
+                              ]
+                            : []),
                         ],
                       });
                     }}
@@ -2789,7 +2814,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                 </div>
 
                 <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                  {activeChannel.startsWith('dm-') && activeChannelMessages.length > 0 && (
+                  {canModerate && activeChannel.startsWith('dm-') && activeChannelMessages.length > 0 && (
                     <button
                       type="button"
                       onClick={() => deleteChannelMessages(activeChannel)}
@@ -2967,43 +2992,40 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                           onContextMenu={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            setChatCtxMenu({
-                              x: e.clientX,
-                              y: e.clientY,
-                              items: [
-                                ...(msg.content
-                                  ? [
-                                      {
-                                        id: 'copy-msg',
-                                        label: 'Copy message text',
-                                        icon: Copy,
-                                        onSelect: () => {
-                                          navigator.clipboard?.writeText(String(msg.content)).catch(() => {});
-                                        },
-                                      },
-                                    ]
-                                  : []),
-                                {
-                                  id: 'delete-msg',
-                                  label: 'Delete message',
-                                  icon: Trash2,
-                                  danger: true,
-                                  onSelect: () => deleteMessage(msg.id),
+                            const canDelete = canDeleteMessage(msg);
+                            const items: any[] = [];
+                            if (msg.content) {
+                              items.push({
+                                id: 'copy-msg',
+                                label: 'Copy message text',
+                                icon: Copy,
+                                onSelect: () => {
+                                  navigator.clipboard?.writeText(String(msg.content)).catch(() => {});
                                 },
-                                ...(activeChannel.startsWith('dm-')
-                                  ? [
-                                      { id: 'sep-dm', separator: true },
-                                      {
-                                        id: 'delete-all-dm',
-                                        label: 'Delete all messages in DM',
-                                        icon: Trash2,
-                                        danger: true,
-                                        onSelect: () => deleteChannelMessages(activeChannel),
-                                      },
-                                    ]
-                                  : []),
-                              ],
-                            });
+                              });
+                            }
+                            if (canDelete) {
+                              items.push({
+                                id: 'delete-msg',
+                                label: msg.sender_id === currentUser?.id ? 'Delete message' : 'Delete message (moderator)',
+                                icon: Trash2,
+                                danger: true,
+                                onSelect: () => handleDeleteMessage(msg),
+                              });
+                            }
+                            if (activeChannel.startsWith('dm-') && canModerate) {
+                              if (items.length > 0) items.push({ id: 'sep-dm', separator: true });
+                              items.push({
+                                id: 'delete-all-dm',
+                                label: 'Delete all messages in DM',
+                                icon: Trash2,
+                                danger: true,
+                                onSelect: () => deleteChannelMessages(activeChannel),
+                              });
+                            }
+                            if (items.length > 0) {
+                              setChatCtxMenu({ x: e.clientX, y: e.clientY, items });
+                            }
                           }}
                           className="flex items-start gap-2.5 sm:gap-3.5 group hover:bg-slate-50/80 dark:hover:bg-white/[0.03] -mx-2 sm:-mx-4 px-2 sm:px-4 py-2 rounded-xl transition-colors"
                         >
@@ -3144,16 +3166,18 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                           )}
 
                         </div>
-                        <div className="shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
-                          <button
-                            type="button"
-                            onClick={() => deleteMessage(msg.id)}
-                            className="p-1.5 text-slate-400 hover:text-red-500 transition-colors cursor-pointer"
-                            title="Delete message"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
+                        {canDeleteMessage(msg) && (
+                          <div className="shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteMessage(msg)}
+                              className="p-1.5 text-slate-400 hover:text-red-500 transition-colors cursor-pointer"
+                              title={msg.sender_id === currentUser?.id ? 'Delete message' : 'Delete message (moderator)'}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        )}
                       </motion.div>
                       );
                     })}

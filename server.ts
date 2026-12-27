@@ -4268,6 +4268,7 @@ app.post('/api/ws-db/message', (req, res) => {
       timestamp: row.timestamp || ('Today at ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })),
       created_at: Number(row.created_at) || Date.now(),
     };
+    globalWsDb.rememberMessageSender(newMsg.id, newMsg.sender_id);
     broadcastTable('messages', [newMsg]);
     res.json({ success: true, message: newMsg });
   } catch (err: any) {
@@ -4278,7 +4279,23 @@ app.post('/api/ws-db/message', (req, res) => {
 app.delete('/api/ws-db/message/:id', (req, res) => {
   try {
     const messageId = req.params.id;
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, any>;
+    const requesterId =
+      (typeof body.requester_id === 'string' && body.requester_id) ||
+      (typeof req.query.requester_id === 'string' && req.query.requester_id) ||
+      null;
+    const requesterName =
+      (typeof body.requester_name === 'string' && body.requester_name) ||
+      (typeof req.query.requester_name === 'string' && req.query.requester_name) ||
+      undefined;
     if (messageId) {
+      const knownSender =
+        globalWsDb.messageSenders.get(messageId) ||
+        (typeof body.sender_id === 'string' ? body.sender_id : undefined);
+      const isOwnMessage = Boolean(knownSender && requesterId && knownSender === requesterId);
+      if (!isOwnMessage && !globalWsDb.isModeratorUser(requesterId, requesterName)) {
+        return res.status(403).json({ error: 'Only moderators can delete other users\u2019 messages' });
+      }
       globalWsDb.markMessageDeleted(messageId);
       broadcastWss({ type: 'SQL_DELETE', table: 'messages', id: messageId });
     }
@@ -4293,6 +4310,19 @@ app.delete('/api/ws-db/channel-messages/:channelId', (req, res) => {
     const channelId = req.params.channelId;
     if (channelId) {
       const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, any>;
+      const requesterId =
+        (typeof body.requester_id === 'string' && body.requester_id) ||
+        (typeof body.cleared_by === 'string' && body.cleared_by) ||
+        (typeof req.query.requester_id === 'string' && req.query.requester_id) ||
+        null;
+      const requesterName =
+        (typeof body.requester_name === 'string' && body.requester_name) ||
+        (typeof body.cleared_by_name === 'string' && body.cleared_by_name) ||
+        (typeof req.query.requester_name === 'string' && req.query.requester_name) ||
+        undefined;
+      if (!globalWsDb.isModeratorUser(requesterId, requesterName)) {
+        return res.status(403).json({ error: 'Only moderators can clear all messages' });
+      }
       const info = globalWsDb.markChannelCleared({
         channel_id: channelId,
         cleared_by: typeof body.cleared_by === 'string' ? body.cleared_by : (typeof req.query.cleared_by === 'string' ? req.query.cleared_by : undefined),

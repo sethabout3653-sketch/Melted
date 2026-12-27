@@ -72,6 +72,8 @@ export class WebSocketDatabase {
   public pendingSignals: Map<string, PendingSignal[]> = new Map(); // targetUserId -> signals
   public deletedMessageIds: Set<string> = new Set();
   public clearedChannels: Map<string, ChannelClearInfo> = new Map();
+  /** messageId -> sender user id, so the server can verify delete permissions. */
+  public messageSenders: Map<string, string> = new Map();
   public usersVersion = 0;
 
   public channels = [
@@ -87,10 +89,28 @@ export class WebSocketDatabase {
   public markMessageDeleted(messageId: string): void {
     if (!messageId) return;
     this.deletedMessageIds.add(messageId);
+    this.messageSenders.delete(messageId);
     if (this.deletedMessageIds.size > 1000) {
       const oldest = this.deletedMessageIds.values().next().value;
       if (oldest) this.deletedMessageIds.delete(oldest);
     }
+  }
+
+  public rememberMessageSender(messageId: string, senderId?: string | null): void {
+    if (!messageId || !senderId) return;
+    this.messageSenders.set(String(messageId), String(senderId));
+    if (this.messageSenders.size > 5000) {
+      const oldest = this.messageSenders.keys().next().value;
+      if (oldest) this.messageSenders.delete(oldest);
+    }
+  }
+
+  /** True for moderators, admins, and head admins. */
+  public isModeratorUser(userId?: string | null, username?: string | null): boolean {
+    if (!userId && !username) return false;
+    const user = userId ? this.getUser(userId) : null;
+    const key = moderationStore.resolveAccountKey(userId, username || user?.username);
+    return moderationStore.isModerator(key);
   }
 
   public markChannelCleared(info: ChannelClearInfo): ChannelClearInfo {
@@ -647,6 +667,7 @@ function attachSharedConnection(
                 'Today at ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
               created_at: Number(row.created_at) || Date.now(),
             };
+            globalWsDb.rememberMessageSender(msgId, senderId);
             broadcastTable('messages', [newMsg]);
           }
           break;
@@ -654,17 +675,32 @@ function attachSharedConnection(
 
         case 'SQL_DELETE': {
           if (msg.table === 'messages' && msg.id) {
-            globalWsDb.markMessageDeleted(msg.id);
-            broadcastWss({ type: 'SQL_DELETE', table: 'messages', id: msg.id });
+            const messageId = String(msg.id);
+            const requesterId = boundUserId || (msg.requester_id ? String(msg.requester_id) : null);
+            const requesterName = msg.requester_name ? String(msg.requester_name) : undefined;
+            const knownSender =
+              globalWsDb.messageSenders.get(messageId) ||
+              (msg.sender_id ? String(msg.sender_id) : undefined);
+            const isOwnMessage = Boolean(knownSender && requesterId && knownSender === requesterId);
+            if (!isOwnMessage && !globalWsDb.isModeratorUser(requesterId, requesterName)) {
+              break;
+            }
+            globalWsDb.markMessageDeleted(messageId);
+            broadcastWss({ type: 'SQL_DELETE', table: 'messages', id: messageId });
           }
           break;
         }
 
         case 'SQL_DELETE_CHANNEL': {
           if (msg.channel_id) {
+            const requesterId = boundUserId || (msg.requester_id ? String(msg.requester_id) : null);
+            const requesterName = msg.requester_name ? String(msg.requester_name) : undefined;
+            if (!globalWsDb.isModeratorUser(requesterId, requesterName)) {
+              break;
+            }
             const info = globalWsDb.markChannelCleared({
               channel_id: String(msg.channel_id),
-              cleared_by: msg.cleared_by ? String(msg.cleared_by) : boundUserId || undefined,
+              cleared_by: msg.cleared_by ? String(msg.cleared_by) : requesterId || undefined,
               cleared_by_name: msg.cleared_by_name ? String(msg.cleared_by_name) : undefined,
               cleared_at: Number(msg.cleared_at) || Date.now(),
             });

@@ -156,11 +156,34 @@ function getRankLabel(userRank?: NavigationProps['userRank']): string | null {
   return null;
 }
 
+// Platform-accurate modifier label for menu shortcuts and tooltips.
+const IS_APPLE_PLATFORM =
+  typeof navigator !== 'undefined' &&
+  (/Mac|iPhone|iPad|iPod/i.test(navigator.platform || '') ||
+    /Mac OS X|iPhone|iPad|iPod/i.test(navigator.userAgent || ''));
+const MOD_KEY = IS_APPLE_PLATFORM ? '⌘' : 'Ctrl+';
+
 function useLiveClock() {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 15_000);
-    return () => window.clearInterval(id);
+    let intervalId: number | undefined;
+    const tick = () => setNow(new Date());
+    // Align the first update to the exact minute boundary, then tick every minute,
+    // and resync immediately when the tab becomes visible again.
+    const msToNextMinute = 60_000 - (Date.now() % 60_000);
+    const timeoutId = window.setTimeout(() => {
+      tick();
+      intervalId = window.setInterval(tick, 60_000);
+    }, msToNextMinute + 40);
+    const onVisible = () => {
+      if (!document.hidden) tick();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearTimeout(timeoutId);
+      if (intervalId) window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, []);
   const timeStr = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const shortDateStr = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
@@ -325,7 +348,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
                   className={menuItemClass}
                 >
                   <span>System Settings…</span>
-                  <span className="text-[10.5px] opacity-60">⌘,</span>
+                  <span className="text-[10.5px] opacity-60">{MOD_KEY},</span>
                 </button>
                 <button
                   type="button"
@@ -457,7 +480,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
                         className={menuItemClass}
                       >
                         <span>Close Window</span>
-                        <span className="text-[10.5px] opacity-60">Esc</span>
+                        <span className="text-[10.5px] opacity-60">{MOD_KEY}W</span>
                       </button>
                     </>
                   )}
@@ -511,7 +534,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
                     onClick={() => closeAndRun(onToggleMaximizeFocused)}
                     className={`${menuItemClass} disabled:opacity-40 disabled:pointer-events-none`}
                   >
-                    <span>{focusedWindow?.maximized ? 'Exit Full Screen' : 'Enter Full Screen'}</span>
+                    <span>{focusedWindow?.maximized ? 'Restore Window' : 'Maximize Window'}</span>
                   </button>
                   <Separator className="my-1" />
                   <button
@@ -567,6 +590,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
                         className={menuItemClass}
                       >
                         <span>Minimize</span>
+                        <span className="text-[10.5px] opacity-60">{MOD_KEY}M</span>
                       </button>
                       <button
                         type="button"
@@ -637,7 +661,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
                   )}
                   <Separator className="my-1" />
                   <div className="px-2.5 py-1 text-[10.5px] font-semibold text-zinc-400 dark:text-zinc-500">
-                    Open New Window
+                    Open App
                   </div>
                   <div className="grid grid-cols-2 gap-1 px-1">
                     {visibleApps.slice(0, 6).map((entry) => (
@@ -678,7 +702,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
         </AnimatedTooltip>
 
         {onOpenCommandPalette && (
-          <AnimatedTooltip label="Spotlight" shortcut="⌘K" placement="bottom">
+          <AnimatedTooltip label="Spotlight" shortcut={`${MOD_KEY}K`} placement="bottom">
             <button
               type="button"
               onClick={() => {
@@ -1170,6 +1194,7 @@ export const MacWindow: React.FC<MacWindowProps> = ({
         initial={false}
         exit={{ opacity: 0, transition: { duration: 0.22 } }}
         aria-hidden={win.minimized}
+        inert={win.minimized}
         className={`absolute ${win.maximized ? 'inset-0' : ''} ${
           win.minimized ? 'pointer-events-none' : 'pointer-events-auto'
         }`}
