@@ -207,7 +207,10 @@ const ChannelListItem: React.FC<{
   const nowProgramme = epg?.now;
 
   return (
-    <div
+    <motion.div
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
       className={`group mx-2 mt-1 flex items-stretch min-h-[64px] rounded-xl border transition-colors duration-150 ${
         isSelected
           ? 'border-[var(--brand-blue)]/30 bg-[var(--brand-blue)]/[0.08] dark:bg-[var(--brand-blue)]/[0.12]'
@@ -259,8 +262,10 @@ const ChannelListItem: React.FC<{
         </div>
       </button>
 
-      <button
+      <motion.button
         type="button"
+        whileTap={{ scale: 0.78 }}
+        transition={{ type: 'spring', stiffness: 520, damping: 24, mass: 0.4 }}
         onClick={(e) => {
           e.stopPropagation();
           onToggleFavorite(channel.id);
@@ -274,8 +279,8 @@ const ChannelListItem: React.FC<{
         title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
       >
         <Star className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
-      </button>
-    </div>
+      </motion.button>
+    </motion.div>
   );
 }, (prev, next) =>
   prev.channel === next.channel &&

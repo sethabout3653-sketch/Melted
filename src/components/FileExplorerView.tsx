@@ -56,12 +56,12 @@ import {
 import { cn } from '../lib/utils';
 import {
   DirectionAwareHover,
-  FileUpload,
   GlareCard,
   Lens,
   StatefulButton,
   type ButtonActionState,
 } from './aceternity';
+import { FileUpload } from './ui/file-upload';
 import { Progress } from './animate-ui';
 import { WindowsContextMenu, type WindowsContextMenuState } from './WindowsContextMenu';
 
@@ -1212,11 +1212,12 @@ export const FileExplorerView: React.FC<FileExplorerViewProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="max-w-md mx-auto py-8 px-4 flex flex-col items-center gap-3">
+              <div className="max-w-xl mx-auto py-6 px-4 flex flex-col items-center gap-3">
                 <FileUpload
+                  className="rounded-xl border border-dashed border-black/15 dark:border-white/15 bg-white dark:bg-black"
                   title={`Drop files into ${currentFolderName}`}
                   subtitle="Drag and drop files here, or click to upload from your computer"
-                  onFilesSelected={(files) => void handleUploadFiles(files)}
+                  onChange={(files) => void handleUploadFiles(files)}
                 />
                 <button
                   type="button"

@@ -724,9 +724,13 @@ export const NotepadView: React.FC<NotepadViewProps> = ({ requestedFile }) => {
                   </div>
                 ) : (
                   textFiles.map((f) => (
-                    <button
+                    <motion.button
                       key={f.id}
                       type="button"
+                      initial={{ opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      whileTap={{ scale: 0.98 }}
+                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                       onClick={() => {
                         setOpenPickerOpen(false);
                         void openEntryById(f.id);
@@ -740,7 +744,7 @@ export const NotepadView: React.FC<NotepadViewProps> = ({ requestedFile }) => {
                       <span className="text-[11px] text-zinc-400 shrink-0 tabular-nums">
                         {formatBytes(f.size)}
                       </span>
-                    </button>
+                    </motion.button>
                   ))
                 )}
               </div>

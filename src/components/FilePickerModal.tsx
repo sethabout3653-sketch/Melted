@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   X,
@@ -21,6 +21,7 @@ import {
   type OSFileEntry,
 } from '../services/osFileSystem';
 import { GooeyTabs } from './animata';
+import { FileUpload } from './ui/file-upload';
 
 export interface FilePickerModalProps {
   isOpen: boolean;
@@ -112,8 +113,6 @@ export const FilePickerModal: React.FC<FilePickerModalProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [saveDeviceToFrosted, setSaveDeviceToFrosted] = useState(true);
-  const [dragActive, setDragActive] = useState(false);
-  const deviceInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -163,12 +162,6 @@ export const FilePickerModal: React.FC<FilePickerModalProps> = ({
 
     onSelectFiles(picked, savedEntries);
     onClose();
-  };
-
-  const handleDeviceUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    void processDeviceFiles(files);
-    e.target.value = '';
   };
 
   const toggleSelect = (id: string) => {
@@ -369,50 +362,17 @@ export const FilePickerModal: React.FC<FilePickerModalProps> = ({
                   )}
                 </div>
               ) : (
-                <div
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setDragActive(true);
-                  }}
-                  onDragLeave={() => setDragActive(false)}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setDragActive(false);
-                    void processDeviceFiles(e.dataTransfer.files);
-                  }}
-                  className={`py-10 px-6 rounded-3xl border-2 border-dashed flex flex-col items-center justify-center text-center transition-colors ${
-                    dragActive
-                      ? 'border-[var(--brand-blue)] bg-[var(--brand-blue)]/8'
-                      : 'border-black/[0.12] dark:border-white/[0.12] bg-black/[0.02] dark:bg-white/[0.02]'
-                  }`}
-                >
-                  <motion.div
-                    animate={{ y: dragActive ? -5 : 0, scale: dragActive ? 1.06 : 1 }}
-                    transition={{ type: 'spring', stiffness: 420, damping: 24, mass: 0.5 }}
-                    className="w-14 h-14 rounded-2xl bg-[var(--brand-blue)]/15 text-[var(--brand-blue)] flex items-center justify-center mb-4"
-                  >
-                    <Upload className="w-7 h-7" />
-                  </motion.div>
-                  <h4 className="text-zinc-950 dark:text-white font-semibold text-base mb-1">
-                    Upload from Real File Explorer
-                  </h4>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mb-5 leading-relaxed">
-                    Drag and drop files here, or browse your computer/phone storage for documents, code, photos, audio, or video.
-                  </p>
+                <div className="space-y-4">
+                  <FileUpload
+                    className="rounded-xl border border-dashed border-black/15 dark:border-white/15 bg-white dark:bg-black"
+                    title="Upload from Real File Explorer"
+                    subtitle="Drag and drop files here, or click to browse your computer/phone storage"
+                    multiple={multiple}
+                    accept={accept}
+                    onChange={(files) => void processDeviceFiles(files)}
+                  />
 
-                  <label className="px-5 py-2.5 rounded-2xl bg-[var(--brand-blue)] hover:opacity-95 text-white font-semibold text-sm transition-opacity cursor-pointer shadow-sm">
-                    Browse Device Files
-                    <input
-                      ref={deviceInputRef}
-                      type="file"
-                      accept={accept}
-                      multiple={multiple}
-                      onChange={handleDeviceUpload}
-                      className="hidden"
-                    />
-                  </label>
-
-                  <label className="mt-5 inline-flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer select-none">
+                  <label className="flex items-center justify-center gap-2 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer select-none">
                     <input
                       type="checkbox"
                       checked={saveDeviceToFrosted}

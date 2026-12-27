@@ -2329,11 +2329,14 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">New releases</h2>
                     <div className="flex gap-3 sm:gap-4 pb-2 overflow-x-auto snap-x snap-mandatory scrollbar-none">
                       {newAlbums.slice(0, 16).map((album) => (
-                        <button
+                        <motion.button
                           key={album.id}
                           type="button"
+                          whileHover={{ y: -3 }}
+                          whileTap={{ scale: 0.98 }}
+                          transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.55 }}
                           onClick={() => pushPage({ kind: 'album', albumId: album.id, preview: album })}
-                          className="group w-32 sm:w-44 shrink-0 snap-start text-left cursor-pointer card-smooth-hover"
+                          className="group w-32 sm:w-44 shrink-0 snap-start text-left cursor-pointer"
                         >
                           <div className="frost-sheen rounded-2xl">
                             <CoverImage
@@ -2349,7 +2352,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                           <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
                             {album.artist}
                           </div>
-                        </button>
+                        </motion.button>
                       ))}
                     </div>
                   </section>
@@ -2373,10 +2376,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       {shelf.tracks.slice(0, 18).map((track) => {
                         const playingThis = currentTrack?.id === track.id;
                         return (
-                          <div
+                          <motion.div
                             key={`${shelf.key}-${track.id}`}
+                            whileHover={{ y: -3 }}
+                            whileTap={{ scale: 0.98 }}
+                            transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.55 }}
                             onClick={() => playTrackFromList(track, shelf.tracks)}
-                            className="group w-32 sm:w-44 shrink-0 snap-start cursor-pointer card-smooth-hover"
+                            className="group w-32 sm:w-44 shrink-0 snap-start cursor-pointer"
                           >
                             <div className="relative frost-sheen rounded-2xl">
                               <CoverImage
@@ -2416,7 +2422,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                             <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
                               {track.artist}
                             </div>
-                          </div>
+                          </motion.div>
                         );
                       })}
                     </div>

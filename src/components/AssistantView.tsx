@@ -677,9 +677,10 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                       </label>
                       <div className="grid grid-cols-2 gap-1.5">
                         {PERSONALITY_PROFILES.map((p) => (
-                          <button
+                          <motion.button
                             key={p.id}
                             type="button"
+                            whileTap={{ scale: 0.96 }}
                             onClick={() =>
                               setSettings((prev) => ({ ...prev, personality: p.id as AssistantPersonality }))
                             }
@@ -691,7 +692,7 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                             }`}
                           >
                             {p.label}
-                          </button>
+                          </motion.button>
                         ))}
                       </div>
                       {settings.personality === 'custom' && (
@@ -799,14 +800,19 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                 </p>
                 <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full max-w-lg">
                   {STARTER_PROMPTS.map((prompt) => (
-                    <button
+                    <motion.button
                       key={prompt}
                       type="button"
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      whileHover={{ y: -2 }}
+                      whileTap={{ scale: 0.98 }}
+                      transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.55 }}
                       onClick={() => void sendMessage(prompt)}
-                      className="press text-left px-4 py-3 rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-white/[0.03] hover:bg-slate-50 dark:hover:bg-white/[0.07] text-sm font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                      className="text-left px-4 py-3 rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-white/[0.03] hover:bg-slate-50 dark:hover:bg-white/[0.07] text-sm font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
                     >
                       {prompt}
-                    </button>
+                    </motion.button>
                   ))}
                 </div>
               </motion.div>

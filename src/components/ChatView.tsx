@@ -2569,9 +2569,13 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                 </div>
               ) : (
                 dmConversations.map((conv) => (
-                  <button
+                  <motion.button
                     key={conv.channelId}
                     type="button"
+                    initial={{ opacity: 0, x: -4 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    whileTap={{ scale: 0.98 }}
+                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                     onClick={() => handleChannelSelect(conv.channelId)}
                     onContextMenu={(e) => {
                       e.preventDefault();
@@ -2608,7 +2612,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel }
                       <div className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-white dark:ring-[#111319] ${conv.isOnline ? 'bg-emerald-500' : 'bg-zinc-400'}`} />
                     </div>
                     <span className="text-[13px] truncate flex-1 text-left">{conv.username}</span>
-                  </button>
+                  </motion.button>
                 ))
               )}
             </div>

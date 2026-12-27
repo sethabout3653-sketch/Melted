@@ -96,7 +96,14 @@ export const GameCard: React.FC<GameCardProps> = React.memo(({
     currentCover.includes('soundboard');
 
   return (
-    <article
+    <motion.article
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{
+        duration: 0.24,
+        delay: Math.min(index % 12, 10) * 0.022,
+        ease: [0.22, 1, 0.36, 1],
+      }}
       onClick={() => onPlay(game)}
       onContextMenu={(e) => {
         if (onContextMenu) {
@@ -186,6 +193,6 @@ export const GameCard: React.FC<GameCardProps> = React.memo(({
             : game.category || game.author || 'Play'}
         </p>
       </div>
-    </article>
+    </motion.article>
   );
 });

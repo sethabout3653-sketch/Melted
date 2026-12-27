@@ -1717,8 +1717,12 @@ function MainPortalApp() {
                   const tabVisibleOnScreen =
                     isTabShown && !win.minimized;
                   return (
-                    <div
+                    <motion.div
                       key={tab.id}
+                      initial={false}
+                      animate={{ opacity: isTabShown ? 1 : 0 }}
+                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                      aria-hidden={!isTabShown}
                       className={`absolute inset-0 ${isTabShown ? 'block' : 'hidden'}`}
                     >
                       <ErrorBoundary
@@ -2126,7 +2130,7 @@ function MainPortalApp() {
           </main>
         ) : null}
                       </ErrorBoundary>
-                    </div>
+                    </motion.div>
                   );
                 })}
               </MacWindow>

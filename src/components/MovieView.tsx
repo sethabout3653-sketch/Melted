@@ -455,8 +455,13 @@ const MovieCard = React.memo(function MovieCard({
   const name = isTV ? (item.name || item.title || 'Untitled') : (item.title || item.name || 'Untitled');
 
   return (
-    <article
-      className="group cursor-pointer flex flex-col card-smooth-hover perf-card-cv"
+    <motion.article
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      whileHover={{ y: -4 }}
+      whileTap={{ scale: 0.985 }}
+      transition={{ type: 'spring', stiffness: 380, damping: 30, mass: 0.6 }}
+      className="group cursor-pointer flex flex-col perf-card-cv"
       onClick={() => onSelect(item)}
       onMouseEnter={() => watchmodeService.prefetchDetails(item.id, isTV ? 'tv' : 'movie')}
     >
@@ -493,26 +498,28 @@ const MovieCard = React.memo(function MovieCard({
         </div>
 
         {onToggleSave && (
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.82 }}
+            transition={{ type: 'spring', stiffness: 520, damping: 24, mass: 0.4 }}
             onClick={(e) => {
               e.stopPropagation();
               onToggleSave(item);
             }}
             aria-label={isSaved ? `Remove ${name} from watchlist` : `Add ${name} to watchlist`}
             title={isSaved ? 'Saved in Watchlist' : 'Save to Watchlist'}
-            className={`press absolute top-2 right-2 z-20 w-8 h-8 rounded-full flex items-center justify-center transition-[opacity,transform,background-color] duration-150 cursor-pointer ${
+            className={`absolute top-2 right-2 z-20 w-8 h-8 rounded-full flex items-center justify-center transition-[opacity,transform,background-color] duration-150 cursor-pointer ${
               isSaved
                 ? 'bg-[var(--brand-blue)] text-white opacity-100'
                 : 'bg-black/58 border border-white/15 text-white/90 hover:bg-black/80 opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100'
             }`}
           >
             <Bookmark className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} />
-          </button>
+          </motion.button>
         )}
 
         <div className="absolute inset-0 bg-[#040714]/24 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center pointer-events-none">
-          <div className="w-10 h-10 rounded-full bg-white text-slate-950 flex items-center justify-center shadow-md">
+          <div className="w-10 h-10 rounded-full bg-white text-slate-950 flex items-center justify-center shadow-md scale-90 group-hover:scale-100 transition-transform duration-200 ease-[cubic-bezier(0.22,1.3,0.36,1)]">
             <Play className="w-4 h-4 fill-current translate-x-0.5" />
           </div>
         </div>
@@ -541,7 +548,7 @@ const MovieCard = React.memo(function MovieCard({
           <span>{isTV ? 'Series' : 'Movie'}</span>
         </div>
       </div>
-    </article>
+    </motion.article>
   );
 });
 
