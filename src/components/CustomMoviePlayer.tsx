@@ -2553,7 +2553,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       const wave1Jobs = jobs.filter((id) => isWave1Id(id));
       await runConcurrentPool(wave1Jobs, 'pstream', 8_500, 6, 12);
 
-      if (!cancelled && !earlyStop && collected.length < 10) {
+      // If wave 1 already collected enough streams and a selection is pinned,
+      // do NOT run wave 2 — keep the pinned server active.
+      if (!cancelled && collected.length < 10 && !hasStartedPlayingRef.current) {
         const wave2Jobs = jobs.filter((id) => !isWave1Id(id));
         await runConcurrentPool(wave2Jobs, 'fallback', 11_000, 5, 10);
       }
