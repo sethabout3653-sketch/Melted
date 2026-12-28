@@ -251,6 +251,13 @@ interface ParsedCue {
   text: string;
 }
 
+function streamMatchesProvider(stream: ResolvedMovieStream, providerId: string): boolean {
+  if (!stream || !providerId) return false;
+  const pid = providerId.toLowerCase();
+  const sp = String(stream.provider || '').toLowerCase();
+  return sp === pid || sp.startsWith(`${pid}-`) || pid.startsWith(`${sp}-`);
+}
+
 function formatTime(seconds: number): string {
   if (!isFinite(seconds) || seconds < 0) return '0:00';
   const total = Math.floor(seconds);
@@ -2143,20 +2150,34 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         }
       };
 
-      // While a stream is actively playing, never switch away from it just
-      // because a later job/scan landed more streams: append-only merge
-      // preserving the playing URL's index. Switching happens only via
-      // failover when the playing stream actually dies.
-      if (hasStartedPlayingRef.current && activePlaybackUrlRef.current) {
-        const curUrl = activePlaybackUrlRef.current;
+      // Once a server has been found and a stream is selected, it is either
+      // loading or already playing. Later scan updates must never replace it
+      // or reset the selection — append-only merge, keeping the selected URL
+      // pinned at its index. Switching only happens through failover when the
+      // selected stream actually dies.
+      const activeUrl = activePlaybackUrlRef.current;
+      if (activeUrl) {
         const existingNow = streamsRef.current;
-        if (existingNow.some((s) => s.url === curUrl)) {
-          const seenUrlsNow = new Set(existingNow.map((s) => s.url));
-          const mergedNow = [...existingNow, ...incomingList.filter((s) => s?.url && !seenUrlsNow.has(s.url))];
-          const idxNow = mergedNow.findIndex((s) => s.url === curUrl);
+        const existingIdx = existingNow.findIndex((s) => s.url === activeUrl);
+        if (existingIdx >= 0) {
+          const incomingByUrl = new Map(incomingList.map((s) => [s.url, s]));
+          const mergedNow = existingNow.map((s) => {
+            const update = incomingByUrl.get(s.url);
+            return update ? { ...s, ...update } : s;
+          });
+          const seenUrlsNow = new Set(mergedNow.map((s) => s.url));
+          for (const s of incomingList) {
+            if (s?.url && !seenUrlsNow.has(s.url)) {
+              seenUrlsNow.add(s.url);
+              mergedNow.push(s);
+            }
+          }
           streamsRef.current = mergedNow;
           setStreams(mergedNow);
-          if (idxNow >= 0) setCurrentStreamIndex(idxNow);
+          const pinnedIdx = mergedNow.findIndex((s) => s.url === activeUrl);
+          if (pinnedIdx >= 0) {
+            setCurrentStreamIndex((prev) => (prev === pinnedIdx ? prev : pinnedIdx));
+          }
           harvestCaptions(incomingList);
           return;
         }
@@ -2174,27 +2195,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         setStreams(merged);
         setCurrentStreamIndex(nextIdx);
         harvestCaptions(incomingList);
+        setConnectionPhase('player');
+        if (!hasStartedPlayingRef.current) setStatusMessage('Starting your show…');
         return;
-      }
-
-      if (activePlaybackUrlRef.current && existing.length > 0) {
-        const currentUrl = activePlaybackUrlRef.current;
-        const currentProviderId = existing[currentStreamIndex]?.provider || connectedProviderIdRef.current;
-        let idxInIncoming = currentProviderId
-          ? incomingList.findIndex((s) => s.provider === currentProviderId && s.url === currentUrl)
-          : -1;
-        if (idxInIncoming < 0) {
-          idxInIncoming = incomingList.findIndex((s) => s.url === currentUrl);
-        }
-        if (idxInIncoming >= 0) {
-          streamsRef.current = incomingList;
-          setStreams(incomingList);
-          if (idxInIncoming !== currentStreamIndex) {
-            setCurrentStreamIndex(idxInIncoming);
-          }
-          harvestCaptions(incomingList);
-          return;
-        }
       }
 
       let targetIndex = 0;
@@ -2203,7 +2206,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         const manualPref = localStorage.getItem(`frosthub_manual_server_${media.id}`);
         if (manualPref) {
           const idx = incomingList.findIndex(
-            (s) => s.provider === manualPref || s.providerName.toLowerCase() === manualPref.toLowerCase()
+            (s) =>
+              s.provider === manualPref ||
+              s.providerName.toLowerCase() === manualPref.toLowerCase() ||
+              streamMatchesProvider(s, manualPref)
           );
           if (idx >= 0) {
             targetIndex = idx;
@@ -2212,8 +2218,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         }
       } catch {}
 
+      // Play the exact server that was just reported as connected.
       if (!matchedManual && connectedProviderIdRef.current) {
-        const connectedIdx = incomingList.findIndex((s) => s.provider === connectedProviderIdRef.current);
+        const connectedIdx = incomingList.findIndex((s) =>
+          streamMatchesProvider(s, connectedProviderIdRef.current!)
+        );
         if (connectedIdx >= 0) {
           targetIndex = connectedIdx;
         }
@@ -2238,24 +2247,23 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       message?: string;
     }) => {
       if (cancelled) return;
-      if (evt.phase === 'pstream' || evt.phase === 'fallback') {
+      // Once a server has produced streams, keep the UI in the "starting"
+      // phase; late scanner chatter must not drag it back to "looking".
+      const hasSelection = Boolean(activePlaybackUrlRef.current) || streamsRef.current.length > 0;
+      if ((evt.phase === 'pstream' || evt.phase === 'fallback') && !hasSelection) {
         setConnectionPhase(evt.phase);
       }
-      if (evt.message && !activePlaybackUrlRef.current) {
+      if (evt.message && !hasSelection) {
         setStatusMessage(evt.message);
       }
       const pId = evt.providerId;
       const pName = evt.providerName;
       const st = evt.state;
       if (st === 'connected' && pId) {
-        if (!connectedProviderIdRef.current) {
+        // Remember the first server that actually connected so the next streams
+        // payload selects its stream immediately instead of index 0.
+        if (!connectedProviderIdRef.current || !hasSelection) {
           connectedProviderIdRef.current = pId;
-        }
-        if (!hasStartedPlayingRef.current && streamsRef.current.length > 0) {
-          const idx = streamsRef.current.findIndex((s) => s.provider === pId);
-          if (idx >= 0) {
-            setCurrentStreamIndex(idx);
-          }
         }
       }
       if (
