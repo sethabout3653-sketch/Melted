@@ -17,7 +17,7 @@ const BOOT_DURATION_MS = IS_BOOT_PERF_LITE ? 220 : SPINNER_DELAY_MS + SPINNER_DU
 const FADE_DURATION_MS = IS_BOOT_PERF_LITE ? 150 : 400;
 
 // Calculate progress value (0-100)
-const getProgressValue = () => {
+const getProgressValue = (showSpinner: boolean) => {
   if (!showSpinner) return 0;
   const elapsed = Date.now() - SPINNER_DELAY_MS;
   const progress = Math.min(100, Math.max(0, (elapsed / SPINNER_DURATION_MS) * 100));
@@ -30,6 +30,7 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
 }) => {
   const [phase, setPhase] = useState<'visible' | 'fading' | 'done'>('visible');
   const [showSpinner, setShowSpinner] = useState(false);
+  const [displayProgress, setDisplayProgress] = useState(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioPlayedRef = useRef(false);
   const exitingRef = useRef(false);
@@ -38,6 +39,7 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
   const unmountTimerRef = useRef<number | undefined>(undefined);
   const onCompleteRef = useRef(onComplete);
   const prefersReduced = useReducedMotion();
+  const animationRef = useRef<number | undefined>(undefined);
   onCompleteRef.current = onComplete;
 
   const triggerExit = useCallback(() => {
@@ -91,7 +93,7 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
         return;
       }
-      if (event.key === 'Escape' || event.key === 'Enter' || event.key === ' ') {
+      if (event.key === 'Escape' || event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
         event.preventDefault();
         triggerExit();
       }
@@ -104,8 +106,45 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
       if (spinnerTimerRef.current !== undefined) window.clearTimeout(spinnerTimerRef.current);
       if (mainTimerRef.current !== undefined) window.clearTimeout(mainTimerRef.current);
       if (unmountTimerRef.current !== undefined) window.clearTimeout(unmountTimerRef.current);
+      if (animationRef.current) {
+        cancelAnimationFrame(animationRef.current);
+      }
     };
   }, [triggerExit]);
+
+  // Animation loop for smooth progress updates
+  useEffect(() => {
+    const animateProgress = () => {
+      const actualProgress = getProgressValue(showSpinner);
+      
+      setDisplayProgress(prev => {
+        const diff = actualProgress - prev;
+        
+        // If we're very close to the target, just set it directly
+        if (Math.abs(diff) < 0.5) {
+          return actualProgress;
+        }
+        
+        // Move towards the target with easing
+        const easeFactor = 0.1; // Lower values = slower animation
+        const newValue = prev + diff * easeFactor;
+        
+        animationRef.current = requestAnimationFrame(animateProgress);
+        return newValue;
+      });
+    };
+
+    // Start animation when spinner is shown
+    if (showSpinner) {
+      animationRef.current = requestAnimationFrame(animateProgress);
+    }
+
+    return () => {
+      if (animationRef.current) {
+        cancelAnimationFrame(animationRef.current);
+      }
+    };
+  }, [showSpinner]);
 
   if (phase === 'done') return null;
 
@@ -177,7 +216,7 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
               transition={{ duration: 0.5, ease: [0.25, 0.46, 0.45, 0.94] }}
               className="space-y-2"
             >
-              <Progress value={getProgressValue()} />
+              <Progress value={displayProgress} />
               <motion.div
                 className="flex justify-between items-center text-xs text-white/70"
                 initial={{ opacity: 0 }}
@@ -190,7 +229,7 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
                   animate={{ opacity: 1 }}
                   transition={{ delay: 0.3, duration: 0.3 }}
                 >
-                  {Math.floor(getProgressValue())}%
+                  {Math.floor(displayProgress)}%
                 </motion.span>
               </motion.div>
             </motion.div>
