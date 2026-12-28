@@ -53,6 +53,30 @@ export const FloatingDock = ({
   onDragActiveChange,
   onDockContextMenu,
 }: FloatingDockProps) => {
+  const [shiftPressed, setShiftPressed] = useState(false);
+  
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') {
+        setShiftPressed(true);
+      }
+    };
+    
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') {
+        setShiftPressed(false);
+      }
+    };
+    
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+    };
+  }, []);
+  const [shiftPressed, setShiftPressed] = useState(false);
   return (
     <>
       <FloatingDockDesktop
@@ -127,6 +151,29 @@ function useDockDragReorder({
   onDragActiveChange?: (active: boolean) => void;
   mouseX?: MotionValue<number>;
 }) {
+  const [shiftPressed, setShiftPressed] = useState(false);
+  
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') {
+        setShiftPressed(true);
+      }
+    };
+    
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') {
+        setShiftPressed(false);
+      }
+    };
+    
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+    };
+  }, []);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [settlingId, setSettlingId] = useState<string | null>(null);
   const [siblingShifts, setSiblingShifts] = useState<Record<string, number>>({});
@@ -198,9 +245,12 @@ function useDockDragReorder({
 
   const beginPointerDown = useCallback(
     (e: React.PointerEvent, item: FloatingDockItem) => {
-      if (!item.id || !item.reorderable) return;
+      if (!item.id) return;
       if (e.button !== 0) return;
       if ((e.target as HTMLElement).closest("[data-dock-remove='true']")) return;
+      
+      // Allow dragging if Shift is pressed or item is reorderable
+      const canDrag = shiftPressed || item.reorderable;
 
       e.preventDefault();
       clearHoldTimer();
@@ -215,7 +265,7 @@ function useDockDragReorder({
         startX: e.clientX,
         startY: e.clientY,
         grabOffset: 0,
-        removable: Boolean(item.removable && item.onRemove),
+        removable: Boolean(shiftPressed && item.removable && item.onRemove),
         onRemove: item.onRemove,
         active: false,
         slots: [],
@@ -227,7 +277,7 @@ function useDockDragReorder({
       const snapshotSlots = (): SlotSnapshot[] => {
         const root = containerRef.current;
         if (!root) return [];
-        return Array.from(root.querySelectorAll<HTMLElement>('[data-dock-reorderable="true"]'))
+        return Array.from(root.querySelectorAll<HTMLElement>(shiftPressed ? '[data-dock-slot-id]' : '[data-dock-reorderable="true"]'))
           .map((el) => {
             const r = el.getBoundingClientRect();
             return {

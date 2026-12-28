@@ -41,6 +41,7 @@
   --font-sans: "Google Sans Variable", "Google Sans", system-ui, -apple-system, sans-serif;
   --default-transition-duration: 300ms;
   --default-transition-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --font-weight: 500;
 }
 
 @layer base {
@@ -69,7 +70,7 @@
     /* App Dynamic Font Configuration */
     --app-font-family: 'Google Sans Variable', 'Google Sans', system-ui, -apple-system, sans-serif;
     --app-font-heading: 'Google Sans Variable', 'Google Sans', system-ui, -apple-system, sans-serif;
-    --app-font-heading-weight: 550;
+    --app-font-weight: 500;
 
     /* shadcn/ui semantic design tokens (light) */
     --background: #ffffff;
@@ -119,6 +120,7 @@
   #root {
     height: 100%;
     min-height: 100%;
+    font-weight: var(--app-font-weight, 500);
   }
 
   html {
@@ -146,6 +148,7 @@
     font-optical-sizing: auto;
     font-style: normal;
     font-variation-settings: "GRAD" 0;
+    font-weight: var(--app-font-weight, 500);
   }
 
   h1, h2, h3 {
@@ -441,7 +444,7 @@
   h1, h2, h3, h4, .font-heading {
     font-family: var(--app-font-heading);
     letter-spacing: -0.022em;
-    font-weight: var(--app-font-heading-weight);
+    font-weight: var(--app-font-weight);
   }
 
   :where(h1, h2, h3, h4) {
@@ -779,6 +782,7 @@ body,
   font-family: var(--app-font-family) !important;
   font-optical-sizing: auto;
   font-variation-settings: "GRAD" 0;
+  font-weight: var(--app-font-weight);
 }
 
 button:not([class*="font-mono"]),
@@ -795,6 +799,7 @@ span:not(.katex *):not(.katex),
   font-family: var(--app-font-family) !important;
   font-optical-sizing: auto;
   font-variation-settings: "GRAD" 0;
+  font-weight: var(--app-font-weight);
 }
 
 h1,
@@ -805,7 +810,7 @@ h5,
 h6,
 .font-heading {
   font-family: var(--app-font-heading) !important;
-  font-weight: var(--app-font-heading-weight) !important;
+  font-weight: var(--app-font-weight) !important;
   font-optical-sizing: auto;
   font-style: normal;
   font-variation-settings: "GRAD" 0;
@@ -814,7 +819,7 @@ h6,
 .google-sans-default {
   font-family: "Google Sans Variable", "Google Sans", sans-serif;
   font-optical-sizing: auto;
-  font-weight: 550;
+  font-weight: 500;
   font-style: normal;
   font-variation-settings: "GRAD" 0;
 }

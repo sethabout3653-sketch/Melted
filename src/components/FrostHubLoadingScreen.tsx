@@ -68,6 +68,17 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
     }, FADE_DURATION_MS);
   }, []);
 
+  // Cleanup audio when component unmounts
+  useEffect(() => {
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.src = '';
+        audioRef.current = null;
+      }
+    };
+  }, []);
+
   useEffect(() => {
     try {
       localStorage.setItem('frostHubFirstVisit', 'false');
@@ -99,10 +110,20 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
       }
     };
 
+    // Handle window close/unload to stop audio
+    const handleBeforeUnload = () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.src = '';
+      }
+    };
+
     window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
       if (spinnerTimerRef.current !== undefined) window.clearTimeout(spinnerTimerRef.current);
       if (mainTimerRef.current !== undefined) window.clearTimeout(mainTimerRef.current);
       if (unmountTimerRef.current !== undefined) window.clearTimeout(unmountTimerRef.current);

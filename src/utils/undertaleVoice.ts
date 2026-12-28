@@ -98,6 +98,25 @@ export function stopUndertaleVoice() {
   } catch {}
 }
 
+// Cleanup all audio resources when the page unloads
+export function cleanupUndertaleVoice() {
+  try {
+    stopUndertaleVoice();
+    if (audioCtx) {
+      audioCtx.close();
+      audioCtx = null;
+    }
+    normalBuffer = null;
+    seriousBuffer = null;
+    isLoaded = false;
+  } catch {}
+}
+
+// Add beforeunload event listener to clean up audio when window closes
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', cleanupUndertaleVoice);
+}
+
 export function isSeriousDialogText(text: string): boolean {
   if (!text) return false;
   const lower = text.toLowerCase();
