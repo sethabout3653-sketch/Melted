@@ -15,9 +15,18 @@ import {
   Check,
   Compass,
   Crown,
+  Download,
+  FileArchive,
+  File as FileIcon,
+  FileAudio,
+  FileCode2,
+  FileImage,
   FileText,
+  FileVideo,
   Film,
+  Folder,
   FolderOpen,
+  FolderPlus,
   Gamepad2,
   Grid2x2,
   Heart,
@@ -47,10 +56,23 @@ import {
   Sun,
   Trash2,
   Tv,
+  Upload,
   User,
   UserCog,
   X,
 } from 'lucide-react';
+import {
+  SYSTEM_FOLDER_IDS,
+  createFolder,
+  createTextFile,
+  deleteEntries,
+  exportEntryToDevice,
+  listAllEntries,
+  renameEntry,
+  subscribeFileSystem,
+  uploadFilesToExplorer,
+  type OSFileEntry,
+} from '../services/osFileSystem';
 import { FrostHubLogo } from './FrostHubLogo';
 import { DeviceStatusWidget } from './DeviceStatusWidget';
 import { MorphingDockWidget } from './MorphingDockWidget';
@@ -96,6 +118,9 @@ export interface OSWindow {
 export interface AppLaunchRequest {
   app: AppTab;
   musicSection?: 'discover' | 'library';
+  /** When opening the Files app, jump straight to this folder/entry. */
+  filesFolderId?: string;
+  filesHighlightId?: string;
 }
 
 interface NavEntry {
@@ -998,12 +1023,7 @@ export const MacWindow: React.FC<MacWindowProps> = ({
     minY: number;
     maxY: number;
   } | null>(null);
-  const resizeRef = useRef<{
-    startX: number;
-    startY: number;
-    originW: number;
-    originH: number;
-  } | null>(null);
+  const [resizing, setResizing] = useState(false);
 
   const activeTab = win.tabs.find((t) => t.id === win.activeTabId) || win.tabs[0];
   const windowMeta = activeTab ? getAppMeta(activeTab.app, isAdmin, isHeadAdmin) : null;
@@ -1110,37 +1130,73 @@ export const MacWindow: React.FC<MacWindowProps> = ({
     window.addEventListener('pointercancel', onUp);
   };
 
-  const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleResizePointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+    edge: 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
+  ) => {
     if (win.maximized) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
     onFocus();
-    resizeRef.current = {
-      startX: e.clientX,
-      startY: e.clientY,
-      originW: localSize.w,
-      originH: localSize.h,
-    };
 
-    let latestW = localSize.w;
-    let latestH = localSize.h;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const originX = x.get();
+    const originY = y.get();
+    const originW = localSize.w;
+    const originH = localSize.h;
+    const minW = 420;
+    const minH = 300;
+    const maxW = Math.max(minW, window.innerWidth - 20);
+    const maxH = Math.max(minH, window.innerHeight - 90);
+    let latest = { x: originX, y: originY, w: originW, h: originH };
+
+    setResizing(true);
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.userSelect = 'none';
 
     const onMove = (ev: PointerEvent) => {
-      const s = resizeRef.current;
-      if (!s) return;
-      const maxW = Math.max(480, window.innerWidth - 20);
-      const maxH = Math.max(360, window.innerHeight - 60);
-      latestW = Math.max(460, Math.min(maxW, s.originW + (ev.clientX - s.startX)));
-      latestH = Math.max(340, Math.min(maxH, s.originH + (ev.clientY - s.startY)));
-      setLocalSize({ w: latestW, h: latestH });
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      let nextW = originW;
+      let nextH = originH;
+      let nextX = originX;
+      let nextY = originY;
+
+      if (edge.includes('e')) {
+        nextW = Math.min(maxW, Math.max(minW, originW + dx));
+      }
+      if (edge.includes('w')) {
+        nextW = Math.min(maxW, Math.max(minW, originW - dx));
+        nextX = originX + (originW - nextW);
+      }
+      if (edge.includes('s')) {
+        nextH = Math.min(maxH, Math.max(minH, originH + dy));
+      }
+      if (edge.includes('n')) {
+        nextH = Math.min(maxH, Math.max(minH, originH - dy));
+        nextY = originY + (originH - nextH);
+      }
+
+      latest = { x: nextX, y: nextY, w: nextW, h: nextH };
+      if (nextX !== originX || nextY !== originY) {
+        x.set(nextX);
+        y.set(nextY);
+      }
+      setLocalSize({ w: nextW, h: nextH });
     };
 
     const onUp = () => {
-      resizeRef.current = null;
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
-      onResizeCommit({ w: latestW, h: latestH });
+      document.body.style.userSelect = prevUserSelect;
+      setResizing(false);
+      if (latest.x !== originX || latest.y !== originY) {
+        onMoveCommit({ x: latest.x, y: latest.y });
+      }
+      onResizeCommit({ w: latest.w, h: latest.h });
     };
 
     window.addEventListener('pointermove', onMove);
@@ -1296,7 +1352,7 @@ export const MacWindow: React.FC<MacWindowProps> = ({
         inert={win.minimized}
         className={`absolute ${win.maximized ? 'inset-0' : ''} ${
           win.minimized ? 'pointer-events-none' : 'pointer-events-auto'
-        }`}
+        } ${resizing ? 'select-none' : ''}`}
       >
         {/* Inner macOS True Genie Funnel Warp Layer (60fps clip-path + transform, keeps iframes mounted) */}
         <motion.div
@@ -1417,16 +1473,56 @@ export const MacWindow: React.FC<MacWindowProps> = ({
         {children}
       </div>
 
-      {/* Subtle Bottom-Right Resize Grip (desktop floating windows only) */}
+      {/* Full Edge + Corner Resize Handles (desktop floating windows only) */}
       {!win.maximized && (
-        <div
-          onPointerDown={handleResizePointerDown}
-          aria-hidden="true"
-          title="Drag to resize"
-          className="hidden sm:block absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize z-40"
-        >
-          <span className="absolute right-1 bottom-1 w-2 h-2 border-r-2 border-b-2 border-black/20 dark:border-white/25 rounded-br-[2px]" />
-        </div>
+        <>
+          {/* Edges */}
+          <div
+            onPointerDown={(e) => handleResizePointerDown(e, 'n')}
+            aria-hidden="true"
+            className="hidden sm:block absolute top-0 left-2.5 right-2.5 h-1.5 cursor-ns-resize z-40"
+          />
+          <div
+            onPointerDown={(e) => handleResizePointerDown(e, 's')}
+            aria-hidden="true"
+            className="hidden sm:block absolute bottom-0 left-2.5 right-2.5 h-1.5 cursor-ns-resize z-40"
+          />
+          <div
+            onPointerDown={(e) => handleResizePointerDown(e, 'w')}
+            aria-hidden="true"
+            className="hidden sm:block absolute left-0 top-2.5 bottom-2.5 w-1.5 cursor-ew-resize z-40"
+          />
+          <div
+            onPointerDown={(e) => handleResizePointerDown(e, 'e')}
+            aria-hidden="true"
+            className="hidden sm:block absolute right-0 top-2.5 bottom-2.5 w-1.5 cursor-ew-resize z-40"
+          />
+          {/* Corners */}
+          <div
+            onPointerDown={(e) => handleResizePointerDown(e, 'nw')}
+            aria-hidden="true"
+            className="hidden sm:block absolute left-0 top-0 w-3.5 h-3.5 cursor-nwse-resize z-40"
+          />
+          <div
+            onPointerDown={(e) => handleResizePointerDown(e, 'ne')}
+            aria-hidden="true"
+            className="hidden sm:block absolute right-0 top-0 w-3.5 h-3.5 cursor-nesw-resize z-40"
+          />
+          <div
+            onPointerDown={(e) => handleResizePointerDown(e, 'sw')}
+            aria-hidden="true"
+            className="hidden sm:block absolute left-0 bottom-0 w-3.5 h-3.5 cursor-nesw-resize z-40"
+          />
+          {/* Bottom-Right Resize Grip */}
+          <div
+            onPointerDown={(e) => handleResizePointerDown(e, 'se')}
+            aria-hidden="true"
+            title="Drag to resize"
+            className="hidden sm:block absolute bottom-0 right-0 w-5 h-5 cursor-nwse-resize z-40"
+          >
+            <span className="absolute right-1 bottom-1 w-2 h-2 border-r-2 border-b-2 border-black/20 dark:border-white/25 rounded-br-[2px]" />
+          </div>
+        </>
       )}
       </motion.div>
       </motion.div>
@@ -2432,8 +2528,122 @@ export interface CustomDesktopItem {
   y: number;
 }
 
+type DesktopPos = { x: number; y: number };
+
+const DESKTOP_POS_KEY = 'melted_desktop_positions_v2';
+const LEGACY_DESKTOP_KEY = 'melted_desktop_items_v1';
+const DESKTOP_MIGRATED_KEY = 'melted_desktop_migrated_v2';
+
+function readDesktopPositions(): Record<string, DesktopPos> {
+  try {
+    const raw = localStorage.getItem(DESKTOP_POS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch {}
+  return {};
+}
+
+function readLegacyDesktopItems(): CustomDesktopItem[] {
+  try {
+    const raw = localStorage.getItem(LEGACY_DESKTOP_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function desktopCategory(
+  entry: OSFileEntry
+): 'folder' | 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'code' | 'archive' | 'other' {
+  if (entry.kind === 'folder') return 'folder';
+  const mt = (entry.mimeType || '').toLowerCase();
+  const ext = (entry.name.split('.').pop() || '').toLowerCase();
+  if (mt.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif'].includes(ext)) return 'image';
+  if (mt.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'm4v', 'avi'].includes(ext)) return 'video';
+  if (mt.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac', 'opus'].includes(ext)) return 'audio';
+  if (mt === 'application/pdf' || ext === 'pdf') return 'pdf';
+  if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext) || mt.includes('zip') || mt.includes('compressed')) return 'archive';
+  if (['js', 'ts', 'tsx', 'jsx', 'css', 'html', 'json', 'py', 'java', 'cpp', 'c', 'rs', 'go', 'sql', 'xml', 'yml', 'yaml'].includes(ext)) return 'code';
+  if (mt.startsWith('text/') || ['txt', 'md', 'csv', 'log', 'ini'].includes(ext)) return 'text';
+  return 'other';
+}
+
+const DesktopEntryThumb: React.FC<{ entry: OSFileEntry }> = ({ entry }) => {
+  const cat = desktopCategory(entry);
+  const [url, setUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (entry.kind !== 'file' || !entry.blob || (cat !== 'image' && cat !== 'video')) {
+      setUrl(null);
+      return;
+    }
+    const objectUrl = URL.createObjectURL(entry.blob);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [entry.blob, entry.kind, cat]);
+
+  if (cat === 'folder') {
+    return (
+      <div className="w-12 h-12 rounded-2xl bg-amber-500/90 dark:bg-amber-600/90 shadow-lg flex items-center justify-center text-white mb-1.5 group-hover:scale-105 transition-transform">
+        <Folder className="w-6 h-6 fill-white/25" />
+      </div>
+    );
+  }
+
+  if (cat === 'image' && url) {
+    return (
+      <div className="w-12 h-12 rounded-xl overflow-hidden bg-black/25 shadow-lg ring-1 ring-white/25 mb-1.5 group-hover:scale-105 transition-transform">
+        <img src={url} alt={entry.name} draggable={false} className="w-full h-full object-cover" />
+      </div>
+    );
+  }
+
+  if (cat === 'video' && url) {
+    return (
+      <div className="relative w-12 h-12 rounded-xl overflow-hidden bg-black/45 shadow-lg ring-1 ring-white/25 mb-1.5 group-hover:scale-105 transition-transform">
+        <video
+          src={`${url}#t=0.1`}
+          muted
+          playsInline
+          preload="metadata"
+          className="w-full h-full object-cover pointer-events-none"
+        />
+        <Play className="w-4 h-4 text-white absolute inset-0 m-auto drop-shadow" />
+      </div>
+    );
+  }
+
+  const meta =
+    cat === 'audio'
+      ? { Icon: FileAudio, cls: 'bg-pink-500/90 text-white' }
+      : cat === 'pdf'
+        ? { Icon: FileText, cls: 'bg-rose-500/90 text-white' }
+        : cat === 'text'
+          ? { Icon: FileText, cls: 'bg-sky-500/90 text-white' }
+          : cat === 'code'
+            ? { Icon: FileCode2, cls: 'bg-amber-500/90 text-white' }
+            : cat === 'archive'
+              ? { Icon: FileArchive, cls: 'bg-orange-500/90 text-white' }
+              : cat === 'image' || cat === 'video'
+                ? { Icon: cat === 'image' ? FileImage : FileVideo, cls: 'bg-violet-500/90 text-white' }
+                : { Icon: FileIcon, cls: 'bg-zinc-600/85 text-white' };
+
+  return (
+    <div
+      className={`w-12 h-12 rounded-2xl ${meta.cls} shadow-lg flex items-center justify-center mb-1.5 group-hover:scale-105 transition-transform`}
+    >
+      <meta.Icon className="w-6 h-6" />
+    </div>
+  );
+};
+
 /**
- * Interactive Frosted desktop surface with live drape wallpaper, custom desktop files/folders, and right-click context menu.
+ * Interactive Frosted desktop surface backed by the shared OS file system (Desktop folder),
+ * with live drape wallpaper, custom desktop files/folders, thumbnails, and right-click menu.
  */
 export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
   windows,
@@ -2452,61 +2662,167 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
   onRestoreDockItems,
 }) => {
   const [ctxMenu, setCtxMenu] = useState<WindowsContextMenuState | null>(null);
-  const [desktopItems, setDesktopItems] = useState<CustomDesktopItem[]>(() => {
-    try {
-      const raw = localStorage.getItem('melted_desktop_items_v1');
-      if (raw) return JSON.parse(raw);
-    } catch {}
-    return [
-      { id: 'desk-demo-1', name: 'Projects Folder', type: 'folder', x: 32, y: 32 },
-      { id: 'desk-demo-2', name: 'Welcome Note.txt', type: 'file', content: 'Welcome to Frosted macOS Desktop!\nRight-click anywhere on the desktop to create new folders or text files.', x: 32, y: 130 },
-    ];
-  });
+  const [entries, setEntries] = useState<OSFileEntry[]>([]);
+  const [positions, setPositions] = useState<Record<string, DesktopPos>>(() => readDesktopPositions());
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
 
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingUploadPosRef = useRef<DesktopPos | null>(null);
+  const positionsRef = useRef(positions);
+  positionsRef.current = positions;
+
   useEffect(() => {
     try {
-      localStorage.setItem('melted_desktop_items_v1', JSON.stringify(desktopItems));
+      localStorage.setItem(DESKTOP_POS_KEY, JSON.stringify(positions));
     } catch {}
-  }, [desktopItems]);
+  }, [positions]);
+
+  const refresh = useCallback(async () => {
+    const all = await listAllEntries();
+    setEntries(all.filter((e) => e.parentId === SYSTEM_FOLDER_IDS.DESKTOP));
+  }, []);
+
+  // Load desktop entries, migrate legacy localStorage desktop items once, and stay in sync with the file system.
+  useEffect(() => {
+    let cancelled = false;
+    const bootstrap = async () => {
+      try {
+        if (!localStorage.getItem(DESKTOP_MIGRATED_KEY)) {
+          const legacy = readLegacyDesktopItems();
+          if (legacy.length) {
+            const migratedPos: Record<string, DesktopPos> = {};
+            for (const item of legacy) {
+              const created =
+                item.type === 'folder'
+                  ? await createFolder(item.name || 'New Folder', SYSTEM_FOLDER_IDS.DESKTOP)
+                  : await createTextFile(item.name || 'Untitled.txt', item.content || '', SYSTEM_FOLDER_IDS.DESKTOP);
+              migratedPos[created.id] = { x: item.x, y: item.y };
+            }
+            if (!cancelled) {
+              setPositions((prev) => ({ ...prev, ...migratedPos }));
+            }
+          }
+          localStorage.setItem(DESKTOP_MIGRATED_KEY, '1');
+          localStorage.removeItem(LEGACY_DESKTOP_KEY);
+        }
+      } catch {}
+      if (!cancelled) await refresh();
+    };
+    void bootstrap();
+    const unsub = subscribeFileSystem(() => {
+      void refresh();
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [refresh]);
 
   const perfLite = useMemo(
     () => typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite'),
     []
   );
 
-  const handleCreateFolder = (x: number, y: number) => {
-    const newItem: CustomDesktopItem = {
-      id: `folder-${Date.now()}`,
-      name: 'New Folder',
-      type: 'folder',
-      x: Math.max(16, x - 30),
-      y: Math.max(16, y - 30),
+  const clampPos = useCallback((x: number, y: number): DesktopPos => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    const maxX = rect ? Math.max(8, rect.width - 96) : 1200;
+    const maxY = rect ? Math.max(8, rect.height - 124) : 800;
+    return {
+      x: Math.max(8, Math.min(maxX, x)),
+      y: Math.max(8, Math.min(maxY, y)),
     };
-    setDesktopItems((prev) => [...prev, newItem]);
-    setEditingItemId(newItem.id);
-    setEditingName(newItem.name);
-  };
+  }, []);
 
-  const handleCreateFile = (x: number, y: number) => {
-    const newItem: CustomDesktopItem = {
-      id: `file-${Date.now()}`,
-      name: 'Untitled Note.txt',
-      type: 'file',
-      content: '',
-      x: Math.max(16, x - 30),
-      y: Math.max(16, y - 30),
+  const canvasPoint = useCallback((clientX: number, clientY: number): DesktopPos => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    return {
+      x: clientX - (rect?.left || 0) - 36,
+      y: clientY - (rect?.top || 0) - 24,
     };
-    setDesktopItems((prev) => [...prev, newItem]);
-    setEditingItemId(newItem.id);
-    setEditingName(newItem.name);
-  };
+  }, []);
+
+  const autoPos = useCallback((index: number): DesktopPos => {
+    const col = Math.floor(index / 6);
+    const row = index % 6;
+    return { x: 24 + col * 108, y: 24 + row * 112 };
+  }, []);
+
+  const handleCreateFolder = useCallback(
+    async (pos: DesktopPos) => {
+      const created = await createFolder('New Folder', SYSTEM_FOLDER_IDS.DESKTOP);
+      setPositions((prev) => ({ ...prev, [created.id]: clampPos(pos.x, pos.y) }));
+      setSelectedItemId(created.id);
+      setEditingItemId(created.id);
+      setEditingName(created.name);
+    },
+    [clampPos]
+  );
+
+  const handleCreateFile = useCallback(
+    async (pos: DesktopPos) => {
+      const created = await createTextFile('Untitled Note.txt', '', SYSTEM_FOLDER_IDS.DESKTOP);
+      setPositions((prev) => ({ ...prev, [created.id]: clampPos(pos.x, pos.y) }));
+      setSelectedItemId(created.id);
+      setEditingItemId(created.id);
+      setEditingName(created.name);
+    },
+    [clampPos]
+  );
+
+  const handleUploadFiles = useCallback(
+    async (files: FileList | File[]) => {
+      const list = Array.from(files);
+      if (!list.length) return;
+      const base = pendingUploadPosRef.current || { x: 40, y: 40 };
+      pendingUploadPosRef.current = null;
+      const created = await uploadFilesToExplorer(list, SYSTEM_FOLDER_IDS.DESKTOP, false);
+      setPositions((prev) => {
+        const next = { ...prev };
+        created.forEach((entry, i) => {
+          const col = i % 3;
+          const row = Math.floor(i / 3);
+          next[entry.id] = clampPos(base.x + col * 100, base.y + row * 108);
+        });
+        return next;
+      });
+      if (created[0]) setSelectedItemId(created[0].id);
+    },
+    [clampPos]
+  );
+
+  const commitRename = useCallback(
+    async (entry: OSFileEntry) => {
+      const name = editingName.trim();
+      setEditingItemId(null);
+      if (name && name !== entry.name) {
+        await renameEntry(entry.id, name);
+      }
+    },
+    [editingName]
+  );
+
+  const openEntry = useCallback(
+    (entry: OSFileEntry) => {
+      if (entry.kind === 'folder') {
+        onOpenApp({ app: 'files', filesFolderId: entry.id });
+      } else {
+        onOpenApp({
+          app: 'files',
+          filesFolderId: SYSTEM_FOLDER_IDS.DESKTOP,
+          filesHighlightId: entry.id,
+        });
+      }
+    },
+    [onOpenApp]
+  );
 
   const handleDesktopContextMenu = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       e.preventDefault();
+      const pos = canvasPoint(e.clientX, e.clientY);
       const clickX = e.clientX;
       const clickY = e.clientY;
       setCtxMenu({
@@ -2517,21 +2833,33 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
           {
             id: 'desk-new-folder',
             label: 'New Folder',
-            icon: FolderOpen,
-            onSelect: () => handleCreateFolder(clickX, clickY),
+            icon: FolderPlus,
+            onSelect: () => void handleCreateFolder(pos),
           },
           {
             id: 'desk-new-note',
             label: 'New Text Note',
             icon: FileText,
-            onSelect: () => handleCreateFile(clickX, clickY),
+            onSelect: () => void handleCreateFile(pos),
+          },
+          {
+            id: 'desk-upload',
+            label: 'Upload Files…',
+            icon: Upload,
+            onSelect: () => {
+              pendingUploadPosRef.current = pos;
+              fileInputRef.current?.click();
+            },
           },
           { id: 'desk-sep-new', separator: true },
           {
             id: 'desk-refresh',
             label: 'Refresh',
             icon: RefreshCw,
-            onSelect: () => onRefreshDesktop?.(),
+            onSelect: () => {
+              void refresh();
+              onRefreshDesktop?.();
+            },
           },
           { id: 'desk-sep-1', separator: true },
           {
@@ -2614,6 +2942,10 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
       });
     },
     [
+      canvasPoint,
+      handleCreateFolder,
+      handleCreateFile,
+      refresh,
       windows.length,
       hiddenDockIds.length,
       theme,
@@ -2632,10 +2964,25 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
 
   return (
     <div
+      ref={canvasRef}
       onContextMenu={handleDesktopContextMenu}
       onClick={() => setSelectedItemId(null)}
       className="absolute inset-0 select-none overflow-hidden"
     >
+      {/* Hidden uploader for adding files straight to the Desktop folder */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files?.length) {
+            void handleUploadFiles(e.target.files);
+          }
+          e.target.value = '';
+        }}
+      />
+
       {/* Drape wallpaper: a live curtain that can be pushed and grabbed */}
       {drapeBackground && (
         <DrapeBackground
@@ -2647,61 +2994,73 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
         />
       )}
 
-      {/* Render Custom Desktop Folders and Files */}
-      {desktopItems.map((item) => {
-        const isSelected = selectedItemId === item.id;
-        const isEditing = editingItemId === item.id;
-        const Icon = item.type === 'folder' ? FolderOpen : FileText;
+      {/* Render Desktop Files and Folders (shared with the File Explorer Desktop folder) */}
+      {entries.map((entry, index) => {
+        const pos = positions[entry.id] || autoPos(index);
+        const isSelected = selectedItemId === entry.id;
+        const isEditing = editingItemId === entry.id;
+        const isFolder = entry.kind === 'folder';
 
         return (
           <div
-            key={item.id}
+            key={entry.id}
             onClick={(e) => {
               e.stopPropagation();
-              setSelectedItemId(item.id);
+              setSelectedItemId(entry.id);
             }}
             onDoubleClick={(e) => {
               e.stopPropagation();
-              if (item.type === 'folder') {
-                onOpenApp({ app: 'files' });
-              } else {
-                onOpenApp({ app: 'notepad' });
-              }
+              openEntry(entry);
             }}
             onContextMenu={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              setSelectedItemId(item.id);
+              setSelectedItemId(entry.id);
               setCtxMenu({
                 x: e.clientX,
                 y: e.clientY,
-                title: item.name,
+                title: entry.name,
                 items: [
                   {
                     id: 'item-open',
-                    label: item.type === 'folder' ? 'Open Folder' : 'Open in Notepad',
-                    icon: Icon,
-                    onSelect: () => {
-                      if (item.type === 'folder') onOpenApp({ app: 'files' });
-                      else onOpenApp({ app: 'notepad' });
-                    },
+                    label: isFolder ? 'Open Folder' : 'Show in Files',
+                    icon: FolderOpen,
+                    onSelect: () => openEntry(entry),
                   },
                   {
                     id: 'item-rename',
                     label: 'Rename',
-                    icon: FileText,
+                    icon: Pencil,
                     onSelect: () => {
-                      setEditingItemId(item.id);
-                      setEditingName(item.name);
+                      setEditingItemId(entry.id);
+                      setEditingName(entry.name);
                     },
                   },
+                  ...(entry.kind === 'file'
+                    ? [
+                        {
+                          id: 'item-download',
+                          label: 'Download to device',
+                          icon: Download,
+                          onSelect: () => exportEntryToDevice(entry),
+                        },
+                      ]
+                    : []),
                   { id: 'item-sep', separator: true },
                   {
                     id: 'item-delete',
                     label: 'Delete',
                     icon: Trash2,
+                    danger: true,
                     onSelect: () => {
-                      setDesktopItems((prev) => prev.filter((i) => i.id !== item.id));
+                      void deleteEntries([entry.id]).then(() => {
+                        setPositions((prev) => {
+                          if (!(entry.id in prev)) return prev;
+                          const next = { ...prev };
+                          delete next[entry.id];
+                          return next;
+                        });
+                      });
                     },
                   },
                 ],
@@ -2709,37 +3068,28 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
             }}
             style={{
               position: 'absolute',
-              left: `${item.x}px`,
-              top: `${item.y}px`,
+              left: `${pos.x}px`,
+              top: `${pos.y}px`,
             }}
             className={`group flex flex-col items-center w-20 p-2 rounded-xl cursor-pointer transition-colors ${
-              isSelected ? 'bg-white/20 dark:bg-white/15 ring-1 ring-white/30 backdrop-blur-md' : 'hover:bg-white/10'
+              isSelected
+                ? 'bg-white/20 dark:bg-white/15 ring-1 ring-white/30 backdrop-blur-md'
+                : 'hover:bg-white/10'
             }`}
           >
-            <div className="w-12 h-12 rounded-2xl bg-amber-500/90 dark:bg-amber-600/90 shadow-lg flex items-center justify-center text-white mb-1.5 group-hover:scale-105 transition-transform">
-              <Icon className="w-6 h-6" />
-            </div>
+            <DesktopEntryThumb entry={entry} />
             {isEditing ? (
               <input
                 type="text"
                 autoFocus
                 value={editingName}
                 onChange={(e) => setEditingName(e.target.value)}
-                onBlur={() => {
-                  if (editingName.trim()) {
-                    setDesktopItems((prev) =>
-                      prev.map((i) => (i.id === item.id ? { ...i, name: editingName.trim() } : i))
-                    );
-                  }
-                  setEditingItemId(null);
-                }}
+                onClick={(e) => e.stopPropagation()}
+                onBlur={() => void commitRename(entry)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
-                    if (editingName.trim()) {
-                      setDesktopItems((prev) =>
-                        prev.map((i) => (i.id === item.id ? { ...i, name: editingName.trim() } : i))
-                      );
-                    }
+                    void commitRename(entry);
+                  } else if (e.key === 'Escape') {
                     setEditingItemId(null);
                   }
                 }}
@@ -2747,7 +3097,7 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
               />
             ) : (
               <span className="text-[11.5px] font-medium text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)] text-center line-clamp-2 w-full select-none">
-                {item.name}
+                {entry.name}
               </span>
             )}
           </div>

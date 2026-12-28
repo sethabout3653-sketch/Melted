@@ -27,6 +27,7 @@ export interface DownloadCaptureNotice {
 
 export const SYSTEM_FOLDER_IDS = {
   ROOT: 'root',
+  DESKTOP: 'folder-desktop',
   DOWNLOADS: 'folder-downloads',
   DOCUMENTS: 'folder-documents',
   PICTURES: 'folder-pictures',
@@ -39,6 +40,18 @@ const DB_VERSION = 1;
 const STORE_NAME = 'entries';
 
 const SEED_FOLDERS: Array<Omit<OSFileEntry, 'blob'>> = [
+  {
+    id: SYSTEM_FOLDER_IDS.DESKTOP,
+    name: 'Desktop',
+    kind: 'folder',
+    parentId: SYSTEM_FOLDER_IDS.ROOT,
+    size: 0,
+    mimeType: 'inode/directory',
+    createdAt: 6,
+    updatedAt: 6,
+    source: 'system',
+    system: true,
+  },
   {
     id: SYSTEM_FOLDER_IDS.DOWNLOADS,
     name: 'Downloads',

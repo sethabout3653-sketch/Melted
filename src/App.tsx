@@ -1139,6 +1139,13 @@ function MainPortalApp() {
       if (req.app === 'music' && req.musicSection) {
         setMusicRequest({ section: req.musicSection, nonce: Date.now() + Math.random() });
       }
+      if (req.app === 'files' && (req.filesFolderId || req.filesHighlightId)) {
+        setFilesRequest({
+          folderId: req.filesFolderId || 'folder-desktop',
+          highlightId: req.filesHighlightId,
+          nonce: Date.now() + Math.random(),
+        });
+      }
       setCurrentTab(req.app);
       setWindows((prev) => {
         const existingWin = prev.find((w) => w.tabs.some((t) => t.app === req.app));

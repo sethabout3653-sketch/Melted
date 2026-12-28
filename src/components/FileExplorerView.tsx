@@ -26,6 +26,7 @@ import {
   Link2,
   List,
   Loader2,
+  Monitor,
   Music,
   PanelRight,
   Pencil,
@@ -81,6 +82,7 @@ const PINNED_FOLDERS: Array<{
   accent: string;
   bgTint: string;
 }> = [
+  { id: SYSTEM_FOLDER_IDS.DESKTOP, label: 'Desktop', icon: Monitor, accent: 'text-indigo-500', bgTint: 'bg-indigo-500/12' },
   { id: SYSTEM_FOLDER_IDS.DOWNLOADS, label: 'Downloads', icon: Download, accent: 'text-sky-500', bgTint: 'bg-sky-500/12' },
   { id: SYSTEM_FOLDER_IDS.DOCUMENTS, label: 'Documents', icon: FileText, accent: 'text-blue-500', bgTint: 'bg-blue-500/12' },
   { id: SYSTEM_FOLDER_IDS.PICTURES, label: 'Pictures', icon: FileImage, accent: 'text-emerald-500', bgTint: 'bg-emerald-500/12' },
@@ -175,6 +177,7 @@ const ImageThumb: React.FC<{ blob?: Blob; alt: string; className?: string }> = (
   className,
 }) => {
   const [src, setSrc] = useState<string | null>(null);
+  const isVideo = Boolean(blob && blob.type && blob.type.startsWith('video/'));
 
   useEffect(() => {
     if (!blob) {
@@ -187,7 +190,24 @@ const ImageThumb: React.FC<{ blob?: Blob; alt: string; className?: string }> = (
   }, [blob]);
 
   if (!src) {
-    return <FileImage className="w-9 h-9 text-emerald-500/70" />;
+    return isVideo ? (
+      <FileVideo className="w-9 h-9 text-violet-500/70" />
+    ) : (
+      <FileImage className="w-9 h-9 text-emerald-500/70" />
+    );
+  }
+
+  if (isVideo) {
+    return (
+      <video
+        src={`${src}#t=0.1`}
+        muted
+        playsInline
+        preload="metadata"
+        aria-label={alt}
+        className={cn('w-full h-full object-cover pointer-events-none', className)}
+      />
+    );
   }
 
   return (
@@ -195,10 +215,17 @@ const ImageThumb: React.FC<{ blob?: Blob; alt: string; className?: string }> = (
       src={src}
       alt={alt}
       loading="lazy"
+      draggable={false}
       className={cn('w-full h-full object-cover', className)}
     />
   );
 };
+
+function hasVisualThumbnail(entry: OSFileEntry): boolean {
+  if (entry.kind !== 'file' || !entry.blob) return false;
+  const cat = getFileCategory(entry);
+  return cat === 'image' || cat === 'video';
+}
 
 export const FileExplorerView: React.FC<FileExplorerViewProps> = ({
   requestedLocation,
@@ -1283,7 +1310,13 @@ export const FileExplorerView: React.FC<FileExplorerViewProps> = ({
                       )}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        {renderEntryIcon(entry, 'w-4.5 h-4.5 shrink-0')}
+                        {hasVisualThumbnail(entry) ? (
+                          <span className="w-6 h-6 rounded-md overflow-hidden bg-black/[0.05] dark:bg-white/[0.08] flex items-center justify-center shrink-0 border border-black/[0.06] dark:border-white/[0.08]">
+                            <ImageThumb blob={entry.blob} alt={entry.name} />
+                          </span>
+                        ) : (
+                          renderEntryIcon(entry, 'w-4.5 h-4.5 shrink-0')
+                        )}
                         <span className="truncate">{entry.name}</span>
                         {entry.starred && (
                           <Star className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" />
@@ -1308,7 +1341,7 @@ export const FileExplorerView: React.FC<FileExplorerViewProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5">
               {visibleEntries.map((entry) => {
                 const selected = selectedId === entry.id;
-                const isImg = entry.kind === 'file' && getFileCategory(entry) === 'image';
+                const isImg = hasVisualThumbnail(entry);
                 return (
                   <button
                     key={entry.id}
@@ -1368,7 +1401,7 @@ export const FileExplorerView: React.FC<FileExplorerViewProps> = ({
                 {selectedEntry ? (
                   <>
                     <div className="h-32 rounded-xl bg-white dark:bg-[#25272e] border border-black/[0.06] dark:border-white/[0.07] flex items-center justify-center overflow-hidden">
-                      {selectedEntry.kind === 'file' && getFileCategory(selectedEntry) === 'image' ? (
+                      {hasVisualThumbnail(selectedEntry) ? (
                         <ImageThumb blob={selectedEntry.blob} alt={selectedEntry.name} />
                       ) : (
                         renderEntryIcon(selectedEntry, 'w-14 h-14')
