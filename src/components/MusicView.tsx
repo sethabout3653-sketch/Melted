@@ -397,6 +397,34 @@ export const MusicView: React.FC<MusicViewProps> = ({
     onActiveTrackChange?.(currentTrack ? { title: currentTrack.title, artist: currentTrack.artist } : null);
   }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, onActiveTrackChange]);
 
+  // Guarantee complete audio/stream teardown whenever the Music window closes/unmounts
+  useEffect(() => {
+    return () => {
+      playRequestIdRef.current += 1;
+      shouldBePlayingRef.current = false;
+      if (stallWatchdogRef.current !== null) {
+        window.clearTimeout(stallWatchdogRef.current);
+        stallWatchdogRef.current = null;
+      }
+      if (hlsRef.current) {
+        try {
+          hlsRef.current.destroy();
+        } catch {}
+        hlsRef.current = null;
+      }
+      const audio = audioRef.current;
+      if (audio) {
+        try {
+          audio.muted = true;
+          audio.pause();
+          audio.removeAttribute('src');
+          audio.load();
+        } catch {}
+      }
+      onActiveTrackChange?.(null);
+    };
+  }, [onActiveTrackChange]);
+
   // Honor external OS navigation requests (e.g., opening Music · Library or Music · Discover from Dock/Menu/Desktop)
   const lastReqNonceRef = useRef<number | null>(null);
   useEffect(() => {

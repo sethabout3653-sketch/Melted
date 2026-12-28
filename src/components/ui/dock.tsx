@@ -30,13 +30,13 @@ export interface DockProps extends VariantProps<typeof dockVariants> {
   children: React.ReactNode;
 }
 
-const DEFAULT_SIZE = 40;
-const DEFAULT_MAGNIFICATION = 60;
-const DEFAULT_DISTANCE = 140;
+const DEFAULT_SIZE = 32;
+const DEFAULT_MAGNIFICATION = 46;
+const DEFAULT_DISTANCE = 105;
 const DEFAULT_DISABLEMAGNIFICATION = false;
 
 const dockVariants = cva(
-  "supports-backdrop-blur:bg-white/10 supports-backdrop-blur:dark:bg-black/10 mx-auto mt-8 flex h-[58px] w-max items-center justify-center gap-2 rounded-2xl border p-2 backdrop-blur-md"
+  "supports-backdrop-blur:bg-white/10 supports-backdrop-blur:dark:bg-black/10 mx-auto mt-8 flex h-[54px] w-max items-center justify-center gap-1.5 rounded-[9999px] border px-3.5 py-2 ring-1 ring-inset ring-white/50 dark:ring-white/[0.06] backdrop-blur-xl"
 );
 
 const Dock = React.forwardRef<HTMLDivElement, DockProps>(
@@ -148,7 +148,7 @@ const DockIcon = ({
   ...props
 }: DockIconProps) => {
   const ref = useRef<HTMLDivElement>(null);
-  const padding = Math.max(6, size * 0.2);
+  const padding = Math.max(5, size * 0.16);
   const defaultMouseX = useMotionValue(Infinity);
 
   const distanceCalc = useTransform(mouseX ?? defaultMouseX, (val: number) => {

@@ -56,6 +56,7 @@ export const FrostParticles: React.FC<FrostParticlesProps> = ({
               background: `radial-gradient(circle, ${color} 0%, transparent 72%)`,
               opacity: p.opacity,
               animation: `frostParticleDrift ${p.duration}s linear ${p.delay}s infinite`,
+              '--p-opacity': `${p.opacity}`,
               '--p-drift': `${p.drift}px`,
               '--p-sway': `${p.sway}px`,
             } as React.CSSProperties

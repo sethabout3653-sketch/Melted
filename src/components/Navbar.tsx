@@ -5,6 +5,7 @@ import { LibrarySelector } from './LibrarySelector';
 import { GameLibrarySelection } from '../types/game';
 import { GooeyInput } from './ui/gooey-input';
 import { AnimatedTooltip } from './aceternity';
+import { ToolbarDivider } from './originui';
 
 interface GamesToolbarProps {
   searchQuery: string;
@@ -136,6 +137,7 @@ export const GamesToolbar: React.FC<GamesToolbarProps> = React.memo(({
         </motion.button>
         </AnimatedTooltip>
       )}
+      <ToolbarDivider className="hidden sm:block" />
       <LibrarySelector selectedLibrary={selectedLibrary} onSelectLibrary={onSelectLibrary} />
     </motion.div>
   );

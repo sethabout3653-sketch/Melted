@@ -747,9 +747,9 @@ export function getPlayableGameUrl(game: GameItem): string {
 export function shouldUseScramjetByDefault(game: GameItem): boolean {
   if (!game) return false;
   const name = (game.name || '').toLowerCase().trim();
-  if (name === 'undertale' || name === 'deltarune') return false;
+  if (name === 'undertale' || name === 'deltarune' || name === 'soundboard') return false;
   if (game.source === 'scramjet') return true;
-  return name === 'soundboard';
+  return false;
 }
 
 /**
@@ -826,7 +826,7 @@ function generateSoundboardSvgCover(): string {
 export const FEATURED_APP_CONFIG = {
   soundboard: {
     name: 'Soundboard',
-    url: 'https://www.myinstants.com/en/index/us/',
+    url: 'frosted://soundboard',
     coverUrl: 'https://cdn.aptoide.com/imgs/d/e/c/dec9bc1d63944581077bfa41b5188aa3_icon.png',
   },
   google: {
@@ -855,9 +855,9 @@ const BUILTIN_SCRAMJET_GAMES: GameItem[] = [
     cover: FEATURED_APP_CONFIG.soundboard.coverUrl,
     url: FEATURED_APP_CONFIG.soundboard.url,
     author: 'Myinstants',
-    special: ['soundboard', 'myinstants', 'audio', 'sound effects', 'buttons', 'scramjet'],
+    special: ['soundboard', 'myinstants', 'audio', 'sound effects', 'buttons'],
     featured: true,
-    source: 'scramjet',
+    source: 'native',
     library: 'gn-math',
     category: 'Featured',
     resolvedCover: FEATURED_APP_CONFIG.soundboard.coverUrl,

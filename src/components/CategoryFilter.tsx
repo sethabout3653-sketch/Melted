@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpDown,
   Car,
@@ -7,7 +6,6 @@ import {
   Crosshair,
   Gamepad2,
   Ghost,
-  Grid3x3,
   Heart,
   Joystick,
   LayoutGrid,
@@ -18,9 +16,9 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { GameCategory } from '../types/game';
-import { frostIconSwap, snappySpring } from '../utils/animations';
 import { GooeyTabs } from './animata';
 import { AnimatedTooltip } from './aceternity';
+import { ActionIconButton, ViewModeToggle } from './originui';
 
 export type GridDensity = 'comfortable' | 'compact';
 
@@ -129,57 +127,22 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = React.memo(({
         </div>
         {sortBy === 'random' && onReshuffle && (
           <AnimatedTooltip label="Shuffle again">
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.94 }}
-              transition={snappySpring}
+            <ActionIconButton
               onClick={handleReshuffleClick}
               aria-label="Shuffle game order"
-              className="flex items-center justify-center w-9 h-9 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer transition-colors"
             >
               <Shuffle key={shuffleKey} className={`w-3.5 h-3.5 ${shuffleKey > 0 ? 'frost-spin-once' : ''}`} />
-            </motion.button>
+            </ActionIconButton>
           </AnimatedTooltip>
         )}
         {onDensityChange && (
-          <AnimatedTooltip
-            label={density === 'compact' ? 'Switch to comfortable grid' : 'Switch to compact grid'}
-          >
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.94 }}
-            transition={snappySpring}
-            onClick={() => onDensityChange(density === 'compact' ? 'comfortable' : 'compact')}
-            aria-label="Toggle grid density"
-            className="hidden sm:flex items-center justify-center w-9 h-9 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer transition-colors"
-          >
-            <AnimatePresence mode="wait" initial={false}>
-              {density === 'compact' ? (
-                <motion.span
-                  key="grid-comfortable"
-                  variants={frostIconSwap}
-                  initial="initial"
-                  animate="animate"
-                  exit="exit"
-                  className="flex items-center justify-center"
-                >
-                  <LayoutGrid className="w-3.5 h-3.5" />
-                </motion.span>
-              ) : (
-                <motion.span
-                  key="grid-compact"
-                  variants={frostIconSwap}
-                  initial="initial"
-                  animate="animate"
-                  exit="exit"
-                  className="flex items-center justify-center"
-                >
-                  <Grid3x3 className="w-3.5 h-3.5" />
-                </motion.span>
-              )}
-            </AnimatePresence>
-          </motion.button>
-          </AnimatedTooltip>
+          <div className="hidden sm:flex">
+            <ViewModeToggle
+              value={density === 'compact' ? 'compact' : 'grid'}
+              modes={['grid', 'compact']}
+              onChange={(mode) => onDensityChange(mode === 'compact' ? 'compact' : 'comfortable')}
+            />
+          </div>
         )}
       </div>
     </div>

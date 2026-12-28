@@ -1183,6 +1183,12 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
           video.querySelectorAll('track').forEach((el) => el.remove());
           hls.destroy();
           if (hlsRef.current === hls) hlsRef.current = null;
+          try {
+            video.muted = true;
+            video.pause();
+            video.removeAttribute('src');
+            video.load();
+          } catch {}
         };
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
         video.src = url;
@@ -1244,6 +1250,12 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
             (video as any).audioTracks.removeEventListener('addtrack', enforceNativeEnglish);
             (video as any).audioTracks.removeEventListener('change', enforceNativeEnglish);
           }
+          try {
+            video.muted = true;
+            video.pause();
+            video.removeAttribute('src');
+            video.load();
+          } catch {}
         };
       }
     }
@@ -1255,6 +1267,27 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
       setActiveCaptions([]);
     };
   }, [selectedChannel, reloadNonce, syncCaptions]);
+
+  // Guarantee Live TV stream stops immediately if the Live TV tab/window is closed
+  useEffect(() => {
+    return () => {
+      if (hlsRef.current) {
+        try {
+          hlsRef.current.destroy();
+        } catch {}
+        hlsRef.current = null;
+      }
+      const video = videoRef.current;
+      if (video) {
+        try {
+          video.muted = true;
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+        } catch {}
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const video = videoRef.current;

@@ -89,7 +89,7 @@ export const ModalBody = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
-          className="fixed [perspective:900px] [transform-style:preserve-3d] inset-0 h-full w-full flex items-center justify-center z-50"
+          className="fixed inset-0 h-full w-full flex items-center justify-center z-50"
         >
           <Overlay />
 
@@ -99,10 +99,14 @@ export const ModalBody = ({
               "max-h-[90dvh] w-full bg-[var(--background)] border border-[var(--border)] rounded-2xl relative z-50 flex flex-col overflow-hidden shadow-2xl",
               className
             )}
-            initial={{ opacity: 0, scale: 0.92, rotateX: 12, y: 24 }}
-            animate={{ opacity: 1, scale: 1, rotateX: 0, y: 0 }}
-            exit={{ opacity: 0, scale: 0.94, rotateX: 6, y: 14 }}
-            transition={{ type: "spring", stiffness: 360, damping: 28, mass: 0.65 }}
+            initial={{ opacity: 0, scale: 0.92, y: 15 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{
+              opacity: 0,
+              scale: 0.92,
+              transition: { duration: 0.15, ease: "easeOut" },
+            }}
+            transition={{ type: "spring", stiffness: 360, damping: 32, mass: 0.8 }}
           >
             <CloseIcon />
             {children}

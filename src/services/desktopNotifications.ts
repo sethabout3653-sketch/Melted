@@ -57,6 +57,11 @@ function emit() {
 let sharedAudioCtx: AudioContext | null = null;
 let audioUnlockAttached = false;
 
+const NOTIFICATION_SOUND_URL = '/api/sounds/myinstants/notification';
+let notificationAudioBuffer: AudioBuffer | null = null;
+let notificationBufferPromise: Promise<AudioBuffer | null> | null = null;
+let notificationFallbackAudio: HTMLAudioElement | null = null;
+
 function ensureNotificationAudioCtx(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   const AudioCtx =
@@ -85,92 +90,128 @@ function ensureNotificationAudioCtx(): AudioContext | null {
   return sharedAudioCtx;
 }
 
+function loadWindows10NotificationBuffer(): Promise<AudioBuffer | null> {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  if (notificationAudioBuffer) return Promise.resolve(notificationAudioBuffer);
+  if (notificationBufferPromise) return notificationBufferPromise;
+
+  notificationBufferPromise = (async () => {
+    try {
+      const ctx = ensureNotificationAudioCtx();
+      if (!ctx) return null;
+      const resp = await fetch(NOTIFICATION_SOUND_URL, { cache: 'force-cache' });
+      if (!resp.ok) return null;
+      const raw = await resp.arrayBuffer();
+      const decoded = await ctx.decodeAudioData(raw.slice(0));
+      notificationAudioBuffer = decoded;
+      return decoded;
+    } catch {
+      notificationBufferPromise = null;
+      return null;
+    }
+  })();
+
+  return notificationBufferPromise;
+}
+
+function preloadWindows10NotificationAudio(): void {
+  if (typeof window === 'undefined') return;
+  if (!notificationFallbackAudio) {
+    const el = new Audio(NOTIFICATION_SOUND_URL);
+    el.preload = 'auto';
+    el.volume = 0.85;
+    notificationFallbackAudio = el;
+  }
+  void loadWindows10NotificationBuffer();
+}
+
 if (typeof window !== 'undefined') {
   ensureNotificationAudioCtx();
+  preloadWindows10NotificationAudio();
+}
+
+function playFallbackBellChime(ctx: AudioContext): void {
+  try {
+    const now = ctx.currentTime + 0.015;
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.65, now);
+    masterGain.connect(ctx.destination);
+
+    const playTone = (freq: number, offset: number, duration: number) => {
+      const start = now + offset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(0.5, start + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+      osc.connect(gain);
+      gain.connect(masterGain);
+      osc.start(start);
+      osc.stop(start + duration + 0.02);
+    };
+
+    playTone(587.33, 0, 0.55);
+    playTone(880, 0.12, 0.85);
+  } catch {}
 }
 
 export function playDesktopNotificationChime(): void {
   try {
     const ctx = ensureNotificationAudioCtx();
-    if (!ctx) return;
 
-    const triggerChime = () => {
-      const now = ctx.currentTime + 0.015;
+    const playViaElement = () => {
+      try {
+        const el = new Audio(NOTIFICATION_SOUND_URL);
+        el.volume = 0.85;
+        el.play().catch(() => {
+          if (ctx) playFallbackBellChime(ctx);
+        });
+      } catch {
+        if (ctx) playFallbackBellChime(ctx);
+      }
+    };
 
-      // Soft limiter + master gain boosted +0.3 louder (0.55 base + 0.30 boost = 0.85 normalized gain; pre-compressor 1.3x)
-      const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.setValueAtTime(-10, now);
-      compressor.knee.setValueAtTime(12, now);
-      compressor.ratio.setValueAtTime(6, now);
-      compressor.attack.setValueAtTime(0.003, now);
-      compressor.release.setValueAtTime(0.18, now);
+    if (!ctx) {
+      playViaElement();
+      return;
+    }
 
-      const masterGain = ctx.createGain();
-      // Turned up +0.3 more for crisp, unmistakable desktop notification presence
-      masterGain.gain.setValueAtTime(0.85, now);
+    const playBuffer = (buffer: AudioBuffer) => {
+      const src = ctx.createBufferSource();
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.85, ctx.currentTime);
+      src.buffer = buffer;
+      src.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(0);
+    };
 
-      const warmFilter = ctx.createBiquadFilter();
-      warmFilter.type = 'lowpass';
-      warmFilter.frequency.setValueAtTime(5200, now);
-      warmFilter.Q.setValueAtTime(0.7, now);
-
-      warmFilter.connect(compressor);
-      compressor.connect(masterGain);
-      masterGain.connect(ctx.destination);
-
-      const playBellVoice = (
-        freq: number,
-        startOffset: number,
-        level: number,
-        decaySec: number,
-        shimmerMix = 0.24
-      ) => {
-        const start = now + startOffset;
-
-        // Warm fundamental sine
-        const oscMain = ctx.createOscillator();
-        const gMain = ctx.createGain();
-        oscMain.type = 'sine';
-        oscMain.frequency.setValueAtTime(freq, start);
-        gMain.gain.setValueAtTime(0.0001, start);
-        gMain.gain.linearRampToValueAtTime(level, start + 0.009);
-        gMain.gain.exponentialRampToValueAtTime(level * 0.36, start + 0.14);
-        gMain.gain.exponentialRampToValueAtTime(0.0001, start + decaySec);
-        oscMain.connect(gMain);
-        gMain.connect(warmFilter);
-        oscMain.start(start);
-        oscMain.stop(start + decaySec + 0.02);
-
-        // Octave bell partial for glass/chime clarity
-        const oscOct = ctx.createOscillator();
-        const gOct = ctx.createGain();
-        oscOct.type = 'triangle';
-        oscOct.frequency.setValueAtTime(freq * 2, start);
-        gOct.gain.setValueAtTime(0.0001, start);
-        gOct.gain.linearRampToValueAtTime(level * shimmerMix, start + 0.006);
-        gOct.gain.exponentialRampToValueAtTime(0.0001, start + decaySec * 0.58);
-        oscOct.connect(gOct);
-        gOct.connect(warmFilter);
-        oscOct.start(start);
-        oscOct.stop(start + decaySec * 0.62);
-      };
-
-      // Note 1: warm D5 chime pluck + subtle fifth support
-      playBellVoice(587.33, 0.0, 0.52, 0.85, 0.2);
-      playBellVoice(880.0, 0.008, 0.24, 0.72, 0.16);
-
-      // Note 2 (~130ms later): bright uplifting fifth/octave resolution (A5 + D6 shimmer)
-      playBellVoice(880.0, 0.13, 0.62, 1.35, 0.26);
-      playBellVoice(1174.66, 0.138, 0.42, 1.45, 0.18);
+    const trigger = async () => {
+      if (notificationAudioBuffer) {
+        playBuffer(notificationAudioBuffer);
+        return;
+      }
+      const loaded = await loadWindows10NotificationBuffer();
+      if (loaded) {
+        playBuffer(loaded);
+      } else {
+        playViaElement();
+      }
     };
 
     if (ctx.state === 'suspended') {
       ctx
         .resume()
-        .then(triggerChime)
-        .catch(() => {});
+        .then(() => {
+          void trigger();
+        })
+        .catch(() => {
+          playViaElement();
+        });
     } else {
-      triggerChime();
+      void trigger();
     }
   } catch {}
 }

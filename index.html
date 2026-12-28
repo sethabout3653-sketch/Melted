@@ -161,9 +161,24 @@
             clever: { title: 'Clever | Portal', favicon: 'https://favicone.com/clever.com' }
           };
 
-          var savedPreset = localStorage.getItem('melted_cloak_preset') || 'default';
-          var customTitle = localStorage.getItem('melted_cloak_custom_title');
-          var customFavicon = localStorage.getItem('melted_cloak_custom_favicon');
+          var savedPreset = 'default';
+          var customTitle = '';
+          var customFavicon = '';
+
+          try {
+            savedPreset = localStorage.getItem('melted_cloak_preset') || 'default';
+            customTitle = localStorage.getItem('melted_cloak_custom_title') || '';
+            customFavicon = localStorage.getItem('melted_cloak_custom_favicon') || '';
+          } catch(e) {
+            try {
+              if (window.name) {
+                var parsed = JSON.parse(window.name);
+                if (parsed && parsed.cloakPreset) savedPreset = parsed.cloakPreset;
+                if (parsed && parsed.customTitle) customTitle = parsed.customTitle;
+                if (parsed && parsed.customFavicon) customFavicon = parsed.customFavicon;
+              }
+            } catch(ex) {}
+          }
 
           var targetTitle = (savedPreset === 'custom' && customTitle) ? customTitle : (PRESETS[savedPreset] ? PRESETS[savedPreset].title : PRESETS.default.title);
           var targetFavicon = (savedPreset === 'custom' && customFavicon) ? customFavicon : (PRESETS[savedPreset] ? PRESETS[savedPreset].favicon : PRESETS.default.favicon);

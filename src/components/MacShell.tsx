@@ -1,8 +1,16 @@
 "use client";
 
-import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { cn } from '../lib/utils';
+import { FrostedSnowflake } from './FrostHubLogo';
 import { AnimatePresence, motion, useMotionValue, animate } from 'motion/react';
+import {
+  GENIE_MINIMIZE_EASE,
+  GENIE_RESTORE_EASE,
+  computeGenieFrame,
+  computeGenieMetrics,
+  getVisibleDockIconRect,
+} from '../utils/genieAnimation';
 import {
   Check,
   Compass,
@@ -46,8 +54,7 @@ import {
 import { FrostHubLogo } from './FrostHubLogo';
 import { DeviceStatusWidget } from './DeviceStatusWidget';
 import { MorphingDockWidget } from './MorphingDockWidget';
-import { Dock, DockIcon } from './ui/dock';
-import { type FloatingDockItem } from './ui/floating-dock';
+import { FloatingDock, type FloatingDockItem } from './ui/floating-dock';
 import { WindowsContextMenu, type WindowsContextMenuState } from './WindowsContextMenu';
 import { Separator } from './ui/separator';
 import DrapeBackground from './ui/drape-background';
@@ -112,10 +119,12 @@ export const APP_ENTRIES: NavEntry[] = [
   { id: 'chat', label: 'Community', shortLabel: 'Chat', icon: MessageSquare, accent: '#10b981', description: 'Chat & voice rooms' },
   { id: 'assistant', label: 'Assistant', shortLabel: 'Assistant', icon: MessageCircle, accent: '#f59e0b', description: 'Quick answers & help' },
   { id: 'mod', label: 'Moderation', shortLabel: 'Mod', icon: Shield, accent: '#ef4444', description: 'Moderation tools', modOnly: true },
-  { id: 'ranks', label: 'Ranks', shortLabel: 'Ranks', icon: UserCog, accent: '#eab308', description: 'Roles & permissions', adminOnly: true },
 ];
 
 export function getAppMeta(tab: AppTab, isAdmin?: boolean, isHeadAdmin?: boolean): NavEntry {
+  if (tab === 'ranks') {
+    return { id: 'ranks', label: 'Ranks', shortLabel: 'Ranks', icon: UserCog, accent: '#eab308', description: 'Roles & permissions', adminOnly: true };
+  }
   const base = APP_ENTRIES.find((e) => e.id === tab) || APP_ENTRIES[0];
   if (tab === 'mod' && (isAdmin || isHeadAdmin)) {
     return { ...base, label: 'Admin', shortLabel: 'Admin' };
@@ -868,7 +877,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
                       onClick={() => closeAndRun(() => onOpenApp({ app: 'music' }))}
                       className="w-full flex items-center gap-2.5 p-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.07] dark:border-white/[0.08] hover:border-[var(--brand-blue)]/45 transition-colors cursor-pointer text-left"
                     >
-                      <span className="w-8 h-8 rounded-lg bg-pink-500/18 text-pink-500 flex items-center justify-center shrink-0">
+                      <span className="w-8 h-8 rounded-full bg-pink-500/18 text-pink-500 flex items-center justify-center shrink-0">
                         <Music className="w-4 h-4" />
                       </span>
                       <div className="min-w-0 flex-1">
@@ -928,7 +937,6 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
                     </button>
                   </div>
                 </BackgroundGradient>
-  );
               </motion.div>
             )}
           </AnimatePresence>
@@ -1141,39 +1149,114 @@ export const MacWindow: React.FC<MacWindowProps> = ({
   };
 
   const windowWrapRef = useRef<HTMLDivElement | null>(null);
-  const [dockTarget, setDockTarget] = useState({ dx: 0, dy: 340 });
+  const innerWindowRef = useRef<HTMLDivElement | null>(null);
+  const genieRafRef = useRef<number | null>(null);
+  const prevMinimizedRef = useRef<boolean>(win.minimized);
+  const hasPlayedInitialGenieRef = useRef(false);
 
-  const computeDockTarget = useCallback(() => {
-    const wrap = windowWrapRef.current;
-    const appId = activeTab?.app;
-    if (!wrap) return;
-    const winRect = wrap.getBoundingClientRect();
-    const winCx = winRect.left + winRect.width / 2;
-    const winCy = winRect.top + winRect.height / 2;
-    const candidates = appId
-      ? Array.from(document.querySelectorAll<HTMLElement>(`[data-dock-id="${appId}"]`))
-      : [];
-    const visibleIcon = candidates.find((el) => {
-      const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0;
+  const silenceWindowMedia = useCallback(() => {
+    const root = windowWrapRef.current;
+    if (!root) return;
+    root.querySelectorAll<HTMLMediaElement>('audio, video').forEach((mediaEl) => {
+      try {
+        mediaEl.muted = true;
+        mediaEl.pause();
+        mediaEl.removeAttribute('src');
+        mediaEl.load();
+      } catch {}
     });
-    if (visibleIcon) {
-      const ir = visibleIcon.getBoundingClientRect();
-      setDockTarget({
-        dx: ir.left + ir.width / 2 - winCx,
-        dy: ir.top + ir.height / 2 - winCy,
-      });
-    } else {
-      setDockTarget({
-        dx: window.innerWidth / 2 - winCx,
-        dy: window.innerHeight - 36 - winCy,
-      });
+    root.querySelectorAll<HTMLIFrameElement>('iframe').forEach((frame) => {
+      try {
+        frame.src = 'about:blank';
+      } catch {}
+    });
+  }, []);
+
+  const cancelGenie = useCallback(() => {
+    if (genieRafRef.current !== null) {
+      window.cancelAnimationFrame(genieRafRef.current);
+      genieRafRef.current = null;
     }
-  }, [activeTab?.app]);
+  }, []);
+
+  const runGenie = useCallback(
+    (direction: 'minimize' | 'restore') => {
+      const wrap = windowWrapRef.current;
+      const inner = innerWindowRef.current;
+      if (!wrap || !inner) return;
+      cancelGenie();
+
+      // Measure un-transformed outer wrapper rect + live visible dock icon rect
+      const winRect = wrap.getBoundingClientRect();
+      const dockRect = getVisibleDockIconRect(activeTab?.app);
+      const metrics = computeGenieMetrics(winRect, dockRect);
+
+      const duration = direction === 'minimize' ? 460 : 480;
+      const ease = direction === 'minimize' ? GENIE_MINIMIZE_EASE : GENIE_RESTORE_EASE;
+      const startP = direction === 'minimize' ? 0 : 1;
+      const endP = direction === 'minimize' ? 1 : 0;
+
+      // Apply exact starting frame immediately so there is zero flash
+      const initStyle = computeGenieFrame(startP, metrics);
+      inner.style.clipPath = initStyle.clipPath;
+      inner.style.transform = initStyle.transform;
+      inner.style.opacity = initStyle.opacity;
+
+      const t0 = performance.now();
+      const tick = (now: number) => {
+        const rawT = Math.min(1, (now - t0) / duration);
+        const eased = ease(rawT);
+        const p = startP + (endP - startP) * eased;
+        const frame = computeGenieFrame(p, metrics);
+        inner.style.clipPath = frame.clipPath;
+        inner.style.transform = frame.transform;
+        inner.style.opacity = frame.opacity;
+
+        if (rawT < 1) {
+          genieRafRef.current = window.requestAnimationFrame(tick);
+        } else {
+          genieRafRef.current = null;
+          if (direction === 'restore') {
+            inner.style.clipPath = 'none';
+            inner.style.transform = '';
+            inner.style.opacity = '1';
+          }
+        }
+      };
+      genieRafRef.current = window.requestAnimationFrame(tick);
+    },
+    [activeTab?.app, cancelGenie]
+  );
+
+  // Trigger exact macOS Genie funnel on open (rising out of dock icon)
+  useLayoutEffect(() => {
+    if (hasPlayedInitialGenieRef.current) return;
+    hasPlayedInitialGenieRef.current = true;
+    if (!win.minimized) {
+      runGenie('restore');
+    } else if (innerWindowRef.current) {
+      innerWindowRef.current.style.opacity = '0';
+      innerWindowRef.current.style.transform = 'scale(0.05)';
+    }
+  }, [runGenie, win.minimized]);
+
+  // Trigger exact macOS Genie funnel on minimize / restore toggle
+  useLayoutEffect(() => {
+    if (prevMinimizedRef.current === win.minimized) return;
+    prevMinimizedRef.current = win.minimized;
+    runGenie(win.minimized ? 'minimize' : 'restore');
+  }, [win.minimized, runGenie]);
 
   useEffect(() => {
-    if (win.minimized) computeDockTarget();
-  }, [win.minimized, computeDockTarget]);
+    return () => {
+      cancelGenie();
+      silenceWindowMedia();
+    };
+  }, [cancelGenie, silenceWindowMedia]);
+
+  const computeDockTarget = useCallback(() => {
+    // Kept as a lightweight hook point before minimize triggers useLayoutEffect
+  }, []);
 
   return (
     <>
@@ -1206,67 +1289,38 @@ export const MacWindow: React.FC<MacWindowProps> = ({
           zIndex: win.zIndex,
           width: win.maximized ? '100%' : `min(${localSize.w}px, calc(100vw - 16px))`,
           height: win.maximized ? '100%' : `min(${localSize.h}px, calc(100dvh - 108px))`,
-          perspective: 1100,
         }}
         initial={false}
-        exit={{ opacity: 0, transition: { duration: 0.22 } }}
+        exit={{ opacity: 0, transition: { duration: 0.15, ease: 'easeOut' } }}
         aria-hidden={win.minimized}
         inert={win.minimized}
         className={`absolute ${win.maximized ? 'inset-0' : ''} ${
           win.minimized ? 'pointer-events-none' : 'pointer-events-auto'
         }`}
       >
-        {/* Inner macOS Open / Close / Genie Minimize-to-Dock Layer (isolated from drag motion values) */}
+        {/* Inner macOS True Genie Funnel Warp Layer (60fps clip-path + transform, keeps iframes mounted) */}
         <motion.div
+          ref={innerWindowRef}
           layout
           style={{
-            transformOrigin: 'bottom center',
-            willChange: 'transform, opacity',
+            transformOrigin: 'center center',
+            willChange: 'transform, opacity, clip-path',
           }}
-          initial={{ opacity: 0, scaleX: 0.72, scaleY: 0.72, y: 110, rotateX: 8 }}
-          animate={
-            win.minimized
-              ? {
-                  opacity: [1, 1, 0.85, 0],
-                  scaleX: [1, 0.86, 0.42, 0.14],
-                  scaleY: [1, 1.04, 0.54, 0.08],
-                  x: [0, dockTarget.dx * 0.14, dockTarget.dx * 0.62, dockTarget.dx],
-                  y: [0, 22, Math.max(120, dockTarget.dy * 0.58), Math.max(180, dockTarget.dy)],
-                  rotateX: [0, 10, 22, 28],
-                  transition: {
-                    duration: 0.42,
-                    times: [0, 0.25, 0.68, 1],
-                    ease: [0.42, 0, 0.22, 1],
-                  },
-                }
-              : {
-                  opacity: 1,
-                  scaleX: 1,
-                  scaleY: 1,
-                  x: 0,
-                  y: 0,
-                  rotateX: 0,
-                  transition: { type: 'spring', stiffness: 360, damping: 29, mass: 0.76 },
-                }
-          }
           exit={{
             opacity: 0,
-            scaleX: 0.78,
-            scaleY: 0.78,
-            y: 28,
-            rotateX: 4,
-            transition: { duration: 0.2, ease: [0.32, 0.72, 0, 1] },
+            scale: 0.92,
+            transition: { duration: 0.15, ease: 'easeOut' },
           }}
           transition={{
-            layout: { type: 'spring', stiffness: 360, damping: 32, mass: 0.75 },
+            layout: { type: 'spring', stiffness: 350, damping: 32 },
           }}
           className={`relative flex flex-col w-full h-full overflow-hidden bg-[var(--background)] transition-[border-radius,box-shadow,border-color] duration-150 ${
             win.maximized
               ? 'rounded-none border-0'
-              : `rounded-lg sm:rounded-xl border ${
+              : `rounded-xl border ${
                   focused
-                    ? 'border-black/20 dark:border-white/[0.16] shadow-[0_32px_90px_-18px_rgba(0,0,0,0.72)]'
-                    : 'border-black/10 dark:border-white/[0.08] shadow-[0_14px_40px_-16px_rgba(0,0,0,0.45)]'
+                    ? 'border-black/20 dark:border-white/[0.16] shadow-[0_32px_90px_-18px_rgba(0,0,0,0.45)] dark:shadow-[0_32px_90px_-18px_rgba(0,0,0,0.72)]'
+                    : 'border-black/10 dark:border-white/[0.08] shadow-[0_14px_40px_-16px_rgba(0,0,0,0.28)] dark:shadow-[0_14px_40px_-16px_rgba(0,0,0,0.45)]'
                 }`
           }`}
         >
@@ -1341,6 +1395,7 @@ export const MacWindow: React.FC<MacWindowProps> = ({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
+              silenceWindowMedia();
               onClose();
             }}
             aria-label="Close window"
@@ -1491,18 +1546,39 @@ export const MacAppDock: React.FC<MacAppDockProps> = React.memo((props) => {
     };
   }, [startOpen, favPickerOpen, morphingDockOpen]);
 
+  useEffect(() => {
+    if (!dockEditMode || !onSetDockEditMode) return;
+    const onOutside = (e: PointerEvent) => {
+      if ((e.target as HTMLElement)?.closest('[data-dock-root="true"], [data-windows-ctx-menu="true"]')) {
+        return;
+      }
+      onSetDockEditMode(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onSetDockEditMode(false);
+    };
+    window.addEventListener('pointerdown', onOutside);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onOutside);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [dockEditMode, onSetDockEditMode]);
+
   const isDockVisible = !hidden || peeking || startOpen || favPickerOpen || morphingDockOpen || dockEditMode || dockDragging;
   const visibleEntries = useMemo(
     () => getVisibleEntries(disabledTabs, isModerator, isAdmin, isHeadAdmin),
     [disabledTabs, isModerator, isAdmin, isHeadAdmin]
   );
 
+  const isGamesVisible = !disabledTabs.includes('games');
+
   const favoriteGames = useMemo(() => {
-    if (!favoriteGameIds.length || !allGames.length) return [];
+    if (!isGamesVisible || !favoriteGameIds.length || !allGames.length) return [];
     const byId = new Map<number, GameItem>();
     for (const g of allGames) byId.set(g.id, g);
     return favoriteGameIds.map((id) => byId.get(id)).filter((g): g is GameItem => Boolean(g));
-  }, [favoriteGameIds, allGames]);
+  }, [isGamesVisible, favoriteGameIds, allGames]);
 
   const hiddenSet = useMemo(() => new Set(hiddenDockIds), [hiddenDockIds]);
 
@@ -1529,7 +1605,7 @@ export const MacAppDock: React.FC<MacAppDockProps> = React.memo((props) => {
               : isRunning
                 ? `${displayLabel} (Open)`
                 : displayLabel,
-          icon: isHeadAdmin && (id === 'mod' || id === 'ranks') ? <Crown /> : <Icon />,
+          icon: isHeadAdmin && id === 'mod' ? <Crown /> : <Icon />,
           active: isRunning,
           badge: id === 'chat' && onlineCount > 0 ? onlineCount : undefined,
           reorderable: true,
@@ -1764,7 +1840,7 @@ export const MacAppDock: React.FC<MacAppDockProps> = React.memo((props) => {
     const startItem: FloatingDockItem = {
       id: 'start-menu',
       title: 'Start Menu',
-      icon: <Grid2x2 />,
+      icon: <FrostedSnowflake className="w-4 h-4 text-slate-800 dark:text-slate-100" strokeWidthScale={1.2} />,
       active: startOpen,
       onClick: () => {
         setPeeking(false);
@@ -1783,7 +1859,7 @@ export const MacAppDock: React.FC<MacAppDockProps> = React.memo((props) => {
       utilityItems.push({
         id: 'favorite-games',
         title: 'Favorite Games on Dock',
-        icon: <Star className={favoriteGames.length > 0 ? 'fill-amber-400 text-amber-500' : ''} />,
+        icon: <Star className={favoriteGames.length > 0 ? 'fill-current' : ''} />,
         active: favPickerOpen,
         separatorBefore: true,
         badge: favoriteGames.length > 0 ? favoriteGames.length : undefined,
@@ -1828,8 +1904,8 @@ export const MacAppDock: React.FC<MacAppDockProps> = React.memo((props) => {
 
     utilityItems.push({
       id: 'morphing-dock',
-      title: 'Tools & Widgets (Morphing Dock)',
-      icon: <Compass className={morphingDockOpen ? 'text-[var(--brand-blue)]' : ''} />,
+      title: 'Tools & Widgets',
+      icon: <Compass />,
       active: morphingDockOpen,
       separatorBefore: true,
       onClick: () => {
@@ -1876,19 +1952,21 @@ export const MacAppDock: React.FC<MacAppDockProps> = React.memo((props) => {
   }, [visibleEntries, startQuery]);
 
   const filteredStartGames = useMemo(() => {
+    if (!isGamesVisible) return [];
     const q = startQuery.trim().toLowerCase();
     if (!q) return favoriteGames.slice(0, 6);
     return allGames.filter((g) => g.name.toLowerCase().includes(q)).slice(0, 8);
-  }, [allGames, favoriteGames, startQuery]);
+  }, [isGamesVisible, allGames, favoriteGames, startQuery]);
 
   const filteredPickerGames = useMemo(() => {
+    if (!isGamesVisible) return [];
     const q = favQuery.trim().toLowerCase();
     if (!q) {
       const rest = allGames.filter((g) => !favoriteGameIds.includes(g.id)).slice(0, 24);
       return [...favoriteGames, ...rest];
     }
     return allGames.filter((g) => g.name.toLowerCase().includes(q)).slice(0, 32);
-  }, [allGames, favoriteGameIds, favoriteGames, favQuery]);
+  }, [isGamesVisible, allGames, favoriteGameIds, favoriteGames, favQuery]);
 
   const handleDockContextMenu = useCallback(
     (e: React.MouseEvent) => {
@@ -2052,10 +2130,7 @@ export const MacAppDock: React.FC<MacAppDockProps> = React.memo((props) => {
                           }}
                           className="flex flex-col items-center gap-1.5 p-2.5 rounded-xl hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
                         >
-                          <span
-                            className="w-9 h-9 rounded-xl flex items-center justify-center text-white shadow-sm"
-                            style={{ backgroundColor: entry.accent }}
-                          >
+                          <span className="w-10 h-10 rounded-full flex items-center justify-center bg-neutral-100 dark:bg-[#232326] text-neutral-900 dark:text-white border border-black/10 dark:border-white/14 shadow-sm">
                             <Icon className="w-4.5 h-4.5" />
                           </span>
                           <span className="text-[11px] font-medium text-zinc-800 dark:text-zinc-100 truncate max-w-full">
@@ -2101,7 +2176,7 @@ export const MacAppDock: React.FC<MacAppDockProps> = React.memo((props) => {
                               }}
                               className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
                             >
-                              <div className="w-8 h-8 rounded-lg bg-zinc-200 dark:bg-zinc-800 overflow-hidden shrink-0 flex items-center justify-center">
+                              <div className="w-8 h-8 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden shrink-0 flex items-center justify-center">
                                 {thumb ? (
                                   <img src={thumb} alt={g.name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                                 ) : (
@@ -2228,7 +2303,7 @@ export const MacAppDock: React.FC<MacAppDockProps> = React.memo((props) => {
                           }}
                           className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
                         >
-                          <div className="w-9 h-9 rounded-lg bg-zinc-200 dark:bg-zinc-800 overflow-hidden shrink-0 flex items-center justify-center">
+                          <div className="w-9 h-9 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden shrink-0 flex items-center justify-center">
                             {thumb ? (
                               <img src={thumb} alt={game.name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                             ) : (
@@ -2305,55 +2380,16 @@ export const MacAppDock: React.FC<MacAppDockProps> = React.memo((props) => {
         }}
         className="fixed inset-x-0 bottom-[max(0.85rem,env(safe-area-inset-bottom))] z-[420] flex justify-center px-2 pointer-events-none"
       >
-        <div className={isDockVisible ? 'pointer-events-auto' : 'pointer-events-none'}>
-          <Dock
-            direction="middle"
-            className="bg-neutral-100/90 dark:bg-[#171718]/92 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_18px_46px_-10px_rgba(0,0,0,0.48)] backdrop-blur-md select-none"
-          >
-            {items.map((item, idx) => (
-              <React.Fragment key={item.id || `${item.title}-${idx}`}>
-                {item.separatorBefore && (
-                  <span
-                    aria-hidden="true"
-                    className="mx-1 h-7 w-px bg-black/12 dark:bg-white/14 shrink-0"
-                  />
-                )}
-                <DockIcon
-                  key={item.id || `${item.title}-${idx}`}
-                  onClick={() => item.onClick?.()}
-                  onContextMenu={(e) => {
-                    if (item.onContextMenu) {
-                      e.preventDefault();
-                      item.onContextMenu(e);
-                    }
-                  }}
-                  aria-label={item.title}
-                  className={cn(
-                    "relative flex aspect-square items-center justify-center rounded-full transition-colors select-none",
-                    item.active
-                      ? "bg-neutral-300 text-neutral-950 dark:bg-[#35353a] dark:text-white ring-1 ring-black/10 dark:ring-white/15"
-                      : "bg-neutral-200 text-neutral-700 hover:bg-neutral-300/85 dark:bg-[#26262a] dark:text-neutral-200 dark:hover:bg-[#313136]"
-                  )}
-                >
-                  <span className={cn("flex items-center justify-center pointer-events-none", item.rawIcon ? "w-full h-full" : "size-[19px] [&>svg]:w-full [&>svg]:h-full")}>
-                    {item.icon}
-                  </span>
-                  {typeof item.badge === "number" && item.badge > 0 && (
-                    <span className="pointer-events-none absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-[var(--brand-blue)] text-white text-[9px] font-semibold tabular-nums flex items-center justify-center shadow-sm">
-                      {item.badge > 99 ? "99+" : item.badge}
-                    </span>
-                  )}
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "absolute -bottom-1 size-1 rounded-full transition-opacity duration-150",
-                      item.active ? "bg-neutral-800 dark:bg-neutral-200 opacity-100" : "opacity-0"
-                    )}
-                  />
-                </DockIcon>
-              </React.Fragment>
-            ))}
-          </Dock>
+        <div data-dock-root="true" className={isDockVisible ? 'pointer-events-auto' : 'pointer-events-none'}>
+          <FloatingDock
+            items={items}
+            editMode={dockEditMode}
+            onEnterEditMode={onSetDockEditMode ? () => onSetDockEditMode(true) : undefined}
+            onDoneEditMode={onSetDockEditMode ? () => onSetDockEditMode(false) : undefined}
+            onReorder={handleReorderDock}
+            onDragActiveChange={setDockDragging}
+            onDockContextMenu={handleDockContextMenu}
+          />
         </div>
       </motion.div>
     </>
@@ -2385,10 +2421,21 @@ interface MacDesktopCanvasProps {
 }
 
 /**
- * Interactive Windows-meets-Frosted desktop surface with shortcut icons and a clean right-click context menu.
+ * Interactive Frosted desktop surface with live drape wallpaper and a clean right-click context menu.
+ */
+export interface CustomDesktopItem {
+  id: string;
+  name: string;
+  type: 'folder' | 'file';
+  content?: string;
+  x: number;
+  y: number;
+}
+
+/**
+ * Interactive Frosted desktop surface with live drape wallpaper, custom desktop files/folders, and right-click context menu.
  */
 export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
-  availableApps,
   windows,
   onOpenApp,
   onOpenSettings,
@@ -2405,20 +2452,81 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
   onRestoreDockItems,
 }) => {
   const [ctxMenu, setCtxMenu] = useState<WindowsContextMenuState | null>(null);
-  const [selectedIconId, setSelectedIconId] = useState<string | null>(null);
+  const [desktopItems, setDesktopItems] = useState<CustomDesktopItem[]>(() => {
+    try {
+      const raw = localStorage.getItem('melted_desktop_items_v1');
+      if (raw) return JSON.parse(raw);
+    } catch {}
+    return [
+      { id: 'desk-demo-1', name: 'Projects Folder', type: 'folder', x: 32, y: 32 },
+      { id: 'desk-demo-2', name: 'Welcome Note.txt', type: 'file', content: 'Welcome to Frosted macOS Desktop!\nRight-click anywhere on the desktop to create new folders or text files.', x: 32, y: 130 },
+    ];
+  });
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState('');
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('melted_desktop_items_v1', JSON.stringify(desktopItems));
+    } catch {}
+  }, [desktopItems]);
+
   const perfLite = useMemo(
     () => typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite'),
     []
   );
 
+  const handleCreateFolder = (x: number, y: number) => {
+    const newItem: CustomDesktopItem = {
+      id: `folder-${Date.now()}`,
+      name: 'New Folder',
+      type: 'folder',
+      x: Math.max(16, x - 30),
+      y: Math.max(16, y - 30),
+    };
+    setDesktopItems((prev) => [...prev, newItem]);
+    setEditingItemId(newItem.id);
+    setEditingName(newItem.name);
+  };
+
+  const handleCreateFile = (x: number, y: number) => {
+    const newItem: CustomDesktopItem = {
+      id: `file-${Date.now()}`,
+      name: 'Untitled Note.txt',
+      type: 'file',
+      content: '',
+      x: Math.max(16, x - 30),
+      y: Math.max(16, y - 30),
+    };
+    setDesktopItems((prev) => [...prev, newItem]);
+    setEditingItemId(newItem.id);
+    setEditingName(newItem.name);
+  };
+
   const handleDesktopContextMenu = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       e.preventDefault();
+      const clickX = e.clientX;
+      const clickY = e.clientY;
       setCtxMenu({
-        x: e.clientX,
-        y: e.clientY,
+        x: clickX,
+        y: clickY,
         title: 'Desktop',
         items: [
+          {
+            id: 'desk-new-folder',
+            label: 'New Folder',
+            icon: FolderOpen,
+            onSelect: () => handleCreateFolder(clickX, clickY),
+          },
+          {
+            id: 'desk-new-note',
+            label: 'New Text Note',
+            icon: FileText,
+            onSelect: () => handleCreateFile(clickX, clickY),
+          },
+          { id: 'desk-sep-new', separator: true },
           {
             id: 'desk-refresh',
             label: 'Refresh',
@@ -2437,12 +2545,6 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
             label: 'Open Files',
             icon: FolderOpen,
             onSelect: () => onOpenApp({ app: 'files' }),
-          },
-          {
-            id: 'desk-assistant',
-            label: 'Open Assistant',
-            icon: MessageCircle,
-            onSelect: () => onOpenApp({ app: 'assistant' }),
           },
           {
             id: 'desk-notepad',
@@ -2528,17 +2630,13 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
     ]
   );
 
-  const desktopShortcuts = useMemo(() => availableApps.slice(0, 7), [availableApps]);
-
   return (
     <div
-      onClick={(e) => {
-        if (e.target === e.currentTarget) setSelectedIconId(null);
-      }}
       onContextMenu={handleDesktopContextMenu}
-      className="absolute inset-0 select-none"
+      onClick={() => setSelectedItemId(null)}
+      className="absolute inset-0 select-none overflow-hidden"
     >
-      {/* Drape wallpaper: a live curtain behind the icons that can be pushed and grabbed */}
+      {/* Drape wallpaper: a live curtain that can be pushed and grabbed */}
       {drapeBackground && (
         <DrapeBackground
           aria-hidden="true"
@@ -2549,70 +2647,112 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
         />
       )}
 
-      {/* Windows-Style Desktop Shortcut Icons Grid */}
-      <div className="relative z-10 sm:flex flex-col flex-wrap content-start gap-2.5 p-4 h-[calc(100%-6.5rem)] w-fit">
-        {desktopShortcuts.map((entry) => {
-          const Icon = entry.icon;
-          const isSelected = selectedIconId === entry.id;
-          return (
-            <button
-              key={`desktop-icon-${entry.id}`}
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setSelectedIconId(entry.id);
-                onOpenApp({ app: entry.id });
-              }}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setSelectedIconId(entry.id);
-                setCtxMenu({
-                  x: e.clientX,
-                  y: e.clientY,
-                  title: entry.label,
-                  items: [
-                    {
-                      id: `dicon-open-${entry.id}`,
-                      label: `Open ${entry.label}`,
-                      icon: Icon,
-                      onSelect: () => onOpenApp({ app: entry.id }),
+      {/* Render Custom Desktop Folders and Files */}
+      {desktopItems.map((item) => {
+        const isSelected = selectedItemId === item.id;
+        const isEditing = editingItemId === item.id;
+        const Icon = item.type === 'folder' ? FolderOpen : FileText;
+
+        return (
+          <div
+            key={item.id}
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelectedItemId(item.id);
+            }}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              if (item.type === 'folder') {
+                onOpenApp({ app: 'files' });
+              } else {
+                onOpenApp({ app: 'notepad' });
+              }
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setSelectedItemId(item.id);
+              setCtxMenu({
+                x: e.clientX,
+                y: e.clientY,
+                title: item.name,
+                items: [
+                  {
+                    id: 'item-open',
+                    label: item.type === 'folder' ? 'Open Folder' : 'Open in Notepad',
+                    icon: Icon,
+                    onSelect: () => {
+                      if (item.type === 'folder') onOpenApp({ app: 'files' });
+                      else onOpenApp({ app: 'notepad' });
                     },
-                    { id: `dicon-sep-${entry.id}`, separator: true },
-                    {
-                      id: 'dicon-personalize',
-                      label: 'Personalize Wallpaper…',
-                      icon: ImageIcon,
-                      onSelect: onOpenWallpaper,
+                  },
+                  {
+                    id: 'item-rename',
+                    label: 'Rename',
+                    icon: FileText,
+                    onSelect: () => {
+                      setEditingItemId(item.id);
+                      setEditingName(item.name);
                     },
-                    {
-                      id: 'dicon-settings',
-                      label: 'Settings…',
-                      icon: Settings,
-                      onSelect: onOpenSettings,
+                  },
+                  { id: 'item-sep', separator: true },
+                  {
+                    id: 'item-delete',
+                    label: 'Delete',
+                    icon: Trash2,
+                    onSelect: () => {
+                      setDesktopItems((prev) => prev.filter((i) => i.id !== item.id));
                     },
-                  ],
-                });
-              }}
-              className={`group w-[76px] py-2 px-1.5 rounded-xl flex flex-col items-center gap-1.5 transition-colors cursor-pointer ${
-                isSelected
-                  ? 'bg-white/22 dark:bg-white/14 ring-1 ring-white/30 backdrop-blur-md'
-                  : 'hover:bg-white/14 dark:hover:bg-white/[0.08] hover:backdrop-blur-sm'
-              }`}
-            >
-              <span
-                className="w-10 h-10 rounded-xl bg-zinc-700/90 text-white flex items-center justify-center shadow-md transition-transform duration-150 group-hover:scale-105"
-                style={{ backgroundColor: entry.accent }}
-              >
-                <Icon className="w-5 h-5" />
+                  },
+                ],
+              });
+            }}
+            style={{
+              position: 'absolute',
+              left: `${item.x}px`,
+              top: `${item.y}px`,
+            }}
+            className={`group flex flex-col items-center w-20 p-2 rounded-xl cursor-pointer transition-colors ${
+              isSelected ? 'bg-white/20 dark:bg-white/15 ring-1 ring-white/30 backdrop-blur-md' : 'hover:bg-white/10'
+            }`}
+          >
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/90 dark:bg-amber-600/90 shadow-lg flex items-center justify-center text-white mb-1.5 group-hover:scale-105 transition-transform">
+              <Icon className="w-6 h-6" />
+            </div>
+            {isEditing ? (
+              <input
+                type="text"
+                autoFocus
+                value={editingName}
+                onChange={(e) => setEditingName(e.target.value)}
+                onBlur={() => {
+                  if (editingName.trim()) {
+                    setDesktopItems((prev) =>
+                      prev.map((i) => (i.id === item.id ? { ...i, name: editingName.trim() } : i))
+                    );
+                  }
+                  setEditingItemId(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    if (editingName.trim()) {
+                      setDesktopItems((prev) =>
+                        prev.map((i) => (i.id === item.id ? { ...i, name: editingName.trim() } : i))
+                      );
+                    }
+                    setEditingItemId(null);
+                  }
+                }}
+                className="w-full text-center text-xs font-medium bg-black/60 text-white rounded px-1 outline-none"
+              />
+            ) : (
+              <span className="text-[11.5px] font-medium text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)] text-center line-clamp-2 w-full select-none">
+                {item.name}
               </span>
-              <span className="text-[11px] font-medium text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] text-center leading-tight line-clamp-2">
-                {entry.shortLabel}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+            )}
+          </div>
+        );
+      })}
 
       {/* Windows-Style Desktop Context Menu */}
       <WindowsContextMenu menu={ctxMenu} onClose={() => setCtxMenu(null)} />

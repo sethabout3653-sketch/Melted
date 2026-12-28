@@ -38,6 +38,17 @@ export function upstreamHeaders(url: string, extra: Record<string, string | null
     if (k.toLowerCase() === 'origin' && v === null) originDropped = true;
     if (v !== null) out[k] = v;
   }
+  let hostname = '';
+  try {
+    hostname = new URL(url).hostname.toLowerCase();
+  } catch {}
+  if (hostname.endsWith('vidnest.fun')) {
+    for (const have of Object.keys(out)) {
+      const low = have.toLowerCase();
+      if (low === 'referer' || low === 'origin') delete out[have];
+    }
+    return out;
+  }
   // Origin must match the effective Referer (player origin for extractor
   // streams), not the media CDN origin — mismatches are a common 403 cause.
   const hasOrigin = Object.keys(out).some((k) => k.toLowerCase() === 'origin');
@@ -533,7 +544,11 @@ async function isAlive(
       let text = r.ok ? await r.text() : '';
       if (r.status === 401 || r.status === 403) {
         r.body?.cancel().catch(() => {});
-        const mediaOrigin = new URL(url).origin;
+        const parsedCheck = new URL(url);
+        if (parsedCheck.hostname.toLowerCase().endsWith('vidnest.fun')) {
+          return 'dead';
+        }
+        const mediaOrigin = parsedCheck.origin;
         const alt = await get(url, { Referer: mediaOrigin + '/', Origin: mediaOrigin }).catch(() => null);
         if (!alt) return 'dead';
         if (alt.status >= 400) {
@@ -722,7 +737,11 @@ function getAllTasks(_type: 'movie' | 'tv'): ProviderTask[] {
   return [...byId.values()];
 }
 
-const DEAD_LEGACY_PROVIDER_REGEX = /^(mwsrc-|mzsrc-|mwemb-|mzemb-|mw-autoembed|mw-vidsrc-4k|mw-vidsrc-node-)/i;
+// Only block known-broken/spam IDs while keeping the full MovieWeb + MZ server pool available.
+const DEAD_LEGACY_PROVIDER_REGEX = /^(?:mwsrc-wecima|mzsrc-wecima|mwsrc-hdrezka|mzsrc-hdrezka|mwsrc-tugaflix|mzsrc-tugaflix|mwsrc-frembed|mzsrc-frembed|mwsrc-wiflix|mzsrc-wiflix|mwsrc-coflix|mzsrc-coflix)$/i;
+const PROVIDER_HEALTH = new Map<string, { cooldownUntil: number; fails: number }>();
+const MAX_CONCURRENT_DESKTOP = 12;
+const MAX_CONCURRENT_EDGE = 6;
 
 const FAST_POOL_PROVIDER_IDS = [
   'vidprime',
@@ -804,7 +823,7 @@ export function listMovieProviders(): Array<{ id: string; name: string; sourcePr
     if (edge && !CF_GOOD_PROVIDER_IDS.has(p.id)) continue;
     seen.add(p.id);
     out.push({ id: p.id, name: p.name, sourceProvider: p.id });
-    if (out.length >= 350) break;
+    if (out.length >= 420) break;
   }
   return out;
 }
@@ -966,6 +985,7 @@ function sortAndDedupeStreams(list: MovieStream[]): MovieStream[] {
     seenUrls.add(k);
     unique.push(s);
   }
+  const RELIABLE_PRIMARY_RE = /^(?:vn-flixhq|vn-vidlink|vidlink|vixsrc|vidprime|vidrock|twoembed|vn-primesrc|xpass|vidsrc-ts)/i;
   const rank = (s: MovieStream): number => {
     const label = `${s.quality || ''} ${s.providerName || ''}`.toLowerCase();
     let r = 3;
@@ -973,6 +993,8 @@ function sortAndDedupeStreams(list: MovieStream[]): MovieStream[] {
     else if (/\b1080p?\b/.test(label)) r = 1;
     else if (/\b(hd|720p?)\b/.test(label)) r = 2;
     if (s.englishVerified) r -= 0.25;
+    if (Array.isArray(s.captions) && s.captions.length > 0) r -= 0.3;
+    if (RELIABLE_PRIMARY_RE.test(s.provider || '')) r -= 0.2;
     if (s.provider === 'cinesrc') r += 2;
     return r;
   };
@@ -1073,22 +1095,36 @@ export async function scrapeMovieStreams(
     return sortAndDedupeStreams(fallbackSlots.flatMap((slot) => slot.filter((s): s is MovieStream => Boolean(s))));
   }
 
-  const executeBatch = (batch: ProviderTask[], phase: 'pstream' | 'fallback', waveBudgetMs: number, onLive: (p: ProviderTask) => void) =>
-    batch.map((provider, batchIdx) => {
+  const executeBatch = (batch: ProviderTask[], phase: 'pstream' | 'fallback', waveBudgetMs: number, onLive: (p: ProviderTask) => void, signal?: AbortSignal) => {
+    const limit = edge ? MAX_CONCURRENT_EDGE : MAX_CONCURRENT_DESKTOP;
+    const now = Date.now();
+    // Skip providers currently in short failure cooldown unless the user explicitly picked one server
+    const runnable = scoped
+      ? batch
+      : batch.filter((p) => {
+          const h = PROVIDER_HEALTH.get(p.id);
+          return !h || h.cooldownUntil <= now;
+        });
+    const queue = [...runnable];
+    const runOne = (provider: ProviderTask) => {
       const providerIndex = allProviders.indexOf(provider);
-      const idx = providerIndex >= 0 ? providerIndex : batchIdx;
+      const idx = providerIndex >= 0 ? providerIndex : 0;
+      const perProviderBudget = Math.min(provider.timeout ?? 10_500, Math.max(4_500, Math.min(waveBudgetMs, 11_000)));
       return withTimeout(
         Promise.resolve()
           .then(async () => {
-            if (options?.signal?.aborted) return;
+            if (options?.signal?.aborted || signal?.aborted) return;
             emit({ phase, providerId: provider.id, providerName: provider.name, state: 'connecting', message: `Connecting to ${provider.name}...` });
             const providerTargetId =
               rawIsImdb && (provider.id === 'vidsrc-scraper' || provider.id === 'twoembed')
                 ? rawId.toLowerCase()
                 : cleanId;
             const extracted = await provider.extract(type, providerTargetId, cleanSeason, cleanEpisode);
-            if (options?.signal?.aborted) return;
+            if (options?.signal?.aborted || signal?.aborted) return;
             if (!Array.isArray(extracted) || !extracted.length) {
+              const prev = PROVIDER_HEALTH.get(provider.id) || { cooldownUntil: 0, fails: 0 };
+              const fails = prev.fails + 1;
+              PROVIDER_HEALTH.set(provider.id, { fails, cooldownUntil: fails >= 3 ? Date.now() + Math.min(45_000 * (fails - 2), 180_000) : 0 });
               emit({ phase, providerId: provider.id, providerName: provider.name, state: 'unavailable', message: `${provider.name}: no streams returned` });
               return;
             }
@@ -1100,9 +1136,6 @@ export async function scrapeMovieStreams(
                 fallbackSlots[idx][si] = { ...stream, sourceProvider: stream.provider, sourceProviderName: stream.providerName };
               }
             });
-            // Edge: deep variant+segment probe for the first 6 streams of
-            // each provider; keeps subrequests in budget while ensuring
-            // decoy streams later in the list can't slip through unchecked.
             let edgeVariantBudget = 6;
             await Promise.all(
               extracted.map(async (stream, si) => {
@@ -1110,6 +1143,7 @@ export async function scrapeMovieStreams(
                 const deepCheck = !edge || edgeVariantBudget-- > 0;
                 const { verdict, variants } = await checkStreamAlive(stream, deepCheck);
                 if (verdict === 'live') {
+                  PROVIDER_HEALTH.delete(provider.id);
                   const stamped: MovieStream = { ...stream, sourceProvider: stream.provider, sourceProviderName: stream.providerName };
                   liveSlots[idx].push(stamped);
                   fallbackSlots[idx][si] = stamped;
@@ -1139,22 +1173,36 @@ export async function scrapeMovieStreams(
             }
           })
           .catch((err: any) => {
+            const prev = PROVIDER_HEALTH.get(provider.id) || { cooldownUntil: 0, fails: 0 };
+            const fails = prev.fails + 1;
+            PROVIDER_HEALTH.set(provider.id, { fails, cooldownUntil: fails >= 2 ? Date.now() + Math.min(45_000 * fails, 180_000) : 0 });
             emit({ phase, providerId: provider.id, providerName: provider.name, state: 'unavailable', message: `${provider.name}: error — ${err?.message || 'request failed'}` });
           }),
-        Math.min(provider.timeout ?? PROVIDER_TIMEOUT, Math.max(5000, waveBudgetMs)),
+        perProviderBudget,
         undefined
       );
+    };
+    const workerCount = Math.min(limit, Math.max(1, queue.length));
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (queue.length > 0 && !options?.signal?.aborted && !signal?.aborted) {
+        const next = queue.shift();
+        if (!next) break;
+        await runOne(next);
+      }
     });
+    return workers;
+  };
 
   const runBatch = async (batch: ProviderTask[], phase: 'pstream' | 'fallback', deadlineMs: number, graceMs: number, earlyDoneLive: number) => {
     if (!batch.length || options?.signal?.aborted) return;
     const liveIds = new Set<string>();
     let lastPartialAt = 0;
     let onHit = () => {};
+    const waveAbort = new AbortController();
     const tasks = executeBatch(batch, phase, deadlineMs, (prov) => {
       liveIds.add(prov.id);
       const now = Date.now();
-      if (liveIds.size === 1 || now - lastPartialAt >= 600) {
+      if (liveIds.size === 1 || now - lastPartialAt >= 500) {
         lastPartialAt = now;
         const partial = collectLiveOnly();
         if (partial.length) {
@@ -1164,7 +1212,7 @@ export async function scrapeMovieStreams(
         }
       }
       onHit();
-    });
+    }, waveAbort.signal);
     await new Promise<void>((resolve) => {
       let finished = false;
       let graceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1172,6 +1220,7 @@ export async function scrapeMovieStreams(
       const finish = () => {
         if (finished) return;
         finished = true;
+        waveAbort.abort();
         clearTimeout(hardTimer);
         if (graceTimer) clearTimeout(graceTimer);
         options?.signal?.removeEventListener('abort', finish);
@@ -1213,12 +1262,12 @@ export async function scrapeMovieStreams(
     const wave1 = scoped ? allProviders : allProviders.filter((p) => isFastWave1(p.id));
     const wave2 = scoped ? [] : allProviders.filter((p) => !isFastWave1(p.id));
     if (wave1.length) {
-      const scopedDeadline = isSrvAlias ? 9_500 : (edge ? 25_000 : 18_000);
-      await runBatch(wave1, 'pstream', scoped ? scopedDeadline : Math.round(24_000 * edgeScale), scoped ? 350 : 14_000, scoped ? 1 : 90);
+      const scopedDeadline = isSrvAlias ? 9_500 : (edge ? 20_000 : 16_000);
+      await runBatch(wave1, 'pstream', scoped ? scopedDeadline : Math.round(16_000 * edgeScale), scoped ? 350 : 7_500, scoped ? 1 : 14);
     }
-    if (!scoped && collectLiveOnly().length < 90 && wave2.length && !options?.signal?.aborted) {
+    if (!scoped && collectLiveOnly().length < 18 && wave2.length && !options?.signal?.aborted) {
       emit({ phase: 'fallback', providerId: firstTask.id, providerName: firstTask.name, state: 'connecting', message: 'Searching deeper servers...' });
-      await runBatch(wave2, 'fallback', Math.round(20_000 * edgeScale), 6_000, 90);
+      await runBatch(wave2, 'fallback', Math.round(13_000 * edgeScale), 4_500, 14);
     }
     const livePrimary = collectLiveOnly();
     if (livePrimary.length) {
@@ -1385,7 +1434,8 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 28000);
+  const isVidnestTarget = parsed.hostname.toLowerCase().endsWith('vidnest.fun');
+  const timer = setTimeout(() => controller.abort(), isVidnestTarget ? 9000 : 12000);
   // Header-profile fallback: if the extractor (player-origin) profile is
   // 401/403'd — common from CF egress IPs — retry once with media-origin
   // Referer/Origin before giving up. Segment calls are separate Worker
@@ -1395,7 +1445,8 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
     let r: Response | null = null;
     const mediaOrigin = parsed.origin;
     const primaryIsMediaProfile =
-      headers.Referer === mediaOrigin + '/' && headers.Origin === mediaOrigin;
+      isVidnestTarget ||
+      (headers.Referer === mediaOrigin + '/' && headers.Origin === mediaOrigin);
     for (let attempt = 0; attempt < 3; attempt++) {
       const useHeaders =
         attempt === 2
@@ -1433,7 +1484,7 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
       const status = r.status;
       r.body?.cancel().catch(() => {});
       if (status === 401 || status === 403 || status === 407) {
-        if (attempt < 2) {
+        if (!primaryIsMediaProfile && attempt < 2) {
           attempt = 1; // next iteration (attempt 2) = alternate profile
           continue;
         }
@@ -1653,11 +1704,56 @@ export async function scrapeMovieCaptions(
   const hit = captionCache.get(cacheKey);
   if (hit && Date.now() - hit.at < (hit.captions.length > 0 ? CACHE_TTL : 15_000)) return hit.captions;
 
-  // Always fetch FlixHQ Stream Synced captions in parallel so every server gets them
+  // Fetch FlixHQ Stream Synced and Wyzie Subs in parallel for higher subtitle coverage & sync accuracy
   const flixHqPromise: Promise<MovieCaption[]> = numericTmdb
     ? import('./vidnestExtractors')
         .then((m) => m.fetchFlixHqCaptions(type, numericTmdb, season, episode))
         .catch(() => [] as MovieCaption[])
+    : Promise.resolve([] as MovieCaption[]);
+
+  const wyzieQueryId = explicitImdb || numericTmdb || (/^(tt\d+|\d+)$/i.test(cleanId) ? cleanId : '');
+  const wyziePromise: Promise<MovieCaption[]> = wyzieQueryId
+    ? (async () => {
+        try {
+          const qs = type === 'tv'
+            ? `?id=${encodeURIComponent(wyzieQueryId)}&season=${Number(season || 1)}&episode=${Number(episode || 1)}`
+            : `?id=${encodeURIComponent(wyzieQueryId)}`;
+          const r = await fetch(`https://sub.wyzie.ru/search${qs}`, {
+            headers: { 'User-Agent': UA, Accept: 'application/json' },
+            signal: AbortSignal.timeout(5500),
+          });
+          if (!r.ok) return [] as MovieCaption[];
+          const rows = (await r.json().catch(() => null)) as Array<Record<string, any>> | null;
+          if (!Array.isArray(rows)) return [] as MovieCaption[];
+          const out: MovieCaption[] = [];
+          const seenW = new Set<string>();
+          for (let i = 0; i < rows.length; i++) {
+            const row = rows[i];
+            const url = typeof row?.url === 'string' ? row.url.trim() : '';
+            if (!/^https?:\/\//i.test(url) || seenW.has(url)) continue;
+            const rawLang = String(row?.language || row?.lang || '').trim().toLowerCase();
+            const rawDisplay = String(row?.display || row?.label || '').trim();
+            const isEn = rawLang === 'en' || rawLang === 'eng' || /\benglish\b/i.test(rawDisplay);
+            if (!isEn) continue;
+            seenW.add(url);
+            const isHi = Boolean(row?.isHearingImpaired);
+            const relText = String(row?.release || row?.fileName || row?.source || '').trim();
+            const isWeb = /\b(web[-._]?dl|webrip|amzn|nf|netflix|dsnp|atvp|hmax|max|hulu|itunes)\b/i.test(relText);
+            const tag = [isWeb ? 'WEB-DL Synced' : 'Wyzie Synced', isHi ? 'CC' : ''].filter(Boolean).join(' · ');
+            out.push({
+              id: `wyzie-${String(row?.id || i)}`,
+              url,
+              label: `English (${tag})`,
+              lang: 'en',
+              source: 'wyzie',
+              release: relText || 'Wyzie Synced Subtitle',
+            });
+          }
+          return out.slice(0, 8);
+        } catch {
+          return [] as MovieCaption[];
+        }
+      })()
     : Promise.resolve([] as MovieCaption[]);
 
   let imdbId: string | null = explicitImdb;
@@ -1674,9 +1770,10 @@ export async function scrapeMovieCaptions(
     imdbId = await resolveImdbIdFromTmdb(type === 'tv' ? 'movie' : 'tv', numericTmdb);
   }
   if (!imdbId) {
-    const flixCapsOnly = await flixHqPromise;
-    captionCache.set(cacheKey, { at: Date.now(), captions: flixCapsOnly });
-    return flixCapsOnly;
+    const [flixCapsOnly, wyzieCapsOnly] = await Promise.all([flixHqPromise, wyziePromise]);
+    const combinedOnly = [...flixCapsOnly, ...wyzieCapsOnly];
+    captionCache.set(cacheKey, { at: Date.now(), captions: combinedOnly });
+    return combinedOnly;
   }
 
   const target =
@@ -1688,7 +1785,7 @@ export async function scrapeMovieCaptions(
   try {
     const resp = await fetch(target, {
       headers: { 'User-Agent': UA, Accept: 'application/json' },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(7000),
     });
     if (resp.ok) {
       const data = (await resp.json()) as { subtitles?: Array<Record<string, any>> };
@@ -1784,13 +1881,6 @@ export async function scrapeMovieCaptions(
         return scoreSub(b) - scoreSub(a);
       });
 
-      const langCounts = new Map<string, number>();
-      for (const item of sorted) {
-        const code = normalizeCode(item.lang);
-        const baseName = isEnCode(code) ? 'English' : SUB_LANG_LABELS[code] || code.toUpperCase();
-        langCounts.set(baseName, (langCounts.get(baseName) || 0) + 1);
-      }
-      const seenPerLang = new Map<string, number>();
       captions = sorted.map((item, idx) => {
         const code = normalizeCode(item.lang);
         const baseName = isEnCode(code) ? 'English' : SUB_LANG_LABELS[code] || code.toUpperCase();
@@ -1811,36 +1901,38 @@ export async function scrapeMovieCaptions(
         }
 
         const tagStr = [labelTag, isSdh && !isForced ? 'CC' : ''].filter(Boolean).join(' · ');
-        const totalForLang = langCounts.get(baseName) || 1;
-        const ordinal = (seenPerLang.get(baseName) || 0) + 1;
-        seenPerLang.set(baseName, ordinal);
 
         let label = baseName;
         if (tagStr) {
-          label = `${baseName} (${tagStr}${totalForLang > 1 ? ` #${ordinal}` : ''})`;
-        } else if (totalForLang > 1) {
-          label = `${baseName} #${ordinal}`;
+          label = `${baseName} (${tagStr})`;
         }
 
-        const releaseParts = [item.releaseFormat, item.releaseGroup].filter((x) => typeof x === 'string' && x.trim());
-        const release = releaseParts.join(' · ') || (typeof item.subtitleFileName === 'string' ? item.subtitleFileName : undefined);
+        const humanNote = isForced
+          ? 'Foreign dialogue only'
+          : isSdh
+          ? 'Includes sound descriptions'
+          : /web[-._]?dl|webrip|amzn|dsnp|atvp|hmax|nf\b/i.test(allMeta)
+          ? 'Web release'
+          : /bluray|blu[-._]?ray|bdrip|brrip|remux/i.test(allMeta)
+          ? 'Disc release'
+          : 'Standard captions';
         return {
           id: String(item.id || `sub-${idx}`),
           url: String(item.url),
           label,
           lang: isEnCode(code) ? 'en' : code,
-          ...(release ? { release } : {}),
+          release: humanNote,
         };
       });
     }
   } catch {}
 
-  // Prepend FlixHQ Stream Synced captions at the very top so every server always shows them first
-  const flixHqCaps = await flixHqPromise;
-  if (flixHqCaps.length > 0) {
+  // Prepend FlixHQ Stream Synced captions, followed by WEB-DL Wyzie synced captions, then OpenSubtitles
+  const [flixHqCaps, wyzieCaps] = await Promise.all([flixHqPromise, wyziePromise]);
+  if (flixHqCaps.length > 0 || wyzieCaps.length > 0) {
     const seenMergedUrls = new Set<string>();
     const combined: MovieCaption[] = [];
-    for (const c of [...flixHqCaps, ...captions]) {
+    for (const c of [...flixHqCaps, ...wyzieCaps, ...captions]) {
       if (!c?.url || seenMergedUrls.has(c.url)) continue;
       seenMergedUrls.add(c.url);
       combined.push(c);
@@ -1902,6 +1994,20 @@ function formatSecondsToVtt(totalSec: number): string {
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
 }
 
+function replaceMusicHashtagsWithNoteServer(line: string): string {
+  let out = line;
+  out = out.replace(/^(\s*(?:[-–—]\s*)?)#{1,3}\s*([^#\n]*[A-Za-z][^#\n]*?)\s*#{1,3}\s*$/, '$1♪ $2 ♪');
+  if (/^\s*(?:#{1,3}\s*)+$/.test(out)) {
+    return out.replace(/#{1,3}/g, '♪').replace(/\s+/g, ' ').trim();
+  }
+  out = out.replace(/^(\s*(?:[-–—]\s*)?)#{2,3}(?=[^\s#])/g, '$1♪ ');
+  out = out.replace(/^(\s*(?:[-–—]\s*)?)#{1,3}(?=\s|$)/g, '$1♪');
+  out = out.replace(/(?<=\s)#{1,3}(?=\s)/g, '♪');
+  out = out.replace(/(?<=\s|[,.!?;:…"”’')\]])#{1,3}(?=\s*$)/g, '♪');
+  out = out.replace(/([,.!?;:…"”’')\]])♪/g, '$1 ♪');
+  return out;
+}
+
 function cleanCuePayload(raw: string): string {
   const stripped = raw
     .replace(/\{[^}]*\}/g, '')
@@ -1912,7 +2018,7 @@ function cleanCuePayload(raw: string): string {
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
   return decodeHtmlEntities(stripped)
     .split('\n')
-    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .map((line) => replaceMusicHashtagsWithNoteServer(line.replace(/\s+/g, ' ').trim()))
     .filter(Boolean)
     .join('\n')
     .trim();

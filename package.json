@@ -57,6 +57,7 @@
     "lru-cache": "7",
     "meriyah": "^7.4.3",
     "msedge-tts": "^2.1.1",
+    "myinstants-scraper": "^0.1.1",
     "node-fetch": "2",
     "react-dropzone": "^20.2.3",
     "socket.io": "^4.8.4",

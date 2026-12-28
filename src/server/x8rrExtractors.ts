@@ -113,14 +113,98 @@ export async function getFastFetcher(): Promise<(input: string, init?: any) => P
   return (url: string, init?: any) => fetch(url, init);
 }
 
+interface HostGuardEntry {
+  cooldownUntil: number;
+  consecutiveErrors: number;
+  lastStatus: number;
+}
+const HOST_GUARD = new Map<string, HostGuardEntry>();
+const HOST_GUARD_MAX = 400;
+
+function getHostKey(url: string): string {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function recordHostStatus(host: string, status: number, retryAfterHeader?: string | null) {
+  if (!host) return;
+  const now = Date.now();
+  if (status >= 200 && status < 400) {
+    HOST_GUARD.delete(host);
+    return;
+  }
+  const prev = HOST_GUARD.get(host) || { cooldownUntil: 0, consecutiveErrors: 0, lastStatus: status };
+  const consecutiveErrors = prev.consecutiveErrors + 1;
+  let cooldownMs = 0;
+  if (status === 429) {
+    const parsedRetry = retryAfterHeader ? parseInt(retryAfterHeader, 10) : NaN;
+    cooldownMs = Number.isFinite(parsedRetry) && parsedRetry > 0
+      ? Math.min(parsedRetry * 1000, 120_000)
+      : Math.min(20_000 * consecutiveErrors, 90_000);
+  } else if (status === 403 || status === 401) {
+    if (consecutiveErrors >= 2) cooldownMs = Math.min(30_000 * (consecutiveErrors - 1), 120_000);
+  } else if (status === 404 || status === 410) {
+    if (consecutiveErrors >= 3) cooldownMs = Math.min(15_000 * (consecutiveErrors - 2), 60_000);
+  } else if (status >= 500 && consecutiveErrors >= 3) {
+    cooldownMs = 15_000;
+  }
+  HOST_GUARD.set(host, {
+    cooldownUntil: cooldownMs > 0 ? now + cooldownMs : prev.cooldownUntil,
+    consecutiveErrors,
+    lastStatus: status,
+  });
+  if (HOST_GUARD.size > HOST_GUARD_MAX) {
+    const oldest = HOST_GUARD.keys().next().value;
+    if (oldest) HOST_GUARD.delete(oldest);
+  }
+}
+
+function buildEffectiveInit(init?: any): any {
+  const timeoutSignal = AbortSignal.timeout(7500);
+  const signal =
+    init?.signal && typeof (AbortSignal as any).any === 'function'
+      ? (AbortSignal as any).any([init.signal, timeoutSignal])
+      : init?.signal || timeoutSignal;
+  return { ...(init || {}), signal };
+}
+
 export async function fastFetch(url: string, init?: any): Promise<Response> {
+  const host = getHostKey(url);
+  if (host) {
+    const entry = HOST_GUARD.get(host);
+    if (entry && entry.cooldownUntil > Date.now()) {
+      // Short-circuit cooled-down hosts cleanly so we don't spam 403/404/429 upstream
+      return new Response('', { status: 503, statusText: 'Host cooling down' });
+    }
+  }
+  const effectiveInit = buildEffectiveInit(init);
   const fn = await getFastFetcher();
   try {
-    return await fn(url, init);
+    let res = await fn(url, effectiveInit);
+    // One clean browser-TLS/native fallback attempt on 403 when impit or native fetch differs
+    if (res.status === 403 && !isEdgeRuntime()) {
+      try {
+        const retry = await fetch(url, buildEffectiveInit(init));
+        if (retry.status !== 403) res = retry;
+      } catch {}
+    }
+    recordHostStatus(host, res.status, res.headers?.get?.('retry-after'));
+    return res;
   } catch (err) {
     if (!isEdgeRuntime()) {
-      return await fetch(url, init);
+      try {
+        const fallbackRes = await fetch(url, buildEffectiveInit(init));
+        recordHostStatus(host, fallbackRes.status, fallbackRes.headers?.get?.('retry-after'));
+        return fallbackRes;
+      } catch (innerErr) {
+        recordHostStatus(host, 504);
+        throw innerErr;
+      }
     }
+    recordHostStatus(host, 504);
     throw err;
   }
 }
@@ -1030,6 +1114,7 @@ export const OWN_PROVIDERS: ProviderTask[] = [
   { id: 'vidzee', name: 'VidZee English', timeout: 100000, extract: vidzeeExtractRaw },
   { id: 'vidprime', name: 'VidPrime', timeout: 100000, extract: vidprimeExtractRaw },
   { id: 'vidspark', name: 'VidSpark', timeout: 100000, extract: vidsparkExtractRaw },
+  { id: 'xpass', name: 'XPass English', timeout: 100000, extract: xpassExtractRaw },
   { id: 'twoembed', name: '2Embed English', timeout: 100000, extract: (type, tmdbId, season, episode) => twoembedAttempt(tmdbId, type !== 'movie', season, episode) },
 ];
 

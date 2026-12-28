@@ -190,10 +190,54 @@ function updateDocumentFavicon(faviconUrl: string, presetId?: string) {
   } catch {}
 }
 
+function persistCloakState(preset: string, customTitle?: string, customFavicon?: string) {
+  try {
+    localStorage.setItem(CLOAK_STORAGE_KEY, preset);
+    if (customTitle !== undefined) localStorage.setItem('melted_cloak_custom_title', customTitle);
+    if (customFavicon !== undefined) localStorage.setItem('melted_cloak_custom_favicon', customFavicon);
+  } catch {}
+  try {
+    const t = customTitle !== undefined ? customTitle : (localStorage.getItem('melted_cloak_custom_title') || '');
+    const f = customFavicon !== undefined ? customFavicon : (localStorage.getItem('melted_cloak_custom_favicon') || '');
+    window.name = JSON.stringify({
+      cloakPreset: preset,
+      customTitle: t,
+      customFavicon: f,
+    });
+  } catch {}
+}
+
+function getStoredCloakState() {
+  let preset = 'default';
+  let customTitle = '';
+  let customFavicon = '';
+  try {
+    preset = localStorage.getItem(CLOAK_STORAGE_KEY) || 'default';
+    customTitle = localStorage.getItem('melted_cloak_custom_title') || '';
+    customFavicon = localStorage.getItem('melted_cloak_custom_favicon') || '';
+  } catch {
+    try {
+      if (window.name) {
+        const parsed = JSON.parse(window.name);
+        if (parsed?.cloakPreset) preset = parsed.cloakPreset;
+        if (parsed?.customTitle) customTitle = parsed.customTitle;
+        if (parsed?.customFavicon) customFavicon = parsed.customFavicon;
+      }
+    } catch {}
+  }
+  return { preset, customTitle, customFavicon };
+}
+
+let lastNotifiedTitle = '';
+let lastNotifiedFavicon = '';
+
 function notifyParentMetadata(title: string, favicon: string) {
   if (typeof window === 'undefined' || window.self === window.top) return;
   try {
     const fullFavicon = resolveFullUrl(favicon);
+    if (title === lastNotifiedTitle && fullFavicon === lastNotifiedFavicon) return;
+    lastNotifiedTitle = title;
+    lastNotifiedFavicon = fullFavicon;
     window.parent.postMessage(
       {
         type: 'TAB_METADATA_UPDATE',
@@ -209,7 +253,7 @@ function notifyParentMetadata(title: string, favicon: string) {
 
 export function useCloak() {
   const [activePreset, setActivePreset] = useState<string>(() => {
-    return localStorage.getItem(CLOAK_STORAGE_KEY) || 'default';
+    return getStoredCloakState().preset;
   });
 
   const [panicKey, setPanicKey] = useState<string>(() => {
@@ -227,23 +271,17 @@ export function useCloak() {
     updateDocumentFavicon(preset.favicon, preset.id);
 
     setActivePreset(presetId);
-    localStorage.setItem(CLOAK_STORAGE_KEY, presetId);
+    persistCloakState(presetId);
 
     notifyParentMetadata(preset.title, preset.favicon);
   }, []);
 
   // Custom apply title & favicon
   const applyCustomCloak = useCallback((title: string, favicon: string) => {
-    if (title) {
-      document.title = title;
-      localStorage.setItem('melted_cloak_custom_title', title);
-    }
-    if (favicon) {
-      updateDocumentFavicon(favicon, 'custom');
-      localStorage.setItem('melted_cloak_custom_favicon', favicon);
-    }
+    if (title) document.title = title;
+    if (favicon) updateDocumentFavicon(favicon, 'custom');
     setActivePreset('custom');
-    localStorage.setItem(CLOAK_STORAGE_KEY, 'custom');
+    persistCloakState('custom', title, favicon);
 
     const iconEl = document.querySelector("link[rel*='icon']") as HTMLLinkElement | null;
     notifyParentMetadata(title || document.title, favicon || (iconEl ? iconEl.href : ''));
@@ -320,15 +358,13 @@ export function useCloak() {
 
   // Restore saved preset on mount and notify parent
   useEffect(() => {
-    const saved = localStorage.getItem(CLOAK_STORAGE_KEY) || 'default';
-    if (saved === 'custom') {
-      const cTitle = localStorage.getItem('melted_cloak_custom_title') || '';
-      const cFavicon = localStorage.getItem('melted_cloak_custom_favicon') || '';
-      if (cTitle) document.title = cTitle;
-      if (cFavicon) updateDocumentFavicon(cFavicon, 'custom');
-      notifyParentMetadata(cTitle || document.title, cFavicon);
+    const state = getStoredCloakState();
+    if (state.preset === 'custom') {
+      if (state.customTitle) document.title = state.customTitle;
+      if (state.customFavicon) updateDocumentFavicon(state.customFavicon, 'custom');
+      notifyParentMetadata(state.customTitle || document.title, state.customFavicon);
     } else {
-      const preset = CLOAK_PRESETS.find((p) => p.id === saved) || CLOAK_PRESETS[0];
+      const preset = CLOAK_PRESETS.find((p) => p.id === state.preset) || CLOAK_PRESETS[0];
       document.title = preset.title;
       updateDocumentFavicon(preset.favicon, preset.id);
       notifyParentMetadata(preset.title, preset.favicon);

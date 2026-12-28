@@ -5,7 +5,7 @@ interface SplitTextProps {
   text: string;
   className?: string;
   delay?: number;
-  as?: keyof JSX.IntrinsicElements;
+  as?: React.ElementType;
   charClassName?: string;
 }
 
@@ -16,7 +16,7 @@ export const SplitText: React.FC<SplitTextProps> = ({
   as: Component = 'h1',
   charClassName,
 }) => {
-  const [chars, setChars] = useState<JSX.Element[]>([]);
+  const [chars, setChars] = useState<React.ReactElement<{ className?: string }>[]>([]);
 
   useEffect(() => {
     const splitText = text.split('');

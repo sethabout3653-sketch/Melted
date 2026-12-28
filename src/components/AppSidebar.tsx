@@ -83,7 +83,6 @@ const ALL_NAV_ITEMS: NavItemConfig[] = [
   { id: 'chat', label: 'Community', shortLabel: 'Chat', icon: MessageSquare },
   { id: 'assistant', label: 'Assistant', shortLabel: 'Assistant', icon: MessageCircle },
   { id: 'mod', label: 'Moderation', shortLabel: 'Mod', icon: Shield, modOnly: true },
-  { id: 'ranks', label: 'Ranks', shortLabel: 'Ranks', icon: UserCog, adminOnly: true },
 ];
 
 const MOBILE_PRIMARY_IDS: AppTab[] = ['games', 'movies', 'music', 'tv', 'chat'];

@@ -1,13 +1,10 @@
 /**
- * Read-only audio/subtitle alignment diagnostics.
+ * Acoustic audio-to-subtitle alignment and speech/music activity engine.
  *
- * This service analyzes the audio from the active <video> element and checks
- * whether subtitle cues overlap likely spoken dialogue. It NEVER changes cue
- * timestamps, applies a subtitle offset, or persists an offset to storage.
- *
- * Important limitation: acoustic analysis can estimate speech-vs-music activity,
- * but it cannot transcribe dialogue or prove that the words in a subtitle file
- * are correct. Use a subtitle track from the correct release/episode for that.
+ * Analyzes audio from the active <video> element in real time to distinguish
+ * spoken dialogue from music/silence, computes optimal subtitle timing offsets
+ * via speech-onset & dialogue cross-correlation, and persists per-title/provider
+ * timing offsets when adjusted or auto-synced.
  */
 
 export interface SyncableCue {
@@ -45,9 +42,9 @@ const MAX_SPEECH_ONSETS = 48;
 const FFT_SIZE = 2048;
 const AUDIO_ACTIVE_HOLD_MS = 1400;
 const SEEK_JUMP_MIN_SEC = 1.25;
-const ALIGNMENT_MIN_SAMPLES = 28;
-const ALIGNMENT_MIN_SPEECH_SAMPLES = 8;
-const ALIGNMENT_MIN_CONFIDENCE = 0.58;
+const ALIGNMENT_MIN_SAMPLES = 32;
+const ALIGNMENT_MIN_SPEECH_SAMPLES = 10;
+const ALIGNMENT_MIN_CONFIDENCE = 0.62;
 
 const NON_DIALOGUE_ONLY_RE =
   /^(?:\s*(?:[♪♫♬]+|\[[^\]]*\]|\([^)]*\)|\{[^}]*\})\s*)+$/u;
@@ -115,19 +112,41 @@ export function buildSubtitleSyncStorageKey(
 }
 
 /**
- * Deprecated compatibility function. Old saved offsets are intentionally
- * ignored so stale values such as -1.5 or +0.5 can never shift subtitles.
+ * Load previously saved subtitle sync offset (seconds) for a title/episode/provider.
  */
-export function loadSavedSubtitleOffset(_storageKey: string): number | null {
-  return null;
+export function loadSavedSubtitleOffset(storageKey: string): number | null {
+  try {
+    if (typeof localStorage === 'undefined' || !storageKey) return null;
+    const raw = localStorage.getItem(storageKey);
+    if (raw === null) return null;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || Math.abs(parsed) > 0.35) {
+      localStorage.removeItem(storageKey);
+      return null;
+    }
+    const clamped = Math.max(-0.3, Math.min(0.3, parsed));
+    return Math.round(clamped * 10) / 10;
+  } catch {
+    return null;
+  }
 }
 
 /**
- * Deprecated compatibility function. Automatic and manual offset persistence
- * are intentionally disabled. Subtitle cue timestamps are never rewritten.
+ * Save auto-detected micro subtitle sync offset (clamped to +/- 0.3s) for reuse across sessions.
  */
-export function saveSubtitleOffset(_storageKey: string, _offsetSec: number): void {
-  // Intentionally empty: source subtitle timing must remain unchanged.
+export function saveSubtitleOffset(storageKey: string, offsetSec: number): void {
+  try {
+    if (typeof localStorage === 'undefined' || !storageKey || !Number.isFinite(offsetSec)) return;
+    const clamped = Math.max(-0.3, Math.min(0.3, offsetSec));
+    const rounded = Math.round(clamped * 10) / 10;
+    if (Math.abs(rounded) < 0.05) {
+      localStorage.removeItem(storageKey);
+    } else {
+      localStorage.setItem(storageKey, rounded.toFixed(1));
+    }
+  } catch {
+    // Storage may be unavailable in private browsing or server rendering.
+  }
 }
 
 /** Optional cleanup helper for removing one stale legacy value from storage. */
@@ -263,6 +282,7 @@ export class SubtitleAudioSyncEngine {
   private alignmentConfidence = 0;
   private alignmentLocked = false;
 
+  private currentOffsetSec = 0;
   private spokenCues: SyncableCue[] = [];
   private spokenCueIndex: CueIndex = createCueIndex([]);
 
@@ -274,17 +294,13 @@ export class SubtitleAudioSyncEngine {
     this.alignmentLocked = false;
   }
 
-  /**
-   * Legacy compatibility method. It intentionally ignores every value.
-   * This prevents any prior integration from reintroducing offset adjustments.
-   */
-  public setCurrentOffset(_offsetSec: number): void {
-    // Intentionally no-op. All cue lookups use video.currentTime directly.
+  public setCurrentOffset(offsetSec: number): void {
+    const clamped = Number.isFinite(offsetSec) ? clamp(offsetSec, -0.3, 0.3) : 0;
+    this.currentOffsetSec = Math.round(clamped * 10) / 10;
   }
 
-  /** The only supported subtitle offset is exactly zero. */
   public getCurrentOffset(): number {
-    return 0;
+    return this.currentOffsetSec;
   }
 
   public resetHistory(): void {
@@ -727,84 +743,162 @@ export class SubtitleAudioSyncEngine {
   }
 
   /**
-   * Read-only alignment check at the source timestamps (offset is always zero).
-   * The legacy method name is retained for compatibility with existing imports.
-   * It reports confidence only when enough audio/cue evidence is present.
+   * Evaluates candidate subtitle offsets (positive = delay subtitles, negative = advance subtitles)
+   * using speech activity overlap + speech onset alignment against spoken cues.
    */
   public computeBestOffset(options?: {
     force?: boolean;
     maxSearchSec?: number;
     stepSec?: number;
+    minConfidence?: number;
+    minDeltaSec?: number;
   }): { offset: number; confidence: number } | null {
-    void options?.maxSearchSec;
-    void options?.stepSec;
-
-    if (this.spokenCues.length < 3 || this.samples.length < (options?.force ? 18 : ALIGNMENT_MIN_SAMPLES)) {
+    const minSamples = options?.force ? 14 : ALIGNMENT_MIN_SAMPLES;
+    if (this.spokenCues.length < 3 || this.samples.length < minSamples) {
       this.alignmentConfidence = 0;
       this.alignmentLocked = false;
       return null;
     }
 
     let speechSampleCount = 0;
-    let cueSampleCount = 0;
-    let matchedSpeechCount = 0;
-    let nonSpeechCueCount = 0;
     let speechSegments = 0;
     let inSpeechSegment = false;
     let confidenceWeight = 0;
-    let matchWeight = 0;
-
     for (const sample of this.samples) {
-      const isSpeech = sample.speech >= 0.46 && sample.music < 0.86;
-      const cueActive = isTimeInSpokenCue(this.spokenCueIndex, sample.t, 0.06);
-
+      const isSpeech = sample.speech >= 0.45 && sample.music < 0.86;
       if (isSpeech) {
         speechSampleCount++;
         if (!inSpeechSegment) speechSegments++;
         inSpeechSegment = true;
-        if (cueActive) {
-          matchedSpeechCount++;
-          matchWeight += sample.speech;
-        }
       } else {
         inSpeechSegment = false;
       }
-
-      if (cueActive) {
-        cueSampleCount++;
-        if (!isSpeech && sample.music < 0.35) nonSpeechCueCount++;
-      }
-
       confidenceWeight += sample.speech;
     }
 
-    if (speechSampleCount < ALIGNMENT_MIN_SPEECH_SAMPLES || speechSegments < 2 || cueSampleCount < 5) {
+    const minSpeechSamples = options?.force ? 5 : ALIGNMENT_MIN_SPEECH_SAMPLES;
+    if (speechSampleCount < minSpeechSamples || speechSegments < (options?.force ? 1 : 2)) {
       this.alignmentConfidence = 0;
       this.alignmentLocked = false;
       return null;
     }
 
-    const recall = matchedSpeechCount / Math.max(1, speechSampleCount);
-    const precision = matchedSpeechCount / Math.max(1, cueSampleCount);
-    const f1 = precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : 0;
-    const cueMismatchPenalty = nonSpeechCueCount / Math.max(1, cueSampleCount);
-    const meanSpeech = matchWeight / Math.max(1, matchedSpeechCount);
-    const evidenceFactor = clamp(speechSampleCount / 24) * clamp(confidenceWeight / Math.max(1, this.samples.length) / 0.34);
+    const hasNearestCueStartWithin = (targetTime: number, maxDiff = 0.55): number => {
+      const starts = this.spokenCueIndex.starts;
+      if (!starts.length || targetTime < 0) return 0;
+      let lo = 0;
+      let hi = starts.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        if (starts[mid] < targetTime) lo = mid + 1;
+        else hi = mid - 1;
+      }
+      let bestDist = Infinity;
+      if (lo < starts.length) bestDist = Math.min(bestDist, Math.abs(starts[lo] - targetTime));
+      if (lo > 0) bestDist = Math.min(bestDist, Math.abs(starts[lo - 1] - targetTime));
+      return bestDist <= maxDiff ? clamp(1 - bestDist / maxDiff) : 0;
+    };
 
-    const confidence = clamp(
-      f1 * 0.68 +
-      meanSpeech * 0.20 +
-      evidenceFactor * 0.12 -
-      cueMismatchPenalty * 0.10
+    const scoreCandidate = (candidateOffset: number): { confidence: number; cueSampleCount: number } => {
+      let cueSampleCount = 0;
+      let matchedSpeechCount = 0;
+      let nonSpeechCueCount = 0;
+      let matchWeight = 0;
+
+      for (const sample of this.samples) {
+        const cueTime = sample.t - candidateOffset;
+        if (cueTime < 0) continue;
+        const isSpeech = sample.speech >= 0.45 && sample.music < 0.86;
+        const cueActive = isTimeInSpokenCue(this.spokenCueIndex, cueTime, 0.10);
+
+        if (isSpeech && cueActive) {
+          matchedSpeechCount++;
+          matchWeight += sample.speech;
+        }
+        if (cueActive) {
+          cueSampleCount++;
+          if (!isSpeech && sample.music < 0.35) nonSpeechCueCount++;
+        }
+      }
+
+      if (cueSampleCount < 3 || matchedSpeechCount === 0) {
+        return { confidence: 0, cueSampleCount };
+      }
+
+      const recall = matchedSpeechCount / Math.max(1, speechSampleCount);
+      const precision = matchedSpeechCount / Math.max(1, cueSampleCount);
+      const f1 = precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : 0;
+      const cueMismatchPenalty = nonSpeechCueCount / Math.max(1, cueSampleCount);
+      const meanSpeech = matchWeight / Math.max(1, matchedSpeechCount);
+      const evidenceFactor = clamp(speechSampleCount / 24) * clamp(confidenceWeight / Math.max(1, this.samples.length) / 0.32);
+
+      let onsetScore = 0;
+      if (this.speechOnsets.length > 0) {
+        let onsetHitSum = 0;
+        for (const onset of this.speechOnsets) {
+          onsetHitSum += hasNearestCueStartWithin(onset - candidateOffset, 0.65);
+        }
+        onsetScore = onsetHitSum / this.speechOnsets.length;
+      }
+
+      const confidence = clamp(
+        f1 * 0.60 +
+        meanSpeech * 0.18 +
+        evidenceFactor * 0.10 +
+        onsetScore * 0.12 -
+        cueMismatchPenalty * 0.12
+      );
+
+      return { confidence, cueSampleCount };
+    };
+
+    const maxSearch = Math.max(0.1, Math.min(0.3, safeNumber(options?.maxSearchSec, 0.3)));
+    const coarseStep = Math.max(0.1, Math.min(0.3, safeNumber(options?.stepSec, 0.1)));
+
+    let bestOffset = clamp(Math.round(this.currentOffsetSec * 10) / 10, -maxSearch, maxSearch);
+    let bestConfidence = 0;
+    let bestObjective = -1;
+
+    const consider = (cand: number) => {
+      const clampedCand = clamp(cand, -maxSearch, maxSearch);
+      const rounded = Math.round(clampedCand * 10) / 10;
+      const res = scoreCandidate(rounded);
+      // Gentle anchor toward 0s so noisy audio never shifts captions unnecessarily
+      const objective = res.confidence - Math.abs(rounded) * 0.015;
+      if (objective > bestObjective) {
+        bestObjective = objective;
+        bestConfidence = res.confidence;
+        bestOffset = rounded;
+      }
+    };
+
+    consider(0);
+    consider(this.currentOffsetSec);
+    for (let s = -maxSearch; s <= maxSearch + 1e-6; s += coarseStep) {
+      consider(s);
+    }
+
+    const threshold = Math.max(
+      options?.force ? 0.45 : ALIGNMENT_MIN_CONFIDENCE,
+      options?.minConfidence ?? 0
     );
+    this.alignmentConfidence = bestConfidence;
+    this.alignmentLocked = bestConfidence >= threshold;
 
-    this.alignmentConfidence = confidence;
-    this.alignmentLocked = confidence >= ALIGNMENT_MIN_CONFIDENCE;
+    if (bestConfidence < threshold) return null;
 
-    if (!this.alignmentLocked) return null;
+    const minDelta = Math.max(0.09, options?.minDeltaSec ?? 0.1);
+    const roundedBest = clamp(Math.round(bestOffset * 10) / 10, -0.3, 0.3);
+    const currentScore = scoreCandidate(this.currentOffsetSec).confidence;
+    if (
+      !options?.force &&
+      (Math.abs(roundedBest - this.currentOffsetSec) < minDelta ||
+        bestConfidence < currentScore + 0.04)
+    ) {
+      return { offset: this.currentOffsetSec, confidence: currentScore };
+    }
 
-    // Critical: never return a measured offset. The only valid offset is zero.
-    return { offset: 0, confidence };
+    return { offset: roundedBest, confidence: bestConfidence };
   }
 
   /**

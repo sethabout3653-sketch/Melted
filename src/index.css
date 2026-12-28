@@ -1619,6 +1619,33 @@ html.perf-lite .shadow-xl {
   perspective: 1000px;
 }
 
+@keyframes frostAuroraDrift {
+  0% {
+    transform: translate3d(-4%, -2%, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(4%, 3%, 0) scale(1.06);
+  }
+}
+
+@keyframes frostMarquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-100%, 0, 0);
+  }
+}
+
+.animate-marquee {
+  animation: frostMarquee var(--duration, 24s) linear infinite;
+}
+
+.hover\:animate-paused:hover {
+  animation-play-state: paused;
+}
+
+
 /* Always hide native browser <video> cue rendering so custom overlays never stack on top of native captions */
 video::cue {
   color: transparent !important;
@@ -1632,3 +1659,25 @@ video::-webkit-media-text-track-container {
   opacity: 0 !important;
 }
 
+/* Dedicated Mobile Mode optimizations */
+html.mobile-mode,
+html.mobile-mode body {
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+
+html.mobile-mode * {
+  -webkit-tap-highlight-color: transparent;
+}
+
+html.mobile-mode .overflow-y-auto,
+html.mobile-mode .overflow-x-auto {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+html.mobile-mode button,
+html.mobile-mode a {
+  touch-action: manipulation;
+}

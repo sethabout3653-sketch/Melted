@@ -37,6 +37,7 @@ export interface FloatingDockProps {
   desktopClassName?: string;
   mobileClassName?: string;
   editMode?: boolean;
+  onEnterEditMode?: () => void;
   onDoneEditMode?: () => void;
   onReorder?: (draggedId: string, targetId: string) => void;
   onDragActiveChange?: (active: boolean) => void;
@@ -48,41 +49,19 @@ export const FloatingDock = ({
   desktopClassName,
   mobileClassName,
   editMode = false,
+  onEnterEditMode,
   onDoneEditMode,
   onReorder,
   onDragActiveChange,
   onDockContextMenu,
 }: FloatingDockProps) => {
-  const [shiftPressed, setShiftPressed] = useState(false);
-  
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Shift') {
-        setShiftPressed(true);
-      }
-    };
-    
-    const handleKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'Shift') {
-        setShiftPressed(false);
-      }
-    };
-    
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('keyup', handleKeyUp);
-    
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('keyup', handleKeyUp);
-    };
-  }, []);
-  const [shiftPressed, setShiftPressed] = useState(false);
   return (
     <>
       <FloatingDockDesktop
         items={items}
         className={desktopClassName}
         editMode={editMode}
+        onEnterEditMode={onEnterEditMode}
         onDoneEditMode={onDoneEditMode}
         onReorder={onReorder}
         onDragActiveChange={onDragActiveChange}
@@ -92,6 +71,7 @@ export const FloatingDock = ({
         items={items}
         className={mobileClassName}
         editMode={editMode}
+        onEnterEditMode={onEnterEditMode}
         onDoneEditMode={onDoneEditMode}
         onReorder={onReorder}
         onDragActiveChange={onDragActiveChange}
@@ -115,6 +95,8 @@ interface DockDragSession {
   removable: boolean;
   onRemove?: () => void;
   active: boolean;
+  heldLongPress: boolean;
+  removeArmed: boolean;
   slots: SlotSnapshot[];
   originIdx: number;
   targetIdx: number;
@@ -140,40 +122,25 @@ function computeSiblingShifts(
   return map;
 }
 
+const REMOVE_DRAG_UP_THRESHOLD = -58;
+const HOLD_EDIT_DURATION_MS = 340;
+const DRAG_ACTIVATION_PX = 6;
+
 function useDockDragReorder({
   containerRef,
+  editMode,
+  onEnterEditMode,
   onReorder,
   onDragActiveChange,
   mouseX,
 }: {
   containerRef: React.RefObject<HTMLElement | null>;
+  editMode?: boolean;
+  onEnterEditMode?: () => void;
   onReorder?: (draggedId: string, targetId: string) => void;
   onDragActiveChange?: (active: boolean) => void;
   mouseX?: MotionValue<number>;
 }) {
-  const [shiftPressed, setShiftPressed] = useState(false);
-  
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Shift') {
-        setShiftPressed(true);
-      }
-    };
-    
-    const handleKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'Shift') {
-        setShiftPressed(false);
-      }
-    };
-    
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('keyup', handleKeyUp);
-    
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('keyup', handleKeyUp);
-    };
-  }, []);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [settlingId, setSettlingId] = useState<string | null>(null);
   const [siblingShifts, setSiblingShifts] = useState<Record<string, number>>({});
@@ -184,13 +151,19 @@ function useDockDragReorder({
 
   const sessionRef = useRef<DockDragSession | null>(null);
   const holdTimerRef = useRef<number | null>(null);
-  const suppressClickIdRef = useRef<string | null>(null);
+  const suppressClickUntilRef = useRef<{ id: string; until: number } | null>(null);
   const pendingSettleRef = useRef<{ id: string; fromX: number; fromY: number } | null>(null);
   const settleTimerRef = useRef<number | null>(null);
+  const settleControlsRef = useRef<{ stop: () => void }[]>([]);
+
   const latestReorderRef = useRef(onReorder);
+  const latestEnterEditRef = useRef(onEnterEditMode);
   const latestDragActiveRef = useRef(onDragActiveChange);
+  const latestEditModeRef = useRef(Boolean(editMode));
   latestReorderRef.current = onReorder;
+  latestEnterEditRef.current = onEnterEditMode;
   latestDragActiveRef.current = onDragActiveChange;
+  latestEditModeRef.current = Boolean(editMode);
 
   const clearHoldTimer = () => {
     if (holdTimerRef.current !== null) {
@@ -199,14 +172,25 @@ function useDockDragReorder({
     }
   };
 
+  const stopActiveSettle = useCallback(() => {
+    if (settleTimerRef.current !== null) {
+      window.clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+    settleControlsRef.current.forEach((c) => {
+      try {
+        c.stop();
+      } catch {}
+    });
+    settleControlsRef.current = [];
+  }, []);
+
   useEffect(() => {
     return () => {
       clearHoldTimer();
-      if (settleTimerRef.current !== null) {
-        window.clearTimeout(settleTimerRef.current);
-      }
+      stopActiveSettle();
     };
-  }, []);
+  }, [stopActiveSettle]);
 
   // Apply drop-settle offset synchronously after React commits the DOM reorder, before paint
   useLayoutEffect(() => {
@@ -214,60 +198,61 @@ function useDockDragReorder({
     if (!pending) return;
     pendingSettleRef.current = null;
 
+    stopActiveSettle();
     dragX.set(pending.fromX);
     dragY.set(pending.fromY);
 
-    const ctrlX = animate(dragX, 0, {
-      type: "spring",
-      stiffness: 520,
-      damping: 36,
-      mass: 0.6,
-    });
-    const ctrlY = animate(dragY, 0, {
-      type: "spring",
-      stiffness: 520,
-      damping: 36,
-      mass: 0.6,
-    });
-
-    if (settleTimerRef.current !== null) {
-      window.clearTimeout(settleTimerRef.current);
-    }
-    settleTimerRef.current = window.setTimeout(() => {
-      ctrlX.stop();
-      ctrlY.stop();
+    if (Math.abs(pending.fromX) < 0.5 && Math.abs(pending.fromY) < 0.5) {
       dragX.set(0);
       dragY.set(0);
       setSettlingId(null);
-      settleTimerRef.current = null;
-    }, 240);
-  }, [settlingId, dragX, dragY]);
+      return;
+    }
+
+    const ctrlX = animate(dragX, 0, {
+      type: "spring",
+      stiffness: 620,
+      damping: 44,
+      mass: 0.42,
+    });
+    const ctrlY = animate(dragY, 0, {
+      type: "spring",
+      stiffness: 620,
+      damping: 44,
+      mass: 0.42,
+    });
+    settleControlsRef.current = [ctrlX, ctrlY];
+
+    settleTimerRef.current = window.setTimeout(() => {
+      stopActiveSettle();
+      dragX.set(0);
+      dragY.set(0);
+      setSettlingId(null);
+    }, 220);
+  }, [settlingId, dragX, dragY, stopActiveSettle]);
 
   const beginPointerDown = useCallback(
     (e: React.PointerEvent, item: FloatingDockItem) => {
       if (!item.id) return;
       if (e.button !== 0) return;
       if ((e.target as HTMLElement).closest("[data-dock-remove='true']")) return;
-      
-      // Allow dragging if Shift is pressed or item is reorderable
-      const canDrag = shiftPressed || item.reorderable;
+      if (!item.reorderable) return;
 
       e.preventDefault();
       clearHoldTimer();
-      if (settleTimerRef.current !== null) {
-        window.clearTimeout(settleTimerRef.current);
-        settleTimerRef.current = null;
-        setSettlingId(null);
-      }
+      stopActiveSettle();
+      setSettlingId(null);
 
       const session: DockDragSession = {
         id: item.id,
         startX: e.clientX,
         startY: e.clientY,
         grabOffset: 0,
-        removable: Boolean(shiftPressed && item.removable && item.onRemove),
+        removable: Boolean(item.removable && item.onRemove),
         onRemove: item.onRemove,
         active: false,
+        heldLongPress: false,
+        removeArmed: false,
         slots: [],
         originIdx: -1,
         targetIdx: -1,
@@ -277,7 +262,7 @@ function useDockDragReorder({
       const snapshotSlots = (): SlotSnapshot[] => {
         const root = containerRef.current;
         if (!root) return [];
-        return Array.from(root.querySelectorAll<HTMLElement>(shiftPressed ? '[data-dock-slot-id]' : '[data-dock-reorderable="true"]'))
+        return Array.from(root.querySelectorAll<HTMLElement>('[data-dock-reorderable="true"]'))
           .map((el) => {
             const r = el.getBoundingClientRect();
             return {
@@ -292,41 +277,51 @@ function useDockDragReorder({
 
       const clampDesiredCenter = (desiredCenter: number, slots: SlotSnapshot[]) => {
         if (!slots.length) return desiredCenter;
-        const minCenter = slots[0].center - 28;
-        const maxCenter = slots[slots.length - 1].center + 28;
+        const minCenter = slots[0].center - 24;
+        const maxCenter = slots[slots.length - 1].center + 24;
         return Math.max(minCenter, Math.min(maxCenter, desiredCenter));
       };
 
-      const activateDrag = (curX: number, curY: number) => {
+      const activateDrag = (curX: number, curY: number, fromLongPress: boolean) => {
         const s = sessionRef.current;
         if (!s || s.id !== session.id || s.active) return;
 
+        // Read static outer slot centers (never scaled by hover)
         const slots = snapshotSlots();
         const originIdx = slots.findIndex((sl) => sl.id === s.id);
         if (originIdx === -1) return;
 
         s.active = true;
+        s.heldLongPress = fromLongPress;
         s.slots = slots;
         s.originIdx = originIdx;
         s.targetIdx = originIdx;
         s.grabOffset = s.startX - slots[originIdx].center;
 
-        suppressClickIdRef.current = s.id;
+        suppressClickUntilRef.current = { id: s.id, until: Date.now() + 600 };
         mouseX?.set(Infinity);
 
+        if (fromLongPress && !latestEditModeRef.current) {
+          latestEnterEditRef.current?.();
+        }
+
         const desiredCenter = clampDesiredCenter(curX - s.grabOffset, slots);
+        const dy = curY - s.startY;
+        const armed = s.removable && dy < REMOVE_DRAG_UP_THRESHOLD;
+        s.removeArmed = armed;
+
         dragX.set(desiredCenter - slots[originIdx].center);
-        dragY.set(Math.max(-92, Math.min(14, curY - s.startY)));
+        dragY.set(Math.max(-96, Math.min(12, dy)));
 
         setSiblingShifts({});
         setDraggingId(s.id);
-        setRemoveArmed(s.removable && curY - s.startY < -68);
+        setRemoveArmed(armed);
         latestDragActiveRef.current?.(true);
       };
 
       holdTimerRef.current = window.setTimeout(() => {
-        activateDrag(session.startX, session.startY);
-      }, 140);
+        activateDrag(session.startX, session.startY, true);
+      }, HOLD_EDIT_DURATION_MS);
 
       const onWindowMove = (ev: PointerEvent) => {
         const s = sessionRef.current;
@@ -335,51 +330,49 @@ function useDockDragReorder({
         const dy = ev.clientY - s.startY;
 
         if (!s.active) {
-          if (Math.abs(dx) > 5 || Math.abs(dy) > 8) {
+          if (Math.hypot(dx, dy) >= DRAG_ACTIVATION_PX) {
             clearHoldTimer();
-            activateDrag(ev.clientX, ev.clientY);
+            activateDrag(ev.clientX, ev.clientY, latestEditModeRef.current);
           } else {
             return;
           }
         }
 
-        const armed = s.removable && dy < -68;
+        const canRemoveNow = s.removable && (s.heldLongPress || latestEditModeRef.current || dy < REMOVE_DRAG_UP_THRESHOLD - 12);
+        const armed = canRemoveNow && dy < REMOVE_DRAG_UP_THRESHOLD;
         const desiredCenter = clampDesiredCenter(ev.clientX - s.grabOffset, s.slots);
 
-        // Dragged icon NEVER leaves its DOM slot mid-drag, so dragX stays strictly anchored to originCenter (zero 1-frame glitches)
         dragX.set(desiredCenter - s.slots[s.originIdx].center);
-        dragY.set(Math.max(-92, Math.min(14, dy)));
+        dragY.set(Math.max(-96, Math.min(12, dy)));
 
         let nextIdx = s.targetIdx;
         if (!armed && s.slots.length > 1) {
           while (
             nextIdx > 0 &&
-            desiredCenter < (s.slots[nextIdx - 1].center + s.slots[nextIdx].center) / 2 - 4
+            desiredCenter < (s.slots[nextIdx - 1].center + s.slots[nextIdx].center) / 2 - 2
           ) {
             nextIdx--;
           }
           while (
             nextIdx < s.slots.length - 1 &&
-            desiredCenter > (s.slots[nextIdx].center + s.slots[nextIdx + 1].center) / 2 + 4
+            desiredCenter > (s.slots[nextIdx].center + s.slots[nextIdx + 1].center) / 2 + 2
           ) {
             nextIdx++;
           }
         }
 
+        const prevEffectiveTargetIdx = s.removeArmed ? s.originIdx : s.targetIdx;
         const effectiveTargetIdx = armed ? s.originIdx : nextIdx;
-        const prevEffectiveTargetIdx = removeArmedRef ? s.originIdx : s.targetIdx;
 
-        if (nextIdx !== s.targetIdx || armed !== removeArmedRef) {
+        if (nextIdx !== s.targetIdx || armed !== s.removeArmed) {
           s.targetIdx = nextIdx;
-          removeArmedRef = armed;
+          s.removeArmed = armed;
           setRemoveArmed(armed);
           setSiblingShifts(computeSiblingShifts(s.slots, s.originIdx, effectiveTargetIdx));
         } else if (effectiveTargetIdx !== prevEffectiveTargetIdx) {
           setSiblingShifts(computeSiblingShifts(s.slots, s.originIdx, effectiveTargetIdx));
         }
       };
-
-      let removeArmedRef = false;
 
       const finishPointer = (ev?: PointerEvent) => {
         clearHoldTimer();
@@ -391,8 +384,11 @@ function useDockDragReorder({
         const s = sessionRef.current;
         sessionRef.current = null;
         if (s?.active) {
+          suppressClickUntilRef.current = { id: s.id, until: Date.now() + 260 };
+
           const dy = ev ? ev.clientY - s.startY : 0;
-          const armed = s.removable && dy < -68;
+          const canRemoveNow = s.removable && (s.heldLongPress || latestEditModeRef.current || dy < REMOVE_DRAG_UP_THRESHOLD - 12);
+          const armed = canRemoveNow && dy < REMOVE_DRAG_UP_THRESHOLD;
           const finalIdx = armed ? s.originIdx : s.targetIdx;
           const curWorldCenter = s.slots[s.originIdx].center + dragX.get();
           const finalSlotCenter = s.slots[finalIdx].center;
@@ -415,11 +411,6 @@ function useDockDragReorder({
           }
 
           latestDragActiveRef.current?.(false);
-          window.setTimeout(() => {
-            if (suppressClickIdRef.current === s.id) {
-              suppressClickIdRef.current = null;
-            }
-          }, 90);
         } else {
           dragX.set(0);
           dragY.set(0);
@@ -437,11 +428,13 @@ function useDockDragReorder({
       window.addEventListener("pointercancel", finishPointer);
       window.addEventListener("blur", onBlur);
     },
-    [containerRef, dragX, dragY, mouseX]
+    [containerRef, dragX, dragY, mouseX, stopActiveSettle]
   );
 
   const shouldSuppressClick = useCallback((id?: string) => {
-    return Boolean(id && suppressClickIdRef.current === id);
+    const sup = suppressClickUntilRef.current;
+    if (!id || !sup) return false;
+    return sup.id === id && Date.now() <= sup.until;
   }, []);
 
   return {
@@ -460,6 +453,7 @@ const FloatingDockMobile = ({
   items,
   className,
   editMode,
+  onEnterEditMode,
   onDoneEditMode,
   onReorder,
   onDragActiveChange,
@@ -468,6 +462,7 @@ const FloatingDockMobile = ({
   items: FloatingDockItem[];
   className?: string;
   editMode?: boolean;
+  onEnterEditMode?: () => void;
   onDoneEditMode?: () => void;
   onReorder?: (draggedId: string, targetId: string) => void;
   onDragActiveChange?: (active: boolean) => void;
@@ -483,15 +478,22 @@ const FloatingDockMobile = ({
     removeArmed,
     beginPointerDown,
     shouldSuppressClick,
-  } = useDockDragReorder({ containerRef: navRef, onReorder, onDragActiveChange });
+  } = useDockDragReorder({
+    containerRef: navRef,
+    editMode,
+    onEnterEditMode,
+    onReorder,
+    onDragActiveChange,
+  });
 
   const isInteracting = Boolean(draggingId);
 
   return (
     <div className="relative flex md:hidden flex-col items-center">
       <AnimatePresence>
-        {draggingId && removeArmed && (
+        {draggingId && removeArmed ? (
           <motion.div
+            key="dock-remove-pill-mobile"
             initial={{ opacity: 0, y: 6, scale: 0.94 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 4, scale: 0.94 }}
@@ -500,7 +502,20 @@ const FloatingDockMobile = ({
             <Trash2 className="w-3.5 h-3.5" />
             <span>Release to remove from dock</span>
           </motion.div>
-        )}
+        ) : editMode && onDoneEditMode ? (
+          <motion.button
+            key="dock-done-pill-mobile"
+            type="button"
+            initial={{ opacity: 0, y: 6, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 4, scale: 0.94 }}
+            onClick={onDoneEditMode}
+            className="mb-2 px-3 h-7 rounded-full bg-neutral-900 dark:bg-white text-white dark:text-neutral-950 text-[11px] font-semibold inline-flex items-center gap-1.5 shadow-lg border border-black/10 dark:border-white/15 cursor-pointer"
+          >
+            <Check className="w-3 h-3" />
+            <span>Done editing dock</span>
+          </motion.button>
+        ) : null}
       </AnimatePresence>
 
       <nav
@@ -514,9 +529,9 @@ const FloatingDockMobile = ({
           }
         }}
         className={cn(
-          "flex items-center justify-center gap-1.5 max-w-[calc(100vw-1rem)] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden px-2.5 pt-2 pb-2.5 rounded-2xl bg-neutral-100/92 dark:bg-[#171718]/92 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_14px_34px_rgba(0,0,0,0.38)] backdrop-blur-md select-none",
+          "flex items-center justify-center gap-1 max-w-[calc(100vw-1rem)] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden px-3 py-1.5 rounded-[9999px] bg-neutral-100/94 dark:bg-[#171718]/94 border border-black/[0.08] dark:border-white/[0.11] ring-1 ring-inset ring-white/55 dark:ring-white/[0.06] shadow-[0_14px_34px_rgba(0,0,0,0.34)] backdrop-blur-xl select-none",
           draggingId && "overflow-visible",
-          className,
+          className
         )}
       >
         {items.map((item, idx) => {
@@ -529,7 +544,7 @@ const FloatingDockMobile = ({
               {item.separatorBefore && (
                 <span
                   aria-hidden="true"
-                  className="w-px h-6 bg-black/12 dark:bg-white/14 shrink-0 mx-1"
+                  className="w-px h-5 bg-black/12 dark:bg-white/14 shrink-0 mx-0.5"
                 />
               )}
               <motion.div
@@ -538,7 +553,7 @@ const FloatingDockMobile = ({
                 animate={isDragging || isSettling ? undefined : { x: shiftX }}
                 transition={
                   isInteracting
-                    ? { type: "spring", stiffness: 520, damping: 36, mass: 0.5 }
+                    ? { type: "spring", stiffness: 560, damping: 42, mass: 0.45 }
                     : { duration: 0 }
                 }
                 style={
@@ -572,13 +587,15 @@ const FloatingDockMobile = ({
                   aria-label={item.title}
                   aria-current={item.active ? "page" : undefined}
                   className={cn(
-                    "relative flex size-10 items-center justify-center rounded-full transition-[background-color,transform,color,box-shadow] duration-150 cursor-pointer overflow-hidden select-none",
+                    "relative flex size-10 aspect-square items-center justify-center rounded-full transition-[background-color,transform,color,box-shadow] duration-150 cursor-pointer overflow-hidden select-none",
                     item.reorderable && "touch-none",
-                    isDragging ? "scale-115 ring-2 ring-[var(--brand-blue)] shadow-xl cursor-grabbing" : "active:scale-90",
+                    isDragging
+                      ? "scale-110 ring-2 ring-neutral-900/75 dark:ring-white/80 shadow-xl cursor-grabbing"
+                      : "active:scale-90",
                     removeArmed && isDragging && "ring-rose-500 opacity-75",
                     item.active
-                      ? "bg-neutral-300 dark:bg-[#343439] text-neutral-950 dark:text-white"
-                      : "bg-neutral-200 dark:bg-[#26262a] text-neutral-700 dark:text-neutral-200",
+                      ? "bg-neutral-300 text-neutral-950 dark:bg-[#35353a] dark:text-white ring-1 ring-black/10 dark:ring-white/15 shadow-sm"
+                      : "bg-neutral-200/95 text-neutral-700 dark:bg-[#26262a] dark:text-neutral-200"
                   )}
                 >
                   <span
@@ -586,14 +603,14 @@ const FloatingDockMobile = ({
                       "flex items-center justify-center pointer-events-none",
                       item.rawIcon
                         ? "w-full h-full"
-                        : "size-[18px] [&>svg]:w-full [&>svg]:h-full",
+                        : "size-[16px] [&>svg]:w-full [&>svg]:h-full"
                     )}
                   >
                     {item.icon}
                   </span>
                 </button>
-                {typeof item.badge === "number" && item.badge > 0 && (
-                  <span className="pointer-events-none absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-[var(--brand-blue)] text-white text-[9px] font-semibold tabular-nums flex items-center justify-center shadow-sm">
+                {typeof item.badge === "number" && item.badge > 0 && !editMode && (
+                  <span className="pointer-events-none absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-1 rounded-full bg-neutral-900 dark:bg-white text-white dark:text-neutral-950 text-[9px] font-semibold tabular-nums flex items-center justify-center shadow-sm">
                     {item.badge > 99 ? "99+" : item.badge}
                   </span>
                 )}
@@ -601,12 +618,13 @@ const FloatingDockMobile = ({
                   <button
                     type="button"
                     data-dock-remove="true"
+                    onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
                       item.onRemove?.();
                     }}
                     aria-label={`Remove ${item.title} from dock`}
-                    className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 flex items-center justify-center shadow-md cursor-pointer z-20"
+                    className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 hover:bg-rose-600 hover:text-white flex items-center justify-center shadow-md cursor-pointer z-20 transition-colors"
                   >
                     <X className="w-2.5 h-2.5" strokeWidth={3} />
                   </button>
@@ -614,10 +632,10 @@ const FloatingDockMobile = ({
                 <span
                   aria-hidden="true"
                   className={cn(
-                    "mt-1 size-1 rounded-full transition-opacity duration-150",
+                    "mt-0.5 size-1 rounded-full transition-opacity duration-150",
                     item.active
                       ? "bg-neutral-800 dark:bg-neutral-200 opacity-100"
-                      : "opacity-0",
+                      : "opacity-0"
                   )}
                 />
               </motion.div>
@@ -625,16 +643,6 @@ const FloatingDockMobile = ({
           );
         })}
 
-        {editMode && onDoneEditMode && (
-          <button
-            type="button"
-            onClick={onDoneEditMode}
-            className="ml-1 px-2.5 h-8 rounded-xl bg-[var(--brand-blue)] text-white text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
-          >
-            <Check className="w-3 h-3" />
-            <span>Done</span>
-          </button>
-        )}
       </nav>
     </div>
   );
@@ -644,6 +652,7 @@ const FloatingDockDesktop = ({
   items,
   className,
   editMode,
+  onEnterEditMode,
   onDoneEditMode,
   onReorder,
   onDragActiveChange,
@@ -652,6 +661,7 @@ const FloatingDockDesktop = ({
   items: FloatingDockItem[];
   className?: string;
   editMode?: boolean;
+  onEnterEditMode?: () => void;
   onDoneEditMode?: () => void;
   onReorder?: (draggedId: string, targetId: string) => void;
   onDragActiveChange?: (active: boolean) => void;
@@ -668,29 +678,52 @@ const FloatingDockDesktop = ({
     removeArmed,
     beginPointerDown,
     shouldSuppressClick,
-  } = useDockDragReorder({ containerRef: navRef, onReorder, onDragActiveChange, mouseX });
+  } = useDockDragReorder({
+    containerRef: navRef,
+    editMode,
+    onEnterEditMode,
+    onReorder,
+    onDragActiveChange,
+    mouseX,
+  });
 
   return (
     <div className="relative hidden md:flex flex-col items-center">
       <AnimatePresence>
-        {draggingId && removeArmed && (
+        {draggingId && removeArmed ? (
           <motion.div
+            key="dock-remove-pill-desktop"
             initial={{ opacity: 0, y: 8, scale: 0.94 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 4, scale: 0.94 }}
-            className="mb-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-600 text-white text-xs font-semibold shadow-xl whitespace-nowrap pointer-events-none"
+            className="mb-2.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-600 text-white text-xs font-semibold shadow-xl whitespace-nowrap pointer-events-none"
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span>Release to remove from dock</span>
           </motion.div>
-        )}
+        ) : editMode && onDoneEditMode ? (
+          <motion.button
+            key="dock-done-pill-desktop"
+            type="button"
+            initial={{ opacity: 0, y: 8, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 4, scale: 0.94 }}
+            onClick={onDoneEditMode}
+            className="mb-2.5 px-3 h-7 rounded-full bg-neutral-900 dark:bg-white hover:opacity-90 text-white dark:text-neutral-950 text-[11px] font-semibold inline-flex items-center gap-1.5 shadow-lg border border-black/10 dark:border-white/15 cursor-pointer"
+          >
+            <Check className="w-3 h-3" />
+            <span>Done editing dock</span>
+          </motion.button>
+        ) : null}
       </AnimatePresence>
 
       <motion.nav
         ref={navRef}
         aria-label="Dock"
         onMouseMove={(e) => {
-          if (!draggingId) mouseX.set(e.clientX);
+          if (!draggingId && !settlingId && !editMode) {
+            mouseX.set(e.clientX);
+          }
         }}
         onMouseLeave={() => mouseX.set(Infinity)}
         onContextMenu={(e) => {
@@ -701,9 +734,9 @@ const FloatingDockDesktop = ({
           }
         }}
         className={cn(
-          "mx-auto flex items-center gap-2 rounded-2xl bg-neutral-100/92 dark:bg-[#171718]/92 border border-black/[0.08] dark:border-white/[0.09] px-3 pt-2.5 pb-1.5 shadow-[0_18px_46px_-10px_rgba(0,0,0,0.48)] backdrop-blur-md select-none",
+          "mx-auto flex items-center gap-1 rounded-[9999px] bg-neutral-100/94 dark:bg-[#171718]/94 border border-black/[0.08] dark:border-white/[0.11] ring-1 ring-inset ring-white/60 dark:ring-white/[0.06] px-3 py-1.5 shadow-[0_16px_40px_-10px_rgba(0,0,0,0.42)] backdrop-blur-xl select-none",
           draggingId && "cursor-grabbing",
-          className,
+          className
         )}
       >
         {items.map((item, idx) => (
@@ -711,7 +744,7 @@ const FloatingDockDesktop = ({
             {item.separatorBefore && (
               <span
                 aria-hidden="true"
-                className="mx-1 mb-1.5 h-7 w-px bg-black/12 dark:bg-white/14 shrink-0"
+                className="mx-0.5 mb-1 h-5 w-px bg-black/12 dark:bg-white/14 shrink-0"
               />
             )}
             <IconSlot
@@ -731,25 +764,14 @@ const FloatingDockDesktop = ({
           </React.Fragment>
         ))}
 
-        {editMode && onDoneEditMode && (
-          <button
-            type="button"
-            onClick={onDoneEditMode}
-            className="ml-1 mb-1 px-3 h-8 rounded-xl bg-[var(--brand-blue)] hover:opacity-95 text-white text-xs font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer shadow-sm"
-          >
-            <Check className="w-3.5 h-3.5" />
-            <span>Done</span>
-          </button>
-        )}
       </motion.nav>
     </div>
   );
 };
 
 /**
- * Fixed-width slot prevents horizontal sibling jitter and hitbox wobble.
- * Supports smooth glitch-free drag-to-reorder: the dragged icon tracks the pointer 1:1 from its
- * stable DOM anchor while neighbors slide aside with deterministic subpixel springs, committing on drop.
+ * Fixed-width slot (36px) ensures slot centers never shift when hovering.
+ * Supports smooth glitch-free hold-to-edit, 1:1 GPU drag reorder, and drag-up-to-remove.
  */
 function IconSlot({
   mouseX,
@@ -788,41 +810,50 @@ function IconSlot({
     return val - (bounds.x + bounds.width / 2);
   });
 
-  const distance = 140;
-  const rawScale = useTransform(distanceCalc, [-distance, 0, distance], [1, 1.34, 1]);
-  const rawY = useTransform(distanceCalc, [-distance, 0, distance], [0, -8, 0]);
+  const distance = 95;
+  const rawScale = useTransform(distanceCalc, [-distance, 0, distance], [1, 1.22, 1]);
+  const rawY = useTransform(distanceCalc, [-distance, 0, distance], [0, -5, 0]);
 
-  // Exact Magic UI Dock spring parameters
-  const scale = useSpring(rawScale, { mass: 0.1, stiffness: 150, damping: 12 });
-  const y = useSpring(rawY, { mass: 0.1, stiffness: 150, damping: 12 });
+  const scale = useSpring(rawScale, { mass: 0.08, stiffness: 190, damping: 15 });
+  const y = useSpring(rawY, { mass: 0.08, stiffness: 190, damping: 15 });
 
   const [hovered, setHovered] = useState(false);
+
+  const disableMagnification = anyDragging || isSettling || editMode;
 
   const visual = (
     <motion.div
       style={
         isDragging
           ? {
-              scale: removeArmed ? 0.94 : 1.18,
-              y: -8,
+              scale: removeArmed ? 0.92 : 1.12,
+              y: -4,
               transformOrigin: "bottom center",
             }
-          : { scale, y, transformOrigin: "bottom center" }
+          : disableMagnification
+            ? {
+                scale: 1,
+                y: 0,
+                transformOrigin: "bottom center",
+              }
+            : { scale, y, transformOrigin: "bottom center" }
       }
-      whileTap={anyDragging || isSettling ? undefined : { scale: 0.92 }}
+      whileTap={disableMagnification ? undefined : { scale: 0.92 }}
       className={cn(
-        "relative flex size-[42px] items-center justify-center rounded-full transition-colors duration-150 select-none will-change-transform overflow-hidden",
-        isDragging ? "cursor-grabbing ring-2 ring-[var(--brand-blue)] shadow-2xl" : "cursor-pointer",
+        "relative flex size-[34px] aspect-square items-center justify-center rounded-full transition-colors duration-150 select-none will-change-transform overflow-hidden",
+        isDragging
+          ? "cursor-grabbing ring-2 ring-neutral-900/75 dark:ring-white/80 shadow-2xl"
+          : "cursor-pointer",
         removeArmed && "ring-rose-500 opacity-75",
         active
-          ? "bg-neutral-300 text-neutral-950 dark:bg-[#35353a] dark:text-white ring-1 ring-black/10 dark:ring-white/15"
-          : "bg-neutral-200 text-neutral-700 hover:bg-neutral-300/85 dark:bg-[#26262a] dark:text-neutral-200 dark:hover:bg-[#313136]",
+          ? "bg-neutral-300 text-neutral-950 dark:bg-[#35353a] dark:text-white ring-1 ring-black/10 dark:ring-white/15 shadow-sm"
+          : "bg-neutral-200/95 text-neutral-700 hover:bg-neutral-300/85 dark:bg-[#26262a] dark:text-neutral-200 dark:hover:bg-[#313136]"
       )}
     >
       <span
         className={cn(
           "flex items-center justify-center pointer-events-none",
-          rawIcon ? "w-full h-full" : "size-[19px] [&>svg]:w-full [&>svg]:h-full",
+          rawIcon ? "w-full h-full" : "size-[16px] [&>svg]:w-full [&>svg]:h-full"
         )}
       >
         {icon}
@@ -842,7 +873,7 @@ function IconSlot({
       animate={isElevated ? undefined : { x: shiftX }}
       transition={
         anyDragging
-          ? { type: "spring", stiffness: 520, damping: 36, mass: 0.5 }
+          ? { type: "spring", stiffness: 560, damping: 42, mass: 0.45 }
           : { duration: 0 }
       }
       style={
@@ -854,7 +885,7 @@ function IconSlot({
             }
           : undefined
       }
-      className="relative flex w-[44px] flex-col items-center shrink-0"
+      className="relative flex w-[36px] flex-col items-center shrink-0"
     >
       <AnimatePresence>
         {hovered && !anyDragging && !isSettling && !editMode && (
@@ -863,7 +894,7 @@ function IconSlot({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 3, scale: 0.96 }}
             transition={{ duration: 0.12 }}
-            className="pointer-events-none absolute -top-11 left-1/2 -translate-x-1/2 z-50 w-fit rounded-lg border border-black/10 dark:border-white/12 bg-neutral-100/95 dark:bg-[#232327]/95 px-2.5 py-1 text-[11.5px] font-medium whitespace-nowrap text-neutral-900 dark:text-neutral-100 shadow-lg"
+            className="pointer-events-none absolute -top-10 left-1/2 -translate-x-1/2 z-50 w-fit rounded-lg border border-black/10 dark:border-white/12 bg-neutral-100/95 dark:bg-[#232327]/95 px-2.5 py-1 text-[11px] font-medium whitespace-nowrap text-neutral-900 dark:text-neutral-100 shadow-lg"
           >
             {title}
           </motion.div>
@@ -883,7 +914,7 @@ function IconSlot({
                 onContextMenu(e);
               }
             }}
-            className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-blue)] rounded-full block"
+            className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 rounded-full block"
           >
             {visual}
           </a>
@@ -908,8 +939,8 @@ function IconSlot({
             aria-label={title}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-blue)] rounded-full block",
-              reorderable && "touch-none select-none",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 rounded-full block",
+              reorderable && "touch-none select-none"
             )}
           >
             {visual}
@@ -917,7 +948,7 @@ function IconSlot({
         )}
 
         {typeof badge === "number" && badge > 0 && !editMode && (
-          <span className="pointer-events-none absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--brand-blue)] text-white text-[9.5px] font-semibold tabular-nums flex items-center justify-center shadow-sm z-10">
+          <span className="pointer-events-none absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-1 rounded-full bg-neutral-900 dark:bg-white text-white dark:text-neutral-950 text-[9px] font-semibold tabular-nums flex items-center justify-center shadow-sm z-10">
             {badge > 99 ? "99+" : badge}
           </span>
         )}
@@ -926,13 +957,14 @@ function IconSlot({
           <button
             type="button"
             data-dock-remove="true"
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               onRemove();
             }}
             aria-label={`Remove ${title} from dock`}
             title={`Remove ${title}`}
-            className="absolute -top-1 -left-1 w-[18px] h-[18px] rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 hover:bg-rose-600 hover:text-white flex items-center justify-center shadow-md cursor-pointer z-20 transition-colors"
+            className="absolute -top-1 -left-1 w-[16px] h-[16px] rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 hover:bg-rose-600 hover:text-white flex items-center justify-center shadow-md cursor-pointer z-20 transition-colors"
           >
             <X className="w-2.5 h-2.5" strokeWidth={3} />
           </button>
@@ -942,10 +974,10 @@ function IconSlot({
       <span
         aria-hidden="true"
         className={cn(
-          "mt-1 size-1 rounded-full transition-opacity duration-150",
+          "mt-0.5 size-1 rounded-full transition-opacity duration-150",
           active
             ? "bg-neutral-800 dark:bg-neutral-200 opacity-100"
-            : "opacity-0",
+            : "opacity-0"
         )}
       />
     </motion.div>

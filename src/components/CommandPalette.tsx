@@ -22,7 +22,9 @@ import { GameItem } from '../types/game';
 import type { AppTab } from './AppSidebar';
 import { modalBackdropVariants, snappySpring } from '../utils/animations';
 import { MovingBorderFrame } from './aceternity';
+import { KbdShortcut } from './originui';
 import { scorePartialTitleMatch } from '../services/watchmodeService';
+import { isTabVisible } from '../utils/tabVisibility';
 
 interface CommandPaletteProps {
   open: boolean;
@@ -91,9 +93,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const q = query.trim().toLowerCase();
     const out: PaletteItem[] = [];
 
+    const gamesVisible = isTabVisible('games', disabledTabs);
+
     const navMatches = NAV_COMMANDS.filter(
       (n) =>
-        !disabledTabs.includes(n.id) &&
+        isTabVisible(n.id, disabledTabs) &&
         (!q || scorePartialTitleMatch(`${n.label} ${n.subtitle}`, q) > 0)
     );
     for (const n of navMatches) {
@@ -140,7 +144,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       }
     }
 
-    if (!q && recentGames.length > 0) {
+    if (!q && gamesVisible && recentGames.length > 0) {
       for (const g of recentGames.slice(0, 4)) {
         out.push({
           id: `recent-${g.id}`,
@@ -157,7 +161,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       }
     }
 
-    if (q) {
+    if (q && gamesVisible) {
       const scoredGames: Array<{ game: GameItem; score: number }> = [];
       for (let i = 0; i < games.length; i++) {
         const g = games[i];
@@ -381,20 +385,22 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               {/* Quiet footer hints with Origin UI keycaps */}
               <div className="hidden sm:flex items-center justify-between px-4 py-2.5 border-t border-[var(--border)] bg-[var(--secondary)]/35 text-[11px] text-[var(--muted-foreground)]">
                 <div className="flex items-center gap-3">
-                  <span className="inline-flex items-center gap-1">
-                    <kbd className="px-1 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] font-mono text-[10px]">↑↓</kbd>
+                  <span className="inline-flex items-center gap-1.5">
+                    <KbdShortcut keys={['↑', '↓']} />
                     <span>Move</span>
                   </span>
-                  <span className="inline-flex items-center gap-1">
-                    <kbd className="px-1 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] font-mono text-[10px]">↵</kbd>
+                  <span className="inline-flex items-center gap-1.5">
+                    <KbdShortcut keys={['↵']} />
                     <span>Open</span>
                   </span>
-                  <span className="inline-flex items-center gap-1">
-                    <kbd className="px-1 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] font-mono text-[10px]">Esc</kbd>
+                  <span className="inline-flex items-center gap-1.5">
+                    <KbdShortcut keys={['Esc']} />
                     <span>Close</span>
                   </span>
                 </div>
-                <span className="tabular-nums">{games.length.toLocaleString()} games ready</span>
+                {isTabVisible('games', disabledTabs) && (
+                  <span className="tabular-nums">{games.length.toLocaleString()} games ready</span>
+                )}
               </div>
             </MovingBorderFrame>
           </motion.div>

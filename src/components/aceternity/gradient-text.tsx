@@ -7,7 +7,7 @@ interface GradientTextProps {
   from?: string;
   via?: string;
   to?: string;
-  as?: keyof JSX.IntrinsicElements;
+  as?: React.ElementType;
 }
 
 export const GradientText: React.FC<GradientTextProps> = ({

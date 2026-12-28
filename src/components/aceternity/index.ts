@@ -27,3 +27,7 @@ export { Particles } from './particles';
 export { BlurFade } from './blur-fade';
 export { FlipCard } from './flip-card';
 export { AnimatedList } from './animated-list';
+export { GlowingEffect, type GlowingEffectProps } from './glowing-effect';
+export { AuroraBackground, type AuroraBackgroundProps } from './aurora-background';
+export { LayoutGrid, type LayoutGridCard, type LayoutGridProps } from './layout-grid';
+

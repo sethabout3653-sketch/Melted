@@ -1,5 +1,11 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
+import {
+  GENIE_RESTORE_EASE,
+  computeGenieFrame,
+  computeGenieMetrics,
+  getVisibleDockIconRect,
+} from '../utils/genieAnimation';
 import {
   Check,
   FileText,
@@ -15,6 +21,7 @@ import {
   Palette,
   RotateCcw,
   Sliders,
+  Smartphone,
   Sun,
   Tv,
   Type,
@@ -75,6 +82,8 @@ interface SystemSettingsModalProps {
   currentTab: AppTab;
   disabledTabs: AppTab[];
   onSavePreferences: (defaultTab: AppTab, disabledTabs: AppTab[]) => void;
+  mobileMode?: boolean;
+  onToggleMobileMode?: (enabled: boolean) => void;
 }
 
 const SECTION_ITEMS: {
@@ -187,6 +196,8 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
   currentTab,
   disabledTabs,
   onSavePreferences,
+  mobileMode = false,
+  onToggleMobileMode,
 }) => {
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(initialSection);
   const [searchTerm, setSearchTerm] = useState('');
@@ -204,6 +215,69 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
   const [profileSavedAt, setProfileSavedAt] = useState<number>(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const profileAvatarInputRef = useRef<HTMLInputElement | null>(null);
+  const settingsPanelRef = useRef<HTMLDivElement | null>(null);
+  const settingsGenieRafRef = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    if (!isOpen) {
+      if (settingsGenieRafRef.current !== null) {
+        cancelAnimationFrame(settingsGenieRafRef.current);
+        settingsGenieRafRef.current = null;
+      }
+      return;
+    }
+
+    const el = settingsPanelRef.current;
+    if (!el) return;
+
+    if (settingsGenieRafRef.current !== null) {
+      cancelAnimationFrame(settingsGenieRafRef.current);
+      settingsGenieRafRef.current = null;
+    }
+
+    // Clear prior inline transforms before measuring the resting rectangle
+    el.style.clipPath = 'none';
+    el.style.transform = 'translate3d(0px, 0px, 0px) scale(1, 1)';
+    el.style.opacity = '1';
+
+    const winRect = el.getBoundingClientRect();
+    const dockRect = getVisibleDockIconRect('settings');
+    const metrics = computeGenieMetrics(winRect, dockRect);
+
+    const applyFrame = (p: number) => {
+      const frame = computeGenieFrame(p, metrics);
+      el.style.clipPath = frame.clipPath;
+      el.style.transform = frame.transform;
+      el.style.opacity = frame.opacity;
+    };
+
+    const duration = 480;
+    const startTime = performance.now();
+    applyFrame(1);
+
+    const tick = (now: number) => {
+      const rawT = Math.min(1, (now - startTime) / duration);
+      const eased = GENIE_RESTORE_EASE(rawT);
+      applyFrame(1 - eased);
+      if (rawT < 1) {
+        settingsGenieRafRef.current = requestAnimationFrame(tick);
+      } else {
+        settingsGenieRafRef.current = null;
+        el.style.clipPath = 'none';
+        el.style.transform = '';
+        el.style.opacity = '';
+      }
+    };
+
+    settingsGenieRafRef.current = requestAnimationFrame(tick);
+
+    return () => {
+      if (settingsGenieRafRef.current !== null) {
+        cancelAnimationFrame(settingsGenieRafRef.current);
+        settingsGenieRafRef.current = null;
+      }
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (isOpen) {
@@ -355,18 +429,24 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
-          className="fixed inset-0 z-[500] [perspective:950px] [transform-style:preserve-3d] flex items-center justify-center p-2.5 sm:p-5 bg-black/62"
+          className="fixed inset-0 z-[500] flex items-center justify-center p-2.5 sm:p-5 bg-black/35 dark:bg-black/55 backdrop-blur-sm"
         >
           <motion.div
+            ref={settingsPanelRef}
             key="sys-settings-panel"
             role="dialog"
             aria-modal="true"
             aria-label="System Settings"
-            initial={{ opacity: 0, scale: 0.92, rotateX: 10, y: 20 }}
-            animate={{ opacity: 1, scale: 1, rotateX: 0, y: 0 }}
-            exit={{ opacity: 0, scale: 0.94, rotateX: 6, y: 12 }}
-            transition={{ type: 'spring', stiffness: 360, damping: 28, mass: 0.65 }}
-            className="relative w-full max-w-[820px] h-[min(620px,90dvh)] rounded-2xl border border-black/15 dark:border-white/[0.12] bg-[var(--background)] text-[var(--foreground)] shadow-[0_32px_90px_-18px_rgba(0,0,0,0.72)] overflow-hidden flex flex-col md:flex-row"
+            style={{
+              transformOrigin: 'center center',
+              willChange: 'transform, opacity, clip-path',
+            }}
+            exit={{
+              opacity: 0,
+              scale: 0.92,
+              transition: { duration: 0.15, ease: 'easeOut' },
+            }}
+            className="relative w-full max-w-[820px] h-[min(620px,90dvh)] rounded-2xl border border-black/15 dark:border-white/[0.12] bg-[var(--background)] text-[var(--foreground)] shadow-[0_32px_90px_-18px_rgba(0,0,0,0.45)] dark:shadow-[0_32px_90px_-18px_rgba(0,0,0,0.72)] overflow-hidden flex flex-col md:flex-row"
           >
             <BorderBeam size={160} duration={8} borderWidth={1.25} />
             {/* Classic macOS System Settings Left Sidebar */}
@@ -424,7 +504,7 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                           />
                         )}
                         <span
-                          className={`relative z-10 w-6 h-6 rounded-md flex items-center justify-center shrink-0 shadow-xs ${badgeClass}`}
+                          className={`relative z-10 w-6 h-6 rounded-full flex items-center justify-center shrink-0 shadow-xs ${badgeClass}`}
                         >
                           <Icon className="w-3.5 h-3.5" />
                         </span>
@@ -442,7 +522,7 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
             </aside>
 
             {/* Right Pane Content */}
-            <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+            <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--background)]">
               {/* Mobile Top Header & Animated Tabs */}
               <div className="md:hidden px-4 pt-3 pb-2 border-b border-[var(--border)] space-y-2.5 shrink-0">
                 <div className="flex items-center justify-between">
@@ -451,7 +531,7 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                     type="button"
                     onClick={onClose}
                     aria-label="Close Settings"
-                    className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--muted-foreground)] hover:bg-[var(--secondary)] cursor-pointer"
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--muted-foreground)] hover:bg-[var(--secondary)] cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -500,14 +580,14 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                   type="button"
                   onClick={onClose}
                   aria-label="Close Settings"
-                  className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)] transition-colors cursor-pointer"
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)] transition-colors cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
               {/* Scrollable Category Body */}
-              <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 custom-scrollbar">
+              <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 custom-scrollbar bg-[var(--background)]">
                 <AnimatePresence mode="wait" initial={false}>
                   {activeSection === 'profile' && (
                     <motion.div
@@ -675,6 +755,34 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                       transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                       className="space-y-6"
                     >
+                      {onToggleMobileMode && (
+                        <section className="space-y-2.5">
+                          <h3 className="text-xs font-semibold text-[var(--muted-foreground)]">
+                            Layout
+                          </h3>
+                          <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] px-4 py-3 flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-8 h-8 rounded-full bg-[var(--secondary)] flex items-center justify-center shrink-0">
+                                <Smartphone className="w-4 h-4 text-[var(--foreground)]" />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-[13px] font-medium text-[var(--foreground)] truncate">
+                                  Mobile mode
+                                </p>
+                                <p className="text-[11.5px] text-[var(--muted-foreground)] truncate">
+                                  Full-screen views with a bottom tab dock
+                                </p>
+                              </div>
+                            </div>
+                            <Switch
+                              checked={mobileMode}
+                              onCheckedChange={onToggleMobileMode}
+                              aria-label="Toggle mobile mode"
+                            />
+                          </div>
+                        </section>
+                      )}
+
                       <section className="space-y-2.5">
                         <h3 className="text-xs font-semibold text-[var(--muted-foreground)]">
                           Default startup app
@@ -716,7 +824,7 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                                 className="flex items-center justify-between gap-3 px-4 py-3"
                               >
                                 <div className="flex items-center gap-3 min-w-0">
-                                  <div className="w-8 h-8 rounded-lg bg-[var(--secondary)] flex items-center justify-center shrink-0">
+                                  <div className="w-8 h-8 rounded-full bg-[var(--secondary)] flex items-center justify-center shrink-0">
                                     <Icon className="w-4 h-4 text-[var(--foreground)]" />
                                   </div>
                                   <div className="min-w-0">
@@ -771,7 +879,7 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                                 : 'border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)]/50'
                             }`}
                           >
-                            <div className="w-9 h-9 rounded-lg bg-white border border-zinc-200 text-zinc-900 flex items-center justify-center shrink-0">
+                            <div className="w-9 h-9 rounded-full bg-white border border-zinc-200 text-zinc-900 flex items-center justify-center shrink-0">
                               <Sun className="w-4 h-4" />
                             </div>
                             <div className="text-left">
@@ -788,7 +896,7 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                                 : 'border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)]/50'
                             }`}
                           >
-                            <div className="w-9 h-9 rounded-lg bg-zinc-900 border border-white/10 text-white flex items-center justify-center shrink-0">
+                            <div className="w-9 h-9 rounded-full bg-zinc-900 border border-white/10 text-white flex items-center justify-center shrink-0">
                               <Moon className="w-4 h-4" />
                             </div>
                             <div className="text-left">
@@ -1195,7 +1303,7 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                                   : 'border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)]/55'
                               }`}
                             >
-                              <div className="w-9 h-9 rounded-lg bg-[var(--secondary)] flex items-center justify-center shrink-0 overflow-hidden">
+                              <div className="w-9 h-9 rounded-full bg-[var(--secondary)] flex items-center justify-center shrink-0 overflow-hidden">
                                 <img
                                   src={preset.favicon}
                                   alt=""

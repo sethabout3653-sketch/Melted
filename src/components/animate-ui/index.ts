@@ -14,3 +14,29 @@ export {
   CopyButtonIcon,
   useCopyButton,
 } from './buttons';
+export { SlidingNumber, type SlidingNumberProps } from './sliding-number';
+export {
+  MotionHighlight,
+  type MotionHighlightItem,
+  type MotionHighlightProps,
+} from './motion-highlight';
+export { CountingNumber, type CountingNumberProps } from './counting-number';
+export { RippleButton, type RippleButtonProps } from './ripple-button';
+export {
+  ConfirmHoldButton,
+  type ConfirmHoldButtonProps,
+  AsyncActionButton,
+  type AsyncActionButtonProps,
+  type AsyncButtonState,
+  SortOrderButton,
+  type SortOrderButtonProps,
+  CollapsiblePanel,
+  type CollapsiblePanelProps,
+  RatingControl,
+  type RatingControlProps,
+  ScrollToTopPill,
+  type ScrollToTopPillProps,
+  PulseRingButton,
+  type PulseRingButtonProps,
+} from './interactive-controls';
+

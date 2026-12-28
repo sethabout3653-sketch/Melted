@@ -13,11 +13,13 @@ import {
   type AppLaunchRequest,
 } from './components/MacShell';
 import { motion, AnimatePresence, MotionConfig } from 'motion/react';
-import { MagneticButton } from './components/aceternity';
 import { CategoryFilter, type GridDensity } from './components/CategoryFilter';
 import { GameCard } from './components/GameCard';
 import { HeroSpotlight } from './components/HeroSpotlight';
 import { CommandPalette } from './components/CommandPalette';
+import { MobileShell } from './components/MobileShell';
+import { MobileModePrompt } from './components/MobileModePrompt';
+import { getFirstVisibleTab, sanitizeDisabledTabs } from './utils/tabVisibility';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FrostHubLogo } from './components/FrostHubLogo';
 import { FrostHubLoadingScreen } from './components/FrostHubLoadingScreen';
@@ -34,9 +36,10 @@ import { pushDesktopNotification } from './services/desktopNotifications';
 import { VoiceAudioEngine } from './components/VoiceAudioEngine';
 import { getAllGames, getUGSGames, getCKVGames, mergeUgsGames, deduplicateAcrossLibraries } from './services/gameService';
 import { initEsrbRatingsCache, getCachedGameRating, subscribeToGameRatings } from './services/gameRatingService';
-import { getTabDirection, snappySpring } from './utils/animations';
+import { getTabDirection } from './utils/animations';
 import { Button } from './components/ui/button';
-import { AnimateUIProvider } from './components/animate-ui';
+import { AnimateUIProvider, ScrollToTopPill } from './components/animate-ui';
+import { EmptyStatePanel } from './components/cultui';
 import { useCloak } from './hooks/useCloak';
 
 import { useGlobalChat } from './hooks/useGlobalChat';
@@ -51,7 +54,7 @@ import {
   toggleGameFavorite,
 } from './services/favoritesService';
 import { GameItem, GameCategory, GameLibrarySelection } from './types/game';
-import { Search, ArrowRight, ArrowUp, Gamepad2 } from 'lucide-react';
+import { Search, ArrowRight, Gamepad2 } from 'lucide-react';
 
 import { useModerationSystem } from './services/moderationClient';
 import { CustomCursor } from './components/CustomCursor';
@@ -128,7 +131,7 @@ function MainPortalApp() {
   const [disabledTabs, setDisabledTabs] = useState<AppTab[]>(() => {
     try {
       const saved = localStorage.getItem('frosthub_disabled_tabs');
-      return saved ? JSON.parse(saved) : [];
+      return saved ? sanitizeDisabledTabs(JSON.parse(saved)) : [];
     } catch {
       return [];
     }
@@ -141,10 +144,8 @@ function MainPortalApp() {
     try {
       const savedDefault = localStorage.getItem('frosthub_default_startup_tab') as AppTab;
       const savedDisabled = localStorage.getItem('frosthub_disabled_tabs');
-      const disabled = savedDisabled ? JSON.parse(savedDisabled) : [];
-      if (savedDefault && !disabled.includes(savedDefault)) {
-        return { tab: savedDefault, direction: 1 };
-      }
+      const disabled = savedDisabled ? sanitizeDisabledTabs(JSON.parse(savedDisabled)) : [];
+      return { tab: getFirstVisibleTab(disabled, savedDefault || 'games'), direction: 1 };
     } catch {}
     return { tab: 'games', direction: 1 };
   });
@@ -160,13 +161,7 @@ function MainPortalApp() {
     });
   }, []);
 
-  const [isStartupConfigOpen, setIsStartupConfigOpen] = useState(() => {
-    try {
-      return !localStorage.getItem('frosthub_startup_configured');
-    } catch {
-      return true;
-    }
-  });
+  const [isStartupConfigOpen, setIsStartupConfigOpen] = useState(false);
   const [hasOpenedMusic, setHasOpenedMusic] = useState(false);
   const [activeMusicTrack, setActiveMusicTrack] = useState<{ title: string; artist: string } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -200,6 +195,8 @@ function MainPortalApp() {
   const [targetChatChannel, setTargetChatChannel] = useState<string | null>(null);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [windows, setWindows] = useState<OSWindow[]>([]);
+  const windowsRef = useRef<OSWindow[]>([]);
+  windowsRef.current = windows;
   const [focusedWindowId, setFocusedWindowId] = useState<string | null>(null);
   const [missionControlOpen, setMissionControlOpen] = useState(false);
   const [musicRequest, setMusicRequest] = useState<{ section: 'discover' | 'library'; nonce: number } | null>(null);
@@ -621,6 +618,16 @@ function MainPortalApp() {
     [disabledTabs, moderation.effectiveBlockedTabs]
   );
 
+  // If the user hides a tab in setup/settings, switch away if it was active
+  useEffect(() => {
+    if (disabledTabs.includes(currentTab)) {
+      const fallback = getFirstVisibleTab(effectiveNavDisabledTabs);
+      setActiveGame(null);
+      setActiveMedia(null);
+      setCurrentTab(fallback);
+    }
+  }, [disabledTabs, currentTab, effectiveNavDisabledTabs, setCurrentTab]);
+
   // If staff locks the tab a non-staff user is currently on, smoothly redirect them to the first open tab
   useEffect(() => {
     if (moderation.isModerator || moderation.isAdmin || moderation.isHeadAdmin) return;
@@ -675,6 +682,36 @@ function MainPortalApp() {
   // Multi-Device Adaptation System (Mobile, Tablet, Desktop)
   const deviceInfo = useDeviceAdaptation();
 
+  const [layoutModePref, setLayoutModePref] = useState<'mobile' | 'desktop' | null>(() => {
+    try {
+      const saved = localStorage.getItem('frosthub_layout_mode');
+      return saved === 'mobile' || saved === 'desktop' ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const isMobileMode = layoutModePref === 'mobile';
+  const showMobilePrompt =
+    layoutModePref === null &&
+    (deviceInfo.isMobile || deviceInfo.isTablet) &&
+    bootComplete &&
+    !showWelcomeOnboarding;
+
+  const setLayoutMode = useCallback((mode: 'mobile' | 'desktop') => {
+    setLayoutModePref(mode);
+    try {
+      localStorage.setItem('frosthub_layout_mode', mode);
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('mobile-mode', isMobileMode);
+    return () => {
+      document.documentElement.classList.remove('mobile-mode');
+    };
+  }, [isMobileMode]);
+
   // Sync game favorites reliably across LocalStorage, backend API, and Firestore
   useEffect(() => {
     const userId = getEffectiveUserId();
@@ -717,6 +754,7 @@ function MainPortalApp() {
       try {
         const inVoice = Boolean(globalChat.isInVideo || globalChat.activeChannel === 'video-general');
         const activeChName = globalChat.activeChannel || 'text-general';
+        const isCurrentTabOpen = windows.some((w) => w.tabs.some((t) => t.app === currentTab));
 
         let activityLabel = 'Browsing Frosted';
 
@@ -727,6 +765,8 @@ function MainPortalApp() {
           activityLabel = isTV && activeMedia.season && activeMedia.episode
             ? `Watching ${activeMedia.title} (Season ${activeMedia.season}, Episode ${activeMedia.episode})`
             : `Watching Movie: ${activeMedia.title}`;
+        } else if (!isCurrentTabOpen) {
+          activityLabel = 'On Frosted Desktop';
         } else if (currentTab === 'chat') {
           activityLabel = inVoice
             ? 'In General Voice'
@@ -767,7 +807,7 @@ function MainPortalApp() {
     }, 800);
 
     return () => window.clearTimeout(timer);
-  }, [currentTab, activeGame, activeMedia, activeMusicTrack, searchQuery, selectedCategory, showFavoritesOnly, allGames.length, globalChat.isInVideo, globalChat.activeChannel]);
+  }, [currentTab, windows, activeGame, activeMedia, activeMusicTrack, searchQuery, selectedCategory, showFavoritesOnly, allGames.length, globalChat.isInVideo, globalChat.activeChannel]);
 
   const libraryBuckets = useMemo(() => {
     const gnMath = allGames.filter((g) => g.library === 'gn-math');
@@ -1191,19 +1231,41 @@ function MainPortalApp() {
   }, [setCurrentTab]);
 
   const closeWindow = useCallback((windowId: string) => {
-    setWindows((prev) => {
-      const next = prev.filter((w) => w.id !== windowId);
-      const topVisible = next
-        .filter((w) => !w.minimized)
-        .sort((a, b) => b.zIndex - a.zIndex)[0];
-      setFocusedWindowId(topVisible?.id || null);
-      if (topVisible) {
-        const t = topVisible.tabs.find((x) => x.id === topVisible.activeTabId);
-        if (t) setCurrentTab(t.app);
+    const currentWins = windowsRef.current;
+    const closedWin = currentWins.find((w) => w.id === windowId);
+    const remaining = currentWins.filter((w) => w.id !== windowId);
+
+    if (closedWin) {
+      const remainingApps = new Set(remaining.flatMap((w) => w.tabs.map((t) => t.app)));
+      for (const closedTab of closedWin.tabs) {
+        if (remainingApps.has(closedTab.app)) continue;
+        if (closedTab.app === 'music') {
+          setActiveMusicTrack(null);
+        } else if (closedTab.app === 'movies') {
+          setActiveMedia(null);
+        } else if (closedTab.app === 'games') {
+          setActiveGame(null);
+        } else if (closedTab.app === 'chat') {
+          if (globalChat.isInVideo) {
+            globalChat.stopVoiceChannel();
+          }
+          if (globalChat.activeChannel === 'video-general') {
+            globalChat.setActiveChannel('text-general');
+          }
+        }
       }
-      return next;
-    });
-  }, [setCurrentTab]);
+    }
+
+    const topVisible = remaining
+      .filter((w) => !w.minimized)
+      .sort((a, b) => b.zIndex - a.zIndex)[0];
+    setWindows(remaining);
+    setFocusedWindowId(topVisible?.id || null);
+    if (topVisible) {
+      const t = topVisible.tabs.find((x) => x.id === topVisible.activeTabId);
+      if (t) setCurrentTab(t.app);
+    }
+  }, [setCurrentTab, globalChat]);
 
   const toggleMaximizeWindow = useCallback((windowId: string) => {
     setWindows((prev) =>
@@ -1224,7 +1286,16 @@ function MainPortalApp() {
   const closeAllWindows = useCallback(() => {
     setWindows([]);
     setFocusedWindowId(null);
-  }, []);
+    setActiveMusicTrack(null);
+    setActiveMedia(null);
+    setActiveGame(null);
+    if (globalChat.isInVideo) {
+      globalChat.stopVoiceChannel();
+    }
+    if (globalChat.activeChannel === 'video-general') {
+      globalChat.setActiveChannel('text-general');
+    }
+  }, [globalChat]);
 
   const tileWindows = useCallback(() => {
     setWindows((prev) => {
@@ -1589,6 +1660,411 @@ function MainPortalApp() {
     ]
   );
 
+  const renderAppViewContent = (app: AppTab, tabVisibleOnScreen: boolean) => {
+    if (app === 'chat') {
+      return (
+        <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full">
+          <ChatView
+            globalChat={globalChat}
+            initialChannel={targetChatChannel}
+            canModerate={moderation.isModerator || moderation.isAdmin || moderation.isHeadAdmin}
+            modState={moderation.modState}
+          />
+        </div>
+      );
+    }
+    if (app === 'assistant') {
+      return (
+        <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
+          <AssistantView onNavigateTab={(next) => openAppWindow({ app: next })} />
+        </div>
+      );
+    }
+    if (app === 'mod' && (moderation.isModerator || moderation.isAdmin || moderation.isHeadAdmin)) {
+      return (
+        <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
+          <ModPanelView
+            isHeadAdmin={moderation.isHeadAdmin}
+            isAdmin={moderation.isAdmin}
+            currentUserId={globalChat.currentUser.id}
+            currentUsername={frostedAccount?.username || globalChat.currentUser.username}
+            userRank={moderation.userRank}
+            privileges={moderation.privileges}
+            modState={moderation.modState}
+            onlineUsers={globalChat.users}
+            onOpenRanksTab={() => openAppWindow({ app: 'ranks' })}
+            onRefresh={moderation.refreshModState}
+            onSendAnnouncement={moderation.sendAnnouncement}
+            onClearPinnedAnnouncement={moderation.clearPinnedAnnouncement}
+            onStartVote={moderation.startVote}
+            onEndVote={moderation.endVote}
+            onKickUser={moderation.kickUser}
+            onBanUser={moderation.banUser}
+            onUnbanUser={moderation.unbanUser}
+            onMuteUser={moderation.muteUser}
+            onUnmuteUser={moderation.unmuteUser}
+            onVoiceAction={moderation.voiceAction}
+            onRedirectUsers={moderation.redirectUsers}
+            onUpdateChatControls={moderation.updateChatControls}
+            onUpdateTabFilters={moderation.updateTabFilters}
+            onManageModerator={moderation.manageModerator}
+            onUpdatePrivileges={moderation.updateModeratorPrivileges}
+            onAdminAction={moderation.runAdminAction}
+          />
+        </div>
+      );
+    }
+    if (app === 'ranks' && (moderation.isAdmin || moderation.isHeadAdmin)) {
+      return (
+        <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
+          <RankStudioView
+            isHeadAdmin={moderation.isHeadAdmin}
+            isAdmin={moderation.isAdmin}
+            currentUserId={globalChat.currentUser.id}
+            currentUsername={frostedAccount?.username || globalChat.currentUser.username}
+            modState={moderation.modState}
+            onlineUsers={globalChat.users}
+            onRefresh={moderation.refreshModState}
+            onSetUserRank={moderation.setUserRank}
+          />
+        </div>
+      );
+    }
+    if (app === 'movies') {
+      return (
+        <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
+          <MovieView
+            onActiveMediaChange={setActiveMedia}
+            prerollsEnabled={moderation.modState.prerollsEnabled !== false}
+          />
+        </div>
+      );
+    }
+    if (app === 'tv') {
+      return (
+        <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full">
+          <LiveTVView />
+        </div>
+      );
+    }
+    if (app === 'music') {
+      return (
+        <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
+          <MusicView
+            isActive={tabVisibleOnScreen}
+            onReturnToMusic={() => openAppWindow({ app: 'music' })}
+            onActiveTrackChange={setActiveMusicTrack}
+            requestedSection={musicRequest}
+            onSectionChange={handleMusicSectionChange}
+          />
+        </div>
+      );
+    }
+    if (app === 'files') {
+      return (
+        <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
+          <FileExplorerView
+            requestedLocation={filesRequest}
+            onOpenInNotepad={(entryId) => {
+              setNotepadRequest({ entryId, nonce: Date.now() + Math.random() });
+              openAppWindow({ app: 'notepad' });
+            }}
+          />
+        </div>
+      );
+    }
+    if (app === 'notepad') {
+      return (
+        <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
+          <NotepadView requestedFile={notepadRequest} />
+        </div>
+      );
+    }
+    if (app === 'games') {
+      return (
+        <main
+          ref={gamesScrollRef}
+          onScroll={(e) => {
+            const top = (e.currentTarget as HTMLElement).scrollTop;
+            if (top > 480 && !showBackToTop) setShowBackToTop(true);
+            else if (top < 360 && showBackToTop) setShowBackToTop(false);
+          }}
+          className="absolute inset-0 w-full h-full overflow-y-auto"
+        >
+          {/* Clean sticky single-row workspace bar (solid surface = zero scroll blur lag) */}
+          <div className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--background)] px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
+            <div className="flex items-baseline gap-2.5 min-w-0">
+              <h1 className="text-base sm:text-lg font-semibold tracking-tight text-[var(--foreground)] truncate">
+                {showFavoritesOnly
+                  ? 'Saved games'
+                  : searchQuery
+                    ? 'Search results'
+                    : selectedCategory === 'All'
+                      ? greetingLabel
+                      : selectedCategory}
+              </h1>
+              <span className="hidden sm:inline text-xs text-[var(--muted-foreground)] tabular-nums shrink-0">
+                {filteredGames.length.toLocaleString()} {filteredGames.length === 1 ? 'game' : 'games'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="hidden sm:block">
+                <GamesToolbar
+                  searchQuery={searchQuery}
+                  onSearchChange={setSearchQuery}
+                  selectedLibrary={selectedLibrary}
+                  onSelectLibrary={handleSelectLibrary}
+                  showFavoritesOnly={showFavoritesOnly}
+                  onToggleFavoritesOnly={handleToggleFavoritesOnly}
+                  savedCount={savedGames.length}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-12 pt-5">
+            {/* Mobile inline search, saved games & library toolbar */}
+            <div className="sm:hidden mb-4">
+              <GamesToolbar
+                searchQuery={searchQuery}
+                onSearchChange={setSearchQuery}
+                selectedLibrary={selectedLibrary}
+                onSelectLibrary={handleSelectLibrary}
+                showFavoritesOnly={showFavoritesOnly}
+                onToggleFavoritesOnly={handleToggleFavoritesOnly}
+                savedCount={savedGames.length}
+              />
+            </div>
+
+            {/* Clean single-banner Hero Spotlight */}
+            {!showFavoritesOnly && !searchQuery && (selectedCategory === 'All' || selectedCategory === 'Featured') && filteredGames.length > 0 && (
+              <HeroSpotlight
+                featuredGames={filteredGames.slice(0, 5)}
+                onPlay={handlePlayGame}
+              />
+            )}
+
+            {/* Jump back in (Recently Played) shelf */}
+            {!showFavoritesOnly && !searchQuery && selectedCategory === 'All' && recentGames.length > 0 && (
+              <section aria-label="Jump back in" className="mb-8 space-y-3">
+                <div className="flex items-baseline justify-between gap-3">
+                  <h2 className="text-base sm:text-lg font-semibold tracking-tight text-zinc-950 dark:text-white">
+                    Jump back in
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={handleClearRecentGames}
+                    className="text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
+                <div className="flex items-stretch gap-3 overflow-x-auto scrollbar-none pb-1 -mx-1 px-1">
+                  {recentGames.slice(0, 10).map((game) => {
+                    const thumb = game.resolvedCover || game.fallbackCover || game.localCover || game.cover;
+                    return (
+                      <button
+                        key={`recent-${game.id}`}
+                        type="button"
+                        onClick={() => handlePlayGame(game)}
+                        className="group press shrink-0 w-[210px] sm:w-[228px] flex items-center gap-3 p-2 pr-3 rounded-lg bg-[var(--card)] hover:bg-[var(--secondary)] border border-[var(--border)] hover:border-[var(--brand-blue)]/40 hover:-translate-y-0.5 transition-[background-color,border-color,transform] duration-150 ease-out cursor-pointer text-left"
+                      >
+                        <div className="w-14 h-11 rounded-md overflow-hidden bg-zinc-200 dark:bg-zinc-900 shrink-0">
+                          {thumb ? (
+                            <img
+                              src={thumb}
+                              alt={game.name}
+                              loading="lazy"
+                              decoding="async"
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover transition-transform duration-150 group-hover:scale-[1.04]"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-zinc-400">
+                              <Gamepad2 className="w-4 h-4" />
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[13px] font-medium text-zinc-900 dark:text-white truncate group-hover:text-[var(--brand-blue)] transition-colors">
+                            {game.name}
+                          </p>
+                          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                            {game.category || 'Recent'}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* Saved by you shelf */}
+            {!searchQuery && selectedCategory === 'All' && savedGames.length > 0 && (
+              <section aria-label="Saved games" className="mb-8 space-y-3">
+                <div className="flex items-baseline justify-between gap-3">
+                  <h2 className="text-base sm:text-lg font-semibold tracking-tight text-zinc-950 dark:text-white">
+                    Saved by you
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectCategory('Favorites')}
+                    className="text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors cursor-pointer"
+                  >
+                    View all
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-x-4 gap-y-5">
+                  {savedGames.slice(0, 6).map((game, i) => (
+                    <GameCard
+                      key={`saved-${game.id}`}
+                      game={game}
+                      index={i}
+                      onPlay={handlePlayGame}
+                      onToggleFavorite={handleToggleFavorite}
+                      onContextMenu={handleGameCardContextMenu}
+                      isFavorite={true}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Categories, Sorting & Grid Density */}
+            <div ref={categoryBarRef} className="mb-7 sm:mb-8">
+              <CategoryFilter
+                selectedCategory={selectedCategory}
+                onSelectCategory={handleSelectCategory}
+                sortBy={sortBy}
+                onSortChange={handleSortChange}
+                onReshuffle={handleReshuffle}
+                categoryCounts={categoryCounts}
+                density={gridDensity}
+                onDensityChange={setGridDensity}
+              />
+            </div>
+
+            {/* Search status */}
+            {searchQuery && (
+              <div className="mb-5 flex items-center justify-between gap-3 py-2 border-b border-[var(--border)]">
+                <div className="flex items-center gap-2 text-sm text-[var(--muted-foreground)]">
+                  <Search className="w-4 h-4 text-[var(--brand-blue)] shrink-0" />
+                  <span>
+                    <strong className="font-semibold text-[var(--foreground)] tabular-nums">
+                      {filteredGames.length.toLocaleString()}
+                    </strong>{' '}
+                    {filteredGames.length === 1 ? 'game' : 'games'} matching &ldquo;{searchQuery}&rdquo;
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer px-2.5 py-1 rounded-lg hover:bg-[var(--secondary)] transition-colors shrink-0"
+                >
+                  Clear search
+                </button>
+              </div>
+            )}
+
+            {/* Empty State */}
+            {filteredGames.length === 0 ? (
+              <div className="py-12 max-w-md mx-auto">
+                <EmptyStatePanel
+                  icon={Gamepad2}
+                  title={showFavoritesOnly ? 'No saved games yet' : 'No matching games'}
+                  description={
+                    showFavoritesOnly
+                      ? 'Tap the heart on any game to keep it right here.'
+                      : searchQuery
+                        ? `Nothing matched "${searchQuery}". Try another title or browse the full catalog.`
+                        : 'Try another category or switch libraries.'
+                  }
+                  actionLabel={`Browse all ${libraryGames.length} games`}
+                  onAction={() => {
+                    setSearchQuery('');
+                    setSelectedCategory('All');
+                    setShowFavoritesOnly(false);
+                  }}
+                />
+              </div>
+            ) : (
+              /* Game Grid — supports Comfortable & Compact densities */
+              <div
+                className={
+                  gridDensity === 'compact'
+                    ? 'grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8 gap-x-3 gap-y-5'
+                    : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-x-4 gap-y-7 sm:gap-x-5 sm:gap-y-8'
+                }
+              >
+                {visibleGames.map((game, index) => (
+                  <GameCard
+                    key={game.id}
+                    game={game}
+                    index={index}
+                    onPlay={handlePlayGame}
+                    onToggleFavorite={handleToggleFavorite}
+                    onContextMenu={handleGameCardContextMenu}
+                    isFavorite={favoriteSet.has(game.id)}
+                  />
+                ))}
+              </div>
+            )}
+
+            {/* Load More Pagination & Auto-Scroll Sentinel */}
+            {hasMore && (
+              <div ref={loadMoreSentinelRef} className="mt-10 flex flex-wrap items-center justify-center gap-2.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() =>
+                    setVisibleCount((prev) =>
+                      Math.min(filteredGames.length, prev + (IS_PERF_LITE ? 32 : 72))
+                    )
+                  }
+                  className="h-9 px-5 rounded-lg text-sm"
+                >
+                  <span>Load more</span>
+                  <span className="text-xs text-[var(--muted-foreground)] tabular-nums">
+                    {visibleCount} / {filteredGames.length}
+                  </span>
+                  <ArrowRight className="w-4 h-4 text-[var(--muted-foreground)]" />
+                </Button>
+                {!IS_PERF_LITE && (
+                  <Button
+                    type="button"
+                    onClick={() => setVisibleCount(filteredGames.length)}
+                    className="h-9 px-5 rounded-lg text-sm"
+                  >
+                    Show all
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Minimal Footer */}
+          <footer className="mt-8 border-t border-[var(--border)] py-6 pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-6">
+            <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8">
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[var(--muted-foreground)]">
+                <button
+                  type="button"
+                  onClick={handleGoHome}
+                  className="flex items-center gap-2 cursor-pointer opacity-80 hover:opacity-100 transition-opacity"
+                >
+                  <FrostHubLogo size="sm" />
+                </button>
+                <div>&copy; {new Date().getFullYear()} Frosted</div>
+              </div>
+            </div>
+          </footer>
+        </main>
+      );
+    }
+    return null;
+  };
+
   return (
       <AnimateUIProvider tempo={1}>
       <MotionConfig reducedMotion="user">
@@ -1607,21 +2083,87 @@ function MainPortalApp() {
         initialDefaultTab={currentTab}
         initialDisabledTabs={disabledTabs}
         onSaveTabs={(newDefault, newDisabled) => {
-          setDisabledTabs(newDisabled);
+          const cleanDisabled = sanitizeDisabledTabs(newDisabled);
+          const safeDefault = getFirstVisibleTab(cleanDisabled, newDefault);
+          setDisabledTabs(cleanDisabled);
           try {
             localStorage.setItem('frosthub_startup_configured', 'true');
-            localStorage.setItem('frosthub_default_startup_tab', newDefault);
-            localStorage.setItem('frosthub_disabled_tabs', JSON.stringify(newDisabled));
+            localStorage.setItem('frosthub_default_startup_tab', safeDefault);
+            localStorage.setItem('frosthub_disabled_tabs', JSON.stringify(cleanDisabled));
           } catch {}
-          setCurrentTab(newDisabled.includes(newDefault) ? 'games' : newDefault);
+          setCurrentTab(safeDefault);
           setIsStartupConfigOpen(false);
         }}
         onComplete={(session) => {
           if (session) setFrostedAccount(session);
+          try {
+            localStorage.setItem('frosthub_startup_configured', 'true');
+          } catch {}
           setShowWelcomeOnboarding(false);
         }}
       />
       <AppCanvasBackground themeConfig={themeConfig} isDark={theme === 'dark'} />
+      {isMobileMode ? (
+        <div className="relative z-10 h-[100dvh] max-h-[100dvh] overflow-hidden font-sans selection:bg-[var(--brand-blue)] selection:text-white">
+          <MobileShell
+            currentTab={currentTab}
+            disabledTabs={effectiveNavDisabledTabs}
+            theme={theme}
+            isModerator={moderation.isModerator}
+            isAdmin={moderation.isAdmin}
+            isHeadAdmin={moderation.isHeadAdmin}
+            activeMusicTrack={activeMusicTrack}
+            onlineCount={globalChat.users?.length || 0}
+            onSelectTab={(tab) => {
+              if (!canOpenTab(tab)) return;
+              setCurrentTab(tab);
+            }}
+            onOpenSearch={() => setIsCommandOpen(true)}
+            onToggleTheme={toggleTheme}
+            onOpenSettings={() => {
+              setSettingsInitialSection('general');
+              setIsStartupConfigOpen(true);
+            }}
+            onSwitchToDesktop={() => {
+              setLayoutMode('desktop');
+              openAppWindow({ app: currentTab });
+            }}
+            renderContent={(app) => (
+              <ErrorBoundary
+                resetKey={app}
+                fallback={() => (
+                  <div className="flex-1 h-full flex flex-col items-center justify-center p-8 text-center space-y-4">
+                    <h2 className="text-lg font-semibold text-zinc-900 dark:text-white">
+                      This view ran into an issue
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setCurrentTab(getFirstVisibleTab(effectiveNavDisabledTabs))}
+                      className="press px-5 h-10 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 text-sm font-semibold cursor-pointer"
+                    >
+                      Go back
+                    </button>
+                  </div>
+                )}
+              >
+                {renderAppViewContent(app, true)}
+              </ErrorBoundary>
+            )}
+          />
+          <AnimatePresence>
+            {activeGame && (
+              <ErrorBoundary key={activeGame.id} fallback={() => null} onError={handleCloseGame}>
+                <GamePlayer
+                  game={activeGame}
+                  onClose={handleCloseGame}
+                  isFavorite={favorites.includes(activeGame.id)}
+                  onToggleFavorite={handleToggleFavorite}
+                />
+              </ErrorBoundary>
+            )}
+          </AnimatePresence>
+        </div>
+      ) : (
       <div
         onContextMenu={handleGlobalContextMenu}
         className="relative z-10 text-[var(--foreground)] flex flex-col font-sans selection:bg-[var(--brand-blue)] selection:text-white overflow-hidden bg-transparent h-[100dvh] max-h-[100dvh]"
@@ -1775,394 +2317,7 @@ function MainPortalApp() {
                           </div>
                         )}
                       >
-      {tab.app === 'chat' ? (
-          <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full">
-            <ChatView
-              globalChat={globalChat}
-              initialChannel={targetChatChannel}
-              canModerate={moderation.isModerator || moderation.isAdmin || moderation.isHeadAdmin}
-            />
-          </div>
-        ) : tab.app === 'assistant' ? (
-          <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
-            <AssistantView onNavigateTab={(next) => openAppWindow({ app: next })} />
-          </div>
-        ) : tab.app === 'mod' && (moderation.isModerator || moderation.isAdmin || moderation.isHeadAdmin) ? (
-          <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
-            <ModPanelView
-              isHeadAdmin={moderation.isHeadAdmin}
-              isAdmin={moderation.isAdmin}
-              currentUserId={globalChat.currentUser.id}
-              currentUsername={frostedAccount?.username || globalChat.currentUser.username}
-              userRank={moderation.userRank}
-              privileges={moderation.privileges}
-              modState={moderation.modState}
-              onlineUsers={globalChat.users}
-              onOpenRanksTab={() => openAppWindow({ app: 'ranks' })}
-              onRefresh={moderation.refreshModState}
-              onSendAnnouncement={moderation.sendAnnouncement}
-              onClearPinnedAnnouncement={moderation.clearPinnedAnnouncement}
-              onStartVote={moderation.startVote}
-              onEndVote={moderation.endVote}
-              onKickUser={moderation.kickUser}
-              onBanUser={moderation.banUser}
-              onUnbanUser={moderation.unbanUser}
-              onMuteUser={moderation.muteUser}
-              onUnmuteUser={moderation.unmuteUser}
-              onVoiceAction={moderation.voiceAction}
-              onRedirectUsers={moderation.redirectUsers}
-              onUpdateChatControls={moderation.updateChatControls}
-              onUpdateTabFilters={moderation.updateTabFilters}
-              onManageModerator={moderation.manageModerator}
-              onUpdatePrivileges={moderation.updateModeratorPrivileges}
-              onAdminAction={moderation.runAdminAction}
-            />
-          </div>
-        ) : tab.app === 'ranks' && (moderation.isAdmin || moderation.isHeadAdmin) ? (
-          <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
-            <RankStudioView
-              isHeadAdmin={moderation.isHeadAdmin}
-              isAdmin={moderation.isAdmin}
-              currentUserId={globalChat.currentUser.id}
-              currentUsername={frostedAccount?.username || globalChat.currentUser.username}
-              modState={moderation.modState}
-              onlineUsers={globalChat.users}
-              onRefresh={moderation.refreshModState}
-              onSetUserRank={moderation.setUserRank}
-            />
-          </div>
-        ) : tab.app === 'movies' ? (
-          <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
-            <MovieView
-              onActiveMediaChange={setActiveMedia}
-              prerollsEnabled={moderation.modState.prerollsEnabled !== false}
-            />
-          </div>
-        ) : tab.app === 'tv' ? (
-          <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full">
-            <LiveTVView />
-          </div>
-        ) : tab.app === 'music' ? (
-          <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
-            <MusicView
-              isActive={tabVisibleOnScreen}
-              onReturnToMusic={() => openAppWindow({ app: 'music' })}
-              onActiveTrackChange={setActiveMusicTrack}
-              requestedSection={musicRequest}
-              onSectionChange={handleMusicSectionChange}
-            />
-          </div>
-        ) : tab.app === 'files' ? (
-          <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
-            <FileExplorerView
-              requestedLocation={filesRequest}
-              onOpenInNotepad={(entryId) => {
-                setNotepadRequest({ entryId, nonce: Date.now() + Math.random() });
-                openAppWindow({ app: 'notepad' });
-              }}
-            />
-          </div>
-        ) : tab.app === 'notepad' ? (
-          <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
-            <NotepadView requestedFile={notepadRequest} />
-          </div>
-        ) : tab.app === 'games' ? (
-          <main
-            ref={gamesScrollRef}
-            onScroll={(e) => {
-              const top = (e.currentTarget as HTMLElement).scrollTop;
-              if (top > 480 && !showBackToTop) setShowBackToTop(true);
-              else if (top < 360 && showBackToTop) setShowBackToTop(false);
-            }}
-            className="absolute inset-0 w-full h-full overflow-y-auto"
-          >
-            {/* Clean sticky single-row workspace bar (solid surface = zero scroll blur lag) */}
-            <div className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--background)] px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
-              <div className="flex items-baseline gap-2.5 min-w-0">
-                <h1 className="text-base sm:text-lg font-semibold tracking-tight text-[var(--foreground)] truncate">
-                  {showFavoritesOnly
-                    ? 'Saved games'
-                    : searchQuery
-                      ? 'Search results'
-                      : selectedCategory === 'All'
-                        ? greetingLabel
-                        : selectedCategory}
-                </h1>
-                <span className="hidden sm:inline text-xs text-[var(--muted-foreground)] tabular-nums shrink-0">
-                  {filteredGames.length.toLocaleString()} {filteredGames.length === 1 ? 'game' : 'games'}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <div className="hidden sm:block">
-                  <GamesToolbar
-                    searchQuery={searchQuery}
-                    onSearchChange={setSearchQuery}
-                    selectedLibrary={selectedLibrary}
-                    onSelectLibrary={handleSelectLibrary}
-                    showFavoritesOnly={showFavoritesOnly}
-                    onToggleFavoritesOnly={handleToggleFavoritesOnly}
-                    savedCount={savedGames.length}
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-12 pt-5">
-            {/* Mobile inline search, saved games & library toolbar */}
-            <div className="sm:hidden mb-4">
-              <GamesToolbar
-                searchQuery={searchQuery}
-                onSearchChange={setSearchQuery}
-                selectedLibrary={selectedLibrary}
-                onSelectLibrary={handleSelectLibrary}
-                showFavoritesOnly={showFavoritesOnly}
-                onToggleFavoritesOnly={handleToggleFavoritesOnly}
-                savedCount={savedGames.length}
-              />
-            </div>
-
-            {/* Clean single-banner Hero Spotlight */}
-            {!showFavoritesOnly && !searchQuery && (selectedCategory === 'All' || selectedCategory === 'Featured') && filteredGames.length > 0 && (
-              <HeroSpotlight
-                featuredGames={filteredGames.slice(0, 5)}
-                onPlay={handlePlayGame}
-              />
-            )}
-
-            {/* Jump back in (Recently Played) shelf */}
-            {!showFavoritesOnly && !searchQuery && selectedCategory === 'All' && recentGames.length > 0 && (
-              <section aria-label="Jump back in" className="mb-8 space-y-3">
-                <div className="flex items-baseline justify-between gap-3">
-                  <h2 className="text-base sm:text-lg font-semibold tracking-tight text-zinc-950 dark:text-white">
-                    Jump back in
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={handleClearRecentGames}
-                    className="text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors cursor-pointer"
-                  >
-                    Clear
-                  </button>
-                </div>
-                <div className="flex items-stretch gap-3 overflow-x-auto scrollbar-none pb-1 -mx-1 px-1">
-                  {recentGames.slice(0, 10).map((game) => {
-                    const thumb = game.resolvedCover || game.fallbackCover || game.localCover || game.cover;
-                    return (
-                      <button
-                        key={`recent-${game.id}`}
-                        type="button"
-                        onClick={() => handlePlayGame(game)}
-                        className="group press shrink-0 w-[210px] sm:w-[228px] flex items-center gap-3 p-2 pr-3 rounded-lg bg-[var(--card)] hover:bg-[var(--secondary)] border border-[var(--border)] hover:border-[var(--brand-blue)]/40 hover:-translate-y-0.5 transition-[background-color,border-color,transform] duration-150 ease-out cursor-pointer text-left"
-                      >
-                        <div className="w-14 h-11 rounded-md overflow-hidden bg-zinc-200 dark:bg-zinc-900 shrink-0">
-                          {thumb ? (
-                            <img
-                              src={thumb}
-                              alt={game.name}
-                              loading="lazy"
-                              decoding="async"
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover transition-transform duration-150 group-hover:scale-[1.04]"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-zinc-400">
-                              <Gamepad2 className="w-4 h-4" />
-                            </div>
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-[13px] font-medium text-zinc-900 dark:text-white truncate group-hover:text-[var(--brand-blue)] transition-colors">
-                            {game.name}
-                          </p>
-                          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
-                            {game.category || 'Recent'}
-                          </p>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
-
-            {/* Saved by you shelf */}
-            {!searchQuery && selectedCategory === 'All' && savedGames.length > 0 && (
-              <section aria-label="Saved games" className="mb-8 space-y-3">
-                <div className="flex items-baseline justify-between gap-3">
-                  <h2 className="text-base sm:text-lg font-semibold tracking-tight text-zinc-950 dark:text-white">
-                    Saved by you
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectCategory('Favorites')}
-                    className="text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors cursor-pointer"
-                  >
-                    View all
-                  </button>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-x-4 gap-y-5">
-                  {savedGames.slice(0, 6).map((game, i) => (
-                    <GameCard
-                      key={`saved-${game.id}`}
-                      game={game}
-                      index={i}
-                      onPlay={handlePlayGame}
-                      onToggleFavorite={handleToggleFavorite}
-                      onContextMenu={handleGameCardContextMenu}
-                      isFavorite={true}
-                    />
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Categories, Sorting & Grid Density */}
-            <div ref={categoryBarRef} className="mb-7 sm:mb-8">
-              <CategoryFilter
-                selectedCategory={selectedCategory}
-                onSelectCategory={handleSelectCategory}
-                sortBy={sortBy}
-                onSortChange={handleSortChange}
-                onReshuffle={handleReshuffle}
-                categoryCounts={categoryCounts}
-                density={gridDensity}
-                onDensityChange={setGridDensity}
-              />
-            </div>
-
-            {/* Search status */}
-            {searchQuery && (
-              <div className="mb-5 flex items-center justify-between gap-3 py-2 border-b border-[var(--border)]">
-                <div className="flex items-center gap-2 text-sm text-[var(--muted-foreground)]">
-                  <Search className="w-4 h-4 text-[var(--brand-blue)] shrink-0" />
-                  <span>
-                    <strong className="font-semibold text-[var(--foreground)] tabular-nums">
-                      {filteredGames.length.toLocaleString()}
-                    </strong>{' '}
-                    {filteredGames.length === 1 ? 'game' : 'games'} matching &ldquo;{searchQuery}&rdquo;
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer px-2.5 py-1 rounded-lg hover:bg-[var(--secondary)] transition-colors shrink-0"
-                >
-                  Clear search
-                </button>
-              </div>
-            )}
-
-            {/* Empty State */}
-            {filteredGames.length === 0 ? (
-              <motion.div
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                className="py-20 text-center max-w-md mx-auto space-y-4"
-              >
-                <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-white/[0.06] text-slate-400 dark:text-slate-400 flex items-center justify-center mx-auto">
-                  <Gamepad2 className="w-6 h-6" />
-                </div>
-                <div className="space-y-1.5">
-                  <h3 className="text-lg font-semibold text-slate-900 dark:text-white">
-                    {showFavoritesOnly ? 'No saved games yet' : 'No matching games'}
-                  </h3>
-                  <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                    {showFavoritesOnly
-                      ? 'Tap the heart on any game to keep it right here.'
-                      : searchQuery
-                        ? `Nothing matched "${searchQuery}". Try another title or browse the full catalog.`
-                        : 'Try another category or switch libraries.'}
-                  </p>
-                </div>
-                <div className="pt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setSelectedCategory('All');
-                      setShowFavoritesOnly(false);
-                    }}
-                    className="press px-5 py-2.5 text-sm font-semibold rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-950 transition-colors cursor-pointer"
-                  >
-                    Browse all {libraryGames.length} games
-                  </button>
-                </div>
-              </motion.div>
-            ) : (
-              /* Game Grid — supports Comfortable & Compact densities */
-              <div
-                className={
-                  gridDensity === 'compact'
-                    ? 'grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8 gap-x-3 gap-y-5'
-                    : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-x-4 gap-y-7 sm:gap-x-5 sm:gap-y-8'
-                }
-              >
-                {visibleGames.map((game, index) => (
-                  <GameCard
-                    key={game.id}
-                    game={game}
-                    index={index}
-                    onPlay={handlePlayGame}
-                    onToggleFavorite={handleToggleFavorite}
-                    onContextMenu={handleGameCardContextMenu}
-                    isFavorite={favoriteSet.has(game.id)}
-                  />
-                ))}
-              </div>
-            )}
-
-            {/* Load More Pagination & Auto-Scroll Sentinel */}
-            {hasMore && (
-              <div ref={loadMoreSentinelRef} className="mt-10 flex flex-wrap items-center justify-center gap-2.5">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() =>
-                    setVisibleCount((prev) =>
-                      Math.min(filteredGames.length, prev + (IS_PERF_LITE ? 32 : 72))
-                    )
-                  }
-                  className="h-9 px-5 rounded-lg text-sm"
-                >
-                  <span>Load more</span>
-                  <span className="text-xs text-[var(--muted-foreground)] tabular-nums">
-                    {visibleCount} / {filteredGames.length}
-                  </span>
-                  <ArrowRight className="w-4 h-4 text-[var(--muted-foreground)]" />
-                </Button>
-                {!IS_PERF_LITE && (
-                  <Button
-                    type="button"
-                    onClick={() => setVisibleCount(filteredGames.length)}
-                    className="h-9 px-5 rounded-lg text-sm"
-                  >
-                    Show all
-                  </Button>
-                )}
-              </div>
-            )}
-
-            </div>
-
-            {/* Minimal Footer */}
-            <footer className="mt-8 border-t border-[var(--border)] py-6 pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-6">
-              <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8">
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[var(--muted-foreground)]">
-                  <button
-                    type="button"
-                    onClick={handleGoHome}
-                    className="flex items-center gap-2 cursor-pointer opacity-80 hover:opacity-100 transition-opacity"
-                  >
-                    <FrostHubLogo size="sm" />
-                  </button>
-                  <div>&copy; {new Date().getFullYear()} Frosted</div>
-                </div>
-              </div>
-            </footer>
-          </main>
-        ) : null}
+                        {renderAppViewContent(tab.app, tabVisibleOnScreen)}
                       </ErrorBoundary>
                     </motion.div>
                   );
@@ -2172,25 +2327,12 @@ function MainPortalApp() {
           </AnimatePresence>
         </div>
 
-      {/* Floating Back to Top pill (phantom.lol clean) */}
-      <AnimatePresence>
-        {windowOpen && !windowMinimized && currentTab === 'games' && showBackToTop && !activeGame && (
-          <MagneticButton
-            key="back-to-top-btn"
-            type="button"
-            initial={{ opacity: 0, y: 14, scale: 0.9 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.9 }}
-            transition={snappySpring}
-            onClick={() => gamesScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
-            aria-label="Back to top"
-            title="Back to top"
-            className="press frost-bar fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] lg:bottom-6 right-4 sm:right-6 z-[400] h-10 w-10 rounded-full border border-black/[0.08] dark:border-white/[0.12] text-zinc-800 dark:text-white flex items-center justify-center shadow-lg hover:scale-105 transition-transform"
-          >
-            <ArrowUp className="w-4 h-4" />
-          </MagneticButton>
-        )}
-      </AnimatePresence>
+      {/* Floating Back to Top pill */}
+      <ScrollToTopPill
+        visible={Boolean(windowOpen && !windowMinimized && currentTab === 'games' && showBackToTop && !activeGame)}
+        onClick={() => gamesScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+        className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] lg:bottom-6 right-4 sm:right-6 z-[400]"
+      />
 
       {/* Game Player Modal */}
       <AnimatePresence>
@@ -2252,7 +2394,10 @@ function MainPortalApp() {
         onShowDesktop={showDesktop}
       />
 
-      {/* Global Voice Audio Engine - Stays mounted across all tabs */}
+      </div>
+      )}
+
+      {/* Global Voice Audio Engine - Stays mounted across all tabs and modes */}
       <VoiceAudioEngine 
         remoteStreams={globalChat.remoteStreams}
         remoteScreenAudioStreams={globalChat.remoteScreenAudioStreams}
@@ -2269,13 +2414,17 @@ function MainPortalApp() {
               setActiveGame(null);
               globalChat.setActiveChannel('video-general');
               setTargetChatChannel('video-general');
-              openAppWindow({ app: 'chat' });
+              if (isMobileMode) {
+                if (canOpenTab('chat')) setCurrentTab('chat');
+              } else {
+                openAppWindow({ app: 'chat' });
+              }
             }}
           />
         )}
       </AnimatePresence>
 
-      {/* Unified macOS System Settings Modal (General, Appearance, Wallpaper, Typography, Cloaking) */}
+      {/* Unified System Settings Modal (General, Appearance, Wallpaper, Typography, Cloaking) */}
       {(hasOpenedThemeModal || isThemeModalOpen || (isStartupConfigOpen && !showWelcomeOnboarding)) && (
         <SystemSettingsModal
           isOpen={isThemeModalOpen || (isStartupConfigOpen && !showWelcomeOnboarding)}
@@ -2320,19 +2469,27 @@ function MainPortalApp() {
           cloak={cloak}
           currentTab={currentTab}
           disabledTabs={disabledTabs}
+          mobileMode={isMobileMode}
+          onToggleMobileMode={(enabled) => {
+            setLayoutMode(enabled ? 'mobile' : 'desktop');
+            if (!enabled) {
+              openAppWindow({ app: currentTab });
+            }
+          }}
           onSavePreferences={(newDefault, newDisabled) => {
-            setDisabledTabs(newDisabled);
+            const cleanDisabled = sanitizeDisabledTabs(newDisabled);
+            const safeDefault = getFirstVisibleTab(cleanDisabled, newDefault);
+            setDisabledTabs(cleanDisabled);
             try {
               localStorage.setItem('frosthub_startup_configured', 'true');
-              localStorage.setItem('frosthub_default_startup_tab', newDefault);
-              localStorage.setItem('frosthub_disabled_tabs', JSON.stringify(newDisabled));
+              localStorage.setItem('frosthub_default_startup_tab', safeDefault);
+              localStorage.setItem('frosthub_disabled_tabs', JSON.stringify(cleanDisabled));
             } catch {}
-            const safeDefault = newDisabled.includes(newDefault) ? 'games' : newDefault;
             setCurrentTab(safeDefault);
             if (frostedAccount && !String(frostedAccount.uid || '').startsWith('guest_')) {
               void updateFrostedAccountPreferences({
                 defaultTab: safeDefault,
-                disabledTabs: newDisabled,
+                disabledTabs: cleanDisabled,
                 setupCompleted: true,
               });
             }
@@ -2340,7 +2497,11 @@ function MainPortalApp() {
         />
       )}
 
-      </div>
+      <MobileModePrompt
+        open={showMobilePrompt}
+        onSwitchToMobile={() => setLayoutMode('mobile')}
+        onStayDesktop={() => setLayoutMode('desktop')}
+      />
       <ModerationOverlay
         currentUserId={globalChat.currentUser.id}
         isModerator={moderation.isModerator || moderation.isAdmin}
@@ -2364,7 +2525,11 @@ function MainPortalApp() {
         onOpenChatChannel={(ch) => {
           globalChat.setActiveChannel(ch);
           setTargetChatChannel(ch);
-          openAppWindow({ app: 'chat' });
+          if (isMobileMode) {
+            if (canOpenTab('chat')) setCurrentTab('chat');
+          } else {
+            openAppWindow({ app: 'chat' });
+          }
         }}
         onOpenFilesLocation={(folderId, entryId) => {
           setFilesRequest({
@@ -2372,10 +2537,14 @@ function MainPortalApp() {
             highlightId: entryId,
             nonce: Date.now(),
           });
-          openAppWindow({ app: 'files' });
+          if (isMobileMode) {
+            if (canOpenTab('files')) setCurrentTab('files');
+          } else {
+            openAppWindow({ app: 'files' });
+          }
         }}
       />
-      <CustomCursor />
+      {!isMobileMode && <CustomCursor />}
       <WindowsContextMenu menu={globalCtxMenu} onClose={() => setGlobalCtxMenu(null)} />
       <CommandPalette
         open={isCommandOpen}
@@ -2383,14 +2552,26 @@ function MainPortalApp() {
         games={allGames}
         recentGames={recentGames}
         onPlayGame={(g) => {
-          openAppWindow({ app: 'games' });
+          if (isMobileMode) {
+            if (canOpenTab('games')) setCurrentTab('games');
+          } else {
+            openAppWindow({ app: 'games' });
+          }
           handlePlayGame(g);
         }}
         onNavigateTab={(tab) => {
-          openAppWindow({ app: tab });
+          if (isMobileMode) {
+            if (canOpenTab(tab)) setCurrentTab(tab);
+          } else {
+            openAppWindow({ app: tab });
+          }
         }}
         onRandomGame={() => {
-          openAppWindow({ app: 'games' });
+          if (isMobileMode) {
+            if (canOpenTab('games')) setCurrentTab('games');
+          } else {
+            openAppWindow({ app: 'games' });
+          }
           handleRandomGame();
         }}
         theme={theme}

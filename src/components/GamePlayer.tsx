@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Heart,
   RotateCw,
@@ -26,6 +26,7 @@ import {
 } from '../services/scramjetProxyService';
 import { storeGameSave, restoreAutoSaveToIframe, flushPendingSaves } from '../services/saveService';
 import { injectGameInputBridge } from '../utils/gameInputBridge';
+import { SoundboardApp } from './SoundboardApp';
 
 interface GamePlayerProps {
   game: GameItem;
@@ -40,10 +41,14 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
   onToggleFavorite,
   isFavorite,
 }) => {
-  const initialRating = game.rating || getCachedGameRating(game.name) || null;
+  const isNativeSoundboard =
+    game.id === 900001 ||
+    game.url === 'frosted://soundboard' ||
+    game.resolvedUrl === 'frosted://soundboard';
+  const initialRating = isNativeSoundboard ? null : game.rating || getCachedGameRating(game.name) || null;
   const [ratingInfo, setRatingInfo] = useState<GameRatingInfo | null>(initialRating);
-  const [ageConfirmed, setAgeConfirmed] = useState<boolean>(() => !initialRating?.requiresGate);
-  const [useScramjet, setUseScramjet] = useState<boolean>(() => shouldUseScramjetByDefault(game));
+  const [ageConfirmed, setAgeConfirmed] = useState<boolean>(() => isNativeSoundboard || !initialRating?.requiresGate);
+  const [useScramjet, setUseScramjet] = useState<boolean>(() => !isNativeSoundboard && shouldUseScramjetByDefault(game));
   const [directUrl, setDirectUrl] = useState<string>('');
   const [reloadNonce, setReloadNonce] = useState<number>(0);
   const [hasError, setHasError] = useState(false);
@@ -57,18 +62,22 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
 
   useEffect(() => {
     let active = true;
-    const cached = game.rating || getCachedGameRating(game.name) || null;
+    const isSb =
+      game.id === 900001 ||
+      game.url === 'frosted://soundboard' ||
+      game.resolvedUrl === 'frosted://soundboard';
+    const cached = isSb ? null : game.rating || getCachedGameRating(game.name) || null;
     if (prevGameIdRef.current !== game.id) {
       prevGameIdRef.current = game.id;
       setRatingInfo(cached);
-      setAgeConfirmed(!cached?.requiresGate);
-      setUseScramjet(shouldUseScramjetByDefault(game));
+      setAgeConfirmed(isSb || !cached?.requiresGate);
+      setUseScramjet(!isSb && shouldUseScramjetByDefault(game));
       setHasError(false);
       setErrorDetail('');
       setReloadNonce(0);
     }
 
-    if (!cached) {
+    if (!isSb && !cached) {
       fetchSingleEsrbRating(game.name).then((realRating) => {
         if (!active || !realRating) return;
         setRatingInfo(realRating);
@@ -169,13 +178,35 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
   }, []);
 
+  const silenceIframeNow = useCallback(() => {
+    const frame = iframeRef.current;
+    if (!frame) return;
+    try {
+      cleanupScramjetFrame(frame);
+    } catch {}
+    try {
+      frame.src = 'about:blank';
+    } catch {}
+  }, []);
+
+  const handleSafeClose = useCallback(() => {
+    silenceIframeNow();
+    onClose();
+  }, [silenceIframeNow, onClose]);
+
+  useEffect(() => {
+    return () => {
+      silenceIframeNow();
+    };
+  }, [silenceIframeNow]);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !document.fullscreenElement) {
-        onClose();
+        handleSafeClose();
         return;
       }
-      if (iframeRef.current && document.activeElement !== iframeRef.current) {
+      if (!isNativeSoundboard && iframeRef.current && document.activeElement !== iframeRef.current) {
         try {
           iframeRef.current.focus();
           iframeRef.current.contentWindow?.postMessage({ type: 'RESUME_GAME' }, '*');
@@ -184,12 +215,20 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  }, [handleSafeClose, isNativeSoundboard]);
 
   useEffect(() => {
     let active = true;
     setHasError(false);
     setErrorDetail('');
+
+    if (isNativeSoundboard) {
+      setIsLoadingProxy(false);
+      setDirectUrl('');
+      return () => {
+        active = false;
+      };
+    }
 
     if (!ageConfirmed) {
       setIsLoadingProxy(false);
@@ -251,7 +290,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
     return () => {
       active = false;
     };
-  }, [game.id, game.resolvedUrl, game.url, game.name, useScramjet, reloadNonce, ageConfirmed]);
+  }, [game.id, game.resolvedUrl, game.url, game.name, useScramjet, reloadNonce, ageConfirmed, isNativeSoundboard]);
 
   const setEmbedCursorHidden = (hidden: boolean) => {
     if (typeof document !== 'undefined') {
@@ -320,16 +359,30 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
         initial="hidden"
         animate="visible"
         exit="exit"
-        className={`relative flex flex-col bg-black overflow-hidden ${
+        className={`relative flex flex-col overflow-hidden ${
+          isNativeSoundboard ? 'bg-white dark:bg-[#070709]' : 'bg-black'
+        } ${
           isFullscreen
             ? 'h-[100dvh] w-screen rounded-none'
-            : 'w-full h-[100dvh] sm:h-auto sm:max-w-5xl sm:aspect-video sm:max-h-[86vh] sm:rounded-2xl sm:shadow-2xl'
+            : isNativeSoundboard
+              ? 'w-full h-[100dvh] sm:w-[94vw] sm:max-w-6xl sm:h-[86vh] sm:max-h-[86vh] sm:rounded-2xl sm:shadow-2xl sm:border sm:border-zinc-200/80 dark:sm:border-white/[0.08]'
+              : 'w-full h-[100dvh] sm:h-auto sm:max-w-5xl sm:aspect-video sm:max-h-[86vh] sm:rounded-2xl sm:shadow-2xl'
         }`}
       >
         {/* Minimal, calm top bar: just title & Close on mobile; quiet ghost actions on desktop */}
         {!isFullscreen && (
-          <div className="h-12 sm:h-13 px-4 sm:px-5 pt-[env(safe-area-inset-top)] bg-[#0f0f12] flex items-center justify-between gap-3 shrink-0 select-none box-content">
-            <h3 className="text-[14px] sm:text-[15px] font-medium text-white truncate min-w-0">
+          <div
+            className={`h-12 sm:h-13 px-4 sm:px-5 pt-[env(safe-area-inset-top)] flex items-center justify-between gap-3 shrink-0 select-none box-content ${
+              isNativeSoundboard
+                ? 'bg-white dark:bg-[#0E0F14] border-b border-zinc-200/80 dark:border-white/[0.08]'
+                : 'bg-[#0f0f12]'
+            }`}
+          >
+            <h3
+              className={`text-[14px] sm:text-[15px] font-medium truncate min-w-0 ${
+                isNativeSoundboard ? 'text-zinc-900 dark:text-white' : 'text-white'
+              }`}
+            >
               {game.name}
             </h3>
 
@@ -342,8 +395,10 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
                 title={isFavorite ? 'Saved' : 'Save'}
                 className={`hidden sm:flex w-9 h-9 items-center justify-center rounded-full transition-colors cursor-pointer ${
                   isFavorite
-                    ? 'text-rose-400 bg-rose-500/15'
-                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.08]'
+                    ? 'text-rose-500 bg-rose-500/15'
+                    : isNativeSoundboard
+                      ? 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/[0.08]'
+                      : 'text-zinc-400 hover:text-white hover:bg-white/[0.08]'
                 }`}
               >
                 <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
@@ -354,7 +409,11 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
                 onClick={reloadGame}
                 aria-label="Reload game"
                 title="Reload"
-                className="hidden sm:flex w-9 h-9 items-center justify-center rounded-full text-zinc-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+                className={`hidden sm:flex w-9 h-9 items-center justify-center rounded-full transition-colors cursor-pointer ${
+                  isNativeSoundboard
+                    ? 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/[0.08]'
+                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.08]'
+                }`}
               >
                 <RotateCw className="w-4 h-4" />
               </button>
@@ -364,17 +423,25 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
                 onClick={toggleFullscreen}
                 aria-label="Fullscreen"
                 title="Fullscreen"
-                className="hidden sm:flex w-9 h-9 items-center justify-center rounded-full text-zinc-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+                className={`hidden sm:flex w-9 h-9 items-center justify-center rounded-full transition-colors cursor-pointer ${
+                  isNativeSoundboard
+                    ? 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/[0.08]'
+                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.08]'
+                }`}
               >
                 <Maximize2 className="w-4 h-4" />
               </button>
 
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleSafeClose}
                 aria-label="Close game"
                 title="Close (Esc)"
-                className="press min-w-[40px] min-h-[40px] sm:w-9 sm:h-9 sm:min-w-0 sm:min-h-0 flex items-center justify-center rounded-full text-zinc-200 hover:text-white hover:bg-white/[0.1] transition-colors cursor-pointer -mr-1.5 sm:mr-0"
+                className={`press min-w-[40px] min-h-[40px] sm:w-9 sm:h-9 sm:min-w-0 sm:min-h-0 flex items-center justify-center rounded-full transition-colors cursor-pointer -mr-1.5 sm:mr-0 ${
+                  isNativeSoundboard
+                    ? 'text-zinc-600 dark:text-zinc-200 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/[0.1]'
+                    : 'text-zinc-200 hover:text-white hover:bg-white/[0.1]'
+                }`}
               >
                 <X className="w-5 h-5 sm:w-4 sm:h-4" />
               </button>
@@ -387,7 +454,7 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
           className="relative flex-1 w-full min-h-0 bg-black overflow-hidden pb-[env(safe-area-inset-bottom)] sm:pb-0"
           style={{ contain: 'strict', isolation: 'isolate' }}
           onClick={() => {
-            if (iframeRef.current && document.activeElement !== iframeRef.current) {
+            if (!isNativeSoundboard && iframeRef.current && document.activeElement !== iframeRef.current) {
               try {
                 iframeRef.current.focus();
                 iframeRef.current.contentWindow?.postMessage({ type: 'RESUME_GAME' }, '*');
@@ -445,8 +512,11 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
             </div>
           )}
 
+          {/* Native Soundboard App */}
+          {isNativeSoundboard && <SoundboardApp reloadNonce={reloadNonce} />}
+
           {/* Game Iframe */}
-          {ageConfirmed && (useScramjet || directUrl) && (
+          {!isNativeSoundboard && ageConfirmed && (useScramjet || directUrl) && (
             <iframe
               data-frosthub-embed="true"
               key={`${game.id}-${useScramjet ? 'sj' : 'direct'}-${reloadNonce}`}

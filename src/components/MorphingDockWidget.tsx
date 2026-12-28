@@ -148,7 +148,7 @@ export const MorphingDockWidget: React.FC<MorphingDockWidgetProps> = ({
       panel: (
         <div className="space-y-3 py-1">
           <div className="flex items-center gap-3 p-2.5 rounded-2xl bg-black/[0.04] dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.07]">
-            <div className="w-10 h-10 rounded-xl bg-[var(--brand-blue)]/15 text-[var(--brand-blue)] flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-full bg-[var(--brand-blue)]/15 text-[var(--brand-blue)] flex items-center justify-center shrink-0">
               <Music className="w-5 h-5" />
             </div>
             <div className="min-w-0 flex-1">

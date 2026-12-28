@@ -146,14 +146,21 @@ function expandMultiQualityWorkerUrl(url: string, providerId: string, providerNa
         for (const item of decoded.v) {
           const q = normalizeQualityLabel(item?.q);
           if (item?.u && isPlayableDirectUrl(String(item.u)) && (q === '4K (2160p)' || q === '1080p' || q === '720p')) {
+            const expandedUrl = String(item.u).trim();
+            let expandedHeaders: Record<string, string | null> = headers || { Referer: `${VIDNEST_ORIGIN}/`, Origin: VIDNEST_ORIGIN };
+            try {
+              if (new URL(expandedUrl).host.endsWith('vidnest.fun')) {
+                expandedHeaders = { Referer: null, Origin: null };
+              }
+            } catch {}
             out.push({
-              url: String(item.u).trim(),
+              url: expandedUrl,
               type: 'hls',
               quality: q,
               provider: `${providerId}-${q.includes('4K') ? '4k' : q}`,
               providerName: `${providerName} ${q}`,
               englishVerified: true,
-              headers: headers || { Referer: `${VIDNEST_ORIGIN}/`, Origin: VIDNEST_ORIGIN },
+              headers: expandedHeaders,
               ...(captions.length ? { captions } : {}),
             });
           }

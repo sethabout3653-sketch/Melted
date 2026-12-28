@@ -12,7 +12,7 @@ interface MagicButtonProps {
 export const MagicButton: React.FC<MagicButtonProps> = ({
   title,
   icon,
-  iconPosition = 'right',
+  position = 'right',
   handleClick,
   otherClasses,
 }) => {
@@ -47,7 +47,7 @@ export const MagicButton: React.FC<MagicButtonProps> = ({
         }}
       />
       {icon && (
-        <span className={`absolute top-1/2 z-20 -translate-y-1/2 ${iconPosition === 'right' ? 'right-3' : 'left-3'}`}>
+        <span className={`absolute top-1/2 z-20 -translate-y-1/2 ${position === 'right' ? 'right-3' : 'left-3'}`}>
           {icon}
         </span>
       )}

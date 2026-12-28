@@ -447,7 +447,7 @@ export const ModPanelView: React.FC<ModPanelViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {isAdmin && onOpenRanksTab && (
+            {(isAdmin || isHeadAdmin) && onOpenRanksTab && (
               <button
                 type="button"
                 onClick={onOpenRanksTab}

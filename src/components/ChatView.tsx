@@ -73,11 +73,15 @@ import {
   type FriendshipItem,
 } from '../services/friendsService';
 
+import { RankPill, resolveRankFromState } from './RankStudioView';
+import type { PublicModState } from '../services/moderationClient';
+
 interface ChatViewProps {
   globalChat: any;
   initialChannel?: string | null;
   /** True only for moderators, admins, and head admins. Controls moderation of other users' messages. */
   canModerate?: boolean;
+  modState?: PublicModState;
 }
 import { GiphyFetch } from '@giphy/js-fetch-api';
 
@@ -1375,7 +1379,7 @@ const ChatInputForm: React.FC<ChatInputFormProps> = React.memo(({
   );
 });
 
-export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel, canModerate = false }) => {
+export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel, canModerate = false, modState }) => {
   const {
     currentUser,
     setCurrentUser,
@@ -1503,6 +1507,15 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel, 
       return Boolean(msg.sender_id && msg.sender_id === currentUser?.id);
     },
     [canModerate, currentUser?.id]
+  );
+
+  const renderUserRank = useCallback(
+    (username?: string | null, userId?: string | null) => {
+      if (!modState || !username) return null;
+      const rank = resolveRankFromState(username, modState, userId || undefined);
+      return <RankPill rank={rank} />;
+    },
+    [modState]
   );
 
   const handleDeleteMessage = useCallback(
@@ -2742,6 +2755,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel, 
                       <span className="font-semibold text-zinc-950 dark:text-white text-sm sm:text-[15px] truncate">
                         {activeDmPeer?.username || 'Private chat'}
                       </span>
+                      {activeDmPeer && renderUserRank(activeDmPeer.username, activeDmPeer.peerId)}
                       {activeDmPeer && (() => {
                         const rel = getRelationWithUser(activeDmPeer.peerId);
                         if (rel.kind === 'friend') {
@@ -3043,10 +3057,11 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel, 
                             {renderAvatar({ username: displayUsername, avatar_color: displayAvatarColor, avatar_url: displayAvatarUrl }, 'w-8 h-8 sm:w-9 sm:h-9 text-xs')}
                           </div>
                           <div className="flex-1 min-w-0">
-                            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                               <span className="font-semibold text-slate-900 dark:text-white text-sm hover:underline cursor-pointer truncate max-w-full">
                                 {displayUsername}
                               </span>
+                              {renderUserRank(displayUsername, msg.sender_id)}
                               <span className="text-[11px] text-slate-400 dark:text-slate-500 shrink-0">
                                 {msg.timestamp}
                               </span>
@@ -3472,10 +3487,11 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel, 
                       </div>
 
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-semibold text-zinc-900 dark:text-white text-[13px] truncate">
                             {u.username}
                           </span>
+                          {renderUserRank(u.username, u.id)}
                           {u.is_hand_raised && <Hand className="w-3 h-3 text-amber-500 shrink-0" />}
                           {u.id === currentUser.id && (
                             <span className="text-[10.5px] text-zinc-400 dark:text-zinc-500 font-medium shrink-0">
@@ -3585,10 +3601,11 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel, 
                           </div>
 
                           <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-semibold text-slate-900 dark:text-white text-[13px] truncate">
                                 {u.username}
                               </span>
+                              {renderUserRank(u.username, u.id)}
                               {u.is_hand_raised && <Hand className="w-3 h-3 text-amber-500 shrink-0" />}
                               {u.id === currentUser.id && (
                                 <span className="text-[11px] text-slate-400 dark:text-slate-500 font-normal shrink-0">

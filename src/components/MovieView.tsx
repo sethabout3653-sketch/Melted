@@ -18,6 +18,8 @@ import {
   Shuffle,
   Clock,
   Loader2,
+  Star,
+  Calendar,
 } from 'lucide-react';
 import {
   watchmodeService,
@@ -657,6 +659,7 @@ export const MovieView: React.FC<MovieViewProps> = ({
   };
 
   const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const [searchSort, setSearchSort] = useState<'match' | 'newest' | 'rating'>('match');
   const [recentSearches, setRecentSearches] = useState<string[]>(() => watchmodeService.getRecentSearches());
   const stageSearchInputRef = useRef<HTMLInputElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -670,6 +673,19 @@ export const MovieView: React.FC<MovieViewProps> = ({
   const prevQueryRef = useRef<string>(committedQuery);
   const requestSeqRef = useRef(0);
 
+  const handleClearAllRecentSearches = () => {
+    recentSearches.forEach((q) => watchmodeService.removeRecentSearch(q));
+    setRecentSearches([]);
+  };
+
+  const applyYearChip = (yearChip: string) => {
+    const cleaned = query.replace(/\b(?:19|20)\d{2}s?\b/g, '').replace(/\s+/g, ' ').trim();
+    const next = cleaned ? `${cleaned} ${yearChip}` : yearChip;
+    setQuery(next);
+    setCommittedQuery(next);
+    setIsSearchFocused(false);
+  };
+
   // Press "/" to jump straight to the Cinema Search bar (Netflix/YouTube speed)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -678,7 +694,8 @@ export const MovieView: React.FC<MovieViewProps> = ({
       if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement)?.isContentEditable) return;
       if (playingInfo || selectedMedia) return;
       e.preventDefault();
-      stageSearchInputRef.current?.focus();
+      setIsSearchFocused(true);
+      window.setTimeout(() => stageSearchInputRef.current?.focus(), 40);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -989,10 +1006,21 @@ export const MovieView: React.FC<MovieViewProps> = ({
   const trendingShelfItems = isDefaultUnfilteredView ? enhancedItems.slice(0, 10) : [];
   const freshShelfItems = isDefaultUnfilteredView ? enhancedItems.slice(10, 18) : [];
   const topSearchResult = null;
+  const sortedSearchItems = isSearchActive && !isFindingSearchResults && searchSort !== 'match'
+    ? [...enhancedItems].sort((a, b) => {
+        if (searchSort === 'newest') {
+          const ya = parseInt(String(a.release_date || a.first_air_date || '0').slice(0, 4), 10) || 0;
+          const yb = parseInt(String(b.release_date || b.first_air_date || '0').slice(0, 4), 10) || 0;
+          return yb - ya;
+        }
+        return (Number(b.vote_average) || 0) - (Number(a.vote_average) || 0);
+      })
+    : enhancedItems;
+
   const gridItems = isSearchActive
     ? isFindingSearchResults
       ? []
-      : enhancedItems
+      : sortedSearchItems
     : isDefaultUnfilteredView
       ? enhancedItems.slice(18)
       : enhancedItems;
@@ -1009,11 +1037,9 @@ export const MovieView: React.FC<MovieViewProps> = ({
   const sectionHeading = isSearchActive
     ? isFindingSearchResults
       ? ''
-      : enhancedItems.length > 1
-        ? `More results for "${trimmedQuery}"`
-        : enhancedItems.length === 0
-          ? `Results for "${trimmedQuery}"`
-          : ''
+      : enhancedItems.length > 0
+        ? `Results for "${trimmedQuery}"`
+        : `No matches for "${trimmedQuery}"`
     : [
         activeProvider?.name,
         activeGenre?.name,
@@ -1044,17 +1070,24 @@ export const MovieView: React.FC<MovieViewProps> = ({
       className="flex-1 min-h-0 w-full overflow-y-auto [overflow-anchor:none] bg-transparent text-slate-900 dark:text-white font-sans pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-20 relative selection:bg-[var(--brand-blue)]/25"
     >
       {/* Mobile / Tablet Compact Frosted Top Bar */}
-      <header className="lg:hidden sticky top-0 z-30 frost-bar px-4 py-2.5 space-y-2">
+      <header className="lg:hidden sticky top-0 z-30 frost-bar px-4 py-2.5 space-y-2 relative">
         <div className="flex items-center justify-center gap-2.5">
           <GooeyInput
-            placeholder="Search movies..."
+            placeholder="Search movies, shows, years..."
             value={query}
+            open={isSearchFocused || Boolean(query)}
+            onOpenChange={(nextOpen) => {
+              if (nextOpen) setIsSearchFocused(true);
+              else if (!query.trim()) setIsSearchFocused(false);
+            }}
+            onFocus={() => setIsSearchFocused(true)}
+            onBlur={() => window.setTimeout(() => setIsSearchFocused(false), 180)}
             onValueChange={(next) => {
               setQuery(next);
               if (!next) setCommittedQuery('');
             }}
-            collapsedWidth={156}
-            expandedWidth={268}
+            collapsedWidth={172}
+            expandedWidth={276}
             expandedOffset={46}
             gooeyBlur={5}
             classNames={{
@@ -1069,6 +1102,52 @@ export const MovieView: React.FC<MovieViewProps> = ({
             <span className="w-4 h-4 rounded-full border-2 border-[var(--brand-blue)] border-t-transparent animate-spin shrink-0" />
           )}
         </div>
+
+        {/* Mobile Quick Search Suggestions Drawer */}
+        {!query.trim() && isSearchFocused && (
+          <div className="frost-popover rounded-2xl p-3 space-y-3 shadow-xl border border-black/[0.08] dark:border-white/[0.1]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {GENRES.slice(0, 6).map((g) => (
+                <button
+                  key={`mob-srch-genre-${g.id}`}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setSelectedGenreId((prev) => (prev === g.id ? null : g.id));
+                    setIsSearchFocused(false);
+                  }}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors ${
+                    selectedGenreId === g.id
+                      ? 'bg-[var(--brand-blue)] text-white'
+                      : 'bg-black/[0.05] dark:bg-white/[0.08] text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {g.name}
+                </button>
+              ))}
+            </div>
+            {recentSearches.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {recentSearches.slice(0, 5).map((recentQ) => (
+                  <button
+                    key={`mob-rec-${recentQ}`}
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setQuery(recentQ);
+                      setCommittedQuery(recentQ.trim());
+                      setIsSearchFocused(false);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-black/[0.04] dark:bg-white/[0.07] text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    <Clock className="w-3 h-3 text-slate-400" />
+                    <span>{recentQ}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="flex items-center gap-2 overflow-x-auto scrollbar-none text-xs pb-0.5">
           <GooeyTabs
@@ -1248,41 +1327,56 @@ export const MovieView: React.FC<MovieViewProps> = ({
 
         {/* Right Cinema Stage */}
         <main className="flex-1 min-w-0 space-y-7 sm:space-y-9">
-          {/* Desktop Unified Netflix-Style Cinema Search Bar */}
+          {/* Desktop Gooey Cinema Search Bar */}
           <div className="hidden lg:block relative z-30">
-            <div
-              className={`frost-popover rounded-2xl px-4 py-2.5 flex items-center gap-3 transition-[border-color,box-shadow] duration-200 ${
-                isSearchFocused || isSearching
-                  ? 'ring-2 ring-[var(--brand-blue)]/40 border-[var(--brand-blue)]/35'
-                  : ''
-              }`}
-            >
-              <Search className={`w-4 h-4 shrink-0 transition-colors ${isSearching || isSearchFocused ? 'text-[var(--brand-blue)]' : 'text-slate-400 dark:text-slate-400'}`} />
-              <input
-                ref={stageSearchInputRef}
-                value={query}
-                onFocus={() => setIsSearchFocused(true)}
-                onBlur={() => window.setTimeout(() => setIsSearchFocused(false), 180)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    if (query) {
-                      setQuery('');
-                      setCommittedQuery('');
-                    } else {
-                      stageSearchInputRef.current?.blur();
+            <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <GooeyInput
+                  inputRef={stageSearchInputRef}
+                  placeholder="Search movies, shows, actors, or years..."
+                  value={query}
+                  open={isSearchFocused || Boolean(query)}
+                  onOpenChange={(nextOpen) => {
+                    if (nextOpen) setIsSearchFocused(true);
+                    else if (!query.trim()) setIsSearchFocused(false);
+                  }}
+                  onFocus={() => setIsSearchFocused(true)}
+                  onBlur={() => window.setTimeout(() => setIsSearchFocused(false), 200)}
+                  onValueChange={(next) => {
+                    setQuery(next);
+                    if (!next) setCommittedQuery('');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      if (query) {
+                        setQuery('');
+                        setCommittedQuery('');
+                      } else {
+                        setIsSearchFocused(false);
+                        stageSearchInputRef.current?.blur();
+                      }
                     }
-                  }
-                }}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search titles, actors, years (e.g. Superman 2025)..."
-                aria-label="Search cinema catalog"
-                className="flex-1 bg-transparent text-sm sm:text-[15px] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
-              />
-              {((isLoading && isSearching) || isPendingSearchDelay) && (
-                <span className="w-4 h-4 rounded-full border-2 border-[var(--brand-blue)] border-t-transparent animate-spin shrink-0" />
-              )}
-              {(Boolean(query.trim()) || isSearching || isSearchFocused) && (
-                <div className="flex items-center gap-1 border-l border-black/10 dark:border-white/10 pl-3">
+                  }}
+                  collapsedWidth={200}
+                  expandedWidth={360}
+                  expandedOffset={48}
+                  gooeyBlur={6}
+                  className="justify-start"
+                  classNames={{
+                    buttonRow: 'h-11',
+                    filterWrap: 'h-11',
+                    trigger: 'h-11 text-[14.5px] px-4',
+                    bubble: 'size-11',
+                    bubbleSurface: 'size-11',
+                  }}
+                />
+                {((isLoading && isSearching) || isPendingSearchDelay) && (
+                  <Loader2 className="w-4 h-4 text-[var(--brand-blue)] animate-spin shrink-0" />
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <div className="frost-popover rounded-full p-1 inline-flex items-center gap-0.5">
                   {([
                     { id: 'all', label: 'All' },
                     { id: 'movies', label: 'Movies' },
@@ -1298,9 +1392,9 @@ export const MovieView: React.FC<MovieViewProps> = ({
                         type="button"
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => setActiveTab(tabOpt.id)}
-                        className={`px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                        className={`px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                           isTypeActive
-                            ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950 font-semibold'
+                            ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm'
                             : 'text-slate-600 dark:text-slate-300 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
                         }`}
                       >
@@ -1309,35 +1403,101 @@ export const MovieView: React.FC<MovieViewProps> = ({
                     );
                   })}
                 </div>
-              )}
-              {query.trim() || isSearching ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuery('');
-                    setCommittedQuery('');
-                    stageSearchInputRef.current?.focus();
-                  }}
-                  aria-label="Clear search"
-                  className="p-1.5 rounded-full text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/10 transition-colors cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              ) : (
-                <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500 select-none">
-                  / to search
-                </span>
-              )}
+
+                {!query.trim() && items.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const pick = items[Math.floor(Math.random() * items.length)];
+                      if (pick) setSelectedMedia(pick);
+                    }}
+                    className="frost-control h-9 px-3.5 rounded-full text-xs font-semibold text-slate-800 dark:text-white inline-flex items-center gap-1.5 cursor-pointer hover:border-[var(--brand-blue)]/45 transition-colors"
+                  >
+                    <Shuffle className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
+                    <span>Surprise me</span>
+                  </button>
+                )}
+
+                {!query.trim() && !isSearchFocused && (
+                  <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500 select-none pl-1">
+                    Press / to search
+                  </span>
+                )}
+              </div>
             </div>
 
-            {/* Anchored Floating Search Popover (no layout shift when clicking into search) */}
-            {!query.trim() && isSearchFocused && (recentSearches.length > 0 || popularSearchSuggestions.length > 0) && (
-              <div className="absolute left-0 right-0 top-[calc(100%+8px)] z-40 frost-popover rounded-2xl p-4 shadow-2xl space-y-4">
-                {recentSearches.length > 0 && (
+            {/* Anchored Floating Search Discovery Panel */}
+            {!query.trim() && isSearchFocused && (
+              <div className="absolute left-0 right-0 top-[calc(100%+10px)] z-40 frost-popover rounded-3xl p-5 shadow-2xl space-y-5 border border-black/[0.08] dark:border-white/[0.1]">
+                {/* Quick Genre & Year Shortcuts */}
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                      Recent searches
+                      Quick genres
                     </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {GENRES.map((g) => {
+                        const active = selectedGenreId === g.id;
+                        return (
+                          <button
+                            key={`srch-genre-${g.id}`}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              setSelectedGenreId((prev) => (prev === g.id ? null : g.id));
+                              setIsSearchFocused(false);
+                            }}
+                            className={`px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[var(--brand-blue)] text-white font-semibold'
+                                : 'bg-black/[0.04] dark:bg-white/[0.07] text-slate-700 dark:text-slate-200 hover:bg-[var(--brand-blue)]/14 hover:text-[var(--brand-blue)]'
+                            }`}
+                          >
+                            {g.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5" />
+                      <span>By release year</span>
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {['2025', '2024', '2023', '2020s', '2010s', '2000s', '1990s'].map((yr) => (
+                        <button
+                          key={`srch-yr-${yr}`}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => applyYearChip(yr)}
+                          className="px-3 py-1 rounded-full text-xs font-medium bg-black/[0.04] dark:bg-white/[0.07] text-slate-700 dark:text-slate-200 hover:bg-[var(--brand-blue)]/14 hover:text-[var(--brand-blue)] transition-colors cursor-pointer"
+                        >
+                          {yr}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {recentSearches.length > 0 && (
+                  <div className="space-y-2 pt-3 border-t border-black/[0.06] dark:border-white/[0.08]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                        Recent searches
+                      </span>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          handleClearAllRecentSearches();
+                        }}
+                        className="text-[11px] font-medium text-slate-400 hover:text-rose-500 cursor-pointer transition-colors"
+                      >
+                        Clear all
+                      </button>
+                    </div>
                     <div className="flex flex-wrap items-center gap-2">
                       {recentSearches.map((recentQ) => (
                         <div
@@ -1375,19 +1535,22 @@ export const MovieView: React.FC<MovieViewProps> = ({
                 )}
 
                 {popularSearchSuggestions.length > 0 && (
-                  <div className="space-y-2.5">
+                  <div className="space-y-2.5 pt-3 border-t border-black/[0.06] dark:border-white/[0.08]">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                        Popular right now
+                      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+                        <Flame className="w-3.5 h-3.5 text-amber-500" />
+                        <span>Popular right now</span>
                       </span>
                       <span className="text-[11px] text-slate-400 dark:text-slate-500">
-                        Supports partial words, typos, years, and actors
+                        Try partial titles, years, or actor names
                       </span>
                     </div>
                     <div className="grid grid-cols-2 xl:grid-cols-3 gap-2.5">
                       {popularSearchSuggestions.map((popItem) => {
                         const pIsTV = popItem.media_type === 'tv' || (!popItem.title && !!popItem.first_air_date);
                         const pTitle = pIsTV ? popItem.name || popItem.title || 'Untitled' : popItem.title || popItem.name || 'Untitled';
+                        const pYear = String(popItem.release_date || popItem.first_air_date || '').slice(0, 4);
+                        const pRating = Number(popItem.vote_average) > 0 ? Number(popItem.vote_average).toFixed(1) : null;
                         const rawArt = popItem.backdrop_path || popItem.poster_path;
                         const thumb = rawArt ? getBackdropUrl(rawArt, 'w780') : null;
                         return (
@@ -1399,16 +1562,16 @@ export const MovieView: React.FC<MovieViewProps> = ({
                               setSelectedMedia(applyArtOverride(popItem));
                               setIsSearchFocused(false);
                             }}
-                            className="group flex items-center gap-3 p-1.5 rounded-xl text-left hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                            className="group flex items-center gap-3 p-1.5 rounded-2xl text-left hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
                           >
-                            <div className="w-20 aspect-video rounded-lg overflow-hidden bg-slate-200 dark:bg-slate-900 shrink-0 border border-black/[0.08] dark:border-white/10">
+                            <div className="w-20 aspect-video rounded-xl overflow-hidden bg-slate-200 dark:bg-slate-900 shrink-0 border border-black/[0.08] dark:border-white/10">
                               {thumb && (
                                 <img
                                   src={thumb}
                                   alt={pTitle}
                                   referrerPolicy="no-referrer"
                                   onError={(e) => handleWatchmodeImgError(e, rawArt)}
-                                  className="w-full h-full object-cover"
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                                 />
                               )}
                             </div>
@@ -1416,9 +1579,16 @@ export const MovieView: React.FC<MovieViewProps> = ({
                               <p className="text-xs font-semibold text-slate-900 dark:text-white truncate group-hover:text-[var(--brand-blue)] dark:group-hover:text-sky-300">
                                 {pTitle}
                               </p>
-                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                {pIsTV ? 'Series' : 'Movie'}
-                              </p>
+                              <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                <span>{pIsTV ? 'TV' : 'Movie'}</span>
+                                {pYear && <span>· {pYear}</span>}
+                                {pRating && (
+                                  <span className="inline-flex items-center gap-0.5 text-amber-500 font-medium">
+                                    <Star className="w-2.5 h-2.5 fill-current" />
+                                    {pRating}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </button>
                         );
@@ -1959,10 +2129,15 @@ export const MovieView: React.FC<MovieViewProps> = ({
           {(sectionHeading || isFindingSearchResults || (isLoading && !isSearchActive) || gridItems.length > 0 || (!isFindingSearchResults && !topSearchResult)) && (
             <section aria-label={sectionHeading || 'Catalog results'} className="space-y-4">
               {sectionHeading && (
-                <div className="flex items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-                      {sectionHeading}
+                    <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white inline-flex items-center gap-2">
+                      <span>{sectionHeading}</span>
+                      {isSearchActive && !isFindingSearchResults && enhancedItems.length > 0 && (
+                        <span className="text-xs font-medium text-slate-400 dark:text-slate-500 tabular-nums">
+                          {enhancedItems.length}
+                        </span>
+                      )}
                     </h2>
                     {activeProvider && !isSearchActive && (
                       <p className="text-xs text-slate-500 dark:text-white/50 mt-0.5">
@@ -1970,20 +2145,45 @@ export const MovieView: React.FC<MovieViewProps> = ({
                       </p>
                     )}
                   </div>
-                  {hasActiveFilters && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setQuery('');
-                        setCommittedQuery('');
-                        setSelectedProviderId(null);
-                        setSelectedGenreId(null);
-                      }}
-                      className="text-xs font-semibold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer whitespace-nowrap"
-                    >
-                      Clear filters
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    {isSearchActive && !isFindingSearchResults && enhancedItems.length > 1 && (
+                      <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.07]">
+                        {([
+                          { id: 'match', label: 'Best match' },
+                          { id: 'newest', label: 'Newest' },
+                          { id: 'rating', label: 'Top rated' },
+                        ] as const).map((opt) => (
+                          <button
+                            key={`srch-sort-${opt.id}`}
+                            type="button"
+                            onClick={() => setSearchSort(opt.id)}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                              searchSort === opt.id
+                                ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm'
+                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {hasActiveFilters && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuery('');
+                          setCommittedQuery('');
+                          setSelectedProviderId(null);
+                          setSelectedGenreId(null);
+                          setSearchSort('match');
+                        }}
+                        className="text-xs font-semibold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer whitespace-nowrap"
+                      >
+                        Clear filters
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 

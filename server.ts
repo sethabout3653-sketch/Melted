@@ -116,6 +116,7 @@ import {
 } from './src/utils/hfImageAssistant';
 import { initSethsrcEngine } from './src/server/sethsrcEngine';
 import { registerCastRoutes } from './src/server/castService';
+import { registerMyinstantsSoundRoutes } from './src/server/myinstantsSounds';
 import {
   ESRB_ORIGIN,
   OFFICIAL_ESRB_IMAGE_PATHS,
@@ -3640,6 +3641,7 @@ app.post('/api/watchmode/artwork/resolve', (_req, res) => {
 });
 
 registerCastRoutes(app);
+registerMyinstantsSoundRoutes(app);
 
 // Streaming in-memory pass-through for Watchmode third-party artwork URLs when client networks block image.tmdb.org / cdn hosts
 const isBlockedArtworkHost = (hostname: string): boolean => {
