@@ -50,6 +50,25 @@ const IS_MOVIE_PERF_LITE =
   typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite');
 const MAX_AUTO_SCROLL_ITEMS = IS_MOVIE_PERF_LITE ? 36 : 240;
 
+function formatRealReleaseDate(raw?: string | null, short = false): string {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!match) return value;
+  const ms = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  if (!Number.isFinite(ms)) return value;
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      month: short ? 'short' : 'long',
+      day: 'numeric',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }).format(new Date(ms));
+  } catch {
+    return value;
+  }
+}
+
 interface MovieViewProps {
   onActiveMediaChange?: (info: { title: string; mediaType: 'movie' | 'tv'; season?: number; episode?: number } | null) => void;
   searchQuery?: string;
@@ -339,7 +358,7 @@ const HeroShowcase = React.memo(function HeroShowcase({
               {date ? (
                 <>
                   <span aria-hidden="true" className="text-white/40">·</span>
-                  <span>{date.slice(0, 4)}</span>
+                  <span>{formatRealReleaseDate(date)}</span>
                 </>
               ) : null}
               {featuredItem.vote_average ? (
@@ -541,7 +560,7 @@ const MovieCard = React.memo(function MovieCard({
           {highlightTokens.length > 0 ? renderHighlightedTitle(name, highlightTokens) : name}
         </h4>
         <div className="flex items-center gap-1.5 text-[11.5px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
-          {date ? <span>{date.slice(0, 4)}</span> : null}
+          {date ? <span>{formatRealReleaseDate(date, true)}</span> : null}
           {date && item.vote_average ? <span aria-hidden="true">·</span> : null}
           {item.vote_average ? (
             <span className="text-amber-600 dark:text-amber-400 font-medium">★ {item.vote_average.toFixed(1)}</span>

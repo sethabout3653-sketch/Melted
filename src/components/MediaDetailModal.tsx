@@ -19,6 +19,23 @@ import { MovieTitleLogo } from './MovieTitleLogo';
 import { BorderBeam } from './magicui/border-beam';
 import { ShimmerButton } from './magicui/shimmer-button';
 
+const RELEASE_MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+function formatRealReleaseDate(raw?: string | null): string {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!match) return value;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!year || month < 1 || month > 12 || day < 1 || day > 31) return value;
+  return `${RELEASE_MONTHS[month - 1]} ${day}, ${year}`;
+}
+
 interface MediaDetailModalProps {
   media: WatchmodeMedia;
   onClose: () => void;
@@ -112,6 +129,10 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
         if (fullDetails) {
           setDetailedMedia((prev) => ({
             ...fullDetails,
+            release_date: fullDetails.release_date || prev.release_date,
+            first_air_date: fullDetails.first_air_date || prev.first_air_date,
+            theatrical_release_date: fullDetails.theatrical_release_date || prev.theatrical_release_date,
+            digital_release_date: fullDetails.digital_release_date || prev.digital_release_date,
             poster_path: fullDetails.poster_path || prev.poster_path,
             backdrop_path: fullDetails.backdrop_path || fullDetails.poster_path || prev.backdrop_path,
             provider_artwork_url: null,
@@ -572,7 +593,9 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                 {releaseYear && (
                   <div className="flex items-center justify-between">
                     <span className="text-white/50">Released</span>
-                    <span className="font-semibold text-white">{detailedMedia.release_date || detailedMedia.first_air_date}</span>
+                    <span className="font-semibold text-white">
+                      {formatRealReleaseDate(detailedMedia.release_date || detailedMedia.first_air_date)}
+                    </span>
                   </div>
                 )}
                 {detailedMedia.networks && detailedMedia.networks.length > 0 && (

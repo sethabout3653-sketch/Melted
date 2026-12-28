@@ -258,6 +258,23 @@ function streamMatchesProvider(stream: ResolvedMovieStream, providerId: string):
   return sp === pid || sp.startsWith(`${pid}-`) || pid.startsWith(`${sp}-`);
 }
 
+const RELEASE_MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+function formatRealReleaseDate(raw?: string | null): string {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!match) return value;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!year || month < 1 || month > 12 || day < 1 || day > 31) return value;
+  return `${RELEASE_MONTH_NAMES[month - 1]} ${day}, ${year}`;
+}
+
 function formatTime(seconds: number): string {
   if (!isFinite(seconds) || seconds < 0) return '0:00';
   const total = Math.floor(seconds);
@@ -1676,6 +1693,15 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   );
 
   const title = media.title || media.name || 'Untitled';
+  const rawReleaseDate =
+    (isTV ? enrichedMedia.first_air_date : enrichedMedia.release_date) ||
+    enrichedMedia.release_date ||
+    enrichedMedia.first_air_date ||
+    (isTV ? media.first_air_date : media.release_date) ||
+    media.release_date ||
+    media.first_air_date ||
+    '';
+  const realReleaseDateLabel = rawReleaseDate ? `Released ${formatRealReleaseDate(rawReleaseDate)}` : '';
   const currentStream = streams[currentStreamIndex];
 
   // ---------- Control visibility timer ----------
@@ -4961,10 +4987,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             <div className="flex items-center gap-2 min-w-0">
               <h1 className="text-base sm:text-lg font-semibold text-white truncate drop-shadow">{title}</h1>
             </div>
-            {isTV && (
+            {(isTV || realReleaseDateLabel) && (
               <p className="text-xs sm:text-[13px] text-white/70 truncate max-w-[200px] sm:max-w-md">
-                Season {season}, Episode {episode}
-                {currentEpMeta?.name ? ` · ${currentEpMeta.name}` : ''}
+                {isTV ? `Season ${season}, Episode ${episode}` : ''}
+                {isTV && currentEpMeta?.name ? ` · ${currentEpMeta.name}` : ''}
+                {isTV && realReleaseDateLabel ? ' · ' : ''}
+                {realReleaseDateLabel}
               </p>
             )}
           </div>
@@ -5159,6 +5187,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   <p className="text-xs font-medium text-white/55 tracking-wide truncate max-w-xs mx-auto">
                     {isTV ? `${title} · Season ${season}, Episode ${episode}` : title}
                   </p>
+                  {realReleaseDateLabel && (
+                    <p className="text-[11px] font-medium text-white/45 tracking-wide">
+                      {realReleaseDateLabel}
+                    </p>
+                  )}
                   <h2 className="text-2xl sm:text-3xl font-semibold text-white tracking-tight">
                     {loadingCopy.headline}
                   </h2>

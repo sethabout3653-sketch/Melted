@@ -1419,13 +1419,11 @@ export function getTitleReleaseAvailability(
     }
 
     if (daysSinceRelease !== null && daysSinceRelease >= 0 && daysSinceRelease <= 180) {
-      const candidateDigital = addDaysIso(releaseIso, 45);
-      const targetIso = candidateDigital > todayIso ? candidateDigital : addDaysIso(todayIso, 21);
-      const waitDateLabel = `est. ${formatPrettyReleaseDate(targetIso)}`;
+      const realReleaseLabel = formatPrettyReleaseDate(releaseIso);
       return {
         unavailable: true,
-        waitDateLabel,
-        message: `This title isn't released yet, wait till ${waitDateLabel}`,
+        waitDateLabel: realReleaseLabel,
+        message: `Not available to stream yet — released ${realReleaseLabel}`,
         subMessage: 'Not yet available on streaming or digital stores like Prime Video or Fandango.',
         reason: 'no_digital_sources',
       };
