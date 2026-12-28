@@ -585,6 +585,10 @@ export const MovieView: React.FC<MovieViewProps> = ({
   const query = searchQuery ?? internalQuery;
   const setQuery = onSearchChange ?? setInternalQuery;
   const [committedQuery, setCommittedQuery] = useState(() => (searchQuery ?? '').trim());
+  // The query that the items currently rendered in the catalog belong to. While this differs
+  // from the committed query (between debounce commit and fetch resolution) we must never show
+  // the previous query's titles, even for a single frame.
+  const [resultsQuery, setResultsQuery] = useState('');
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -760,6 +764,7 @@ export const MovieView: React.FC<MovieViewProps> = ({
 
   const fetchCatalogForPage = async (targetPage: number, reset: boolean, hasInstantSnap = false) => {
     const seq = ++requestSeqRef.current;
+    const trimmedQuery = committedQuery.trim();
     if (reset) {
       setCatalogError(null);
       if (!hasInstantSnap) setIsLoading(true);
@@ -768,7 +773,6 @@ export const MovieView: React.FC<MovieViewProps> = ({
     }
 
     try {
-      const trimmedQuery = committedQuery.trim();
       let results: WatchmodeMedia[] = [];
       let moreAvailable = true;
 
@@ -828,6 +832,7 @@ export const MovieView: React.FC<MovieViewProps> = ({
       if (reset) {
         if (!IS_MOVIE_PERF_LITE) preloadImages(results, 8);
         setItems(results);
+        setResultsQuery(trimmedQuery);
         setFeaturedItem(trimmedQuery ? null : pickFeatured(results));
         setCurrentPage(1);
         if (!IS_MOVIE_PERF_LITE) {
@@ -870,8 +875,9 @@ export const MovieView: React.FC<MovieViewProps> = ({
           ? 'Watchmode is not connected yet. Add WATCHMODE_API_KEY in Settings -> Secrets to load the catalog.'
           : error?.message || 'Unable to load titles from Watchmode right now.';
       setCatalogError(message);
-      if (reset && !hasInstantSnap) {
+      if (reset) {
         setItems([]);
+        setResultsQuery(trimmedQuery);
         setFeaturedItem(null);
       }
       setHasMore(false);
@@ -989,7 +995,11 @@ export const MovieView: React.FC<MovieViewProps> = ({
   const isSearchActive = Boolean(liveQuery);
   const isSearching = Boolean(trimmedQuery);
   const isPendingSearchDelay = Boolean(liveQuery && liveQuery !== trimmedQuery);
-  const isFindingSearchResults = Boolean(liveQuery && (isPendingSearchDelay || isLoading));
+  // Stay in the loading state until the fetched items actually belong to the committed query.
+  const isQueryResultsStale = Boolean(liveQuery && resultsQuery !== trimmedQuery);
+  const isFindingSearchResults = Boolean(
+    liveQuery && (isPendingSearchDelay || isQueryResultsStale || isLoading)
+  );
   const parsedQuery = isSearching ? parseClientSearchQuery(trimmedQuery) : null;
   const queryTokens = parsedQuery ? parsedQuery.qTokens.filter((t) => t.length >= 2) : [];
 
@@ -1071,7 +1081,11 @@ export const MovieView: React.FC<MovieViewProps> = ({
     >
       {/* Mobile / Tablet Compact Frosted Top Bar */}
       <header className="lg:hidden sticky top-0 z-30 frost-bar px-4 py-2.5 space-y-2 relative">
-        <div className="flex items-center justify-center gap-2.5">
+        <motion.div
+          layout
+          transition={{ type: 'spring', stiffness: 340, damping: 32, mass: 0.8 }}
+          className="flex items-center justify-center gap-2.5"
+        >
           <GooeyInput
             placeholder="Search movies, shows, years..."
             value={query}
@@ -1098,10 +1112,19 @@ export const MovieView: React.FC<MovieViewProps> = ({
               bubbleSurface: 'size-9',
             }}
           />
-          {(isPendingSearchDelay || (isLoading && isSearching)) && (
-            <span className="w-4 h-4 rounded-full border-2 border-[var(--brand-blue)] border-t-transparent animate-spin shrink-0" />
-          )}
-        </div>
+          <AnimatePresence initial={false}>
+            {isFindingSearchResults && (
+              <motion.span
+                key="mobile-search-spinner"
+                initial={{ opacity: 0, scale: 0.6, width: 0 }}
+                animate={{ opacity: 1, scale: 1, width: 16 }}
+                exit={{ opacity: 0, scale: 0.6, width: 0 }}
+                transition={{ duration: 0.2, ease: smoothEase }}
+                className="w-4 h-4 rounded-full border-2 border-[var(--brand-blue)] border-t-transparent animate-spin shrink-0 overflow-hidden"
+              />
+            )}
+          </AnimatePresence>
+        </motion.div>
 
         {/* Mobile Quick Search Suggestions Drawer */}
         {!query.trim() && isSearchFocused && (
@@ -1330,7 +1353,11 @@ export const MovieView: React.FC<MovieViewProps> = ({
           {/* Desktop Gooey Cinema Search Bar */}
           <div className="hidden lg:block relative z-30">
             <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
+              <motion.div
+                layout
+                transition={{ type: 'spring', stiffness: 320, damping: 34, mass: 0.75 }}
+                className="flex items-center gap-3 min-w-0"
+              >
                 <GooeyInput
                   inputRef={stageSearchInputRef}
                   placeholder="Search movies, shows, actors, or years..."
@@ -1370,12 +1397,27 @@ export const MovieView: React.FC<MovieViewProps> = ({
                     bubbleSurface: 'size-11',
                   }}
                 />
-                {((isLoading && isSearching) || isPendingSearchDelay) && (
-                  <Loader2 className="w-4 h-4 text-[var(--brand-blue)] animate-spin shrink-0" />
-                )}
-              </div>
+                <AnimatePresence initial={false}>
+                  {isFindingSearchResults && (
+                    <motion.span
+                      key="desktop-search-spinner"
+                      initial={{ opacity: 0, scale: 0.6, width: 0 }}
+                      animate={{ opacity: 1, scale: 1, width: 16 }}
+                      exit={{ opacity: 0, scale: 0.6, width: 0 }}
+                      transition={{ duration: 0.2, ease: smoothEase }}
+                      className="inline-flex items-center justify-center shrink-0 overflow-hidden"
+                    >
+                      <Loader2 className="w-4 h-4 text-[var(--brand-blue)] animate-spin shrink-0" />
+                    </motion.span>
+                  )}
+                </AnimatePresence>
+              </motion.div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <motion.div
+                layout
+                transition={{ type: 'spring', stiffness: 320, damping: 34, mass: 0.75 }}
+                className="flex items-center gap-2 shrink-0"
+              >
                 <div className="frost-popover rounded-full p-1 inline-flex items-center gap-0.5">
                   {([
                     { id: 'all', label: 'All' },
@@ -1423,12 +1465,19 @@ export const MovieView: React.FC<MovieViewProps> = ({
                     Press / to search
                   </span>
                 )}
-              </div>
+              </motion.div>
             </div>
 
             {/* Anchored Floating Search Discovery Panel */}
+            <AnimatePresence>
             {!query.trim() && isSearchFocused && (
-              <div className="absolute left-0 right-0 top-[calc(100%+10px)] z-40 frost-popover rounded-3xl p-5 shadow-2xl space-y-5 border border-black/[0.08] dark:border-white/[0.1]">
+              <motion.div
+                key="desktop-search-discovery"
+                initial={{ opacity: 0, y: -6, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6, scale: 0.985 }}
+                transition={{ duration: 0.2, ease: smoothEase }}
+                className="absolute left-0 right-0 top-[calc(100%+10px)] z-40 frost-popover rounded-3xl p-5 shadow-2xl space-y-5 border border-black/[0.08] dark:border-white/[0.1]">
                 {/* Quick Genre & Year Shortcuts */}
                 <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
                   <div className="space-y-2">
@@ -1596,13 +1645,20 @@ export const MovieView: React.FC<MovieViewProps> = ({
                     </div>
                   </div>
                 )}
-              </div>
+              </motion.div>
             )}
+            </AnimatePresence>
           </div>
 
           {/* Finding Search Results Loading Stage */}
           {isFindingSearchResults && (
-            <div className="space-y-6">
+            <motion.div
+              key="movie-search-loading"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2, ease: smoothEase }}
+              className="space-y-6"
+            >
               <div className="frost-popover rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <Loader2 className="w-4 h-4 text-[var(--brand-blue)] animate-spin shrink-0" />
@@ -1634,7 +1690,7 @@ export const MovieView: React.FC<MovieViewProps> = ({
                   <div className="h-10 w-24 rounded-full bg-slate-200/70 dark:bg-white/[0.06]" />
                 </div>
               </div>
-            </div>
+            </motion.div>
           )}
 
 

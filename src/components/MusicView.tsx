@@ -265,6 +265,10 @@ export const MusicView: React.FC<MusicViewProps> = ({
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchRetryNonce, setSearchRetryNonce] = useState(0);
+  // Query that the current results/error actually belong to. While this differs from the
+  // typed query we show the skeleton so stale results never flash for a frame.
+  const [searchSettledQuery, setSearchSettledQuery] = useState('');
+  const [searchErrorQuery, setSearchErrorQuery] = useState('');
   const [searchResults, setSearchResults] = useState<{
     tracks: MusicTrack[];
     albums: MusicAlbum[];
@@ -483,6 +487,8 @@ export const MusicView: React.FC<MusicViewProps> = ({
     if (!trimmed) {
       setSearchResults(null);
       setSearchError(null);
+      setSearchSettledQuery('');
+      setSearchErrorQuery('');
       setSearchLoading(false);
       return;
     }
@@ -490,6 +496,8 @@ export const MusicView: React.FC<MusicViewProps> = ({
     const ctrl = new AbortController();
     setSearchLoading(true);
     setSearchError(null);
+    setSearchErrorQuery('');
+    setSearchResults(null);
     const timer = window.setTimeout(async () => {
       try {
         let data: { tracks?: MusicTrack[]; albums?: MusicAlbum[]; artists?: MusicArtist[] } | null = null;
@@ -511,14 +519,18 @@ export const MusicView: React.FC<MusicViewProps> = ({
           }
         }
         if (lastErr) throw lastErr;
+        if (ctrl.signal.aborted) return;
         setSearchResults({
           tracks: Array.isArray(data?.tracks) ? data.tracks : [],
           albums: Array.isArray(data?.albums) ? data.albums : [],
           artists: Array.isArray(data?.artists) ? data.artists : [],
         });
+        setSearchSettledQuery(trimmed);
       } catch (err: any) {
-        if (err?.name !== 'AbortError') {
+        if (err?.name !== 'AbortError' && !ctrl.signal.aborted) {
           setSearchError(err?.message || 'Unable to load search results right now.');
+          setSearchErrorQuery(trimmed);
+          setSearchSettledQuery(trimmed);
           setSearchResults(null);
         }
       } finally {
@@ -526,7 +538,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
           setSearchLoading(false);
         }
       }
-    }, 260);
+    }, 200);
 
     return () => {
       ctrl.abort();
@@ -1609,6 +1621,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
     );
   };
 
+  const trimmedSearchQuery = searchQuery.trim();
+  const searchPending =
+    trimmedSearchQuery !== '' &&
+    (searchLoading || searchSettledQuery !== trimmedSearchQuery);
+  const searchFailedForCurrentQuery =
+    searchError !== null && searchErrorQuery === trimmedSearchQuery;
+
   return (
     <>
       {/* Persistent Proxied HTML5 Audio Engine (never unmounted when switching Frosted tabs; zero embeds) */}
@@ -1779,9 +1798,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
       {/* Main Music Workspace */}
       <div className={`${isActive ? 'flex' : 'hidden'} @container flex-1 flex-col min-h-0 h-full w-full overflow-hidden`}>
         {/* Frosted Glass Header & Search Bar */}
-        <header className="shrink-0 px-4 @md:px-6 @3xl:px-10 pt-4 pb-3 frost-bar space-y-3 overflow-hidden">
-          <div className="max-w-[1440px] mx-auto flex flex-wrap items-center gap-3 @xl:gap-5">
-            <div className="flex items-center justify-between @xl:justify-start gap-2 min-w-0">
+        <header className="shrink-0 px-4 @md:px-6 @3xl:px-10 pt-4 pb-3 frost-bar space-y-3">
+          <div className="max-w-[1440px] mx-auto flex flex-col @2xl:flex-row @2xl:items-center gap-3 @2xl:gap-5">
+            <div className="flex items-center justify-between @2xl:justify-start gap-2 min-w-0">
               <div className="flex items-center gap-3 min-w-0">
                 {navStack.length > 1 && !searchQuery && (
                   <button
@@ -1836,7 +1855,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsLyricsOpen(true)}
-                  className="frost-control press @xl:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-zinc-700 dark:text-white cursor-pointer shrink-0"
+                  className="frost-control press @2xl:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-zinc-700 dark:text-white cursor-pointer shrink-0"
                 >
                   <Mic2 className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
                   <span>Lyrics</span>
@@ -1844,7 +1863,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
               )}
             </div>
 
-            <div className="flex items-center justify-end @xl:ml-auto shrink-0">
+            <motion.div
+              layout
+              transition={{ type: 'spring', stiffness: 320, damping: 34, mass: 0.7 }}
+              className="flex w-full @2xl:w-auto items-center justify-end @2xl:ml-auto shrink-0"
+            >
               <GooeyInput
                 placeholder="Search music..."
                 value={searchQuery}
@@ -1861,52 +1884,72 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   bubbleSurface: 'size-9',
                 }}
               />
-            </div>
+            </motion.div>
           </div>
 
-          {/* Frosted Mood / Genre Pills */}
-          {currentPage.kind === 'home' && !searchQuery && (
-            <div className="max-w-[1440px] mx-auto flex items-center gap-2 overflow-x-auto scrollbar-none pt-0.5">
-              {['Top Hits', 'Hip-Hop', 'R&B', 'Pop', 'Lo-Fi Beats', 'Electronic', 'Rock', 'Late Night Chill'].map(
-                (mood) => (
-                  <button
-                    key={mood}
-                    type="button"
-                    onClick={() => setSearchQuery(mood)}
-                    className="frost-control press rounded-full px-3.5 py-1.5 text-xs font-medium text-zinc-700 hover:text-zinc-950 dark:text-zinc-200 dark:hover:text-white hover:border-[var(--brand-blue)]/45 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                  >
-                    {mood}
-                  </button>
-                )
-              )}
-            </div>
-          )}
+          {/* Frosted Mood / Genre Pills — smoothly collapse while searching */}
+          <AnimatePresence initial={false}>
+            {currentPage.kind === 'home' && !searchQuery && (
+              <motion.div
+                key="music-mood-pills"
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.24, ease: smoothEase }}
+                className="max-w-[1440px] mx-auto overflow-hidden"
+              >
+                <div className="flex items-center gap-2 overflow-x-auto scrollbar-none pt-0.5 pb-0.5">
+                  {['Top Hits', 'Hip-Hop', 'R&B', 'Pop', 'Lo-Fi Beats', 'Electronic', 'Rock', 'Late Night Chill'].map(
+                    (mood) => (
+                      <button
+                        key={mood}
+                        type="button"
+                        onClick={() => setSearchQuery(mood)}
+                        className="frost-control press rounded-full px-3.5 py-1.5 text-xs font-medium text-zinc-700 hover:text-zinc-950 dark:text-zinc-200 dark:hover:text-white hover:border-[var(--brand-blue)]/45 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                      >
+                        {mood}
+                      </button>
+                    )
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </header>
 
         {/* Scrollable Content Region (always freely scrollable) */}
         <div className="flex-1 min-h-0 px-4 @md:px-6 @3xl:px-10 py-6 overflow-y-auto overflow-x-hidden">
           <div className="max-w-[1440px] mx-auto space-y-8 @xl:space-y-10 pb-16">
             {/* Search Results */}
-            {searchQuery.trim() ? (
-              searchLoading ? (
+            {trimmedSearchQuery ? (
+              searchPending ? (
                 <div className="space-y-2.5">
                   {Array.from({ length: 7 }).map((_, i) => (
                     <div key={i} className="h-14 rounded-xl bg-slate-200/70 dark:bg-white/[0.06]" />
                   ))}
                 </div>
-              ) : searchError ? (
+              ) : searchFailedForCurrentQuery ? (
                 <div className="py-16 text-center space-y-3">
                   <p className="text-sm text-slate-500 dark:text-slate-400">{searchError}</p>
                   <button
                     type="button"
-                    onClick={() => setSearchRetryNonce((n) => n + 1)}
+                    onClick={() => {
+                      setSearchLoading(true);
+                      setSearchRetryNonce((n) => n + 1);
+                    }}
                     className="px-4 py-2 rounded-xl bg-[var(--brand-blue)] text-white text-sm font-medium cursor-pointer"
                   >
                     Try again
                   </button>
                 </div>
               ) : searchResults ? (
-                <div className="space-y-8">
+                <motion.div
+                  key={`music-search-${searchSettledQuery}`}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.2, ease: smoothEase }}
+                  className="space-y-8"
+                >
 
                   {searchResults.artists.length > 0 && (
                     <section className="space-y-3">
@@ -1981,7 +2024,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         No songs, albums, or artists matched "{searchQuery}".
                       </div>
                     )}
-                </div>
+                </motion.div>
               ) : null
             ) : currentPage.kind === 'library' ? (
               /* Library View: Liked Songs & Recently Played */

@@ -55,6 +55,8 @@ import {
   saveSubtitleOffset,
 } from '../services/subtitleAudioSync';
 
+const PLAYBACK_RATES: number[] = [0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
+
 export interface MovieCaption {
   id: string;
   url: string;
@@ -1754,18 +1756,19 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           break;
         case '[': {
           e.preventDefault();
-          const steps = [0.5, 0.75, 1, 1.25, 1.5, 2];
-          const idx = steps.indexOf(playbackRate);
-          const next = steps[Math.max(0, (idx === -1 ? 2 : idx) - 1)];
+          const idx = PLAYBACK_RATES.indexOf(playbackRate);
+          const normalIdx = PLAYBACK_RATES.indexOf(1);
+          const next = PLAYBACK_RATES[Math.max(0, (idx === -1 ? normalIdx : idx) - 1)];
           setPlaybackRate(next);
           if (videoRef.current) videoRef.current.playbackRate = next;
           break;
         }
         case ']': {
           e.preventDefault();
-          const steps = [0.5, 0.75, 1, 1.25, 1.5, 2];
-          const idx = steps.indexOf(playbackRate);
-          const next = steps[Math.min(steps.length - 1, (idx === -1 ? 2 : idx) + 1)];
+          const idx = PLAYBACK_RATES.indexOf(playbackRate);
+          const normalIdx = PLAYBACK_RATES.indexOf(1);
+          const next =
+            PLAYBACK_RATES[Math.min(PLAYBACK_RATES.length - 1, (idx === -1 ? normalIdx : idx) + 1)];
           setPlaybackRate(next);
           if (videoRef.current) videoRef.current.playbackRate = next;
           break;
@@ -4949,11 +4952,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
               <h1 className="text-base sm:text-lg font-semibold text-white truncate drop-shadow">{title}</h1>
-              {detectedHeight && detectedHeight >= 720 && status === 'playing' && (
-                <Badge variant="accent" className="hidden sm:inline-flex shrink-0">
-                  {detectedHeight >= 2160 ? '4K' : `${detectedHeight}p`}
-                </Badge>
-              )}
             </div>
             {isTV && (
               <p className="text-xs sm:text-[13px] text-white/70 truncate max-w-[200px] sm:max-w-md">
@@ -5873,19 +5871,19 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                       {/* Playback Rate */}
                       <div>
                         <p className="text-xs text-white/55 mb-2">Speed</p>
-                        <div className="grid grid-cols-4 bg-white/10 rounded-full p-1 gap-1 w-full">
-                          {[0.75, 1, 1.25, 1.5].map((rate) => {
+                        <div className="grid grid-cols-4 bg-white/10 rounded-2xl p-1 gap-1 w-full">
+                          {PLAYBACK_RATES.map((rate) => {
                             const active = playbackRate === rate;
                             return (
                               <button
                                 key={rate}
                                 type="button"
                                 onClick={() => handleRateChange(rate)}
-                                className={`relative py-1.5 px-1 rounded-full text-xs font-semibold transition-colors cursor-pointer text-center ${
+                                className={`relative py-1.5 px-0.5 rounded-full text-[11px] font-semibold tabular-nums transition-colors cursor-pointer text-center ${
                                   active ? 'bg-white text-black font-semibold shadow-xs' : 'text-white/80 hover:text-white hover:bg-white/10'
                                 }`}
                               >
-                                {rate === 1 ? 'Normal' : `${rate}x`}
+                                {rate === 1 ? '1x' : `${rate}x`}
                               </button>
                             );
                           })}

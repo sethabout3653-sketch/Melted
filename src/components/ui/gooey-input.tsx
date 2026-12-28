@@ -61,9 +61,11 @@ function SearchIcon({ layoutId }: { layoutId: string }) {
 }
 
 const transition = {
-  duration: 0.4,
   type: "spring" as const,
-  bounce: 0.25,
+  stiffness: 380,
+  damping: 32,
+  mass: 0.85,
+  restDelta: 0.001,
 };
 
 const iconBubbleVariants = {
