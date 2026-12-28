@@ -94,6 +94,7 @@ import {
   type HoverEffectItem,
 } from './aceternity';
 import { popoverVariants } from '../utils/animations';
+import { isAlwaysEnabledTab } from '../utils/tabVisibility';
 import type { AppTab, NavigationProps } from './AppSidebar';
 import type { GameItem } from '../types/game';
 
@@ -121,6 +122,10 @@ export interface AppLaunchRequest {
   /** When opening the Files app, jump straight to this folder/entry. */
   filesFolderId?: string;
   filesHighlightId?: string;
+  /** When opening Notepad, immediately load this file entry. */
+  notepadEntryId?: string;
+  /** Auto-open the highlighted file in the Files preview / viewer. */
+  filesAutoOpen?: boolean;
 }
 
 interface NavEntry {
@@ -180,6 +185,7 @@ export function getVisibleEntries(
   isHeadAdmin = false
 ): NavEntry[] {
   return APP_ENTRIES.filter((item) => {
+    if (isAlwaysEnabledTab(item.id)) return true;
     if (item.adminOnly) return isAdmin || isHeadAdmin;
     if (item.modOnly) return isModerator || isAdmin || isHeadAdmin;
     return !disabledTabs.includes(item.id);
@@ -1007,6 +1013,7 @@ export const MacWindow: React.FC<MacWindowProps> = ({
   onResizeCommit,
   children,
 }) => {
+  const windowWrapRef = useRef<HTMLDivElement | null>(null);
   const x = useMotionValue(win.pos.x);
   const y = useMotionValue(win.pos.y);
   const [dragging, setDragging] = useState(false);
@@ -1032,17 +1039,60 @@ export const MacWindow: React.FC<MacWindowProps> = ({
     ? getWindowTabDisplayTitle(activeTab, isAdmin, isHeadAdmin)
     : 'Frosted';
 
+  /**
+   * Keeps a window's titlebar (its tab strip) on-screen for every layout mode —
+   * default placement, Tile, Cascade, Snap and resizing from the north edge.
+   * Horizontal/vertical limits match the titlebar drag bounds so committed drag
+   * positions are never fought or snapped back.
+   */
+  const clampWindowPosition = useCallback(
+    (posX: number, posY: number, width: number, height: number): { x: number; y: number } => {
+      const parentEl = windowWrapRef.current?.parentElement;
+      if (!parentEl || typeof window === 'undefined') return { x: posX, y: posY };
+      const parentRect = parentEl.getBoundingClientRect();
+      const renderedW = Math.min(width, window.innerWidth - 16);
+      const renderedH = Math.min(height, window.innerHeight - 108);
+      const maxOffsetX = Math.max(0, (parentRect.width + renderedW) / 2 - 80);
+      const minY = (renderedH - parentRect.height) / 2;
+      const maxY = Math.max(minY, (parentRect.height + renderedH) / 2 - 44);
+      return {
+        x: Math.max(-maxOffsetX, Math.min(maxOffsetX, posX)),
+        y: Math.max(minY, Math.min(maxY, posY)),
+      };
+    },
+    []
+  );
+
   // Sync external layout changes (Tile, Cascade, Snap Left/Right, Maximize/Restore) smoothly
   useEffect(() => {
-    if (win.maximized) {
-      animate(x, 0, { type: 'spring', stiffness: 420, damping: 36 });
-      animate(y, 0, { type: 'spring', stiffness: 420, damping: 36 });
-    } else {
-      animate(x, win.pos.x, { type: 'spring', stiffness: 420, damping: 36 });
-      animate(y, win.pos.y, { type: 'spring', stiffness: 420, damping: 36 });
-      setLocalSize(win.size);
-    }
-  }, [win.maximized, win.layoutNonce, win.pos.x, win.pos.y, win.size.w, win.size.h, x, y]);
+    const applyLayout = () => {
+      if (win.maximized) {
+        animate(x, 0, { type: 'spring', stiffness: 420, damping: 36 });
+        animate(y, 0, { type: 'spring', stiffness: 420, damping: 36 });
+        return;
+      }
+      const target = clampWindowPosition(win.pos.x, win.pos.y, win.size.w, win.size.h);
+      animate(x, target.x, { type: 'spring', stiffness: 420, damping: 36 });
+      animate(y, target.y, { type: 'spring', stiffness: 420, damping: 36 });
+    };
+
+    applyLayout();
+    if (!win.maximized) setLocalSize(win.size);
+
+    // Keep the titlebar on-screen if the browser viewport is resized while the window stays open.
+    window.addEventListener('resize', applyLayout);
+    return () => window.removeEventListener('resize', applyLayout);
+  }, [
+    win.maximized,
+    win.layoutNonce,
+    win.pos.x,
+    win.pos.y,
+    win.size.w,
+    win.size.h,
+    x,
+    y,
+    clampWindowPosition,
+  ]);
 
   const handleTitlebarPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     onFocus();
@@ -1140,6 +1190,15 @@ export const MacWindow: React.FC<MacWindowProps> = ({
     e.stopPropagation();
     onFocus();
 
+    const cursorKind =
+      edge === 'e' || edge === 'w'
+        ? 'ew'
+        : edge === 'n' || edge === 's'
+          ? 'ns'
+          : edge === 'nw' || edge === 'se'
+            ? 'nwse'
+            : 'nesw';
+
     const startX = e.clientX;
     const startY = e.clientY;
     const originX = x.get();
@@ -1148,11 +1207,21 @@ export const MacWindow: React.FC<MacWindowProps> = ({
     const originH = localSize.h;
     const minW = 420;
     const minH = 300;
-    const maxW = Math.max(minW, window.innerWidth - 20);
-    const maxH = Math.max(minH, window.innerHeight - 90);
+    const maxW = Math.max(minW, window.innerWidth - 16);
+    const maxH = Math.max(minH, window.innerHeight - 108);
     let latest = { x: originX, y: originY, w: originW, h: originH };
 
+    // Keep the title bar visible: never allow north/west resizing to push it outside the desktop area.
+    const wrapEl = windowWrapRef.current;
+    const parentRect = wrapEl?.parentElement?.getBoundingClientRect();
+    const wrapRect = wrapEl?.getBoundingClientRect();
+    const restLeft = wrapRect ? wrapRect.left - originX : 0;
+    const restTop = wrapRect ? wrapRect.top - originY : 0;
+    const minXBound = parentRect ? parentRect.left - restLeft : originX;
+    const minYBound = parentRect ? parentRect.top - restTop : originY;
+
     setResizing(true);
+    document.documentElement.dataset.frostResizing = cursorKind;
     const prevUserSelect = document.body.style.userSelect;
     document.body.style.userSelect = 'none';
 
@@ -1170,6 +1239,10 @@ export const MacWindow: React.FC<MacWindowProps> = ({
       if (edge.includes('w')) {
         nextW = Math.min(maxW, Math.max(minW, originW - dx));
         nextX = originX + (originW - nextW);
+        if (nextX < minXBound) {
+          nextX = minXBound;
+          nextW = Math.max(minW, Math.min(maxW, originW - (nextX - originX)));
+        }
       }
       if (edge.includes('s')) {
         nextH = Math.min(maxH, Math.max(minH, originH + dy));
@@ -1177,6 +1250,10 @@ export const MacWindow: React.FC<MacWindowProps> = ({
       if (edge.includes('n')) {
         nextH = Math.min(maxH, Math.max(minH, originH - dy));
         nextY = originY + (originH - nextH);
+        if (nextY < minYBound) {
+          nextY = minYBound;
+          nextH = Math.max(minH, Math.min(maxH, originH - (nextY - originY)));
+        }
       }
 
       latest = { x: nextX, y: nextY, w: nextW, h: nextH };
@@ -1192,6 +1269,7 @@ export const MacWindow: React.FC<MacWindowProps> = ({
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
       document.body.style.userSelect = prevUserSelect;
+      delete document.documentElement.dataset.frostResizing;
       setResizing(false);
       if (latest.x !== originX || latest.y !== originY) {
         onMoveCommit({ x: latest.x, y: latest.y });
@@ -1204,7 +1282,6 @@ export const MacWindow: React.FC<MacWindowProps> = ({
     window.addEventListener('pointercancel', onUp);
   };
 
-  const windowWrapRef = useRef<HTMLDivElement | null>(null);
   const innerWindowRef = useRef<HTMLDivElement | null>(null);
   const genieRafRef = useRef<number | null>(null);
   const prevMinimizedRef = useRef<boolean>(win.minimized);
@@ -1393,7 +1470,7 @@ export const MacWindow: React.FC<MacWindowProps> = ({
               onTitlebarContextMenu(e);
             }
           }}
-          className={`group/titlebar relative z-30 h-9 shrink-0 pl-3 pr-0 flex items-center justify-between gap-2 border-b border-black/[0.07] dark:border-white/[0.07] select-none touch-none transition-colors ${
+          className={`group/titlebar relative z-30 h-9 min-h-9 shrink-0 pl-3 pr-0 flex items-center justify-between gap-2 border-b border-black/[0.07] dark:border-white/[0.07] select-none touch-none transition-colors ${
             focused
               ? 'bg-zinc-100/95 dark:bg-[#15171f]'
               : 'bg-zinc-100/75 dark:bg-[#111319]'
@@ -1479,43 +1556,51 @@ export const MacWindow: React.FC<MacWindowProps> = ({
           {/* Edges */}
           <div
             onPointerDown={(e) => handleResizePointerDown(e, 'n')}
+            data-resize-cursor="ns"
             aria-hidden="true"
             className="hidden sm:block absolute top-0 left-2.5 right-2.5 h-1.5 cursor-ns-resize z-40"
           />
           <div
             onPointerDown={(e) => handleResizePointerDown(e, 's')}
+            data-resize-cursor="ns"
             aria-hidden="true"
             className="hidden sm:block absolute bottom-0 left-2.5 right-2.5 h-1.5 cursor-ns-resize z-40"
           />
           <div
             onPointerDown={(e) => handleResizePointerDown(e, 'w')}
+            data-resize-cursor="ew"
             aria-hidden="true"
             className="hidden sm:block absolute left-0 top-2.5 bottom-2.5 w-1.5 cursor-ew-resize z-40"
           />
           <div
             onPointerDown={(e) => handleResizePointerDown(e, 'e')}
+            data-resize-cursor="ew"
             aria-hidden="true"
             className="hidden sm:block absolute right-0 top-2.5 bottom-2.5 w-1.5 cursor-ew-resize z-40"
           />
           {/* Corners */}
           <div
             onPointerDown={(e) => handleResizePointerDown(e, 'nw')}
+            data-resize-cursor="nwse"
             aria-hidden="true"
             className="hidden sm:block absolute left-0 top-0 w-3.5 h-3.5 cursor-nwse-resize z-40"
           />
           <div
             onPointerDown={(e) => handleResizePointerDown(e, 'ne')}
+            data-resize-cursor="nesw"
             aria-hidden="true"
             className="hidden sm:block absolute right-0 top-0 w-3.5 h-3.5 cursor-nesw-resize z-40"
           />
           <div
             onPointerDown={(e) => handleResizePointerDown(e, 'sw')}
+            data-resize-cursor="nesw"
             aria-hidden="true"
             className="hidden sm:block absolute left-0 bottom-0 w-3.5 h-3.5 cursor-nesw-resize z-40"
           />
           {/* Bottom-Right Resize Grip */}
           <div
             onPointerDown={(e) => handleResizePointerDown(e, 'se')}
+            data-resize-cursor="nwse"
             aria-hidden="true"
             title="Drag to resize"
             className="hidden sm:block absolute bottom-0 right-0 w-5 h-5 cursor-nwse-resize z-40"
@@ -2558,7 +2643,7 @@ function readLegacyDesktopItems(): CustomDesktopItem[] {
 
 function desktopCategory(
   entry: OSFileEntry
-): 'folder' | 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'code' | 'archive' | 'other' {
+): 'folder' | 'image' | 'video' | 'audio' | 'pdf' | 'html' | 'text' | 'code' | 'archive' | 'other' {
   if (entry.kind === 'folder') return 'folder';
   const mt = (entry.mimeType || '').toLowerCase();
   const ext = (entry.name.split('.').pop() || '').toLowerCase();
@@ -2566,10 +2651,46 @@ function desktopCategory(
   if (mt.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'm4v', 'avi'].includes(ext)) return 'video';
   if (mt.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac', 'opus'].includes(ext)) return 'audio';
   if (mt === 'application/pdf' || ext === 'pdf') return 'pdf';
+  if (mt === 'text/html' || ['html', 'htm', 'xhtml'].includes(ext)) return 'html';
   if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext) || mt.includes('zip') || mt.includes('compressed')) return 'archive';
-  if (['js', 'ts', 'tsx', 'jsx', 'css', 'html', 'json', 'py', 'java', 'cpp', 'c', 'rs', 'go', 'sql', 'xml', 'yml', 'yaml'].includes(ext)) return 'code';
+  if (['js', 'ts', 'tsx', 'jsx', 'css', 'json', 'py', 'java', 'cpp', 'c', 'rs', 'go', 'sql', 'xml', 'yml', 'yaml'].includes(ext)) return 'code';
   if (mt.startsWith('text/') || ['txt', 'md', 'csv', 'log', 'ini'].includes(ext)) return 'text';
   return 'other';
+}
+
+const DESKTOP_COL_W = 104;
+const DESKTOP_ROW_H = 122;
+const DESKTOP_ROWS_PER_COL = 5;
+const DESKTOP_GRID_X = 20;
+const DESKTOP_GRID_Y = 20;
+/** Approximate footprint of a desktop icon cell used for overlap detection. */
+const DESKTOP_ITEM_W = 92;
+const DESKTOP_ITEM_H = 112;
+
+function desktopAutoSlot(index: number): DesktopPos {
+  const col = Math.floor(index / DESKTOP_ROWS_PER_COL);
+  const row = index % DESKTOP_ROWS_PER_COL;
+  return {
+    x: DESKTOP_GRID_X + col * DESKTOP_COL_W,
+    y: DESKTOP_GRID_Y + row * DESKTOP_ROW_H,
+  };
+}
+
+function desktopPositionsOverlap(a: DesktopPos, b: DesktopPos): boolean {
+  return Math.abs(a.x - b.x) < DESKTOP_ITEM_W && Math.abs(a.y - b.y) < DESKTOP_ITEM_H;
+}
+
+/** Finds the first grid slot on the desktop that does not overlap any occupied position. */
+function findFreeDesktopSlot(occupied: DesktopPos[], maxSlots = 400): DesktopPos {
+  for (let i = 0; i < maxSlots; i += 1) {
+    const slot = desktopAutoSlot(i);
+    if (!occupied.some((pos) => desktopPositionsOverlap(slot, pos))) {
+      return slot;
+    }
+  }
+  // Fallback far to the right of everything
+  const rightMost = occupied.reduce((max, p) => Math.max(max, p.x), 0);
+  return { x: rightMost + DESKTOP_ITEM_W + 16, y: DESKTOP_GRID_Y };
 }
 
 const DesktopEntryThumb: React.FC<{ entry: OSFileEntry }> = ({ entry }) => {
@@ -2622,7 +2743,9 @@ const DesktopEntryThumb: React.FC<{ entry: OSFileEntry }> = ({ entry }) => {
       ? { Icon: FileAudio, cls: 'bg-pink-500/90 text-white' }
       : cat === 'pdf'
         ? { Icon: FileText, cls: 'bg-rose-500/90 text-white' }
-        : cat === 'text'
+        : cat === 'html'
+          ? { Icon: FileCode2, cls: 'bg-orange-500/90 text-white' }
+          : cat === 'text'
           ? { Icon: FileText, cls: 'bg-sky-500/90 text-white' }
           : cat === 'code'
             ? { Icon: FileCode2, cls: 'bg-amber-500/90 text-white' }
@@ -2744,53 +2867,130 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
     };
   }, []);
 
-  const autoPos = useCallback((index: number): DesktopPos => {
-    const col = Math.floor(index / 6);
-    const row = index % 6;
-    return { x: 24 + col * 108, y: 24 + row * 112 };
-  }, []);
+  // Resolve a non-overlapping position for every desktop entry:
+  // entries with saved positions keep them; the rest fill the first free grid slot.
+  const resolvedPositions = useMemo(() => {
+    const map: Record<string, DesktopPos> = {};
+    const occupied: DesktopPos[] = [];
+    for (const entry of entries) {
+      const p = positions[entry.id];
+      if (p) {
+        map[entry.id] = p;
+        occupied.push(p);
+      }
+    }
+    for (const entry of entries) {
+      if (!map[entry.id]) {
+        const slot = findFreeDesktopSlot(occupied);
+        map[entry.id] = slot;
+        occupied.push(slot);
+      }
+    }
+    return map;
+  }, [entries, positions]);
+
+  const occupiedPositions = useCallback((): DesktopPos[] => {
+    return Object.values(resolvedPositions);
+  }, [resolvedPositions]);
+
+  const nextFreePosition = useCallback(
+    (preferred?: DesktopPos): DesktopPos => {
+      const occupied = occupiedPositions();
+      if (preferred) {
+        const clamped = clampPos(preferred.x, preferred.y);
+        if (!occupied.some((p) => desktopPositionsOverlap(clamped, p))) return clamped;
+      }
+      return findFreeDesktopSlot(occupied);
+    },
+    [clampPos, occupiedPositions]
+  );
 
   const handleCreateFolder = useCallback(
     async (pos: DesktopPos) => {
       const created = await createFolder('New Folder', SYSTEM_FOLDER_IDS.DESKTOP);
-      setPositions((prev) => ({ ...prev, [created.id]: clampPos(pos.x, pos.y) }));
+      const target = nextFreePosition(pos);
+      setPositions((prev) => ({ ...prev, [created.id]: target }));
       setSelectedItemId(created.id);
       setEditingItemId(created.id);
       setEditingName(created.name);
     },
-    [clampPos]
+    [nextFreePosition]
   );
 
   const handleCreateFile = useCallback(
     async (pos: DesktopPos) => {
       const created = await createTextFile('Untitled Note.txt', '', SYSTEM_FOLDER_IDS.DESKTOP);
-      setPositions((prev) => ({ ...prev, [created.id]: clampPos(pos.x, pos.y) }));
+      const target = nextFreePosition(pos);
+      setPositions((prev) => ({ ...prev, [created.id]: target }));
       setSelectedItemId(created.id);
       setEditingItemId(created.id);
       setEditingName(created.name);
     },
-    [clampPos]
+    [nextFreePosition]
   );
 
   const handleUploadFiles = useCallback(
     async (files: FileList | File[]) => {
       const list = Array.from(files);
       if (!list.length) return;
-      const base = pendingUploadPosRef.current || { x: 40, y: 40 };
       pendingUploadPosRef.current = null;
+      const occupiedBefore = occupiedPositions();
       const created = await uploadFilesToExplorer(list, SYSTEM_FOLDER_IDS.DESKTOP, false);
       setPositions((prev) => {
         const next = { ...prev };
-        created.forEach((entry, i) => {
-          const col = i % 3;
-          const row = Math.floor(i / 3);
-          next[entry.id] = clampPos(base.x + col * 100, base.y + row * 108);
+        const occupied = [...occupiedBefore];
+        created.forEach((entry) => {
+          const slot = findFreeDesktopSlot(occupied);
+          next[entry.id] = slot;
+          occupied.push(slot);
         });
         return next;
       });
       if (created[0]) setSelectedItemId(created[0].id);
     },
-    [clampPos]
+    [occupiedPositions]
+  );
+
+  // Drag desktop icons to reposition them (persisted in localStorage via `positions`).
+  const suppressClickRef = useRef(false);
+  const handleItemPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, entry: OSFileEntry) => {
+      if (editingItemId === entry.id) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if ((e.target as HTMLElement).closest('input')) return;
+      const origin = resolvedPositions[entry.id] || { x: DESKTOP_GRID_X, y: DESKTOP_GRID_Y };
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let moved = false;
+
+      const onMove = (ev: PointerEvent) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!moved) {
+          if (Math.hypot(dx, dy) < 4) return;
+          moved = true;
+        }
+        const target = clampPos(origin.x + dx, origin.y + dy);
+        setPositions((prev) => ({ ...prev, [entry.id]: target }));
+      };
+
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        if (moved) {
+          suppressClickRef.current = true;
+          window.setTimeout(() => {
+            suppressClickRef.current = false;
+          }, 0);
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [clampPos, editingItemId, resolvedPositions]
   );
 
   const commitRename = useCallback(
@@ -2808,13 +3008,19 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
     (entry: OSFileEntry) => {
       if (entry.kind === 'folder') {
         onOpenApp({ app: 'files', filesFolderId: entry.id });
-      } else {
-        onOpenApp({
-          app: 'files',
-          filesFolderId: SYSTEM_FOLDER_IDS.DESKTOP,
-          filesHighlightId: entry.id,
-        });
+        return;
       }
+      const cat = desktopCategory(entry);
+      if (cat === 'text' || cat === 'code') {
+        onOpenApp({ app: 'notepad', notepadEntryId: entry.id });
+        return;
+      }
+      onOpenApp({
+        app: 'files',
+        filesFolderId: entry.system ? SYSTEM_FOLDER_IDS.DESKTOP : entry.parentId || SYSTEM_FOLDER_IDS.DESKTOP,
+        filesHighlightId: entry.id,
+        filesAutoOpen: true,
+      });
     },
     [onOpenApp]
   );
@@ -2996,7 +3202,7 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
 
       {/* Render Desktop Files and Folders (shared with the File Explorer Desktop folder) */}
       {entries.map((entry, index) => {
-        const pos = positions[entry.id] || autoPos(index);
+        const pos = resolvedPositions[entry.id] || desktopAutoSlot(index);
         const isSelected = selectedItemId === entry.id;
         const isEditing = editingItemId === entry.id;
         const isFolder = entry.kind === 'folder';
@@ -3004,8 +3210,10 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
         return (
           <div
             key={entry.id}
+            onPointerDown={(e) => handleItemPointerDown(e, entry)}
             onClick={(e) => {
               e.stopPropagation();
+              if (suppressClickRef.current) return;
               setSelectedItemId(entry.id);
             }}
             onDoubleClick={(e) => {
@@ -3023,7 +3231,7 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
                 items: [
                   {
                     id: 'item-open',
-                    label: isFolder ? 'Open Folder' : 'Show in Files',
+                    label: isFolder ? 'Open Folder' : 'Open File',
                     icon: FolderOpen,
                     onSelect: () => openEntry(entry),
                   },
@@ -3071,7 +3279,7 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
               left: `${pos.x}px`,
               top: `${pos.y}px`,
             }}
-            className={`group flex flex-col items-center w-20 p-2 rounded-xl cursor-pointer transition-colors ${
+            className={`group flex flex-col items-center w-20 p-2 rounded-xl cursor-grab active:cursor-grabbing touch-none transition-colors ${
               isSelected
                 ? 'bg-white/20 dark:bg-white/15 ring-1 ring-white/30 backdrop-blur-md'
                 : 'hover:bg-white/10'

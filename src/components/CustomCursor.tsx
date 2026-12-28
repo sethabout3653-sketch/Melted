@@ -8,10 +8,13 @@ const ARROW_PATH =
 const HOTSPOT_X = 5;
 const HOTSPOT_Y = 4;
 
+type ResizeCursorDirection = 'ew' | 'ns' | 'nwse' | 'nesw';
+
 let cachedCssValues: {
   defaultVal: string;
   hoverVal: string;
   activeVal: string;
+  resizeVal: Record<ResizeCursorDirection, string>;
 } | null = null;
 
 function renderCursorPng(sizeCssPx: number, dpr: number, scale: number, rotateDeg: number): string {
@@ -57,6 +60,72 @@ function renderCursorPng(sizeCssPx: number, dpr: number, scale: number, rotateDe
   return canvas.toDataURL('image/png');
 }
 
+/** Draws a crop/resize style double-arrow cursor for window resizing. */
+function renderResizeCursorPng(
+  dir: ResizeCursorDirection,
+  sizeCssPx: number,
+  dpr: number
+): string {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(sizeCssPx * dpr);
+  canvas.height = Math.round(sizeCssPx * dpr);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return '';
+
+  const C = 15;
+  const R = 8;
+  const segments: Array<[number, number, number, number]> = [];
+
+  if (dir === 'ew') {
+    segments.push([C - R, C, C + R, C]);
+    segments.push([C - R, C, C - R + 5, C - 5], [C - R, C, C - R + 5, C + 5]);
+    segments.push([C + R, C, C + R - 5, C - 5], [C + R, C, C + R - 5, C + 5]);
+  } else if (dir === 'ns') {
+    segments.push([C, C - R, C, C + R]);
+    segments.push([C, C - R, C - 5, C - R + 5], [C, C - R, C + 5, C - R + 5]);
+    segments.push([C, C + R, C - 5, C + R - 5], [C, C + R, C + 5, C + R - 5]);
+  } else if (dir === 'nwse') {
+    const x0 = C - R + 1;
+    const y0 = C - R + 1;
+    const x1 = C + R - 1;
+    const y1 = C + R - 1;
+    segments.push([x0, y0, x1, y1]);
+    segments.push([x0, y0, x0 + 6, y0], [x0, y0, x0, y0 + 6]);
+    segments.push([x1, y1, x1 - 6, y1], [x1, y1, x1, y1 - 6]);
+  } else {
+    const x0 = C + R - 1;
+    const y0 = C - R + 1;
+    const x1 = C - R + 1;
+    const y1 = C + R - 1;
+    segments.push([x0, y0, x1, y1]);
+    segments.push([x0, y0, x0 - 6, y0], [x0, y0, x0, y0 + 6]);
+    segments.push([x1, y1, x1 + 6, y1], [x1, y1, x1, y1 - 6]);
+  }
+
+  const strokeSegments = (color: string, lineWidth: number) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineWidth;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const [x1, y1, x2, y2] of segments) {
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    }
+  };
+
+  ctx.save();
+  ctx.scale(dpr, dpr);
+  // White halo + crisp black glyph so it stays visible on any wallpaper
+  strokeSegments('rgba(0,0,0,0.28)', 6.2);
+  strokeSegments('#ffffff', 4.4);
+  strokeSegments('#111111', 2.1);
+  ctx.restore();
+
+  return canvas.toDataURL('image/png');
+}
+
 function buildCursorCssValues() {
   if (cachedCssValues) return cachedCssValues;
 
@@ -66,10 +135,26 @@ function buildCursorCssValues() {
     return `url("${png1x}") ${HOTSPOT_X} ${HOTSPOT_Y}, ${fallbackKeyword}`;
   };
 
+  const makeResizeValue = (dir: ResizeCursorDirection, fallbackKeyword: string) => {
+    try {
+      const png = renderResizeCursorPng(dir, 30, 2);
+      if (!png) return fallbackKeyword;
+      return `url("${png}") 15 15, ${fallbackKeyword}`;
+    } catch {
+      return fallbackKeyword;
+    }
+  };
+
   cachedCssValues = {
     defaultVal: makeValue(28, 1, 0, 'auto'),
     hoverVal: makeValue(30, 1.07, 0, 'pointer'),
     activeVal: makeValue(28, 0.84, -4, 'auto'),
+    resizeVal: {
+      ew: makeResizeValue('ew', 'ew-resize'),
+      ns: makeResizeValue('ns', 'ns-resize'),
+      nwse: makeResizeValue('nwse', 'nwse-resize'),
+      nesw: makeResizeValue('nesw', 'nesw-resize'),
+    },
   };
   return cachedCssValues;
 }
@@ -86,7 +171,12 @@ const isEmbedElement = (target: EventTarget | null): boolean => {
   return target instanceof Element && Boolean(target.closest('iframe, embed, object, [data-frosthub-embed="true"]'));
 };
 
-function injectRuntimeCursorStyle(defaultVal: string, hoverVal: string, activeVal: string): HTMLStyleElement | null {
+function injectRuntimeCursorStyle(
+  defaultVal: string,
+  hoverVal: string,
+  activeVal: string,
+  resizeVal: Record<ResizeCursorDirection, string>
+): HTMLStyleElement | null {
   if (typeof document === 'undefined' || !document.head) return null;
   let styleEl = document.getElementById('frost-cursor-runtime-css') as HTMLStyleElement | null;
   if (!styleEl) {
@@ -145,6 +235,32 @@ html.has-custom-cursor.frost-cursor-pressed *::after {
   cursor: ${activeVal} !important;
 }
 
+/* Resize / cropper cursor on window resize handles and while actively resizing */
+html.has-custom-cursor [data-resize-cursor="ew"],
+html.has-custom-cursor [data-resize-cursor="ew"] *,
+html.has-custom-cursor[data-frost-resizing="ew"],
+html.has-custom-cursor[data-frost-resizing="ew"] * {
+  cursor: ${resizeVal.ew} !important;
+}
+html.has-custom-cursor [data-resize-cursor="ns"],
+html.has-custom-cursor [data-resize-cursor="ns"] *,
+html.has-custom-cursor[data-frost-resizing="ns"],
+html.has-custom-cursor[data-frost-resizing="ns"] * {
+  cursor: ${resizeVal.ns} !important;
+}
+html.has-custom-cursor [data-resize-cursor="nwse"],
+html.has-custom-cursor [data-resize-cursor="nwse"] *,
+html.has-custom-cursor[data-frost-resizing="nwse"],
+html.has-custom-cursor[data-frost-resizing="nwse"] * {
+  cursor: ${resizeVal.nwse} !important;
+}
+html.has-custom-cursor [data-resize-cursor="nesw"],
+html.has-custom-cursor [data-resize-cursor="nesw"] *,
+html.has-custom-cursor[data-frost-resizing="nesw"],
+html.has-custom-cursor[data-frost-resizing="nesw"] * {
+  cursor: ${resizeVal.nesw} !important;
+}
+
 html.has-custom-cursor iframe,
 html.has-custom-cursor embed,
 html.has-custom-cursor object,
@@ -182,11 +298,11 @@ export const CustomCursor: React.FC = () => {
 
     const applyCursorVars = () => {
       try {
-        const { defaultVal, hoverVal, activeVal } = buildCursorCssValues();
+        const { defaultVal, hoverVal, activeVal, resizeVal } = buildCursorCssValues();
         docEl.style.setProperty('--frost-cursor-default', defaultVal);
         docEl.style.setProperty('--frost-cursor-hover', hoverVal);
         docEl.style.setProperty('--frost-cursor-active', activeVal);
-        injectRuntimeCursorStyle(defaultVal, hoverVal, activeVal);
+        injectRuntimeCursorStyle(defaultVal, hoverVal, activeVal, resizeVal);
       } catch {}
     };
 
@@ -279,6 +395,7 @@ export const CustomCursor: React.FC = () => {
       window.removeEventListener('dragend', handlePointerUp, { capture: true } as any);
       window.removeEventListener('blur', handlePointerUp);
       docEl.classList.remove('has-custom-cursor', 'frost-cursor-pressed');
+      delete docEl.dataset.frostResizing;
       document.getElementById('frost-cursor-runtime-css')?.remove();
     };
   }, []);

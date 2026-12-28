@@ -19,7 +19,7 @@ import { HeroSpotlight } from './components/HeroSpotlight';
 import { CommandPalette } from './components/CommandPalette';
 import { MobileShell } from './components/MobileShell';
 import { MobileModePrompt } from './components/MobileModePrompt';
-import { getFirstVisibleTab, sanitizeDisabledTabs } from './utils/tabVisibility';
+import { getFirstVisibleTab, isAlwaysEnabledTab, sanitizeDisabledTabs } from './utils/tabVisibility';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FrostHubLogo } from './components/FrostHubLogo';
 import { FrostHubLoadingScreen } from './components/FrostHubLoadingScreen';
@@ -200,7 +200,12 @@ function MainPortalApp() {
   const [focusedWindowId, setFocusedWindowId] = useState<string | null>(null);
   const [missionControlOpen, setMissionControlOpen] = useState(false);
   const [musicRequest, setMusicRequest] = useState<{ section: 'discover' | 'library'; nonce: number } | null>(null);
-  const [filesRequest, setFilesRequest] = useState<{ folderId: string; highlightId?: string; nonce: number } | null>(null);
+  const [filesRequest, setFilesRequest] = useState<{
+    folderId: string;
+    highlightId?: string;
+    nonce: number;
+    autoOpen?: boolean;
+  } | null>(null);
   const [notepadRequest, setNotepadRequest] = useState<{ entryId: string; nonce: number } | null>(null);
   const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSectionId>('general');
   const [dockOrder, setDockOrder] = useState<string[]>(() => {
@@ -614,7 +619,10 @@ function MainPortalApp() {
   }, [currentTab, moderation.isModerator, moderation.isAdmin, moderation.isHeadAdmin]);
 
   const effectiveNavDisabledTabs = useMemo<AppTab[]>(
-    () => Array.from(new Set<AppTab>([...disabledTabs, ...moderation.effectiveBlockedTabs])),
+    () =>
+      Array.from(new Set<AppTab>([...disabledTabs, ...moderation.effectiveBlockedTabs])).filter(
+        (tab) => !isAlwaysEnabledTab(tab)
+      ),
     [disabledTabs, moderation.effectiveBlockedTabs]
   );
 
@@ -1112,6 +1120,7 @@ function MainPortalApp() {
       if (tab === 'ranks' && !moderation.isAdmin && !moderation.isHeadAdmin) {
         return false;
       }
+      if (isAlwaysEnabledTab(tab)) return true;
       if (moderation.effectiveBlockedTabs.includes(tab as any)) {
         moderation.pushLocalNotice(
           'Tab locked',
@@ -1143,6 +1152,13 @@ function MainPortalApp() {
         setFilesRequest({
           folderId: req.filesFolderId || 'folder-desktop',
           highlightId: req.filesHighlightId,
+          nonce: Date.now() + Math.random(),
+          autoOpen: req.filesAutoOpen,
+        });
+      }
+      if (req.app === 'notepad' && req.notepadEntryId) {
+        setNotepadRequest({
+          entryId: req.notepadEntryId,
           nonce: Date.now() + Math.random(),
         });
       }

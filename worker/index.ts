@@ -27,6 +27,10 @@ interface Env {
   COBALT_API_URL?: string;
   COBALT_API_KEY?: string;
   COBALT_ONLY?: string;
+  TIDAL_CLIENT_ID?: string;
+  TIDAL_CLIENT_SECRET?: string;
+  TIDAL_COUNTRY?: string;
+  TIDAL_ACCESS_TOKEN?: string;
   // Optional tunnel origin (cloudflared -> local server). When set, movie
   // API requests are proxied there so extraction runs from the local
   // residential IP instead of Cloudflare egress (many providers block CF IPs).

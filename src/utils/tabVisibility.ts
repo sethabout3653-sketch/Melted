@@ -11,7 +11,15 @@ export const CORE_APP_TABS: readonly AppTab[] = [
   'notepad',
 ];
 
+/** Tabs that can never be hidden or disabled from the dock/sidebar. */
+export const ALWAYS_ENABLED_TABS: readonly AppTab[] = ['files', 'notepad'];
+
+export function isAlwaysEnabledTab(tab: AppTab): boolean {
+  return tab === 'files' || tab === 'notepad';
+}
+
 export function isTabVisible(tab: AppTab, disabledTabs: readonly AppTab[] = []): boolean {
+  if (isAlwaysEnabledTab(tab)) return true;
   return !disabledTabs.includes(tab);
 }
 
@@ -30,7 +38,12 @@ export function sanitizeDisabledTabs(raw: unknown): AppTab[] {
   const allowed = new Set<string>(CORE_APP_TABS);
   const out: AppTab[] = [];
   for (const item of raw) {
-    if (typeof item === 'string' && allowed.has(item) && !out.includes(item as AppTab)) {
+    if (
+      typeof item === 'string' &&
+      allowed.has(item) &&
+      !isAlwaysEnabledTab(item as AppTab) &&
+      !out.includes(item as AppTab)
+    ) {
       out.push(item as AppTab);
     }
   }

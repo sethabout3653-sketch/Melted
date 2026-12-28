@@ -562,20 +562,48 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
     if (currentPage.kind === 'artist') {
       let cancelled = false;
+      const rawId = String(currentPage.artistId ?? '').trim();
+      const previewName = String(currentPage.preview?.name || '').trim();
+      const hasValidId = rawId !== '' && rawId !== 'undefined' && rawId !== 'null' && rawId !== '0';
+      const idForFetch = hasValidId ? rawId : previewName ? encodeURIComponent(previewName) : '';
+      setArtistDetail(null);
+      if (!idForFetch) {
+        setDetailLoading(false);
+        return;
+      }
       setDetailLoading(true);
       Promise.all([
-        fetchMusicJson<any>(`/api/music/artist/${currentPage.artistId}`).catch(() => null),
-        fetchMusicJson<any>(`/api/music/artist/${currentPage.artistId}/similar`).catch(() => ({ artists: [] })),
+        fetchMusicJson<any>(`/api/music/artist/${idForFetch}`).catch(() => null),
+        fetchMusicJson<any>(`/api/music/artist/${idForFetch}/similar`).catch(() => ({ artists: [] })),
       ])
         .then(([detail, sim]) => {
-          if (cancelled || !detail) return;
-          setArtistDetail({
-            artist: detail.artist,
-            topTracks: Array.isArray(detail.topTracks) ? detail.topTracks : [],
-            albums: Array.isArray(detail.albums) ? detail.albums : [],
-            epsAndSingles: Array.isArray(detail.epsAndSingles) ? detail.epsAndSingles : [],
-            similar: Array.isArray(sim?.artists) ? sim.artists : [],
-          });
+          if (cancelled) return;
+          if (detail && detail.artist && detail.artist.name) {
+            setArtistDetail({
+              artist: {
+                ...detail.artist,
+                id: detail.artist.id ?? idForFetch,
+                picture: detail.artist.picture ?? currentPage.preview?.picture ?? null,
+              },
+              topTracks: Array.isArray(detail.topTracks) ? detail.topTracks : [],
+              albums: Array.isArray(detail.albums) ? detail.albums : [],
+              epsAndSingles: Array.isArray(detail.epsAndSingles) ? detail.epsAndSingles : [],
+              similar: Array.isArray(sim?.artists) ? sim.artists : [],
+            });
+          } else if (previewName) {
+            // API lookup failed or returned an unexpected shape: never render "undefined".
+            setArtistDetail({
+              artist: {
+                id: idForFetch,
+                name: previewName,
+                picture: currentPage.preview?.picture ?? null,
+              },
+              topTracks: [],
+              albums: [],
+              epsAndSingles: [],
+              similar: [],
+            });
+          }
         })
         .catch(() => {})
         .finally(() => {
@@ -605,12 +633,17 @@ export const MusicView: React.FC<MusicViewProps> = ({
         return;
       }
       if (albumRef.title) {
+        const slug = `${artistName ? `${artistName} - ` : ''}${albumRef.title}`.trim();
         try {
           const d = await fetchMusicJson<{ id?: number | string }>(
             `/api/music/lookup/album?artist=${encodeURIComponent(artistName || '')}&title=${encodeURIComponent(albumRef.title)}`
           );
-          if (d?.id) pushPage({ kind: 'album', albumId: d.id, preview });
+          if (d?.id) {
+            pushPage({ kind: 'album', albumId: d.id, preview });
+            return;
+          }
         } catch {}
+        pushPage({ kind: 'album', albumId: encodeURIComponent(slug), preview });
       }
     },
     [pushPage]
@@ -618,16 +651,35 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
   const openArtistByRef = useCallback(
     async (artistRef: MusicArtistRef, preview?: MusicArtist) => {
-      if (artistRef.id !== undefined && artistRef.id !== null && String(artistRef.id).trim() !== '' && artistRef.id !== 0) {
-        pushPage({ kind: 'artist', artistId: artistRef.id, preview });
+      if (!artistRef) return;
+      const rawId = artistRef.id;
+      const hasValidId =
+        rawId !== undefined &&
+        rawId !== null &&
+        String(rawId).trim() !== '' &&
+        String(rawId) !== '0' &&
+        String(rawId) !== 'undefined' &&
+        String(rawId) !== 'null';
+      const name = String(artistRef.name || '').trim();
+      const safePreview: MusicArtist = {
+        id: hasValidId ? (rawId as number | string) : encodeURIComponent(name),
+        name: preview?.name || name || 'Artist',
+        picture: preview?.picture ?? null,
+      };
+      if (hasValidId) {
+        pushPage({ kind: 'artist', artistId: rawId as number | string, preview: safePreview });
         return;
       }
-      if (artistRef.name) {
-        try {
-          const d = await fetchMusicJson<{ id?: number | string }>(`/api/music/lookup/artist?name=${encodeURIComponent(artistRef.name)}`);
-          if (d?.id) pushPage({ kind: 'artist', artistId: d.id, preview });
-        } catch {}
-      }
+      if (!name) return;
+      try {
+        const d = await fetchMusicJson<{ id?: number | string }>(`/api/music/lookup/artist?name=${encodeURIComponent(name)}`);
+        if (d?.id && String(d.id) !== 'undefined' && String(d.id) !== 'null') {
+          pushPage({ kind: 'artist', artistId: d.id, preview: safePreview });
+          return;
+        }
+      } catch {}
+      // Lookup failed: fall back to the encoded artist name so navigation never lands on "undefined".
+      pushPage({ kind: 'artist', artistId: encodeURIComponent(name), preview: safePreview });
     },
     [pushPage]
   );
@@ -1449,13 +1501,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
       <div
         key={track.id}
         onClick={() => playTrackFromList(track, list)}
-        className={`group flex items-center gap-3 sm:gap-4 px-3 sm:px-3.5 py-2.5 min-h-[58px] rounded-xl cursor-pointer transition-colors duration-150 ${
+        className={`group flex items-center gap-2.5 @md:gap-3 @xl:gap-4 px-2.5 @md:px-3.5 py-2.5 min-h-[58px] rounded-xl cursor-pointer transition-colors duration-150 overflow-hidden ${
           active
             ? 'bg-[var(--brand-blue)]/[0.09] text-[var(--brand-blue)] dark:bg-white/[0.08] dark:text-white'
             : 'hover:bg-slate-100/80 dark:hover:bg-white/[0.045]'
         }`}
       >
-        <div className="w-6 text-center text-xs font-medium text-slate-400 tabular-nums shrink-0">
+        <div className="w-5 @md:w-6 text-center text-xs font-medium text-slate-400 tabular-nums shrink-0">
           {active && isPlaying ? (
             <span className="inline-flex items-end gap-[2px] h-3.5 justify-center" aria-hidden="true">
               {[0, 0.16, 0.32].map((delay, idx) => (
@@ -1475,9 +1527,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
           )}
         </div>
 
-        <CoverImage src={track.cover || track.album?.cover} alt={track.title} className="w-11 h-11" />
+        <CoverImage src={track.cover || track.album?.cover} alt={track.title} className="w-10 h-10 @md:w-11 @md:h-11 shrink-0" />
 
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 overflow-hidden">
           <div className="flex items-center gap-1.5 min-w-0">
             <span
               className={`text-sm font-medium truncate ${
@@ -1495,7 +1547,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
               </span>
             )}
           </div>
-          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+          <div className="text-xs text-slate-500 dark:text-slate-400 truncate min-w-0">
             {track.artists.map((art, aIdx) => (
               <React.Fragment key={`${art.name}-${aIdx}`}>
                 {aIdx > 0 && ', '}
@@ -1521,21 +1573,21 @@ export const MusicView: React.FC<MusicViewProps> = ({
               e.stopPropagation();
               void openAlbumByRef(track.album, track.artist);
             }}
-            className="hidden md:block w-44 text-left text-xs text-slate-500 dark:text-slate-400 truncate hover:underline hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+            className="hidden @4xl:block w-32 @6xl:w-44 shrink-0 text-left text-xs text-slate-500 dark:text-slate-400 truncate hover:underline hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
           >
             {track.album.title}
           </button>
         )}
 
-        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-0.5 @md:gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
           <button
             type="button"
             onClick={() => toggleLikeTrack(track)}
             aria-label={liked ? 'Remove from liked songs' : 'Like song'}
-            className={`min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+            className={`min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
               liked
                 ? 'text-rose-500'
-                : 'text-slate-400 opacity-75 sm:opacity-60 group-hover:opacity-100 hover:text-rose-500'
+                : 'text-slate-400 opacity-75 @md:opacity-60 group-hover:opacity-100 hover:text-rose-500'
             }`}
           >
             <Heart className={`w-4 h-4 ${liked ? 'fill-current' : ''}`} />
@@ -1545,11 +1597,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
             onClick={() => addToQueue(track)}
             title="Add to queue"
             aria-label="Add to queue"
-            className="press min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-slate-400 sm:opacity-0 sm:group-hover:opacity-100 hover:text-slate-800 dark:hover:text-white transition-[opacity,color] cursor-pointer"
+            className="press hidden @lg:flex min-w-[36px] min-h-[36px] items-center justify-center rounded-lg text-slate-400 @md:opacity-0 group-hover:opacity-100 hover:text-slate-800 dark:hover:text-white transition-[opacity,color] cursor-pointer"
           >
             <Plus className="w-4 h-4" />
           </button>
-          <span className="hidden xs:inline sm:inline w-10 text-right text-xs text-slate-400 tabular-nums">
+          <span className="hidden @md:inline-block w-10 shrink-0 text-right text-xs text-slate-400 tabular-nums">
             {track.duration > 0 ? formatTime(track.duration) : '—'}
           </span>
         </div>
@@ -1725,12 +1777,12 @@ export const MusicView: React.FC<MusicViewProps> = ({
       )}
 
       {/* Main Music Workspace */}
-      <div className={`${isActive ? 'flex' : 'hidden'} flex-1 flex-col min-h-0 h-full w-full overflow-hidden`}>
+      <div className={`${isActive ? 'flex' : 'hidden'} @container flex-1 flex-col min-h-0 h-full w-full overflow-hidden`}>
         {/* Frosted Glass Header & Search Bar */}
-        <header className="shrink-0 px-4 sm:px-6 lg:px-10 pt-4 pb-3 frost-bar space-y-3">
-          <div className="max-w-[1440px] mx-auto flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5">
-            <div className="flex items-center justify-between sm:justify-start gap-2">
-              <div className="flex items-center gap-3">
+        <header className="shrink-0 px-4 @md:px-6 @3xl:px-10 pt-4 pb-3 frost-bar space-y-3 overflow-hidden">
+          <div className="max-w-[1440px] mx-auto flex flex-wrap items-center gap-3 @xl:gap-5">
+            <div className="flex items-center justify-between @xl:justify-start gap-2 min-w-0">
+              <div className="flex items-center gap-3 min-w-0">
                 {navStack.length > 1 && !searchQuery && (
                   <button
                     type="button"
@@ -1742,7 +1794,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   </button>
                 )}
 
-                <div className="relative rounded-xl overflow-hidden">
+                <div className="relative rounded-xl overflow-hidden shrink-0">
                   <BorderBeam size={80} duration={14} borderWidth={1} />
                   <GooeyTabs
                     activeIndex={
@@ -1784,7 +1836,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsLyricsOpen(true)}
-                  className="frost-control press sm:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-zinc-700 dark:text-white cursor-pointer"
+                  className="frost-control press @xl:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-zinc-700 dark:text-white cursor-pointer shrink-0"
                 >
                   <Mic2 className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
                   <span>Lyrics</span>
@@ -1792,7 +1844,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
               )}
             </div>
 
-            <div className="flex items-center justify-end sm:ml-auto shrink-0">
+            <div className="flex items-center justify-end @xl:ml-auto shrink-0">
               <GooeyInput
                 placeholder="Search music..."
                 value={searchQuery}
@@ -1832,8 +1884,8 @@ export const MusicView: React.FC<MusicViewProps> = ({
         </header>
 
         {/* Scrollable Content Region (always freely scrollable) */}
-        <div className="flex-1 min-h-0 px-4 sm:px-6 lg:px-10 py-6 overflow-y-auto">
-          <div className="max-w-[1440px] mx-auto space-y-10 sm:space-y-12 pb-16">
+        <div className="flex-1 min-h-0 px-4 @md:px-6 @3xl:px-10 py-6 overflow-y-auto overflow-x-hidden">
+          <div className="max-w-[1440px] mx-auto space-y-8 @xl:space-y-10 pb-16">
             {/* Search Results */}
             {searchQuery.trim() ? (
               searchLoading ? (
@@ -1859,13 +1911,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   {searchResults.artists.length > 0 && (
                     <section className="space-y-3">
                       <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Artists</h2>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-4">
+                      <div className="grid grid-cols-2 @md:grid-cols-4 @2xl:grid-cols-6 gap-3 @md:gap-4">
                         {searchResults.artists.slice(0, 6).map((artist) => (
                           <button
-                            key={artist.id}
+                            key={`${artist.id ?? artist.name}`}
                             type="button"
-                            onClick={() => pushPage({ kind: 'artist', artistId: artist.id, preview: artist })}
-                            className="group text-center p-3 rounded-2xl hover:bg-slate-100/80 dark:hover:bg-white/[0.05] transition-colors cursor-pointer"
+                            onClick={() => void openArtistByRef({ id: artist.id, name: artist.name }, artist)}
+                            className="group text-center p-3 rounded-2xl hover:bg-slate-100/80 dark:hover:bg-white/[0.05] transition-colors cursor-pointer min-w-0"
                           >
                             <CoverImage
                               src={getArtistImageUrl(artist.name, artist.picture)}
@@ -1896,7 +1948,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   {searchResults.albums.length > 0 && (
                     <section className="space-y-3">
                       <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Albums</h2>
-                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6 gap-4">
+                      <div className="grid grid-cols-2 @md:grid-cols-3 @2xl:grid-cols-5 @4xl:grid-cols-6 gap-3 @md:gap-4">
                         {searchResults.albums.slice(0, 12).map((album) => (
                           <button
                             key={album.id}
@@ -1951,7 +2003,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-4">
                   <SpotlightCard className="p-5 rounded-2xl">
                     <div className="flex items-center justify-between gap-3">
                       <div className="space-y-1 min-w-0">
@@ -2079,21 +2131,21 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 </div>
               ) : albumDetail ? (
                 <div className="space-y-8">
-                  <div className="flex flex-col sm:flex-row items-center sm:items-end gap-6">
+                  <div className="flex flex-col @2xl:flex-row items-center @2xl:items-end gap-6">
                     <CoverImage
                       src={albumDetail.album.cover}
                       alt={albumDetail.album.title}
-                      className="w-44 h-44 sm:w-52 sm:h-52 shadow-2xl"
+                      className="w-36 h-36 @2xl:w-52 @2xl:h-52 shadow-2xl shrink-0"
                       rounded="rounded-2xl"
                     />
-                    <div className="text-center sm:text-left space-y-2 min-w-0">
+                    <div className="text-center @2xl:text-left space-y-2 min-w-0 max-w-full">
                       <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         Album{albumDetail.album.releaseDate ? ` · ${albumDetail.album.releaseDate.slice(0, 4)}` : ''}
                       </div>
-                      <h1 className="text-2xl sm:text-4xl font-bold text-slate-900 dark:text-white tracking-tight [text-wrap:balance]">
+                      <h1 className="text-2xl @2xl:text-4xl font-bold text-slate-900 dark:text-white tracking-tight [text-wrap:balance] break-words">
                         {albumDetail.album.title}
                       </h1>
-                      <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-sm text-slate-600 dark:text-slate-300">
+                      <div className="flex flex-wrap items-center justify-center @2xl:justify-start gap-2 text-sm text-slate-600 dark:text-slate-300">
                         <button
                           type="button"
                           onClick={() =>
@@ -2112,7 +2164,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                           </span>
                         )}
                       </div>
-                      <div className="pt-2 flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
+                      <div className="pt-2 flex flex-wrap items-center justify-center @2xl:justify-start gap-2.5">
                         {albumDetail.tracks.length > 0 && (
                           <button
                             type="button"
@@ -2136,7 +2188,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
                         More Like This
                       </h2>
-                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-4">
+                      <div className="grid grid-cols-2 @md:grid-cols-3 @2xl:grid-cols-6 gap-3 @md:gap-4">
                         {albumDetail.similar.slice(0, 6).map((sim) => (
                           <button
                             key={sim.id}
@@ -2156,24 +2208,24 @@ export const MusicView: React.FC<MusicViewProps> = ({
               ) : null
             ) : currentPage.kind === 'artist' ? (
               /* Artist Detail Page */
-              detailLoading && (!artistDetail || artistDetail.artist.id !== currentPage.artistId) ? (
+              detailLoading && !artistDetail?.artist?.name ? (
                 <div className="py-24 flex justify-center">
                   <Loader2 className="w-6 h-6 animate-spin text-[var(--brand-blue)]" />
                 </div>
-              ) : artistDetail ? (
+              ) : artistDetail?.artist?.name ? (
                 <div className="space-y-8">
-                  <div className="flex flex-col sm:flex-row items-center gap-6">
+                  <div className="flex flex-col @2xl:flex-row items-center gap-6">
                     <CoverImage
                       src={getArtistImageUrl(artistDetail.artist.name, artistDetail.artist.picture)}
                       alt={artistDetail.artist.name}
-                      className="w-36 h-36 sm:w-44 sm:h-44 shadow-2xl"
+                      className="w-32 h-32 @2xl:w-44 @2xl:h-44 shadow-2xl shrink-0"
                       rounded="rounded-full"
                     />
-                    <div className="text-center sm:text-left space-y-2">
+                    <div className="text-center @2xl:text-left space-y-2 min-w-0 max-w-full">
                       <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         Artist
                       </div>
-                      <h1 className="text-3xl sm:text-5xl font-bold text-slate-900 dark:text-white tracking-tight [text-wrap:balance]">
+                      <h1 className="text-2xl @2xl:text-5xl font-bold text-slate-900 dark:text-white tracking-tight [text-wrap:balance] break-words">
                         {artistDetail.artist.name}
                       </h1>
                       {artistDetail.topTracks.length > 0 && (
@@ -2205,7 +2257,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   {artistDetail.albums.length > 0 && (
                     <section className="space-y-3">
                       <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Albums</h2>
-                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-4">
+                      <div className="grid grid-cols-2 @md:grid-cols-3 @2xl:grid-cols-6 gap-3 @md:gap-4">
                         {artistDetail.albums.slice(0, 12).map((album) => (
                           <button
                             key={album.id}
@@ -2225,7 +2277,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   {artistDetail.epsAndSingles.length > 0 && (
                     <section className="space-y-3">
                       <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Singles & EPs</h2>
-                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-4">
+                      <div className="grid grid-cols-2 @md:grid-cols-3 @2xl:grid-cols-6 gap-3 @md:gap-4">
                         {artistDetail.epsAndSingles.slice(0, 12).map((ep) => (
                           <button
                             key={ep.id}
@@ -2245,13 +2297,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   {artistDetail.similar.length > 0 && (
                     <section className="space-y-3">
                       <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Fans Also Like</h2>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-4">
+                      <div className="grid grid-cols-2 @md:grid-cols-4 @2xl:grid-cols-6 gap-3 @md:gap-4">
                         {artistDetail.similar.slice(0, 6).map((sim) => (
                           <button
-                            key={sim.id}
+                            key={`${sim.id ?? sim.name}`}
                             type="button"
-                            onClick={() => pushPage({ kind: 'artist', artistId: sim.id, preview: sim })}
-                            className="text-center p-2.5 rounded-2xl hover:bg-slate-100/80 dark:hover:bg-white/[0.05] cursor-pointer"
+                            onClick={() => void openArtistByRef({ id: sim.id, name: sim.name }, sim)}
+                            className="text-center p-2.5 rounded-2xl hover:bg-slate-100/80 dark:hover:bg-white/[0.05] cursor-pointer min-w-0"
                           >
                             <CoverImage src={getArtistImageUrl(sim.name, sim.picture)} alt={sim.name} className="w-24 h-24 mx-auto" rounded="rounded-full" />
                             <div className="mt-2 text-sm font-medium text-slate-900 dark:text-white truncate">{sim.name}</div>
@@ -2266,7 +2318,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
               /* Responsive Browse Skeleton */
               <div className="space-y-8">
                 <div className="h-52 rounded-2xl bg-slate-200/70 dark:bg-white/[0.06]" />
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4">
+                <div className="grid grid-cols-2 @md:grid-cols-3 @2xl:grid-cols-5 gap-4">
                   {Array.from({ length: 5 }).map((_, i) => (
                     <div key={i} className="space-y-2">
                       <div className="aspect-square rounded-2xl bg-slate-200/70 dark:bg-white/[0.06]" />
@@ -2298,7 +2350,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 {spotlightTrack && (
                   <WobbleCard
                     containerClassName="bg-zinc-900 text-white shadow-[0_24px_60px_-24px_rgba(0,0,0,0.65)]"
-                    className="p-7 sm:p-10 flex flex-col sm:flex-row items-center gap-7"
+                    className="p-5 @xl:p-8 @3xl:p-10 flex flex-col @2xl:flex-row items-center gap-5 @2xl:gap-7"
                   >
                     {spotlightTrack.cover && (typeof document === 'undefined' || !document.documentElement.classList.contains('perf-lite')) && (
                       <>
@@ -2314,18 +2366,18 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     <CoverImage
                       src={spotlightTrack.cover}
                       alt={spotlightTrack.title}
-                      className="relative z-10 w-36 h-36 sm:w-44 sm:h-44 shadow-2xl"
+                      className="relative z-10 w-32 h-32 @xl:w-40 @xl:h-40 @3xl:w-44 @3xl:h-44 shadow-2xl shrink-0"
                       rounded="rounded-2xl"
                     />
-                    <div className="relative z-10 flex-1 text-center sm:text-left space-y-2 min-w-0">
+                    <div className="relative z-10 flex-1 w-full text-center @2xl:text-left space-y-2 min-w-0">
                       <div className="text-xs font-medium text-white/65">
                         Discover · Picked for you
                       </div>
-                      <h1 className="text-2xl sm:text-4xl font-semibold tracking-tight line-clamp-2 sm:truncate [text-wrap:balance]">
+                      <h1 className="text-xl @xl:text-2xl @3xl:text-4xl font-semibold tracking-tight line-clamp-2 break-words [text-wrap:balance]">
                         {spotlightTrack.title}
                       </h1>
-                      <p className="text-sm sm:text-base text-white/75 truncate">{spotlightTrack.artist}</p>
-                      <div className="pt-3 flex flex-wrap items-center justify-center sm:justify-start gap-3">
+                      <p className="text-sm @xl:text-base text-white/75 truncate">{spotlightTrack.artist}</p>
+                      <div className="pt-3 flex flex-wrap items-center justify-center @2xl:justify-start gap-3">
                         <button
                           type="button"
                           onClick={() => playTrackFromList(spotlightTrack, shelves[0]?.tracks)}
@@ -2364,20 +2416,20 @@ export const MusicView: React.FC<MusicViewProps> = ({
                           whileTap={{ scale: 0.98 }}
                           transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.55 }}
                           onClick={() => pushPage({ kind: 'album', albumId: album.id, preview: album })}
-                          className="group w-32 sm:w-44 shrink-0 snap-start text-left cursor-pointer"
+                          className="group w-32 @xl:w-40 @3xl:w-44 shrink-0 snap-start text-left cursor-pointer"
                         >
                           <div className="frost-sheen rounded-2xl">
                             <CoverImage
                               src={album.cover}
                               alt={album.title}
-                              className="w-32 h-32 sm:w-44 sm:h-44 shadow-sm group-hover:scale-[1.03] transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                              className="w-32 h-32 @xl:w-40 @xl:h-40 @3xl:w-44 @3xl:h-44 shadow-sm group-hover:scale-[1.03] transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
                               rounded="rounded-2xl"
                             />
                           </div>
-                          <div className="mt-2 text-xs sm:text-sm font-medium text-slate-900 dark:text-white truncate">
+                          <div className="mt-2 text-xs @xl:text-sm font-medium text-slate-900 dark:text-white truncate">
                             {album.title}
                           </div>
-                          <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+                          <div className="text-[11px] @xl:text-xs text-slate-500 dark:text-slate-400 truncate">
                             {album.artist}
                           </div>
                         </motion.button>
@@ -2410,13 +2462,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
                             whileTap={{ scale: 0.98 }}
                             transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.55 }}
                             onClick={() => playTrackFromList(track, shelf.tracks)}
-                            className="group w-32 sm:w-44 shrink-0 snap-start cursor-pointer"
+                            className="group w-32 @xl:w-40 @3xl:w-44 shrink-0 snap-start cursor-pointer"
                           >
                             <div className="relative frost-sheen rounded-2xl">
                               <CoverImage
                                 src={track.cover}
                                 alt={track.title}
-                                className="w-32 h-32 sm:w-44 sm:h-44 shadow-sm group-hover:scale-[1.03] transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                                className="w-32 h-32 @xl:w-40 @xl:h-40 @3xl:w-44 @3xl:h-44 shadow-sm group-hover:scale-[1.03] transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
                                 rounded="rounded-2xl"
                               />
                               <div
@@ -2435,7 +2487,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                             </div>
                             <div className="mt-2 flex items-center gap-1 min-w-0">
                               <span
-                                className={`text-xs sm:text-sm font-medium truncate ${
+                                className={`text-xs @xl:text-sm font-medium truncate ${
                                   playingThis ? 'text-[var(--brand-blue)]' : 'text-slate-900 dark:text-white'
                                 }`}
                               >
@@ -2447,7 +2499,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                                 </span>
                               )}
                             </div>
-                            <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+                            <div className="text-[11px] @xl:text-xs text-slate-500 dark:text-slate-400 truncate">
                               {track.artist}
                             </div>
                           </motion.div>
@@ -2464,9 +2516,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
         {/* Responsive Bottom Docked Now Playing Bar */}
         {currentTrack && (
           <footer className="shrink-0 bg-[#f4f4f6] dark:bg-[#0e0e10] mb-[calc(56px+env(safe-area-inset-bottom))] lg:mb-0">
-            {/* Mobile top thin interactive progress bar */}
-            <div className="sm:hidden px-3 pt-2 flex items-center gap-2">
-              <span className="text-[10px] text-slate-400 tabular-nums">{formatTime(currentTime)}</span>
+            {/* Compact top thin interactive progress bar */}
+            <div className="@4xl:hidden px-3 pt-2 flex items-center gap-2">
+              <span className="text-[10px] text-slate-400 tabular-nums shrink-0">{formatTime(currentTime)}</span>
               <input
                 type="range"
                 min={0}
@@ -2478,7 +2530,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 aria-label="Seek track"
                 className="flex-1 h-1 accent-[var(--brand-blue)] cursor-pointer"
               />
-              <span className="text-[10px] text-slate-400 tabular-nums">{formatTime(duration)}</span>
+              <span className="text-[10px] text-slate-400 tabular-nums shrink-0">{formatTime(duration)}</span>
             </div>
 
             {playbackError && (
@@ -2487,9 +2539,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
               </div>
             )}
 
-            <div className="max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-10 py-2 sm:py-2.5 flex sm:grid sm:grid-cols-[minmax(200px,1fr)_minmax(280px,1.5fr)_minmax(180px,1fr)] items-center justify-between gap-2.5 sm:gap-4">
+            <div className="max-w-[1440px] mx-auto px-3 @md:px-6 @3xl:px-10 py-2 @4xl:py-2.5 flex @4xl:grid @4xl:grid-cols-[minmax(160px,1fr)_minmax(240px,1.6fr)_minmax(150px,1fr)] items-center justify-between gap-2.5 @4xl:gap-4 overflow-hidden">
               {/* Left: Track Info */}
-              <div className="flex items-center gap-2.5 min-w-0 flex-1 sm:flex-none">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1 @4xl:flex-none">
                 <button
                   type="button"
                   onClick={() => setIsLyricsOpen(true)}
@@ -2501,7 +2553,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 <div className="min-w-0 flex-1">
                   <div
                     onClick={() => setIsLyricsOpen(true)}
-                    className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate cursor-pointer"
+                    className="text-xs @xl:text-sm font-semibold text-slate-900 dark:text-white truncate cursor-pointer"
                   >
                     {currentTrack.title}
                   </div>
@@ -2510,7 +2562,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     onClick={() => {
                       if (currentTrack.artists[0]) void openArtistByRef(currentTrack.artists[0]);
                     }}
-                    className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 hover:underline truncate block max-w-full cursor-pointer"
+                    className="text-[11px] @xl:text-xs text-slate-500 dark:text-slate-400 hover:underline truncate block max-w-full cursor-pointer text-left"
                   >
                     {currentTrack.artist}
                   </button>
@@ -2519,7 +2571,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   type="button"
                   onClick={() => toggleLikeTrack(currentTrack)}
                   aria-label="Toggle favorite"
-                  className={`hidden sm:flex min-w-[36px] min-h-[36px] items-center justify-center rounded-lg cursor-pointer shrink-0 ${
+                  className={`hidden @4xl:flex min-w-[36px] min-h-[36px] items-center justify-center rounded-lg cursor-pointer shrink-0 ${
                     likedIdSet.has(currentTrack.id)
                       ? 'text-rose-500'
                       : 'text-slate-400 hover:text-rose-500'
@@ -2530,13 +2582,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
               </div>
 
               {/* Center: Controls & Desktop Scrubber */}
-              <div className="flex flex-col items-center gap-1 min-w-0">
-                <div className="flex items-center gap-1.5 sm:gap-3.5">
+              <div className="flex flex-col items-center gap-1 min-w-0 shrink-0 @4xl:shrink">
+                <div className="flex items-center gap-1 @md:gap-1.5 @4xl:gap-3.5">
                   <button
                     type="button"
                     onClick={() => setShuffleOn((s) => !s)}
                     aria-label="Shuffle"
-                    className={`hidden sm:inline-flex min-w-[34px] min-h-[34px] items-center justify-center rounded-lg cursor-pointer transition-colors ${
+                    className={`hidden @4xl:inline-flex min-w-[34px] min-h-[34px] items-center justify-center rounded-lg cursor-pointer transition-colors ${
                       shuffleOn ? 'text-[var(--brand-blue)]' : 'text-slate-400 hover:text-slate-800 dark:hover:text-white'
                     }`}
                   >
@@ -2578,7 +2630,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       setRepeatMode((m) => (m === 'off' ? 'all' : m === 'all' ? 'one' : 'off'))
                     }
                     aria-label="Repeat mode"
-                    className={`hidden sm:inline-flex min-w-[34px] min-h-[34px] items-center justify-center rounded-lg cursor-pointer transition-colors ${
+                    className={`hidden @4xl:inline-flex min-w-[34px] min-h-[34px] items-center justify-center rounded-lg cursor-pointer transition-colors ${
                       repeatMode !== 'off'
                         ? 'text-[var(--brand-blue)]'
                         : 'text-slate-400 hover:text-slate-800 dark:hover:text-white'
@@ -2588,8 +2640,8 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   </button>
                 </div>
 
-                <div className="hidden sm:flex w-full max-w-md items-center gap-2">
-                  <span className="text-[11px] text-slate-400 tabular-nums w-9 text-right">
+                <div className="hidden @4xl:flex w-full max-w-md items-center gap-2">
+                  <span className="text-[11px] text-slate-400 tabular-nums w-9 shrink-0 text-right">
                     {formatTime(currentTime)}
                   </span>
                   <input
@@ -2605,14 +2657,14 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       !currentTrack || isTrackLoading ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
                     }`}
                   />
-                  <span className="text-[11px] text-slate-400 tabular-nums w-9">
+                  <span className="text-[11px] text-slate-400 tabular-nums w-9 shrink-0">
                     {formatTime(duration)}
                   </span>
                 </div>
               </div>
 
               {/* Right: Lyrics, Queue, Volume */}
-              <div className="flex items-center justify-end gap-1 sm:gap-1.5 shrink-0">
+              <div className="flex items-center justify-end gap-1 @md:gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setIsLyricsOpen((v) => !v)}
@@ -2639,7 +2691,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 >
                   <ListMusic className="w-4 h-4" />
                 </button>
-                <div className="hidden sm:flex items-center px-1">
+                <div className="hidden @2xl:flex items-center px-1">
                   <select
                     value={playbackRate}
                     onChange={(e) => setPlaybackRate(Number(e.target.value))}
@@ -2655,7 +2707,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     <option value="2" className="bg-white dark:bg-slate-900 text-black dark:text-white">2.0x</option>
                   </select>
                 </div>
-                <div className="hidden lg:flex items-center gap-1.5 pl-1">
+                <div className="hidden @4xl:flex items-center gap-1.5 pl-1">
                   <button
                     type="button"
                     onClick={() => setIsMuted((m) => !m)}

@@ -377,6 +377,7 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
     : SECTION_ITEMS;
 
   const toggleTabVisible = (tabId: AppTab) => {
+    if (tabId === 'files' || tabId === 'notepad') return;
     setLocalDisabled((prev) => {
       const exists = prev.includes(tabId);
       const next = exists
@@ -816,7 +817,8 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                         </h3>
                         <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] divide-y divide-[var(--border)] overflow-hidden">
                           {APP_TABS_META.map(({ id, label, icon: Icon, description }) => {
-                            const enabled = !localDisabled.includes(id);
+                            const locked = id === 'files' || id === 'notepad';
+                            const enabled = locked || !localDisabled.includes(id);
                             const isDefault = defaultTab === id;
                             return (
                               <div
@@ -835,6 +837,11 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                                           Default
                                         </span>
                                       )}
+                                      {locked && (
+                                        <span className="ml-1.5 text-[11px] font-normal text-[var(--muted-foreground)]">
+                                          Always on
+                                        </span>
+                                      )}
                                     </p>
                                     <p className="text-[11.5px] text-[var(--muted-foreground)] truncate">
                                       {description}
@@ -843,7 +850,7 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                                 </div>
                                 <Switch
                                   checked={enabled}
-                                  disabled={isDefault}
+                                  disabled={isDefault || locked}
                                   onCheckedChange={() => toggleTabVisible(id)}
                                   aria-label={`Show ${label} in dock`}
                                 />

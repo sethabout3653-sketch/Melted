@@ -94,6 +94,7 @@ function getVisibleNavItems(
   isHeadAdmin = false
 ): NavItemConfig[] {
   return ALL_NAV_ITEMS.filter((item) => {
+    if (item.id === 'files' || item.id === 'notepad') return true;
     if (item.adminOnly) return isAdmin || isHeadAdmin;
     if (item.modOnly) return isModerator || isAdmin || isHeadAdmin;
     return !disabledTabs.includes(item.id);

@@ -71,7 +71,7 @@ type LocationId = VirtualViewId | string;
 type SortKey = 'date' | 'name' | 'size' | 'type';
 
 interface FileExplorerViewProps {
-  requestedLocation?: { folderId: string; highlightId?: string; nonce: number } | null;
+  requestedLocation?: { folderId: string; highlightId?: string; nonce: number; autoOpen?: boolean } | null;
   onOpenInNotepad?: (entryId: string) => void;
 }
 
@@ -91,7 +91,7 @@ const PINNED_FOLDERS: Array<{
 
 function getFileCategory(
   entry: OSFileEntry
-): 'folder' | 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'code' | 'archive' | 'other' {
+): 'folder' | 'image' | 'video' | 'audio' | 'pdf' | 'html' | 'text' | 'code' | 'archive' | 'other' {
   if (entry.kind === 'folder') return 'folder';
   const mt = (entry.mimeType || '').toLowerCase();
   const ext = (entry.name.split('.').pop() || '').toLowerCase();
@@ -99,8 +99,9 @@ function getFileCategory(
   if (mt.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'm4v', 'avi'].includes(ext)) return 'video';
   if (mt.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac', 'opus'].includes(ext)) return 'audio';
   if (mt === 'application/pdf' || ext === 'pdf') return 'pdf';
+  if (mt === 'text/html' || ['html', 'htm', 'xhtml'].includes(ext)) return 'html';
   if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext) || mt.includes('zip') || mt.includes('compressed')) return 'archive';
-  if (['js', 'ts', 'tsx', 'jsx', 'css', 'html', 'json', 'py', 'java', 'cpp', 'c', 'rs', 'go', 'sql', 'xml', 'yml', 'yaml'].includes(ext)) return 'code';
+  if (['js', 'ts', 'tsx', 'jsx', 'css', 'json', 'py', 'java', 'cpp', 'c', 'rs', 'go', 'sql', 'xml', 'yml', 'yaml'].includes(ext)) return 'code';
   if (mt.startsWith('text/') || ['txt', 'md', 'csv', 'log', 'ini'].includes(ext)) return 'text';
   return 'other';
 }
@@ -122,6 +123,8 @@ function getFileTypeLabel(entry: OSFileEntry): string {
       return ext === 'MD' ? 'Markdown File' : 'Text Document';
     case 'code':
       return ext ? `${ext} Source File` : 'Code file';
+    case 'html':
+      return 'HTML Document';
     case 'archive':
       return 'Compressed Folder';
     default:
@@ -131,7 +134,7 @@ function getFileTypeLabel(entry: OSFileEntry): string {
 
 function isEditableText(entry: OSFileEntry): boolean {
   const cat = getFileCategory(entry);
-  return cat === 'text' || cat === 'code';
+  return cat === 'text' || cat === 'code' || cat === 'html';
 }
 
 function renderEntryIcon(entry: OSFileEntry, className = 'w-5 h-5') {
@@ -147,6 +150,8 @@ function renderEntryIcon(entry: OSFileEntry, className = 'w-5 h-5') {
       return <FileAudio className={cn(className, 'text-pink-500')} />;
     case 'pdf':
       return <FileText className={cn(className, 'text-rose-500')} />;
+    case 'html':
+      return <FileCode2 className={cn(className, 'text-orange-500')} />;
     case 'code':
       return <FileCode2 className={cn(className, 'text-amber-500')} />;
     case 'text':
@@ -242,6 +247,7 @@ export const FileExplorerView: React.FC<FileExplorerViewProps> = ({
   const [sortAsc, setSortAsc] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [pendingOpenId, setPendingOpenId] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
@@ -256,6 +262,7 @@ export const FileExplorerView: React.FC<FileExplorerViewProps> = ({
   const [previewEntry, setPreviewEntry] = useState<OSFileEntry | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewText, setPreviewText] = useState<string | null>(null);
+  const [htmlPreviewMode, setHtmlPreviewMode] = useState<'render' | 'source'>('render');
 
   const [renameTarget, setRenameTarget] = useState<OSFileEntry | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -330,11 +337,15 @@ export const FileExplorerView: React.FC<FileExplorerViewProps> = ({
     setSearchQuery('');
     if (requestedLocation.highlightId) {
       setSelectedId(requestedLocation.highlightId);
+      if (requestedLocation.autoOpen) {
+        setPendingOpenId(requestedLocation.highlightId);
+      }
     }
   }, [requestedLocation, commitHistory]);
 
   // Preview blob URL management
   useEffect(() => {
+    setHtmlPreviewMode('render');
     if (!previewEntry || previewEntry.kind !== 'file' || !previewEntry.blob) {
       setPreviewUrl(null);
       setPreviewText(null);
@@ -343,7 +354,7 @@ export const FileExplorerView: React.FC<FileExplorerViewProps> = ({
     const cat = getFileCategory(previewEntry);
     const url = URL.createObjectURL(previewEntry.blob);
     setPreviewUrl(url);
-    if (cat === 'text' || cat === 'code') {
+    if (cat === 'text' || cat === 'code' || cat === 'html') {
       let cancelled = false;
       previewEntry.blob
         .slice(0, 200_000)
@@ -382,6 +393,32 @@ export const FileExplorerView: React.FC<FileExplorerViewProps> = ({
     },
     [commitHistory, location]
   );
+
+  // Once entries are loaded, actually open a file requested from outside (e.g. double-click on Desktop)
+  useEffect(() => {
+    if (!pendingOpenId) return;
+    const entry = byId.get(pendingOpenId);
+    if (!entry) {
+      if (!loading) setPendingOpenId(null);
+      return;
+    }
+    setPendingOpenId(null);
+    setSelectedId(entry.id);
+    if (entry.kind === 'folder') {
+      navigateTo(entry.id);
+      return;
+    }
+    if (!entry.blob) {
+      showNotice(`Could not open "${entry.name}" (file data missing)`, 'err');
+      return;
+    }
+    const cat = getFileCategory(entry);
+    if ((cat === 'text' || cat === 'code') && onOpenInNotepad) {
+      onOpenInNotepad(entry.id);
+      return;
+    }
+    setPreviewEntry(entry);
+  }, [pendingOpenId, byId, loading, navigateTo, onOpenInNotepad, showNotice]);
 
   const canGoBack = historyIndex > 0;
   const canGoForward = historyIndex < history.length - 1;
@@ -496,7 +533,8 @@ export const FileExplorerView: React.FC<FileExplorerViewProps> = ({
         navigateTo(entry.id);
         return;
       }
-      if (isEditableText(entry) && onOpenInNotepad) {
+      const cat = getFileCategory(entry);
+      if ((cat === 'text' || cat === 'code') && onOpenInNotepad) {
         onOpenInNotepad(entry.id);
         return;
       }
@@ -1572,13 +1610,46 @@ export const FileExplorerView: React.FC<FileExplorerViewProps> = ({
             }}
             className="absolute inset-0 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4 z-50"
           >
-            <div className="w-full max-w-2xl max-h-[85%] rounded-2xl border border-black/10 dark:border-white/[0.12] bg-white dark:bg-[#1e1f25] shadow-2xl overflow-hidden flex flex-col">
+            <div
+              className={cn(
+                'w-full max-h-[85%] rounded-2xl border border-black/10 dark:border-white/[0.12] bg-white dark:bg-[#1e1f25] shadow-2xl overflow-hidden flex flex-col',
+                getFileCategory(previewEntry) === 'html' ? 'max-w-4xl' : 'max-w-2xl'
+              )}
+            >
               <div className="px-4 py-3 border-b border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
                   {renderEntryIcon(previewEntry, 'w-4.5 h-4.5 shrink-0')}
                   <span className="text-sm font-semibold truncate">{previewEntry.name}</span>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {getFileCategory(previewEntry) === 'html' && (
+                    <div className="flex items-center p-0.5 rounded-md border border-black/10 dark:border-white/15 mr-1">
+                      <button
+                        type="button"
+                        onClick={() => setHtmlPreviewMode('render')}
+                        className={cn(
+                          'h-6 px-2 rounded text-[11px] font-medium transition-colors cursor-pointer',
+                          htmlPreviewMode === 'render'
+                            ? 'bg-[var(--brand-blue)] text-white'
+                            : 'text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
+                        )}
+                      >
+                        Viewer
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHtmlPreviewMode('source')}
+                        className={cn(
+                          'h-6 px-2 rounded text-[11px] font-medium transition-colors cursor-pointer',
+                          htmlPreviewMode === 'source'
+                            ? 'bg-[var(--brand-blue)] text-white'
+                            : 'text-zinc-600 dark:text-zinc-300 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
+                        )}
+                      >
+                        Source
+                      </button>
+                    </div>
+                  )}
                   {isEditableText(previewEntry) && onOpenInNotepad && (
                     <button
                       type="button"
@@ -1630,6 +1701,23 @@ export const FileExplorerView: React.FC<FileExplorerViewProps> = ({
                   }
                   if (cat === 'pdf' && previewUrl) {
                     return <iframe src={previewUrl} title={previewEntry.name} className="w-full h-[60vh] rounded-lg border border-black/10" />;
+                  }
+                  if (cat === 'html' && previewUrl) {
+                    if (htmlPreviewMode === 'source' && previewText !== null) {
+                      return (
+                        <pre className="w-full h-full max-h-[60vh] overflow-auto p-4 rounded-lg bg-white dark:bg-[#1b1c21] border border-black/[0.06] dark:border-white/[0.07] text-xs font-mono whitespace-pre-wrap break-words text-left">
+                          {previewText}
+                        </pre>
+                      );
+                    }
+                    return (
+                      <iframe
+                        src={previewUrl}
+                        title={previewEntry.name}
+                        sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads"
+                        className="w-full h-[60vh] rounded-lg border border-black/10 dark:border-white/10 bg-white"
+                      />
+                    );
                   }
                   if ((cat === 'text' || cat === 'code') && previewText !== null) {
                     return (

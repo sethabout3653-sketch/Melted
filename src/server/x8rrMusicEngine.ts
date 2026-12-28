@@ -23,6 +23,8 @@ import {
   type LyricWord,
   type LyricsResponse,
 } from './lyricsEngine';
+import { getTidalArtistPicture, getTidalArtistPictures, type TidalEnv } from './tidalArtistImages';
+import { scoreSoundCloudTrack, searchSoundCloudExpanded } from './musicSearchShared';
 
 export type { LyricLine, LyricSyllable, LyricWord, LyricsResponse };
 
@@ -1147,76 +1149,59 @@ export function initX8rrMusicEngine(app: express.Express): void {
     if (cached) return res.json(cached);
 
     try {
-      const [ytmSongs, ytmGeneral, scTracks] = await Promise.all([
-        ytmSearchTracks(q, limit, true),
-        ytmSearchTracks(q, Math.min(8, limit), false),
-        soundCloudSearchTracks(q, limit),
-      ]);
+      // SoundCloud-only search: avoids YouTube Music podcasts/covers/unlisted junk.
+      const mapScTrack = (tr: any): ClientTrack => ({
+        id: tr.id,
+        scId: tr.scId,
+        title: tr.title,
+        artist: tr.artist,
+        artists: [{ id: encodeURIComponent(tr.artist), name: tr.artist }],
+        duration: tr.duration,
+        explicit: false,
+        cover: proxiedArtUrl(tr.cover),
+        source: 'soundcloud',
+      });
 
-      const dedupeById = (list: ClientTrack[]) => {
-        const seen = new Set<string>();
-        const out: ClientTrack[] = [];
-        for (const t of list) {
-          if (t.id && !seen.has(t.id)) {
-            seen.add(t.id);
-            out.push(t);
-          }
-        }
-        return out;
-      };
-
-      let combined = dedupeById([...ytmSongs, ...ytmGeneral, ...scTracks]);
-
-      // Guarantee results via Saavn + iTunes metadata if primary sources returned few/none
-      if (combined.length < 6) {
-        const [saavnHits, itunesHits] = await Promise.all([
-          searchSaavnTracks(q, 14).catch(() => []),
-          searchItunesTracks(q, 14).catch(() => []),
-        ]);
-        const mappedFallbacks: ClientTrack[] = [...saavnHits, ...itunesHits].map((t) => ({
-          ...t,
-          cover: proxiedArtUrl(t.cover),
-        }));
-        combined = dedupeById([...combined, ...mappedFallbacks]);
-      }
-
-      // If still empty (e.g. strict long phrase / minor typo), broaden using significant keywords
-      if (combined.length === 0) {
+      let scItems = await searchSoundCloudExpanded(q, limit).catch(() => []);
+      if (scItems.length === 0) {
         const words = q.replace(/[^a-zA-Z0-9\s]/g, ' ').trim().split(/\s+/).filter((w) => w.length > 1);
         const broadQ = words.slice(0, Math.min(3, words.length)).join(' ') || q;
-        const [bYtm, bSc, bItunes] = await Promise.all([
-          ytmSearchTracks(broadQ, 12, false).catch(() => []),
-          soundCloudSearchTracks(broadQ, 12).catch(() => []),
-          searchItunesTracks(broadQ, 12).catch(() => []),
-        ]);
-        combined = dedupeById([
-          ...bYtm,
-          ...bSc,
-          ...bItunes.map((t) => ({ ...t, cover: proxiedArtUrl(t.cover) })),
-        ]);
-      }
-
-      const tracks = combined
-        .map((t) => ({ t, s: scoreSearchQueryRelevance(t, q) }))
-        .sort((a, b) => b.s - a.s)
-        .map((x) => x.t)
-        .slice(0, limit);
-
-      // Collect unique artists from all tracks
-      const artistMap = new Map<string, string>();
-      for (const track of combined) {
-        if (track.artist && !isBogusArtistName(track.artist)) {
-          const normArtist = track.artist.trim().toLowerCase().replace(/\s+/g, ' ');
-          if (!artistMap.has(normArtist)) {
-            artistMap.set(normArtist, track.artist);
-          }
+        if (broadQ.toLowerCase() !== q.toLowerCase()) {
+          scItems = await searchSoundCloudExpanded(broadQ, limit).catch(() => []);
         }
       }
+
+      const scored = scItems
+        .map((tr, idx) => ({ t: mapScTrack(tr), s: scoreSoundCloudTrack(tr, q), idx }))
+        .sort((a, b) => b.s - a.s || a.idx - b.idx);
+      const tracks = scored.slice(0, limit).map((x) => x.t);
+
+      // Unique artists from the ranked pool, with Tidal pictures.
+      const artistOrder: string[] = [];
+      const seenArtists = new Set<string>();
+      for (const item of [...scored.slice(0, limit), ...scored.slice(limit)]) {
+        const name = String(item.t.artist || '').trim();
+        if (!name || isBogusArtistName(name)) continue;
+        const key = name.toLowerCase();
+        if (seenArtists.has(key)) continue;
+        seenArtists.add(key);
+        artistOrder.push(name);
+        if (artistOrder.length >= 18) break;
+      }
+      const pictureTargets = artistOrder.slice(0, 6);
+      const pictures = await getTidalArtistPictures(pictureTargets).catch(
+        () => ({} as Record<string, string>)
+      );
+      const artists = artistOrder.map((name) => ({
+        id: encodeURIComponent(name),
+        name,
+        picture: pictures[name] || null,
+      }));
 
       const result = {
         tracks,
         albums: [],
-        artists: Array.from(artistMap.values()).map((name) => ({ name })),
+        artists,
       };
       if (tracks.length > 0) {
         searchCache.set(cacheKey, result);
@@ -1277,55 +1262,53 @@ export function initX8rrMusicEngine(app: express.Express): void {
     return res.json({ id: encodeURIComponent(name) });
   });
 
-async function getTidalArtistPicture(artistName: string): Promise<string | null> {
-  try {
-    const r = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(artistName)}&media=music&entity=musicArtist&limit=1`, {
-      headers: { 'User-Agent': 'Mozilla/5.0' },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (r.ok) {
-      const data = await r.json() as any;
-      const result = data?.results?.[0];
-      if (result?.artworkUrl100) {
-        return result.artworkUrl100.replace('100x100bb.jpg', '600x600bb.jpg');
-      }
-    }
-  } catch {}
-  try {
-    const r2 = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(artistName)}&media=music&entity=song&limit=1`, {
-      headers: { 'User-Agent': 'Mozilla/5.0' },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (r2.ok) {
-      const data2 = await r2.json() as any;
-      const result2 = data2?.results?.[0];
-      if (result2?.artworkUrl100) {
-        return result2.artworkUrl100.replace('100x100bb.jpg', '600x600bb.jpg');
-      }
-    }
-  } catch {}
-  return null;
-}
-
   app.get('/api/music/artist/:id', async (req, res) => {
-    const artistName = decodeURIComponent(String(req.params.id || '')).trim();
-    if (!artistName) return res.status(400).json({ error: 'Invalid artist id' });
-    const cacheKey = `ytm-sc-artist:${artistName.toLowerCase()}`;
+    const rawParam = String(req.params.id || '');
+    const artistName = (() => {
+      try {
+        return decodeURIComponent(rawParam).trim();
+      } catch {
+        return rawParam.trim();
+      }
+    })();
+    if (!artistName || artistName === 'undefined' || artistName === 'null' || artistName === '0') {
+      return res.status(400).json({ error: 'Invalid artist id' });
+    }
+    const cacheKey = `sc-artist:${artistName.toLowerCase()}`;
     const cached = metaCache.get(cacheKey);
     if (cached) return res.json(cached);
 
     try {
-      const [ytmTracks, scTracks, artistPic] = await Promise.all([
-        ytmSearchTracks(artistName, 20, true),
-        soundCloudSearchTracks(artistName, 12),
-        getTidalArtistPicture(artistName),
+      const [scItems, artistPic] = await Promise.all([
+        searchSoundCloudExpanded(artistName, 24).catch(() => []),
+        getTidalArtistPicture(artistName).catch(() => null),
       ]);
-      const aNorm = normalizeMatchText(artistName);
-      const combined = [...ytmTracks, ...scTracks].filter((t) => {
-        const ta = normalizeMatchText(t.artist);
-        return !aNorm || ta.includes(aNorm) || aNorm.includes(ta) || scoreSearchQueryRelevance(t, artistName) >= 30;
+      const mapTrack = (tr: any): ClientTrack => ({
+        id: tr.id,
+        scId: tr.scId,
+        title: tr.title,
+        artist: tr.artist,
+        artists: [{ id: encodeURIComponent(tr.artist), name: tr.artist }],
+        duration: tr.duration,
+        explicit: false,
+        cover: proxiedArtUrl(tr.cover),
+        source: 'soundcloud',
       });
-      const topTracks = (combined.length > 0 ? combined : [...ytmTracks, ...scTracks]).slice(0, 24);
+      const mapped = scItems.map((tr, idx) => ({
+        t: mapTrack(tr),
+        s: scoreSoundCloudTrack(tr, artistName),
+        idx,
+      }));
+      const aNorm = normalizeMatchText(artistName);
+      const filtered = mapped.filter(({ t }) => {
+        const ta = normalizeMatchText(t.artist);
+        const tt = normalizeMatchText(t.title);
+        return !aNorm || ta.includes(aNorm) || aNorm.includes(ta) || tt.includes(aNorm);
+      });
+      const ranked = (filtered.length > 0 ? filtered : mapped).sort(
+        (a, b) => b.s - a.s || a.idx - b.idx
+      );
+      const topTracks = ranked.slice(0, 24).map((x) => x.t);
       const payload = {
         artist: {
           id: encodeURIComponent(artistName),
