@@ -205,6 +205,7 @@ async function ensureSeedFolders(db: IDBDatabase): Promise<void> {
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
+      const seedIds = new Set(SEED_FOLDERS.map((f) => f.id));
       for (const folder of SEED_FOLDERS) {
         const check = store.get(folder.id);
         check.onsuccess = () => {
@@ -213,12 +214,63 @@ async function ensureSeedFolders(db: IDBDatabase): Promise<void> {
           }
         };
       }
+      // Remove stale seeded system files (e.g. old "Welcome" demo notes) that
+      // previous versions wrote into the file store. Only the system folders
+      // above are legitimate system entries.
+      const allReq = store.getAll();
+      allReq.onsuccess = () => {
+        const all = (allReq.result || []) as OSFileEntry[];
+        for (const entry of all) {
+          if (entry.system && !seedIds.has(entry.id)) {
+            store.delete(entry.id);
+          }
+        }
+      };
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     } catch {
       resolve();
     }
   });
+}
+
+// Names of demo/welcome files older builds seeded onto the desktop. Users
+// could never delete these because they were flagged as system entries, so
+// they kept showing up whenever the desktop refreshed. Any such entries are
+// purged from the Desktop folder.
+const LEGACY_WELCOME_SEED_RE =
+  /^(welcome(\s+to\s+(melted|frosted))?|read\s?me|getting\s+started|start\s+here)(\s*\(\d+\))?\.(txt|md|html?)$/i;
+
+function isLegacyDesktopWelcomeSeed(entry: OSFileEntry): boolean {
+  if (entry.parentId !== SYSTEM_FOLDER_IDS.DESKTOP) return false;
+  if (entry.kind !== 'file') return false;
+  if (entry.system) return true;
+  return LEGACY_WELCOME_SEED_RE.test(entry.name.trim());
+}
+
+/** Deletes old welcome/demo files that older builds injected into the Desktop folder. */
+export async function cleanupLegacyDesktopWelcomeSeeds(): Promise<number> {
+  let removed = 0;
+  try {
+    const all = await listAllEntries();
+    const stale = all.filter(isLegacyDesktopWelcomeSeed);
+    if (!stale.length) return 0;
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      for (const entry of stale) {
+        store.delete(entry.id);
+        removed += 1;
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('Cleanup failed'));
+    });
+    emitFsChange();
+  } catch {
+    return 0;
+  }
+  return removed;
 }
 
 function withStore<T>(

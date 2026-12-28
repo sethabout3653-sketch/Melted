@@ -63,6 +63,7 @@ import {
 } from 'lucide-react';
 import {
   SYSTEM_FOLDER_IDS,
+  cleanupLegacyDesktopWelcomeSeeds,
   createFolder,
   createTextFile,
   deleteEntries,
@@ -2813,23 +2814,47 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
     let cancelled = false;
     const bootstrap = async () => {
       try {
+        // Purge old demo/welcome files that previous builds seeded onto the Desktop.
+        await cleanupLegacyDesktopWelcomeSeeds();
+
+        // Claim the migration atomically before any await so StrictMode/double
+        // mounts can never replay the legacy items a second time.
         if (!localStorage.getItem(DESKTOP_MIGRATED_KEY)) {
+          localStorage.setItem(DESKTOP_MIGRATED_KEY, '1');
           const legacy = readLegacyDesktopItems();
+          localStorage.removeItem(LEGACY_DESKTOP_KEY);
           if (legacy.length) {
+            const existing = await listAllEntries();
+            const existingDesktopNames = new Set(
+              existing
+                .filter((e) => e.parentId === SYSTEM_FOLDER_IDS.DESKTOP)
+                .map((e) => e.name.toLowerCase())
+            );
+            const welcomeRe =
+              /^(welcome(\s+to\s+(melted|frosted))?|read\s?me|getting\s+started|start\s+here)(\s*\(\d+\))?\.(txt|md|html?)$/i;
             const migratedPos: Record<string, DesktopPos> = {};
             for (const item of legacy) {
+              const rawName = String(item.name || '').trim();
+              if (!rawName) continue;
+              const name =
+                item.type === 'folder'
+                  ? rawName
+                  : /\.[a-z0-9]+$/i.test(rawName)
+                    ? rawName
+                    : `${rawName}.txt`;
+              if (item.type !== 'folder' && welcomeRe.test(name)) continue;
+              if (existingDesktopNames.has(name.toLowerCase())) continue;
               const created =
                 item.type === 'folder'
-                  ? await createFolder(item.name || 'New Folder', SYSTEM_FOLDER_IDS.DESKTOP)
-                  : await createTextFile(item.name || 'Untitled.txt', item.content || '', SYSTEM_FOLDER_IDS.DESKTOP);
+                  ? await createFolder(rawName, SYSTEM_FOLDER_IDS.DESKTOP)
+                  : await createTextFile(name, item.content || '', SYSTEM_FOLDER_IDS.DESKTOP);
+              existingDesktopNames.add(created.name.toLowerCase());
               migratedPos[created.id] = { x: item.x, y: item.y };
             }
-            if (!cancelled) {
+            if (!cancelled && Object.keys(migratedPos).length) {
               setPositions((prev) => ({ ...prev, ...migratedPos }));
             }
           }
-          localStorage.setItem(DESKTOP_MIGRATED_KEY, '1');
-          localStorage.removeItem(LEGACY_DESKTOP_KEY);
         }
       } catch {}
       if (!cancelled) await refresh();
