@@ -738,12 +738,13 @@ export const ALLOWED_MOVIE_SERVERS: AllowedMovieServer[] = [
 ];
 
 export function matchAllowedMovieServer(p: { id: string; name?: string }): AllowedMovieServer | null {
-  const hay = `${p.id || ''} ${p.name || ''}`;
-  return (
-    ALLOWED_MOVIE_SERVERS.find(
-      (s) => s.id === String(p.id || '').toLowerCase() || s.match.test(hay)
-    ) || null
+  const id = String(p.id || '');
+  if (!id) return null;
+  const hay = `${id} ${p.name || ''}`;
+  const named = ALLOWED_MOVIE_SERVERS.find(
+    (s) => s.id === id.toLowerCase() || s.match.test(hay)
   );
+  return named || { id, name: p.name || id, match: /^$/ };
 }
 
 export function isAllowedMovieStream(s: MovieStream): boolean {
@@ -839,38 +840,36 @@ const FAST_POOL_PROVIDER_IDS = [
 ];
 
 function getActiveProviders(type: 'movie' | 'tv', requestedProvider?: string): ProviderTask[] {
-  // Drop non-allowlisted tasks from the registry entirely so they can never
-  // be used as movie servers (registry + scraper share EXTRA_PROVIDERS).
-  for (const [id, t] of EXTRA_PROVIDERS) {
-    if (!matchAllowedMovieServer(t)) EXTRA_PROVIDERS.delete(id);
-  }
-  const ordered = getAllTasks(type).filter(
-    (p) => !DEAD_LEGACY_PROVIDER_REGEX.test(p.id) && matchAllowedMovieServer(p)
-  );
+  const ordered = getAllTasks(type)
+    .filter(
+      (p) =>
+        !DEAD_LEGACY_PROVIDER_REGEX.test(p.id) &&
+        !SERVER_BLACKLIST.has(p.id) &&
+        (NON_ENGLISH_NAME_REGEX.test(`${p.id} ${p.name}`) === false)
+    )
+    .sort(
+      (a, b) =>
+        (PROVIDER_HEALTH.get(a.id)?.fails || 0) - (PROVIDER_HEALTH.get(b.id)?.fails || 0)
+    );
   const filter = (requestedProvider || '').trim().toLowerCase();
   if (filter && filter !== 'auto' && filter !== 'all') {
-    // Canonical allowlist id ("flixhq", "vidlink", "cinesrc"...) expands to
-    // every underlying task belonging to that server.
-    const canonical = ALLOWED_MOVIE_SERVERS.find((s) => s.id === filter);
-    if (canonical) {
-      const all = ordered.filter((p) => matchAllowedMovieServer(p)?.id === canonical.id);
-      if (all.length > 0) return all;
-    }
-    const exact = ordered.filter((p) => p.id.toLowerCase() === filter || p.name.toLowerCase() === filter);
+    const exact = ordered.filter(
+      (p) => p.id.toLowerCase() === filter || p.name.toLowerCase() === filter
+    );
     if (exact.length > 0) return exact;
-    if (!isAllowedMovieServerName(filter)) return [];
-    if (filter.startsWith('srv-') || filter.startsWith('mwsrc-') || filter.startsWith('source-')) {
-      return ordered.slice(0, 6);
-    }
+    // Server-name fragments (e.g. "flixhq", "vidfast") -> every task with that name.
+    const byName = ordered.filter((p) =>
+      `${p.id} ${p.name}`.toLowerCase().includes(filter.replace(/^srv-/, ''))
+    );
+    if (byName.length > 0) return byName;
+    return [];
   }
   return ordered;
 }
 
-function isAllowedMovieServerName(value: string): boolean {
-  return ALLOWED_MOVIE_SERVERS.some(
-    (s) => s.id === value.toLowerCase() || s.match.test(value)
-  );
-}
+// Servers that proved broken/unusable from this deployment are deleted here
+// at runtime and skipped for subsequent movies.
+const SERVER_BLACKLIST = new Set<string>();
 
 // Servers verified to return playable streams from Cloudflare egress
 // (audited across the catalog): everything else is IP-blocked from CF,
@@ -986,18 +985,16 @@ const CF_GOOD_PROVIDER_IDS = new Set([
 ]);
 
 export function listMovieProviders(): Array<{ id: string; name: string; sourceProvider?: string }> {
-  const edge = isEdgeWorkerRuntime();
-  // Only expose the allowlisted servers, in the canonical order, and only
-  // when at least one backing task is registered for them.
-  const all = getAllTasks('movie').filter(
-    (p) => !DEAD_LEGACY_PROVIDER_REGEX.test(p.id) && matchAllowedMovieServer(p)
-  );
+  const seen = new Set<string>();
   const out: Array<{ id: string; name: string; sourceProvider: string }> = [];
-  for (const s of ALLOWED_MOVIE_SERVERS) {
-    if (edge && s.id === 'cinesrc') continue; // node:vm + happy-dom are Node-only
-    const hasBacking = all.some((p) => matchAllowedMovieServer(p)?.id === s.id);
-    if (!hasBacking) continue;
-    out.push({ id: s.id, name: s.name, sourceProvider: s.id });
+  const edge = isEdgeWorkerRuntime();
+  for (const p of getAllTasks('movie')) {
+    if (seen.has(p.id)) continue;
+    if (DEAD_LEGACY_PROVIDER_REGEX.test(p.id) || SERVER_BLACKLIST.has(p.id)) continue;
+    if (NON_ENGLISH_NAME_REGEX.test(`${p.id} ${p.name}`)) continue;
+    if (edge && (p.id === 'cinesrc' || p.id === 'vidlink') ) continue;
+    seen.add(p.id);
+    out.push({ id: p.id, name: p.name, sourceProvider: p.id });
   }
   return out;
 }
@@ -1008,19 +1005,50 @@ let moviewebRegistration: Promise<void> | null = null;
 function ensureMoviewebRegistered(): Promise<void> {
   if (!moviewebRegistration) {
     moviewebRegistration = (async () => {
-      // Only the customized scraper sources (Cinesrc, FlixHQ, VidFast, VidCore,
-      // VidUp, VidLink, Hexa) are registered. Every other server is deleted.
-      for (const key of [...EXTRA_PROVIDERS.keys()]) EXTRA_PROVIDERS.delete(key);
-      try {
-        const cp = await import('./customProviders');
-        for (const t of cp.CUSTOM_PROVIDER_TASKS) {
-          if (matchAllowedMovieServer(t)) EXTRA_PROVIDERS.set(t.id, t);
-        }
-      } catch (err) {
-        moviewebRegistration = null;
-        throw err;
-      }
-      if (EXTRA_PROVIDERS.size !== ALLOWED_MOVIE_SERVERS.length) moviewebRegistration = null;
+      // Register EVERY server source we know about; the ones that fail get
+      // automatically pruned below instead of being hand-picked up front.
+      const modules: Array<{ load: () => Promise<any>; pick: (m: any) => any[] }> = [
+        { load: () => import('./customProviders'), pick: (m) => m.CUSTOM_PROVIDER_TASKS || [] },
+        {
+          load: () => import('./vidnestExtractors'),
+          pick: (m) => m.VIDNEST_PROVIDERS || [],
+        },
+        {
+          load: () => import('./vidsrcScraper'),
+          pick: (m) => (m.VIDSRC_SCRAPER_PROVIDER ? [m.VIDSRC_SCRAPER_PROVIDER] : []),
+        },
+        {
+          load: () => import('./vidsrcTsScraper'),
+          pick: (m) => (m.VIDSRC_TS_PROVIDER ? [m.VIDSRC_TS_PROVIDER] : []),
+        },
+        {
+          load: () => import('./moviewebProviders'),
+          pick: (m) => m.MOVIEWEB_PROVIDERS || [],
+        },
+        {
+          load: () => import('./vidlinkExtractor'),
+          pick: (m) => (m.VIDLINK_PROVIDER ? [m.VIDLINK_PROVIDER] : []),
+        },
+        {
+          load: () => import('./moviewebAllProviders'),
+          pick: (m) => m.MOVIEWEB_ALL_TASKS || [],
+        },
+        {
+          load: () => import('./mzProviders'),
+          pick: (m) => m.MZ_ALL_TASKS || [],
+        },
+      ];
+      await Promise.all(
+        modules.map(async (mod) => {
+          try {
+            const m = await mod.load();
+            for (const t of mod.pick(m)) {
+              if (t?.id && !DEAD_LEGACY_PROVIDER_REGEX.test(t.id)) EXTRA_PROVIDERS.set(t.id, t);
+            }
+          } catch {}
+        })
+      );
+      if (!EXTRA_PROVIDERS.size) moviewebRegistration = null;
     })();
   }
   return moviewebRegistration;
@@ -1029,7 +1057,33 @@ function ensureMoviewebRegistered(): Promise<void> {
 // Live list of every configured server ID and name (for GET /api/sources).
 export async function listMovieSourcesAsync(): Promise<Array<{ id: string; name: string }>> {
   await ensureMoviewebRegistered().catch(() => {});
-  return listMovieProviders().map(({ id, name }) => ({ id, name }));
+  const local = listMovieProviders().map(({ id, name }) => ({ id, name }));
+  const remoteUrls = String(
+    (typeof process !== 'undefined' && process.env && (process.env.SOURCES_API_URL || process.env.X8RR_SOURCES_URL)) || ''
+  )
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!remoteUrls.length) return local;
+  const seen = new Set(local.map((s) => s.id));
+  await Promise.all(
+    remoteUrls.map(async (base) => {
+      try {
+        const url = base.endsWith('/api/sources') ? base : `${base.replace(/\/+$/, '')}/api/sources`;
+        const r = await fetch(url, { signal: AbortSignal.timeout(5000) });
+        if (!r.ok) return;
+        const data: any = await r.json();
+        const rows = Array.isArray(data) ? data : data?.sources || data?.providers || [];
+        for (const row of rows) {
+          const item = typeof row === 'string' ? { id: row, name: row } : { id: String(row?.id || row?.name || ''), name: String(row?.name || row?.id || '') };
+          if (!item.id || seen.has(item.id)) continue;
+          seen.add(item.id);
+          local.push(item);
+        }
+      } catch {}
+    })
+  );
+  return local;
 }
 
 export async function listMovieProvidersAsync(): Promise<Array<{ id: string; name: string }>> {
@@ -1298,7 +1352,8 @@ export async function scrapeMovieStreams(
             if (!Array.isArray(extracted) || !extracted.length) {
               const prev = PROVIDER_HEALTH.get(provider.id) || { cooldownUntil: 0, fails: 0 };
               const fails = prev.fails + 1;
-              PROVIDER_HEALTH.set(provider.id, { fails, cooldownUntil: fails >= 3 ? Date.now() + Math.min(45_000 * (fails - 2), 180_000) : 0 });
+              if (fails >= 5) SERVER_BLACKLIST.add(provider.id);
+              PROVIDER_HEALTH.set(provider.id, { fails, cooldownUntil: fails >= 2 ? Date.now() + Math.min(45_000 * (fails - 1), 180_000) : 0 });
               emit({ phase, providerId: provider.id, providerName: provider.name, state: 'unavailable', message: `${provider.name}: no streams returned` });
               return;
             }
@@ -1349,6 +1404,7 @@ export async function scrapeMovieStreams(
           .catch((err: any) => {
             const prev = PROVIDER_HEALTH.get(provider.id) || { cooldownUntil: 0, fails: 0 };
             const fails = prev.fails + 1;
+            if (fails >= 5) SERVER_BLACKLIST.add(provider.id);
             PROVIDER_HEALTH.set(provider.id, { fails, cooldownUntil: fails >= 2 ? Date.now() + Math.min(45_000 * fails, 180_000) : 0 });
             emit({ phase, providerId: provider.id, providerName: provider.name, state: 'unavailable', message: `${provider.name}: error — ${err?.message || 'request failed'}` });
           }),
@@ -1538,6 +1594,59 @@ function isDisallowedHost(hostname: string): boolean {
   return h === 'localhost' || h === '127.0.0.1' || h === '0.0.0.0' || h.endsWith('.local') || h.endsWith('.internal');
 }
 
+// Small in-memory cache for already-fetched segments & playlists so seeking
+// (scrubbing) back and forth does not re-download the same media bytes.
+interface CachedMediaChunk {
+  at: number;
+  status: number;
+  contentType: string;
+  contentRange?: string;
+  body: Uint8Array;
+}
+const proxyMediaCache = new Map<string, CachedMediaChunk>();
+let proxyMediaCacheBytes = 0;
+const PROXY_CACHE_MAX_BYTES = 96 * 1024 * 1024;
+const PROXY_CACHE_TTL = 45_000;
+
+function cacheGetMedia(key: string): CachedMediaChunk | null {
+  const hit = proxyMediaCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > PROXY_CACHE_TTL) {
+    proxyMediaCache.delete(key);
+    proxyMediaCacheBytes -= hit.body.byteLength;
+    return null;
+  }
+  return hit;
+}
+
+function cachePutMedia(key: string, entry: Omit<CachedMediaChunk, 'at'>): void {
+  const size = entry.body.byteLength;
+  if (size > 4 * 1024 * 1024) return;
+  while (proxyMediaCacheBytes + size > PROXY_CACHE_MAX_BYTES && proxyMediaCache.size) {
+    const oldestKey = proxyMediaCache.keys().next().value as string | undefined;
+    if (!oldestKey) break;
+    const old = proxyMediaCache.get(oldestKey);
+    proxyMediaCache.delete(oldestKey);
+    if (old) proxyMediaCacheBytes -= old.body.byteLength;
+  }
+  proxyMediaCache.set(key, { ...entry, at: Date.now() });
+  proxyMediaCacheBytes += size;
+}
+
+function mediaResponseFromCache(entry: CachedMediaChunk, corsHeaders: Record<string, string>, isPlaylist: boolean): Response {
+  const h: Record<string, string> = {
+    ...corsHeaders,
+    'Content-Type': entry.contentType || (isPlaylist ? 'application/vnd.apple.mpegurl' : 'application/octet-stream'),
+    'Content-Length': String(entry.body.byteLength),
+    'Accept-Ranges': 'bytes',
+    'X-Proxy-Cache': 'HIT',
+  };
+  if (entry.contentRange) h['Content-Range'] = entry.contentRange;
+  const copy = new Uint8Array(entry.body.byteLength);
+  copy.set(entry.body);
+  return new Response(copy, { status: entry.status, headers: h });
+}
+
 export async function handleMovieStreamProxy(request: Request): Promise<Response> {
   const corsHeaders: Record<string, string> = {
     'Access-Control-Allow-Origin': '*',
@@ -1601,6 +1710,12 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
     headers.Range = `bytes=${start}-${end}`;
   } else if (reqRange) {
     headers.Range = reqRange;
+  }
+
+  const cacheKey = `${targetUrl}|${reqRange || ''}|${headers.Referer || ''}`;
+  const cached = cacheGetMedia(cacheKey);
+  if (cached) {
+    return mediaResponseFromCache(cached, corsHeaders, cached.contentType.includes('mpegurl'));
   }
 
   const controller = new AbortController();
@@ -1761,6 +1876,15 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
         })
         .join('\n');
 
+      // Cache VOD playlists so seeking (which re-reads the media playlist) is instant.
+      if (text.includes('#EXT-X-ENDLIST') || /#EXT-X-PLAYLIST-TYPE:VOD/i.test(text)) {
+        cachePutMedia(cacheKey, {
+          status: 200,
+          contentType: 'application/vnd.apple.mpegurl',
+          body: new TextEncoder().encode(text),
+        });
+      }
+
       return new Response(text, {
         status: 200,
         headers: {
@@ -1816,6 +1940,26 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
         reader?.cancel().catch(() => {});
       },
     });
+
+    // Cache complete segments (≤4MB, full 200 responses) for fast seeking.
+    const clen = Number(outHeaders.get('content-length') || '0');
+    if (r.status === 200 && !reqRange && clen <= 4 * 1024 * 1024) {
+      try {
+        const buf = await new Response(bodyStream).arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        if (bytes.byteLength && (!clen || bytes.byteLength === clen)) {
+          cachePutMedia(cacheKey, {
+            status: 200,
+            contentType: outHeaders.get('content-type') || 'application/octet-stream',
+            body: bytes,
+          });
+          const h: Record<string, string> = {};
+          outHeaders.forEach((v, k) => { h[k] = v; });
+          h['Content-Length'] = String(bytes.byteLength);
+          return new Response(bytes, { status: 200, headers: h });
+        }
+      } catch {}
+    }
 
     return new Response(bodyStream, { status: r.status, headers: outHeaders });
   } catch (err: any) {
