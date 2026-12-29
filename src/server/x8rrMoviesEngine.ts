@@ -7,7 +7,7 @@
 import { OWN_PROVIDERS, isSuspectHscowCamUrl } from './x8rrExtractors';
 import { getImdbTitleDetails, isImdbId } from './imdbScraperService';
 import { omdbGetTitleDetails } from './omdbService';
-import { makeProviders, makeStandardFetcher, targets } from '@p-stream/providers';
+import { makeProviders, makeStandardFetcher, targets } from '@movie-web/providers';
 
 // Playlist URL resolution (token carry-over, as upstream childUrl) and
 // upstream request headers (stream's own headers win, null drops a header).
@@ -721,7 +721,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
 
 const EXTRA_PROVIDERS = new Map<string, ProviderTask>();
 
-// @p-stream/providers exposes its actual registry through listSources() and
+// @movie-web/providers exposes its actual registry through listSources() and
 // listEmbeds(). A source scraper can return direct streams and/or embed URLs;
 // every returned embed is then passed to runEmbedScraper(). This keeps the
 // source and embed catalog automatic instead of maintaining a hardcoded list.

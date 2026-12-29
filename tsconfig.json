@@ -18,19 +18,19 @@
     "jsx": "react-jsx",
     "paths": {
       "@/providers/*": [
-        "./node_modules/@p-stream/providers/src/providers/*"
+        "./node_modules/@movie-web/providers/src/providers/*"
       ],
       "@/fetchers/*": [
-        "./node_modules/@p-stream/providers/src/fetchers/*"
+        "./node_modules/@movie-web/providers/src/fetchers/*"
       ],
       "@/runners/*": [
-        "./node_modules/@p-stream/providers/src/runners/*"
+        "./node_modules/@movie-web/providers/src/runners/*"
       ],
       "@/entrypoint/*": [
-        "./node_modules/@p-stream/providers/src/entrypoint/*"
+        "./node_modules/@movie-web/providers/src/entrypoint/*"
       ],
       "@/utils/*": [
-        "./node_modules/@p-stream/providers/src/utils/*"
+        "./node_modules/@movie-web/providers/src/utils/*"
       ],
       "@/*": [
         "./*"
