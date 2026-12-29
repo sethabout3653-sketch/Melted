@@ -7,6 +7,7 @@
 import { OWN_PROVIDERS, isSuspectHscowCamUrl } from './x8rrExtractors';
 import { getImdbTitleDetails, isImdbId } from './imdbScraperService';
 import { omdbGetTitleDetails } from './omdbService';
+import { makeProviders, makeStandardFetcher, targets } from '@p-stream/providers';
 
 // Playlist URL resolution (token carry-over, as upstream childUrl) and
 // upstream request headers (stream's own headers win, null drops a header).
@@ -108,6 +109,7 @@ export interface ProviderTask {
   name: string;
   timeout?: number;
   wave?: 1 | 2 | 3;
+  mediaTypes?: string[];
   extract: (
     type: 'movie' | 'tv',
     tmdbId: string,
@@ -719,6 +721,343 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
 
 const EXTRA_PROVIDERS = new Map<string, ProviderTask>();
 
+// @p-stream/providers exposes its actual registry through listSources() and
+// listEmbeds(). A source scraper can return direct streams and/or embed URLs;
+// every returned embed is then passed to runEmbedScraper(). This keeps the
+// source and embed catalog automatic instead of maintaining a hardcoded list.
+type PStreamSourceMeta = {
+  id: string;
+  name: string;
+  rank?: number;
+  type?: 'source' | 'embed';
+  mediaTypes?: string[];
+};
+
+type PStreamControls = ReturnType<typeof makeProviders>;
+let pstreamControlsPromise: Promise<PStreamControls> | null = null;
+let pstreamRegistration: Promise<void> | null = null;
+const PSTREAM_TASK_PREFIX = 'pstream-';
+const PSTREAM_MEDIA_CACHE = new Map<string, { at: number; media: any }>();
+const PSTREAM_MEDIA_INFLIGHT = new Map<string, Promise<any | null>>();
+const PSTREAM_EMBED_METADATA = new Map<string, PStreamSourceMeta>();
+const PSTREAM_MEDIA_CACHE_TTL = 60 * 60 * 1000;
+
+function getPStreamControls(): Promise<PStreamControls> {
+  if (!pstreamControlsPromise) {
+    pstreamControlsPromise = Promise.resolve()
+      .then(() =>
+        makeProviders({
+          fetcher: makeStandardFetcher(fetch),
+          // ANY avoids hiding valid sources because of a browser/native target
+          // mismatch. This server still performs its own stream verification.
+          target: targets.ANY,
+        })
+      )
+      .catch((error) => {
+        pstreamControlsPromise = null;
+        throw error;
+      });
+  }
+  return pstreamControlsPromise;
+}
+
+function pstreamQualityLabel(raw: unknown): string | undefined {
+  const value = String(raw ?? '').trim().toLowerCase();
+  if (!value || value === 'unknown') return undefined;
+  if (value === '4k' || value === '2160' || value === '2160p') return '4K (2160p)';
+  if (/^(\d{3,4})p?$/.test(value)) return `${value.replace(/p$/, '')}p`;
+  return value.toUpperCase();
+}
+
+function pstreamHeaders(stream: any): Record<string, string | null> | undefined {
+  const merged = { ...(stream?.preferredHeaders || {}), ...(stream?.headers || {}) };
+  const entries = Object.entries(merged).filter(
+    ([, value]) => value === null || typeof value === 'string'
+  ) as Array<[string, string | null]>;
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
+function pstreamCaptions(stream: any): MovieCaption[] | undefined {
+  if (!Array.isArray(stream?.captions)) return undefined;
+  const captions = stream.captions
+    .filter((caption: any) => caption && isValidMediaUrl(caption.url))
+    .map((caption: any, index: number) => {
+      const lang = String(caption.language || caption.lang || 'und');
+      return {
+        id: String(caption.id || `pstream-caption-${index}`),
+        url: String(caption.url),
+        label: lang.toUpperCase() === 'UND' ? 'Subtitles' : lang,
+        lang,
+        source: 'P-Stream',
+      };
+    });
+  return captions.length ? captions : undefined;
+}
+
+function convertPStreamStream(
+  rawStream: any,
+  providerId: string,
+  providerName: string
+): MovieStream[] {
+  if (!rawStream || typeof rawStream !== 'object') return [];
+  const type = String(rawStream.type || '').toLowerCase();
+  const headers = pstreamHeaders(rawStream);
+  const captions = pstreamCaptions(rawStream);
+  const output: MovieStream[] = [];
+
+  if (type === 'hls' || typeof rawStream.playlist === 'string') {
+    const url = String(rawStream.playlist || rawStream.url || '').trim();
+    if (isValidMediaUrl(url)) {
+      output.push({ url, type: 'hls', provider: providerId, providerName, headers, captions });
+    }
+    return output;
+  }
+
+  if (type === 'file' && rawStream.qualities && typeof rawStream.qualities === 'object') {
+    for (const [qualityKey, file] of Object.entries(rawStream.qualities) as Array<[string, any]>) {
+      const url = String(file?.url || '').trim();
+      if (!isValidMediaUrl(url)) continue;
+      output.push({
+        url,
+        type: 'file',
+        provider: providerId,
+        providerName,
+        quality: pstreamQualityLabel(qualityKey),
+        headers: { ...(headers || {}), ...(file?.headers || {}) },
+        captions,
+      });
+    }
+    return output;
+  }
+
+  // Compatibility for a provider returning a direct URL without the current
+  // Stream discriminant. Only accept explicit media-looking URLs.
+  const directUrl = String(rawStream.url || '').trim();
+  if (isValidMediaUrl(directUrl)) {
+    output.push({
+      url: directUrl,
+      type: /\.m3u8(?:$|[?#])/i.test(directUrl) ? 'hls' : 'file',
+      provider: providerId,
+      providerName,
+      quality: pstreamQualityLabel(rawStream.quality),
+      headers,
+      captions,
+    });
+  }
+  return output;
+}
+
+async function buildPStreamMedia(
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season?: number | string,
+  episode?: number | string
+): Promise<any | null> {
+  const id = String(tmdbId || '').trim();
+  if (!/^\d+$/.test(id)) return null;
+  const seasonNumber = type === 'tv' ? Math.max(1, Number(season) || 1) : undefined;
+  const episodeNumber = type === 'tv' ? Math.max(1, Number(episode) || 1) : undefined;
+  const cacheKey = `${type}:${id}:${seasonNumber ?? ''}:${episodeNumber ?? ''}`;
+  const cached = PSTREAM_MEDIA_CACHE.get(cacheKey);
+  if (cached && Date.now() - cached.at < PSTREAM_MEDIA_CACHE_TTL) return cached.media;
+
+  const pending = PSTREAM_MEDIA_INFLIGHT.get(cacheKey);
+  if (pending) return pending;
+
+  const request = buildPStreamMediaUncached(
+    type,
+    id,
+    seasonNumber,
+    episodeNumber,
+    cacheKey
+  ).finally(() => PSTREAM_MEDIA_INFLIGHT.delete(cacheKey));
+  PSTREAM_MEDIA_INFLIGHT.set(cacheKey, request);
+  return request;
+}
+
+async function buildPStreamMediaUncached(
+  type: 'movie' | 'tv',
+  id: string,
+  seasonNumber: number | undefined,
+  episodeNumber: number | undefined,
+  cacheKey: string
+): Promise<any | null> {
+  const endpoint = type === 'movie' ? `movie/${id}` : `tv/${id}`;
+  const detailUrl = `https://api.themoviedb.org/3/${endpoint}?api_key=${encodeURIComponent(tmdbKey())}`;
+  const detailsPromise = (async () => {
+    try {
+      const response = await fetch(detailUrl, {
+        headers: { 'User-Agent': UA },
+        signal: AbortSignal.timeout(6500),
+      });
+      return response.ok ? await response.json() : null;
+    } catch {
+      return null;
+    }
+  })();
+  const imdbPromise = resolveImdbIdFromTmdb(type, id).catch(() => null);
+  const seasonPromise = type === 'tv'
+    ? (async () => {
+        try {
+          const response = await fetch(
+            `https://api.themoviedb.org/3/tv/${id}/season/${seasonNumber}?api_key=${encodeURIComponent(tmdbKey())}`,
+            { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(6000) }
+          );
+          return response.ok ? await response.json() : null;
+        } catch {
+          return null;
+        }
+      })()
+    : Promise.resolve(null);
+
+  const [details, imdbId, seasonDetails] = await Promise.all([
+    detailsPromise,
+    imdbPromise,
+    seasonPromise,
+  ]);
+  let title = String(type === 'movie' ? details?.title || details?.original_title || '' : details?.name || details?.original_name || '').trim();
+  let releaseDate = String(type === 'movie' ? details?.release_date || '' : details?.first_air_date || '');
+  if (!title && imdbId) {
+    const [omdb, imdb] = await Promise.all([
+      omdbGetTitleDetails(imdbId).catch(() => null),
+      getImdbTitleDetails(imdbId).catch(() => null),
+    ]);
+    title = String((omdb as any)?.title || (imdb as any)?.title || '').trim();
+    const year = String((omdb as any)?.year || (imdb as any)?.year || '');
+    if (year) releaseDate = `${year}-01-01`;
+  }
+  if (!title) return null;
+  const releaseYear = Number(releaseDate.slice(0, 4)) || 0;
+  const media: any = {
+    type: type === 'movie' ? 'movie' : 'show',
+    title,
+    releaseYear,
+    tmdbId: id,
+    ...(imdbId ? { imdbId } : {}),
+  };
+
+  if (type === 'tv') {
+    const episodeDetails = Array.isArray(seasonDetails?.episodes)
+      ? seasonDetails.episodes.find((item: any) => Number(item?.episode_number) === episodeNumber)
+      : null;
+    media.season = {
+      number: seasonNumber,
+      ...(seasonDetails?.id ? { tmdbId: String(seasonDetails.id) } : {}),
+    };
+    media.episode = {
+      number: episodeNumber,
+      ...(episodeDetails?.id ? { tmdbId: String(episodeDetails.id) } : {}),
+    };
+  }
+
+  PSTREAM_MEDIA_CACHE.set(cacheKey, { at: Date.now(), media });
+  if (PSTREAM_MEDIA_CACHE.size > 300) {
+    const oldest = PSTREAM_MEDIA_CACHE.keys().next().value;
+    if (oldest) PSTREAM_MEDIA_CACHE.delete(oldest);
+  }
+  return media;
+}
+
+async function extractPStreamSource(
+  controls: PStreamControls,
+  source: PStreamSourceMeta,
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season?: number | string,
+  episode?: number | string
+): Promise<MovieStream[]> {
+  const media = await buildPStreamMedia(type, tmdbId, season, episode);
+  if (!media) return [];
+  const requiredMediaType = type === 'movie' ? 'movie' : 'show';
+  if (
+    Array.isArray(source.mediaTypes) &&
+    source.mediaTypes.length &&
+    !source.mediaTypes.includes(requiredMediaType) &&
+    !(type === 'tv' && source.mediaTypes.includes('tv'))
+  ) {
+    return [];
+  }
+
+  const result: any = await withTimeout<any>(
+    Promise.resolve().then(() => controls.runSourceScraper({ id: source.id, media })),
+    8500,
+    null
+  );
+  if (!result) return [];
+
+  const output: MovieStream[] = [];
+  const sourceProviderId = `${PSTREAM_TASK_PREFIX}${source.id}`;
+  const sourceProviderName = String(source.name || source.id);
+  if (result.stream) {
+    output.push(...convertPStreamStream(result.stream, sourceProviderId, sourceProviderName));
+  }
+
+  const embeds = Array.isArray(result.embeds) ? result.embeds : [];
+  if (embeds.length) {
+    const embedResults = await Promise.all(
+      embeds.map(async (embed: any) => {
+        const embedId = String(embed?.embedId || '').trim();
+        const embedUrl = String(embed?.url || '').trim();
+        if (!embedId || !isValidMediaUrl(embedUrl)) return [] as MovieStream[];
+        const meta =
+          PSTREAM_EMBED_METADATA.get(embedId) ||
+          (controls.getMetadata(embedId) as PStreamSourceMeta | null);
+        if (meta?.type && meta.type !== 'embed') return [] as MovieStream[];
+        const embedOutput: any = await withTimeout<any>(
+          Promise.resolve().then(() => controls.runEmbedScraper({ id: embedId, url: embedUrl })),
+          6500,
+          null
+        );
+        if (!embedOutput?.stream) return [] as MovieStream[];
+        const embedName = String(meta?.name || embedId);
+        const providerId = `${sourceProviderId}-${embedId}`;
+        const providerName = `${sourceProviderName} / ${embedName}`;
+        return convertPStreamStream(embedOutput.stream, providerId, providerName);
+      })
+    );
+    for (const streams of embedResults) output.push(...streams);
+  }
+  return output;
+}
+
+async function ensurePStreamRegistered(): Promise<void> {
+  if (!pstreamRegistration) {
+    pstreamRegistration = (async () => {
+      const controls = await getPStreamControls();
+      const sources = (controls.listSources() || []) as PStreamSourceMeta[];
+      const embeds = (controls.listEmbeds() || []) as PStreamSourceMeta[];
+      PSTREAM_EMBED_METADATA.clear();
+      for (const embed of embeds) {
+        if (embed?.id) PSTREAM_EMBED_METADATA.set(String(embed.id), embed);
+      }
+      // listSources() is already ordered by the package's source ranking.
+      // All discovered sources are registered; the first ranked group gets
+      // the first scan wave and the remainder is automatically scanned next.
+      for (let index = 0; index < sources.length; index++) {
+        const source = sources[index];
+        if (!source?.id) continue;
+        const sourceId = String(source.id);
+        const taskId = `${PSTREAM_TASK_PREFIX}${sourceId}`;
+        if (EXTRA_PROVIDERS.has(taskId)) continue;
+        const task: ProviderTask = {
+          id: taskId,
+          name: String(source.name || sourceId),
+          timeout: 10_500,
+          wave: index < 16 ? 1 : 2,
+          mediaTypes: Array.isArray(source.mediaTypes) ? source.mediaTypes : undefined,
+          extract: (type, tmdbId, season, episode) =>
+            extractPStreamSource(controls, source, type, tmdbId, season, episode),
+        };
+        EXTRA_PROVIDERS.set(task.id, task);
+      }
+    })().catch((error) => {
+      pstreamRegistration = null;
+      throw error;
+    });
+  }
+  return pstreamRegistration;
+}
+
 // The ONLY movie servers allowed to run or be listed. Everything else is
 // deleted (filtered out of the registry, active pool and cached streams).
 export interface AllowedMovieServer {
@@ -771,11 +1110,14 @@ export function registerExtraMovieProviders(
 // Compat no-op: the fresh engine registers everything internally now.
 export function registerDefaultNodeProviders(_tasks: ProviderTask[]): void {}
 
-function getAllTasks(_type: 'movie' | 'tv'): ProviderTask[] {
+function getAllTasks(type: 'movie' | 'tv'): ProviderTask[] {
   const byId = new Map<string, ProviderTask>();
   for (const t of OWN_PROVIDERS) byId.set(t.id, t);
   for (const t of EXTRA_PROVIDERS.values()) byId.set(t.id, t);
-  return [...byId.values()];
+  const requestedType = type === 'movie' ? 'movie' : 'show';
+  return [...byId.values()].filter(
+    (task) => !task.mediaTypes?.length || task.mediaTypes.includes(requestedType) || (type === 'tv' && task.mediaTypes.includes('tv'))
+  );
 }
 
 // Only block known-broken/spam IDs while keeping the full MovieWeb + MZ server pool available.
@@ -1038,16 +1380,17 @@ function ensureMoviewebRegistered(): Promise<void> {
           pick: (m) => m.MZ_ALL_TASKS || [],
         },
       ];
-      await Promise.all(
-        modules.map(async (mod) => {
+      await Promise.all([
+        ...modules.map(async (mod) => {
           try {
             const m = await mod.load();
             for (const t of mod.pick(m)) {
               if (t?.id && !DEAD_LEGACY_PROVIDER_REGEX.test(t.id)) EXTRA_PROVIDERS.set(t.id, t);
             }
           } catch {}
-        })
-      );
+        }),
+        ensurePStreamRegistered().catch(() => {}),
+      ]);
       if (!EXTRA_PROVIDERS.size) moviewebRegistration = null;
     })();
   }
@@ -1476,14 +1819,17 @@ export async function scrapeMovieStreams(
     message: `Connecting to ${firstTask.name}...`,
   });
 
-  const isFastWave1 = (id: string) =>
-    Boolean(matchAllowedMovieServer({ id })) ||
-    FAST_WAVE1_IDS.has(id);
+  const isFastWave1 = (provider: ProviderTask) =>
+    ALLOWED_MOVIE_SERVERS.some((server) =>
+      server.id === provider.id.toLowerCase() || server.match.test(`${provider.id} ${provider.name}`)
+    ) ||
+    FAST_WAVE1_IDS.has(provider.id) ||
+    provider.wave === 1;
 
   const isSrvAlias = /^srv-\d+$/i.test(cleanProvider);
   const runWaves = async () => {
-    const wave1 = scoped ? allProviders : allProviders.filter((p) => isFastWave1(p.id));
-    const wave2 = scoped ? [] : allProviders.filter((p) => !isFastWave1(p.id));
+    const wave1 = scoped ? allProviders : allProviders.filter(isFastWave1);
+    const wave2 = scoped ? [] : allProviders.filter((p) => !isFastWave1(p));
     if (wave1.length) {
       const scopedDeadline = isSrvAlias ? 9_500 : (edge ? 20_000 : 16_000);
       await runBatch(wave1, 'pstream', scoped ? scopedDeadline : Math.round(16_000 * edgeScale), scoped ? 350 : 7_500, scoped ? 1 : 14);
