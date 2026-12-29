@@ -1408,6 +1408,7 @@ export function getTitleReleaseAvailability(
     const relMs = releaseIso ? parseIsoUtcMs(releaseIso) : null;
     const daysSinceRelease = relMs !== null ? Math.floor((todayMs - relMs) / 86_400_000) : null;
 
+    // Only mark as unavailable with a TBA label when no release date exists at all.
     if (relMs === null) {
       return {
         unavailable: true,
@@ -1418,15 +1419,10 @@ export function getTitleReleaseAvailability(
       };
     }
 
-    if (daysSinceRelease !== null && daysSinceRelease >= 0 && daysSinceRelease <= 180) {
-      const realReleaseLabel = formatPrettyReleaseDate(releaseIso);
-      return {
-        unavailable: true,
-        waitDateLabel: realReleaseLabel,
-        message: `Not available to stream yet — released ${realReleaseLabel}`,
-        subMessage: 'Not yet available on streaming or digital stores like Prime Video or Fandango.',
-        reason: 'no_digital_sources',
-      };
+    // Already passed theatrical/air release date with no announced future digital date:
+    // never show a past date like "Wait till December 18" — let the player check live sources.
+    if (daysSinceRelease !== null && daysSinceRelease >= 0) {
+      return available;
     }
   }
 

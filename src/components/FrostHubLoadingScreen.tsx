@@ -12,109 +12,52 @@ interface FrostHubLoadingScreenProps {
 const IS_BOOT_PERF_LITE =
   typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite');
 
-// macOS boot timing: exactly 8 seconds total (8000ms) as requested.
-const TOTAL_BOOT_MS = 8000;
-const BAR_DELAY_MS = IS_BOOT_PERF_LITE ? 10000 : 1200;
-const COMPLETE_HOLD_MS = IS_BOOT_PERF_LITE ? 0 : 350;
-const BAR_DURATION_MS = IS_BOOT_PERF_LITE ? 0 : TOTAL_BOOT_MS - BAR_DELAY_MS - COMPLETE_HOLD_MS;
-const BOOT_DURATION_MS = IS_BOOT_PERF_LITE ? 220 : TOTAL_BOOT_MS;
-const FADE_DURATION_MS = IS_BOOT_PERF_LITE ? 150 : 450;
+// After the Mac startup sound finishes, show the continuous 8-second progress bar.
+const BAR_DURATION_MS = 8000;
+const SOUND_MAX_WAIT_MS = 6500;
+const AUTOPLAY_FALLBACK_MS = 250;
+const FADE_DURATION_MS = IS_BOOT_PERF_LITE ? 120 : 280;
 
 /**
- * Staged macOS boot progression curve.
- * Maps normalized elapsed time [0..1] to progress [0..100] with realistic
- * initial jump, steady climb, brief firmware/system stalls, and smooth finish.
+ * Continuous linear progression so the progress bar moves steadily from 0 to 100
+ * for the full 8-second duration with no pauses or stalls.
  */
-function sampleMacOSBootProgress(t: number): number {
-  const clamped = Math.min(1, Math.max(0, t));
-  const stops: Array<[number, number]> = [
-    [0.0, 0],
-    [0.08, 13],
-    [0.18, 28],
-    [0.29, 36], // Brief early firmware stall
-    [0.39, 38],
-    [0.54, 58],
-    [0.65, 71], // Characteristic mid-late pause
-    [0.77, 73],
-    [0.88, 90],
-    [0.96, 98],
-    [1.0, 100],
-  ];
-
-  for (let i = 0; i < stops.length - 1; i++) {
-    const [t0, p0] = stops[i];
-    const [t1, p1] = stops[i + 1];
-    if (clamped >= t0 && clamped <= t1) {
-      const localT = (clamped - t0) / (t1 - t0 || 1);
-      // Smoothstep easing between stops for natural deceleration/acceleration
-      const eased = localT * localT * (3 - 2 * localT);
-      return p0 + (p1 - p0) * eased;
-    }
-  }
-  return 100;
+function sampleContinuousBootProgress(t: number): number {
+  return Math.min(1, Math.max(0, t)) * 100;
 }
 
-const STARTUP_SOUND_URL = '/api/sounds/myinstants/startup';
+const STARTUP_SOUND_URL = '/api/sounds/myinstants/startup?v=macos-46622';
 
-// Keep the startup audio alive outside React unmount lifecycle so the full
-// Windows 7 startup chime finishes playing after the loading screen fades away.
 let activeStartupAudio: HTMLAudioElement | null = null;
 let pendingUnlockCleanup: (() => void) | null = null;
 
-function preloadWindows7StartupAudio(): HTMLAudioElement | null {
+function getStartupAudio(): HTMLAudioElement | null {
   if (typeof window === 'undefined' || IS_BOOT_PERF_LITE) return null;
   if (!activeStartupAudio) {
     const audio = new Audio(STARTUP_SOUND_URL);
     audio.preload = 'auto';
-    audio.volume = 0.8;
+    audio.volume = 0.85;
+    audio.load();
     activeStartupAudio = audio;
   }
   return activeStartupAudio;
 }
 
-function playWindows7StartupAudio(): void {
-  if (typeof window === 'undefined' || IS_BOOT_PERF_LITE) return;
-  const audio = preloadWindows7StartupAudio();
-  if (!audio) return;
+// Kick off eager fetch at module evaluation time so the sound is buffered before mount.
+if (typeof window !== 'undefined' && !IS_BOOT_PERF_LITE) {
+  getStartupAudio();
+}
 
-  try {
-    audio.currentTime = 0;
-  } catch {
-    // Audio may not be seekable before metadata loads
+function stopStartupAudio(): void {
+  if (pendingUnlockCleanup) {
+    pendingUnlockCleanup();
+    pendingUnlockCleanup = null;
   }
-
-  const playPromise = audio.play();
-  if (playPromise && typeof playPromise.catch === 'function') {
-    playPromise.catch(() => {
-      // Autoplay blocked before first user gesture: play once on first interaction
-      if (pendingUnlockCleanup) return;
-      const onFirstGesture = () => {
-        if (pendingUnlockCleanup) {
-          pendingUnlockCleanup();
-          pendingUnlockCleanup = null;
-        }
-        try {
-          audio.currentTime = 0;
-        } catch {}
-        audio.play().catch(() => {});
-      };
-      const expiryTimer = window.setTimeout(() => {
-        if (pendingUnlockCleanup) {
-          pendingUnlockCleanup();
-          pendingUnlockCleanup = null;
-        }
-      }, 15000);
-      const cleanup = () => {
-        window.clearTimeout(expiryTimer);
-        window.removeEventListener('pointerdown', onFirstGesture);
-        window.removeEventListener('keydown', onFirstGesture);
-        window.removeEventListener('touchstart', onFirstGesture);
-      };
-      pendingUnlockCleanup = cleanup;
-      window.addEventListener('pointerdown', onFirstGesture, { passive: true, once: true });
-      window.addEventListener('keydown', onFirstGesture, { passive: true, once: true });
-      window.addEventListener('touchstart', onFirstGesture, { passive: true, once: true });
-    });
+  if (activeStartupAudio) {
+    try {
+      activeStartupAudio.pause();
+      activeStartupAudio.currentTime = 0;
+    } catch {}
   }
 }
 
@@ -125,9 +68,9 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
   const [phase, setPhase] = useState<'visible' | 'fading' | 'done'>('visible');
   const [showBar, setShowBar] = useState(false);
   const [displayProgress, setDisplayProgress] = useState(0);
-  const audioPlayedRef = useRef(false);
   const exitingRef = useRef(false);
-  const barTimerRef = useRef<number | undefined>(undefined);
+  const barStartedRef = useRef(false);
+  const soundFallbackTimerRef = useRef<number | undefined>(undefined);
   const mainTimerRef = useRef<number | undefined>(undefined);
   const unmountTimerRef = useRef<number | undefined>(undefined);
   const barStartRef = useRef<number | null>(null);
@@ -140,35 +83,41 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
     if (exitingRef.current) return;
     exitingRef.current = true;
 
-    if (barTimerRef.current !== undefined) {
-      window.clearTimeout(barTimerRef.current);
-      barTimerRef.current = undefined;
+    if (soundFallbackTimerRef.current !== undefined) {
+      window.clearTimeout(soundFallbackTimerRef.current);
+      soundFallbackTimerRef.current = undefined;
     }
-
     if (mainTimerRef.current !== undefined) {
       window.clearTimeout(mainTimerRef.current);
       mainTimerRef.current = undefined;
     }
-
     if (animationRef.current !== undefined) {
       cancelAnimationFrame(animationRef.current);
       animationRef.current = undefined;
     }
 
-    // Complete bar visually when exiting naturally or skipping
+    stopStartupAudio();
     setDisplayProgress(100);
-
-    if (!IS_BOOT_PERF_LITE && !audioPlayedRef.current) {
-      audioPlayedRef.current = true;
-      playWindows7StartupAudio();
-    }
-
     setPhase('fading');
     unmountTimerRef.current = window.setTimeout(() => {
       setPhase('done');
       onCompleteRef.current?.();
     }, FADE_DURATION_MS);
   }, []);
+
+  const startProgressBar = useCallback(() => {
+    if (exitingRef.current || barStartedRef.current) return;
+    barStartedRef.current = true;
+
+    if (soundFallbackTimerRef.current !== undefined) {
+      window.clearTimeout(soundFallbackTimerRef.current);
+      soundFallbackTimerRef.current = undefined;
+    }
+
+    barStartRef.current = performance.now();
+    setShowBar(true);
+    mainTimerRef.current = window.setTimeout(triggerExit, BAR_DURATION_MS);
+  }, [triggerExit]);
 
   useEffect(() => {
     try {
@@ -177,16 +126,76 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
       // Ignore storage access errors
     }
 
-    if (!IS_BOOT_PERF_LITE) {
-      preloadWindows7StartupAudio();
+    let cancelled = false;
+    const audio = getStartupAudio();
+    const onEnded = () => {
+      if (!cancelled) startProgressBar();
+    };
+    const onError = () => {
+      if (!cancelled) startProgressBar();
+    };
 
-      barTimerRef.current = window.setTimeout(() => {
-        barStartRef.current = performance.now();
-        setShowBar(true);
-      }, BAR_DELAY_MS);
+    if (!audio) {
+      startProgressBar();
+    } else {
+      audio.addEventListener('ended', onEnded, { once: true });
+      audio.addEventListener('error', onError, { once: true });
+
+      // Safety cap so boot never stalls if an audio stream hangs before firing `ended`.
+      soundFallbackTimerRef.current = window.setTimeout(() => {
+        if (!cancelled) startProgressBar();
+      }, SOUND_MAX_WAIT_MS);
+
+      try {
+        audio.currentTime = 0;
+      } catch {
+        // Ignore seek errors before metadata loads
+      }
+
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          if (cancelled || exitingRef.current) return;
+          // Autoplay blocked: unlock once on first gesture while revealing the bar promptly.
+          if (!pendingUnlockCleanup) {
+            const onFirstGesture = () => {
+              if (pendingUnlockCleanup) {
+                pendingUnlockCleanup();
+                pendingUnlockCleanup = null;
+              }
+              if (exitingRef.current) return;
+              try {
+                audio.currentTime = 0;
+              } catch {}
+              audio.play().catch(() => {});
+            };
+            const expiryTimer = window.setTimeout(() => {
+              if (pendingUnlockCleanup) {
+                pendingUnlockCleanup();
+                pendingUnlockCleanup = null;
+              }
+            }, 15000);
+            const cleanup = () => {
+              window.clearTimeout(expiryTimer);
+              window.removeEventListener('pointerdown', onFirstGesture);
+              window.removeEventListener('keydown', onFirstGesture);
+              window.removeEventListener('touchstart', onFirstGesture);
+            };
+            pendingUnlockCleanup = cleanup;
+            window.addEventListener('pointerdown', onFirstGesture, { passive: true, once: true });
+            window.addEventListener('keydown', onFirstGesture, { passive: true, once: true });
+            window.addEventListener('touchstart', onFirstGesture, { passive: true, once: true });
+          }
+
+          if (soundFallbackTimerRef.current !== undefined) {
+            window.clearTimeout(soundFallbackTimerRef.current);
+          }
+          soundFallbackTimerRef.current = window.setTimeout(() => {
+            if (!cancelled) startProgressBar();
+          }, AUTOPLAY_FALLBACK_MS);
+        });
+      }
     }
-
-    mainTimerRef.current = window.setTimeout(triggerExit, BOOT_DURATION_MS);
 
     const handleKeyDown = (event: KeyboardEvent) => {
       const target = (event.target || document.activeElement) as HTMLElement | null;
@@ -206,12 +215,8 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
     };
 
     const handleBeforeUnload = () => {
-      if (pendingUnlockCleanup) {
-        pendingUnlockCleanup();
-        pendingUnlockCleanup = null;
-      }
+      stopStartupAudio();
       if (activeStartupAudio) {
-        activeStartupAudio.pause();
         activeStartupAudio.src = '';
         activeStartupAudio = null;
       }
@@ -221,20 +226,25 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
     window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
+      cancelled = true;
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('beforeunload', handleBeforeUnload);
-      if (barTimerRef.current !== undefined) window.clearTimeout(barTimerRef.current);
+      if (audio) {
+        audio.removeEventListener('ended', onEnded);
+        audio.removeEventListener('error', onError);
+      }
+      if (soundFallbackTimerRef.current !== undefined) window.clearTimeout(soundFallbackTimerRef.current);
       if (mainTimerRef.current !== undefined) window.clearTimeout(mainTimerRef.current);
       if (unmountTimerRef.current !== undefined) window.clearTimeout(unmountTimerRef.current);
       if (animationRef.current !== undefined) {
         cancelAnimationFrame(animationRef.current);
       }
     };
-  }, [triggerExit]);
+  }, [startProgressBar, triggerExit]);
 
-  // Smooth rAF loop anchored to actual bar start timestamp and 8-second sequence
+  // Smooth rAF loop anchored to when the progress bar appears (after the startup sound finishes)
   useEffect(() => {
-    if (!showBar || IS_BOOT_PERF_LITE || BAR_DURATION_MS <= 0) return;
+    if (!showBar || BAR_DURATION_MS <= 0) return;
 
     if (barStartRef.current === null) {
       barStartRef.current = performance.now();
@@ -245,9 +255,7 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
       if (cancelled || exitingRef.current) return;
       const start = barStartRef.current ?? now;
       const normalized = Math.min(1, Math.max(0, (now - start) / BAR_DURATION_MS));
-      const next = prefersReduced
-        ? normalized * 100
-        : sampleMacOSBootProgress(normalized);
+      const next = sampleContinuousBootProgress(normalized);
 
       setDisplayProgress(next);
 
@@ -304,11 +312,11 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
           />
         </div>
 
-        {/* Minimal macOS boot progress bar — pure white pill, zero text or percentages */}
+        {/* Minimal macOS boot progress bar — revealed right after the startup sound finishes */}
         <motion.div
           initial={false}
           animate={{ opacity: showBar ? 1 : 0 }}
-          transition={{ duration: animateBarFade ? 0.45 : 0.01, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: animateBarFade ? 0.35 : 0.01, ease: [0.16, 1, 0.3, 1] }}
           className="flex items-center justify-center"
         >
           <MacOSBootProgress

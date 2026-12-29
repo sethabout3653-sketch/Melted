@@ -93,7 +93,7 @@ async function fetchDynamicIceServers(force = false): Promise<{ iceServers: RTCI
 // --- Pure-JS 16kHz µ-law codec for zero-config WSS voice relay fallback ---
 const WS_RELAY_SAMPLE_RATE = 16000;
 const WS_RELAY_CHUNK_SAMPLES = 1024; // ~64ms chunks at 16kHz
-const WS_RELAY_ACTIVATION_DELAY_MS = 5500;
+const WS_RELAY_ACTIVATION_DELAY_MS = 9000;
 
 function linearToMuLaw(sample: number): number {
   const clamped = Math.max(-1, Math.min(1, sample));
@@ -146,7 +146,7 @@ function isPeerRtcConnected(bundle?: PeerConnectionBundle | null): boolean {
   );
 }
 
-// Optimizes Opus SDP for low-latency VBR audio + FEC without saturating weak WiFi/mobile links
+// Optimizes Opus SDP for uncompressed fullband 48kHz stereo CBR audio with FEC and no DTX dropouts
 function optimizeAudioSdp(sdp: string): string {
   if (!sdp) return sdp;
   const opusMatch = sdp.match(/a=rtpmap:(\d+)\s+opus\/48000/i);
@@ -166,13 +166,13 @@ function optimizeAudioSdp(sdp: string): string {
   const modifiedLines = lines.map((line) => {
     if (opusPt && line.startsWith(`a=fmtp:${opusPt}`)) {
       foundFmtp = true;
-      let params = line.replace(/([ ;])cbr=[^;\s]+/g, '');
-      params = upsertFmtpParam(params, 'minptime', '10');
+      let params = upsertFmtpParam(line, 'minptime', '10');
       params = upsertFmtpParam(params, 'useinbandfec', '1');
       params = upsertFmtpParam(params, 'usedtx', '0');
       params = upsertFmtpParam(params, 'stereo', '1');
       params = upsertFmtpParam(params, 'sprop-stereo', '1');
-      params = upsertFmtpParam(params, 'maxaveragebitrate', '128000');
+      params = upsertFmtpParam(params, 'cbr', '1');
+      params = upsertFmtpParam(params, 'maxaveragebitrate', '510000');
       return params;
     }
     return line;
@@ -184,7 +184,7 @@ function optimizeAudioSdp(sdp: string): string {
       modifiedLines.splice(
         rtpmapIdx + 1,
         0,
-        `a=fmtp:${opusPt} minptime=10;useinbandfec=1;usedtx=0;stereo=1;sprop-stereo=1;maxaveragebitrate=128000`
+        `a=fmtp:${opusPt} minptime=10;useinbandfec=1;usedtx=0;stereo=1;sprop-stereo=1;cbr=1;maxaveragebitrate=510000`
       );
     }
   }
@@ -252,7 +252,7 @@ interface UseWebRTCProps {
   ) => void;
 }
 
-function configureCameraSenderParams(sender: RTCRtpSender, maxBitrate = 1_500_000) {
+function configureCameraSenderParams(sender: RTCRtpSender, maxBitrate = 6_000_000) {
   try {
     const params = sender.getParameters();
     if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
@@ -266,13 +266,13 @@ function configureCameraSenderParams(sender: RTCRtpSender, maxBitrate = 1_500_00
       (enc as any).networkPriority = 'high';
     });
     if ('degradationPreference' in params) {
-      (params as any).degradationPreference = 'balanced';
+      (params as any).degradationPreference = 'maintain-resolution';
     }
     sender.setParameters(params).catch(() => {});
   } catch {}
 }
 
-function configureScreenSenderParams(sender: RTCRtpSender, maxBitrate = 5_000_000) {
+function configureScreenSenderParams(sender: RTCRtpSender, maxBitrate = 10_000_000) {
   try {
     const params = sender.getParameters();
     if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
@@ -295,7 +295,7 @@ function configureAudioSenderParams(sender: RTCRtpSender, isScreenAudio: boolean
     const params = sender.getParameters();
     if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
     params.encodings.forEach((enc) => {
-      enc.maxBitrate = isScreenAudio ? 256_000 : 96_000;
+      enc.maxBitrate = isScreenAudio ? 510_000 : 256_000;
       (enc as any).priority = 'high';
       (enc as any).networkPriority = 'high';
     });
@@ -321,11 +321,11 @@ function preferLowLatencyVideoCodecs(pc: RTCPeerConnection, sender: RTCRtpSender
     const caps = senderCaps || receiverCaps;
     if (!caps?.codecs?.length) return;
 
-    // Prefer VP8 first for universal cross-browser/mobile/Chromebook camera compatibility, then H264, then VP9
+    // Prefer H.264 first for hardware-accelerated encoding/decoding (zero app lag), then VP8, VP9, AV1
     const scoreCodec = (mime: string) => {
       const m = mime.toLowerCase();
-      if (m === 'video/vp8') return 0;
-      if (m === 'video/h264') return 1;
+      if (m === 'video/h264') return 0;
+      if (m === 'video/vp8') return 1;
       if (m === 'video/vp9') return 2;
       if (m === 'video/av1') return 3;
       if (m === 'video/rtx') return 4;
@@ -341,11 +341,12 @@ function preferLowLatencyVideoCodecs(pc: RTCPeerConnection, sender: RTCRtpSender
 function applyLowLatencyReceiverParams(receiver: RTCRtpReceiver | undefined) {
   if (!receiver) return;
   try {
+    // 40ms jitter buffer eliminates crackle/stutter on real WiFi while keeping speech instant
     if ('playoutDelayHint' in receiver) {
-      (receiver as any).playoutDelayHint = 0;
+      (receiver as any).playoutDelayHint = 0.04;
     }
     if ('jitterBufferTarget' in receiver) {
-      (receiver as any).jitterBufferTarget = 0;
+      (receiver as any).jitterBufferTarget = 40;
     }
   } catch {}
 }
@@ -1272,8 +1273,8 @@ export function useWebRTC({
       screenAudioSender: null,
       camSender: null,
       screenSender: null,
-      camBitrate: 1_500_000,
-      screenBitrate: 5_000_000,
+      camBitrate: 6_000_000,
+      screenBitrate: 10_000_000,
     };
     peerBundles.current.set(peerId, newBundle);
 
@@ -1743,7 +1744,7 @@ export function useWebRTC({
         const pc = bundle.pc;
         const connected = isPeerRtcConnected(bundle);
 
-        // Engage automatic WSS audio relay if peer hasn't completed WebRTC handshake after 5.5s
+        // Engage automatic WSS audio relay if peer hasn't completed WebRTC handshake after delay
         if (!connected && now - bundle.createdAt > WS_RELAY_ACTIVATION_DELAY_MS) {
           if (!wsRelayTargetPeersRef.current.has(peerId)) {
             wsRelayTargetPeersRef.current.add(peerId);
@@ -1770,7 +1771,7 @@ export function useWebRTC({
       if (relayChanged) {
         syncWsRelayEncoder();
       }
-    }, 1000);
+    }, 3000);
 
     const adaptiveStatsInterval = setInterval(async () => {
       for (const bundle of peerBundles.current.values()) {
@@ -1811,13 +1812,13 @@ export function useWebRTC({
             const prev = bundle.camBitrate;
             let next = prev;
             if (congested) {
-              next = Math.max(250_000, Math.round(prev * 0.72));
+              next = Math.max(500_000, Math.round(prev * 0.78));
             } else if (healthy) {
-              next = Math.min(2_500_000, Math.round(prev * 1.2));
+              next = Math.min(8_000_000, Math.round(prev * 1.25));
             }
             if (availableOutgoingBps > 0) {
-              const budget = hasScreen ? availableOutgoingBps * 0.35 : availableOutgoingBps * 0.8;
-              if (budget < next) next = Math.max(250_000, Math.round(budget));
+              const budget = hasScreen ? availableOutgoingBps * 0.35 : availableOutgoingBps * 0.85;
+              if (budget < next) next = Math.max(500_000, Math.round(budget));
             }
             if (Math.abs(next - prev) / prev > 0.08) {
               bundle.camBitrate = next;
@@ -1829,13 +1830,13 @@ export function useWebRTC({
             const prev = bundle.screenBitrate;
             let next = prev;
             if (congested) {
-              next = Math.max(650_000, Math.round(prev * 0.72));
+              next = Math.max(1_500_000, Math.round(prev * 0.78));
             } else if (healthy) {
-              next = Math.min(5_500_000, Math.round(prev * 1.25));
+              next = Math.min(12_000_000, Math.round(prev * 1.25));
             }
             if (availableOutgoingBps > 0) {
-              const budget = hasCam ? availableOutgoingBps * 0.6 : availableOutgoingBps * 0.85;
-              if (budget < next) next = Math.max(650_000, Math.round(budget));
+              const budget = hasCam ? availableOutgoingBps * 0.65 : availableOutgoingBps * 0.9;
+              if (budget < next) next = Math.max(1_500_000, Math.round(budget));
             }
             if (Math.abs(next - prev) / prev > 0.08) {
               bundle.screenBitrate = next;
@@ -1844,7 +1845,7 @@ export function useWebRTC({
           }
         } catch {}
       }
-    }, 1500);
+    }, 3000);
 
     return () => {
       clearInterval(interval);
@@ -2113,7 +2114,11 @@ export function useWebRTC({
         }
 
         if (pc.signalingState === 'have-local-offer') {
-          await pc.setRemoteDescription(new RTCSessionDescription(signal.answer));
+          const optimizedAnswer = {
+            type: signal.answer.type,
+            sdp: optimizeAudioSdp(signal.answer.sdp || ''),
+          };
+          await pc.setRemoteDescription(new RTCSessionDescription(optimizedAnswer));
           const queued = pendingCandidates.current.get(fromUserId) || [];
           for (const c of queued) {
             try {

@@ -1995,7 +1995,7 @@ export const MovieView: React.FC<MovieViewProps> = ({
                           </div>
                         )}
 
-                        <div className="absolute top-2 right-2 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity z-10">
+                        <div className="absolute top-2 right-2 flex items-center gap-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity z-10">
                           <button
                             type="button"
                             onClick={(e) => {

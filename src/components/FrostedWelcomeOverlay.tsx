@@ -14,7 +14,9 @@ import {
   Sun,
   Trash2,
   Tv,
+  X,
 } from 'lucide-react';
+import { Checkbox } from './ui/checkbox';
 import {
   getStoredFrostedAccount,
   loginFrostedAccount,
@@ -69,7 +71,7 @@ const ALL_TABS: { id: AppTab; label: string; icon: React.ComponentType<{ classNa
 
 const DARK_BG_PRESETS = BG_SOLID_PRESETS.filter((p) => p.color !== '#fafaf9');
 
-const BLACK_WAIT_MS = 2000;
+const BLACK_WAIT_MS = 0;
 const DONE_MESSAGE_HOLD_MS = 2100;
 const WHITE_FADE_IN_MS = 1000;
 const WHITE_FADE_OUT_MS = 700;
@@ -90,6 +92,8 @@ export const FrostedWelcomeOverlay: React.FC<FrostedWelcomeOverlayProps> = ({
   const [step, setStep] = useState<SetupStep>(() => (delayBeforeWelcome ? 'black-wait' : 'welcome'));
   const [finishPhase, setFinishPhase] = useState<FinishPhase>('idle');
   const [revealAppUnderWhite, setRevealAppUnderWhite] = useState(false);
+  const [agreedToTerms, setAgreedToTerms] = useState(false);
+  const [showTermsModal, setShowTermsModal] = useState(false);
 
   // Account step state
   const [authMode, setAuthMode] = useState<'create' | 'login'>('create');
@@ -141,21 +145,15 @@ export const FrostedWelcomeOverlay: React.FC<FrostedWelcomeOverlayProps> = ({
     setProfileBusy(false);
     setDisabledTabs(initialDisabledTabs);
     setDefaultTab(initialDefaultTab);
+    setShowTermsModal(false);
+    setAgreedToTerms(false);
 
     if (waitForBoot) {
       setStep('black-wait');
       return;
     }
 
-    if (delayBeforeWelcome) {
-      setStep('black-wait');
-      const t = window.setTimeout(() => {
-        setStep('welcome');
-      }, BLACK_WAIT_MS);
-      timersRef.current.push(t);
-    } else {
-      setStep('welcome');
-    }
+    setStep('welcome');
   }, [visible, waitForBoot, delayBeforeWelcome]);
 
   if (!visible) return null;
@@ -374,15 +372,45 @@ export const FrostedWelcomeOverlay: React.FC<FrostedWelcomeOverlayProps> = ({
                   <FrostedSnowflake className="w-16 h-16 text-white" strokeWidthScale={1} />
                 </motion.div>
 
-                <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-white mb-9">
+                <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-white mb-7">
                   <AnimatedShinyText className="from-white via-sky-200 to-white">
                     Welcome to Frosted
                   </AnimatedShinyText>
                 </h1>
 
+                <label className="group flex items-center justify-center gap-2.5 text-sm text-white/75 hover:text-white transition-colors mb-6 cursor-pointer select-none">
+                  <Checkbox
+                    id="welcome-agree-terms"
+                    checked={agreedToTerms}
+                    onCheckedChange={(checked) => setAgreedToTerms(Boolean(checked))}
+                    className="size-[18px] rounded-[5px] border-white/30 bg-white/[0.04] hover:border-white/55"
+                  />
+                  <span>
+                    I agree to the{' '}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setShowTermsModal(true);
+                      }}
+                      className="text-white underline underline-offset-4 decoration-white/40 hover:decoration-white transition-colors cursor-pointer"
+                    >
+                      terms and conditions
+                    </button>
+                  </span>
+                </label>
+
                 <MagneticButton
                   type="button"
-                  onClick={() => setStep('account')}
+                  disabled={!agreedToTerms}
+                  onClick={() => {
+                    if (!agreedToTerms) return;
+                    try {
+                      localStorage.setItem('frosthub_terms_accepted', '1');
+                    } catch {}
+                    setStep('account');
+                  }}
                   className={`${primaryBtnClass} bg-white text-black hover:bg-white/90 min-w-[140px]`}
                 >
                   Continue
@@ -928,6 +956,83 @@ export const FrostedWelcomeOverlay: React.FC<FrostedWelcomeOverlayProps> = ({
           </AnimatePresence>
         </div>
       )}
+
+      {/* Terms and Conditions Modal */}
+      <AnimatePresence>
+        {showTermsModal && (
+          <motion.div
+            key="terms-modal-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={() => setShowTermsModal(false)}
+            className="fixed inset-0 z-[99995] bg-black/75 backdrop-blur-sm flex items-center justify-center p-5"
+          >
+            <motion.div
+              key="terms-modal-card"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="frosted-terms-title"
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.97, y: 6 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl border border-white/15 bg-zinc-950/95 text-white shadow-2xl p-6"
+            >
+              <div className="flex items-center justify-between gap-3 mb-4">
+                <h2 id="frosted-terms-title" className="text-lg font-semibold tracking-tight">
+                  Terms and Conditions
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setShowTermsModal(false)}
+                  aria-label="Close terms"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3 text-sm text-white/70 leading-relaxed max-h-[55vh] overflow-y-auto pr-1">
+                <p>
+                  By using Frosted, you agree to use its games, media, chat, and workspace tools respectfully and in compliance with applicable laws.
+                </p>
+                <p>
+                  You are responsible for keeping your account credentials secure and for any content or messages you share in community channels and voice rooms.
+                </p>
+                <p>
+                  Third-party streams, embeds, and external media are provided by their respective sources and may change or become unavailable without notice.
+                </p>
+                <p>
+                  Harassment, abuse, or attempts to disrupt the service may result in moderation action or loss of access.
+                </p>
+              </div>
+
+              <div className="mt-6 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowTermsModal(false)}
+                  className={secondaryBtnClass}
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAgreedToTerms(true);
+                    setShowTermsModal(false);
+                  }}
+                  className={`${primaryBtnClass} bg-white text-black hover:bg-white/90`}
+                >
+                  Agree
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* White transition layer: linearly fades in (1s), then fades out to reveal the app (0.7s) */}
       <div

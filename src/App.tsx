@@ -560,10 +560,27 @@ function MainPortalApp() {
     if (currentTab === 'music') setHasOpenedMusic(true);
   }, [currentTab]);
 
+  // Multi-Device Adaptation System (Mobile, Tablet, Desktop)
+  const deviceInfo = useDeviceAdaptation();
+
+  const [layoutModePref, setLayoutModePref] = useState<'mobile' | 'desktop' | null>(() => {
+    try {
+      const saved = localStorage.getItem('frosthub_layout_mode');
+      return saved === 'mobile' || saved === 'desktop' ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const isMobileMode =
+    layoutModePref === 'mobile' || (layoutModePref === null && deviceInfo.isMobile);
+
   const isChatWindowVisible = Boolean(
-    focusedWindow &&
-      !focusedWindow.minimized &&
-      focusedWindow.tabs.some((t) => t.id === focusedWindow.activeTabId && t.app === 'chat') &&
+    (isMobileMode
+      ? currentTab === 'chat'
+      : focusedWindow &&
+        !focusedWindow.minimized &&
+        focusedWindow.tabs.some((t) => t.id === focusedWindow.activeTabId && t.app === 'chat')) &&
       !activeGame
   );
 
@@ -687,22 +704,9 @@ function MainPortalApp() {
     }
   }, [isChatWindowVisible, globalChat.activeChannel, globalChat.activeNotification, globalChat.dismissNotification]);
 
-  // Multi-Device Adaptation System (Mobile, Tablet, Desktop)
-  const deviceInfo = useDeviceAdaptation();
-
-  const [layoutModePref, setLayoutModePref] = useState<'mobile' | 'desktop' | null>(() => {
-    try {
-      const saved = localStorage.getItem('frosthub_layout_mode');
-      return saved === 'mobile' || saved === 'desktop' ? saved : null;
-    } catch {
-      return null;
-    }
-  });
-
-  const isMobileMode = layoutModePref === 'mobile';
   const showMobilePrompt =
     layoutModePref === null &&
-    (deviceInfo.isMobile || deviceInfo.isTablet) &&
+    deviceInfo.isTablet &&
     bootComplete &&
     !showWelcomeOnboarding;
 
@@ -750,6 +754,20 @@ function MainPortalApp() {
     try {
       localStorage.removeItem('frosthub_recent_games');
     } catch {}
+  }, []);
+
+  const handleRemoveRecentGame = useCallback((id: number) => {
+    setRecentGameIds((prev) => {
+      const next = prev.filter((itemId) => itemId !== id);
+      try {
+        if (next.length > 0) {
+          localStorage.setItem('frosthub_recent_games', JSON.stringify(next));
+        } else {
+          localStorage.removeItem('frosthub_recent_games');
+        }
+      } catch {}
+      return next;
+    });
   }, []);
 
   const handleCloseGame = useCallback(() => {
@@ -1686,7 +1704,7 @@ function MainPortalApp() {
   const renderAppViewContent = (app: AppTab, tabVisibleOnScreen: boolean) => {
     if (app === 'chat') {
       return (
-        <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full">
+        <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
           <ChatView
             globalChat={globalChat}
             initialChannel={targetChatChannel}
@@ -1765,7 +1783,7 @@ function MainPortalApp() {
     }
     if (app === 'tv') {
       return (
-        <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full">
+        <div className="absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden">
           <LiveTVView />
         </div>
       );
@@ -1868,12 +1886,12 @@ function MainPortalApp() {
               />
             )}
 
-            {/* Jump back in (Recently Played) shelf */}
+            {/* Continue playing (Recently Played) shelf */}
             {!showFavoritesOnly && !searchQuery && selectedCategory === 'All' && recentGames.length > 0 && (
-              <section aria-label="Jump back in" className="mb-8 space-y-3">
+              <section aria-label="Continue playing" className="mb-8 space-y-3">
                 <div className="flex items-baseline justify-between gap-3">
                   <h2 className="text-base sm:text-lg font-semibold tracking-tight text-zinc-950 dark:text-white">
-                    Jump back in
+                    Continue playing
                   </h2>
                   <button
                     type="button"
@@ -1887,37 +1905,53 @@ function MainPortalApp() {
                   {recentGames.slice(0, 10).map((game) => {
                     const thumb = game.resolvedCover || game.fallbackCover || game.localCover || game.cover;
                     return (
-                      <button
+                      <div
                         key={`recent-${game.id}`}
-                        type="button"
-                        onClick={() => handlePlayGame(game)}
-                        className="group press shrink-0 w-[210px] sm:w-[228px] flex items-center gap-3 p-2 pr-3 rounded-lg bg-[var(--card)] hover:bg-[var(--secondary)] border border-[var(--border)] hover:border-[var(--brand-blue)]/40 hover:-translate-y-0.5 transition-[background-color,border-color,transform] duration-150 ease-out cursor-pointer text-left"
+                        className="group relative shrink-0 w-[210px] sm:w-[228px] rounded-lg bg-[var(--card)] hover:bg-[var(--secondary)] border border-[var(--border)] hover:border-[var(--brand-blue)]/40 hover:-translate-y-0.5 transition-[background-color,border-color,transform] duration-150 ease-out"
                       >
-                        <div className="w-14 h-11 rounded-md overflow-hidden bg-zinc-200 dark:bg-zinc-900 shrink-0">
-                          {thumb ? (
-                            <img
-                              src={thumb}
-                              alt={game.name}
-                              loading="lazy"
-                              decoding="async"
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover transition-transform duration-150 group-hover:scale-[1.04]"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-zinc-400">
-                              <Gamepad2 className="w-4 h-4" />
-                            </div>
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-[13px] font-medium text-zinc-900 dark:text-white truncate group-hover:text-[var(--brand-blue)] transition-colors">
-                            {game.name}
-                          </p>
-                          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
-                            {game.category || 'Recent'}
-                          </p>
-                        </div>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => handlePlayGame(game)}
+                          className="press w-full h-full flex items-center gap-3 p-2 pr-9 cursor-pointer text-left"
+                        >
+                          <div className="w-14 h-11 rounded-md overflow-hidden bg-zinc-200 dark:bg-zinc-900 shrink-0">
+                            {thumb ? (
+                              <img
+                                src={thumb}
+                                alt={game.name}
+                                loading="lazy"
+                                decoding="async"
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover transition-transform duration-150 group-hover:scale-[1.04]"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center text-zinc-400">
+                                <Gamepad2 className="w-4 h-4" />
+                              </div>
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[13px] font-medium text-zinc-900 dark:text-white truncate group-hover:text-[var(--brand-blue)] transition-colors">
+                              {game.name}
+                            </p>
+                            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                              {game.category || 'Recent'}
+                            </p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRemoveRecentGame(game.id);
+                          }}
+                          aria-label={`Remove ${game.name} from Continue playing`}
+                          title="Remove from Continue playing"
+                          className="press absolute top-1.5 right-1.5 w-6 h-6 rounded-full flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:bg-rose-500 hover:text-white opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 transition-opacity cursor-pointer"
+                        >
+                          <XIcon className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -2127,7 +2161,7 @@ function MainPortalApp() {
       />
       <AppCanvasBackground themeConfig={themeConfig} isDark={theme === 'dark'} />
       {isMobileMode ? (
-        <div className="relative z-10 h-[100dvh] max-h-[100dvh] overflow-hidden font-sans selection:bg-[var(--brand-blue)] selection:text-white">
+        <div className="relative z-10 h-full h-[100dvh] max-h-[100dvh] overflow-hidden font-sans selection:bg-[var(--brand-blue)] selection:text-white">
           <MobileShell
             currentTab={currentTab}
             disabledTabs={effectiveNavDisabledTabs}
@@ -2315,8 +2349,12 @@ function MainPortalApp() {
                     <motion.div
                       key={tab.id}
                       initial={false}
-                      animate={{ opacity: isTabShown ? 1 : 0 }}
-                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                      animate={{
+                        opacity: isTabShown ? 1 : 0,
+                        y: isTabShown ? 0 : 6,
+                        scale: isTabShown ? 1 : 0.992,
+                      }}
+                      transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
                       aria-hidden={!isTabShown}
                       className={`absolute inset-0 ${isTabShown ? 'block' : 'hidden'}`}
                     >

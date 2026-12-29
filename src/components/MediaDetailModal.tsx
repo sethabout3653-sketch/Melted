@@ -350,7 +350,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                         <span>
                           {releaseAvailability.waitDateLabel && releaseAvailability.waitDateLabel !== 'TBA'
                             ? `Wait till ${releaseAvailability.waitDateLabel}`
-                            : 'Not released yet'}
+                            : 'Release date TBA'}
                         </span>
                       </button>
                     ) : (
@@ -483,7 +483,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                     <span>
                       {releaseAvailability.waitDateLabel && releaseAvailability.waitDateLabel !== 'TBA'
                         ? `Wait till ${releaseAvailability.waitDateLabel}`
-                        : 'Not released yet'}
+                        : 'Release date TBA'}
                     </span>
                   </button>
                 ) : (
@@ -598,6 +598,16 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                     </span>
                   </div>
                 )}
+                {!isTV &&
+                  detailedMedia.digital_release_date &&
+                  detailedMedia.digital_release_date !== detailedMedia.release_date && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-white/50">Digital</span>
+                      <span className="font-semibold text-white">
+                        {formatRealReleaseDate(detailedMedia.digital_release_date)}
+                      </span>
+                    </div>
+                  )}
                 {detailedMedia.networks && detailedMedia.networks.length > 0 && (
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-white/50">Network</span>

@@ -210,6 +210,7 @@ function getPrettyServerName(id: string): string {
 }
 
 const DEFAULT_PRESET_SERVERS: Array<{ id: string; name: string }> = [
+  { id: 'vn-flixhq', name: 'Lyra' },
   { id: 'vixsrc', name: 'Maya' },
   { id: 'mw-vixsrc', name: 'Celia' },
   { id: 'vidrock', name: 'Vala' },
@@ -217,32 +218,50 @@ const DEFAULT_PRESET_SERVERS: Array<{ id: string; name: string }> = [
   { id: 'vidprime', name: 'Nova' },
   { id: 'vidlink', name: 'Atlas' },
   { id: 'vidzee', name: 'Aura' },
-  { id: 'vn-flixhq', name: 'Lyra' },
   { id: 'vn-primesrc', name: 'Orion' },
   { id: 'vn-vidlink', name: 'Solara' },
   { id: 'vn-yflix', name: 'Zenith' },
   { id: 'vn-rogflix', name: 'Vega' },
+  { id: 'vn-vidzee', name: 'Aether' },
   { id: 'vidsrc-scraper', name: 'VidSrc Scraper' },
+  { id: 'vidsrc-ts', name: 'VidSrc' },
   { id: 'xpass', name: 'Aeris' },
   { id: 'vidsrc', name: 'Cora' },
   { id: 'autoembed', name: 'Iris' },
-  { id: 'mw-vidrock-nova', name: 'Kaya' },
-  { id: 'mw-vidrock-atlas', name: 'Mira' },
-  { id: 'mw-vidrock-astra', name: 'Rhea' },
-  { id: 'mw-vidprime-titan', name: 'Sena' },
-  { id: 'mw-vidprime-helix', name: 'Talia' },
+  { id: 'vidspark', name: 'Spark' },
   { id: 'vn-ophim', name: 'Vesper' },
   { id: 'vn-allmovies', name: 'Zara' },
   { id: 'vn-zeta', name: 'Astrid' },
   { id: 'vn-hollymoviehd', name: 'Calypso' },
+  { id: 'mw-vidrock-nova', name: 'Kaya' },
+  { id: 'mw-vidrock-atlas', name: 'Mira' },
+  { id: 'mw-vidrock-astra', name: 'Rhea' },
+  { id: 'mw-vidrock-orion', name: 'Sora' },
+  { id: 'mw-vidrock-luna', name: 'Luna' },
+  { id: 'mw-vidrock-lyra', name: 'Lina' },
+  { id: 'mw-vidrock-elara', name: 'Elara' },
+  { id: 'mw-vidrock-vega', name: 'Vela' },
+  { id: 'mw-vidprime-titan', name: 'Sena' },
+  { id: 'mw-vidprime-helix', name: 'Talia' },
+  { id: 'mw-vidprime-prime', name: 'Prime' },
+  { id: 'mw-vidprime-orion', name: 'Helios' },
   { id: 'mw-vidzee-english', name: 'Dione' },
   { id: 'mw-vidlink', name: 'Electra' },
   { id: 'mw-vidlink-hevc', name: 'Freya' },
-  { id: 'vidsrc-ts', name: 'VidSrc' },
-  ...BEAUTIFUL_SERVER_NAMES.map((name, i) => ({
-    id: `srv-${i + 30}`,
-    name: name.charAt(0).toUpperCase() + name.slice(1),
-  })),
+  { id: 'mw-vidlink-hd', name: 'Nyx' },
+  { id: 'mwsrc-lookmovie', name: 'LookMovie' },
+  { id: 'mwsrc-showbox', name: 'Showbox' },
+  { id: 'mwsrc-flixhq', name: 'FlixHQ Direct' },
+  { id: 'mwsrc-zoechip', name: 'ZoeChip' },
+  { id: 'mwsrc-vidsrcsu', name: 'VidSrc SU' },
+  { id: 'mwsrc-autoembed', name: 'AutoEmbed Pro' },
+  { id: 'mwsrc-soapertv', name: 'SoaperTV' },
+  { id: 'mwsrc-nepu', name: 'Nepu' },
+  { id: 'mwsrc-ridomovies', name: 'RidoMovies' },
+  { id: 'mwsrc-fsharetv', name: 'FShareTV' },
+  { id: 'mzsrc-cloudnestra', name: 'CloudNestra' },
+  { id: 'mzsrc-rgshows', name: 'RGShows' },
+  { id: 'mzsrc-vidnest', name: 'VidNest' },
 ];
 
 interface ParsedCue {
@@ -2854,21 +2873,21 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     };
 
-    const armStallTimer = () => {
+    const armStallTimer = (timeoutMs = 20000) => {
       if (stallTimer) clearTimeout(stallTimer);
       stallTimer = window.setTimeout(() => {
         if (cancelled) return;
         if (isPrerollActiveRef.current) {
-          armStallTimer();
+          armStallTimer(timeoutMs);
           return;
         }
         if (!streamStarted) {
-          console.warn('[MovieServer] Initial connection timed out (5.5s) for', stream.providerName);
+          console.warn(`[MovieServer] Initial connection timed out (${Math.round(timeoutMs / 1000)}s) for`, stream.providerName);
           failoverToNext();
         }
-      }, 5500);
+      }, timeoutMs);
     };
-    armStallTimer();
+    armStallTimer(20000);
 
     // Mid-playback stall watchdog + fast seek recovery:
     // Ensures far scrubber jumps never stay frozen on video.seeking === true across keyframes.
@@ -3050,8 +3069,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if (video.seeking || isSeekingMainRef.current || Date.now() - lastSeekAtRef.current < 16_000) {
         return;
       }
-      if (Date.now() - lastProgressAt > 18_000 && video.readyState < 3) {
-        console.warn('[MovieServer] Playback stalled >18s without active seek on', stream.providerName);
+      const latestActivity = Math.max(lastProgressAt, lastHlsProgressAtRef.current);
+      if (Date.now() - latestActivity > 24_000 && video.readyState < 3) {
+        console.warn('[MovieServer] Playback stalled >24s without active seek on', stream.providerName);
         failoverToNext();
       }
     }, 4000);
@@ -3228,17 +3248,16 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           highBufferWatchdogPeriod: 2,
           nudgeMaxRetry: 12,
           nudgeOffset: 0.15,
-          fragLoadingTimeOut: 12000,
+          fragLoadingTimeOut: 28000,
           fragLoadingMaxRetry: 8,
           fragLoadingRetryDelay: 350,
-          fragLoadingMaxRetryTimeout: 8000,
+          fragLoadingMaxRetryTimeout: 20000,
           startPosition: desiredResume && desiredResume > 5 ? desiredResume : -1,
-          // Fast dead-server detection before playback starts: a blocked
-          // manifest should fail over in seconds, not after 6x20s retries.
-          manifestLoadingTimeOut: 5500,
-          manifestLoadingMaxRetry: 1,
-          levelLoadingTimeOut: 8000,
-          levelLoadingMaxRetry: 2,
+          // Allow large 1080p/4K manifests and segments to finish downloading before failing over.
+          manifestLoadingTimeOut: 22000,
+          manifestLoadingMaxRetry: 3,
+          levelLoadingTimeOut: 22000,
+          levelLoadingMaxRetry: 3,
           enableCEA708Captions: true,
           enableWebVTT: true,
           enableIMSC1: true,
@@ -3246,13 +3265,28 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           subtitleDisplay: false,
         } as any);
         hlsRef.current = hls;
+        let firstFragExtended = false;
+        hls.on(Hls.Events.LEVEL_LOADED, () => {
+          lastHlsProgressAtRef.current = Date.now();
+          lastProgressAt = Date.now();
+          if (!streamStarted) armStallTimer(20000);
+        });
+        hls.on(Hls.Events.FRAG_LOADING, () => {
+          lastHlsProgressAtRef.current = Date.now();
+          if (!streamStarted && !firstFragExtended) {
+            firstFragExtended = true;
+            armStallTimer(22000);
+          }
+        });
         hls.on(Hls.Events.FRAG_LOADED, () => {
           lastHlsProgressAtRef.current = Date.now();
           lastProgressAt = Date.now();
+          if (!streamStarted) armStallTimer(20000);
         });
         hls.on(Hls.Events.FRAG_BUFFERED, () => {
           lastHlsProgressAtRef.current = Date.now();
           lastProgressAt = Date.now();
+          if (!streamStarted) armStallTimer(20000);
         });
         hls.loadSource(proxied);
         hls.attachMedia(video);
@@ -3291,6 +3325,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
         hls.on(Hls.Events.MANIFEST_PARSED, (_ev, data) => {
           if (cancelled) return;
+          // Server is alive and delivered the manifest; give it a fresh window to buffer the first segment.
+          if (!streamStarted) armStallTimer();
           if (!enforceEnglishAudioTracks(hls.audioTracks || [])) return;
           const seenHeights = new Set<number>();
           const levels = data.levels
@@ -3432,7 +3468,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               data.details === Hls.ErrorDetails.LEVEL_LOAD_ERROR ||
               data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR;
             if (isLoadError || (typeof code === 'number' && code >= 400)) {
-              if (networkRecoveries >= 1) {
+              if (networkRecoveries === 1 && isFrostProxy && stream.url) {
+                // Retry direct stream URL without proxy in case network blocks proxy routes
+                networkRecoveries += 1;
+                hls.loadSource(stream.url);
+                hls.startLoad();
+                return;
+              }
+              if (networkRecoveries >= 2) {
                 failoverToNext();
                 return;
               }

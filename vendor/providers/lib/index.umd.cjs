@@ -28,9 +28,9 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var __publicField = (obj, key2, value) => __defNormalProp(obj, typeof key2 !== "symbol" ? key2 + "" : key2, value);
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/index.ts
-var src_exports = {};
-__export(src_exports, {
+// node_modules/@movie-web/providers/src/index.ts
+var index_exports = {};
+__export(index_exports, {
   NotFoundError: () => NotFoundError,
   buildProviders: () => buildProviders,
   flags: () => flags,
@@ -44,9 +44,9 @@ __export(src_exports, {
   makeStandardFetcher: () => makeStandardFetcher,
   targets: () => targets
 });
-module.exports = __toCommonJS(src_exports);
+module.exports = __toCommonJS(index_exports);
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/utils/errors.ts
+// node_modules/@movie-web/providers/src/utils/errors.ts
 var NotFoundError = class extends Error {
   constructor(reason) {
     super(`Couldn't find a stream: ${reason ?? "not found"}`);
@@ -54,7 +54,7 @@ var NotFoundError = class extends Error {
   }
 };
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/entrypoint/utils/meta.ts
+// node_modules/@movie-web/providers/src/entrypoint/utils/meta.ts
 function formatSourceMeta(v) {
   const types = [];
   if (v.scrapeMovie) types.push("movie");
@@ -93,7 +93,7 @@ function getSpecificId(list, id) {
   return null;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/fetchers/common.ts
+// node_modules/@movie-web/providers/src/fetchers/common.ts
 function makeFullUrl(url, ops) {
   let leftSide = ops?.baseUrl ?? "";
   let rightSide = url;
@@ -125,7 +125,7 @@ function makeFetcher(fetcher) {
   return output;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/entrypoint/utils/targets.ts
+// node_modules/@movie-web/providers/src/entrypoint/utils/targets.ts
 var flags = {
   // CORS are set to allow any origin
   CORS_ALLOWED: "cors-allowed",
@@ -181,7 +181,7 @@ function flagsAllowedInFeatures(features, inputFlags) {
   return true;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/captions.ts
+// node_modules/@movie-web/providers/src/providers/captions.ts
 var import_iso_639_1 = __toESM(require("iso-639-1"), 1);
 var captionTypes = {
   srt: "srt",
@@ -211,7 +211,7 @@ function removeDuplicatedLanguages(list) {
   });
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/utils/opensubtitles.ts
+// node_modules/@movie-web/providers/src/utils/opensubtitles.ts
 async function addOpenSubtitlesCaptions(captions, ops, media) {
   try {
     const [imdbId, season, episode] = atob(media).split(".").map((x, i) => i === 0 ? x : Number(x) || null);
@@ -245,7 +245,7 @@ async function addOpenSubtitlesCaptions(captions, ops, media) {
   }
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/utils/proxy.ts
+// node_modules/@movie-web/providers/src/utils/proxy.ts
 function requiresProxy(stream) {
   if (!stream.flags.includes(flags.CORS_ALLOWED) || !!(stream.headers && Object.keys(stream.headers).length > 0))
     return true;
@@ -277,7 +277,7 @@ function setupProxy(stream) {
   return stream;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/base.ts
+// node_modules/@movie-web/providers/src/providers/base.ts
 function makeSourcerer(state) {
   const mediaTypes = [];
   if (state.scrapeMovie) mediaTypes.push("movie");
@@ -299,7 +299,7 @@ function makeEmbed(state) {
   };
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/nsbx.ts
+// node_modules/@movie-web/providers/src/providers/embeds/nsbx.ts
 var providers = [
   {
     id: "delta",
@@ -344,12 +344,12 @@ function embed(provider) {
 }
 var [deltaScraper, alphaScraper] = providers.map(embed);
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/warezcdn/common.ts
+// node_modules/@movie-web/providers/src/providers/sources/warezcdn/common.ts
 var warezcdnBase = "https://embed.warezcdn.link";
 var warezcdnPlayerBase = "https://warezcdn.link/player";
 var warezcdnWorkerProxy = "https://workerproxy.warezcdn.workers.dev";
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/warezcdn/common.ts
+// node_modules/@movie-web/providers/src/providers/embeds/warezcdn/common.ts
 function decrypt(input) {
   let output = atob(input);
   output = output.trim();
@@ -389,7 +389,7 @@ async function getDecryptedId(ctx) {
   return decryptedId;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/warezcdn/mp4.ts
+// node_modules/@movie-web/providers/src/providers/embeds/warezcdn/mp4.ts
 var cdnListing = [50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64];
 async function checkUrls(ctx, fileId) {
   for (const id of cdnListing) {
@@ -437,7 +437,7 @@ var warezcdnembedMp4Scraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/whvx.ts
+// node_modules/@movie-web/providers/src/providers/sources/whvx.ts
 var baseUrl = "https://api.whvx.net";
 async function comboScraper(ctx) {
   const query = {
@@ -473,7 +473,7 @@ var whvxScraper = makeSourcerer({
   scrapeShow: comboScraper
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/whvx.ts
+// node_modules/@movie-web/providers/src/providers/embeds/whvx.ts
 var providers2 = [
   {
     id: "nova",
@@ -533,7 +533,7 @@ function embed2(provider) {
 }
 var [novaScraper, astraScraper, orionScraper] = providers2.map(embed2);
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/utils/valid.ts
+// node_modules/@movie-web/providers/src/utils/valid.ts
 var SKIP_VALIDATION_CHECK_IDS = [
   warezcdnembedMp4Scraper.id,
   deltaScraper.id,
@@ -600,7 +600,7 @@ async function validatePlayableStreams(streams, ops, sourcererId) {
   );
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/runners/individualRunner.ts
+// node_modules/@movie-web/providers/src/runners/individualRunner.ts
 async function scrapeInvidualSource(list, ops) {
   const sourceScraper = list.sources.find((v) => ops.id === v.id);
   if (!sourceScraper) throw new Error("Source with ID not found");
@@ -696,7 +696,7 @@ async function scrapeIndividualEmbed(list, ops) {
   return output;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/utils/list.ts
+// node_modules/@movie-web/providers/src/utils/list.ts
 function reorderOnIdList(order, list) {
   const copy = [...list];
   copy.sort((a, b) => {
@@ -710,7 +710,7 @@ function reorderOnIdList(order, list) {
   return copy;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/runners/runner.ts
+// node_modules/@movie-web/providers/src/runners/runner.ts
 async function runAllProviders(list, ops) {
   const sources = reorderOnIdList(ops.sourceOrder ?? [], list.sources).filter((source) => {
     if (ops.media.type === "movie") return !!source.scrapeMovie;
@@ -850,7 +850,7 @@ async function runAllProviders(list, ops) {
   return null;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/entrypoint/controls.ts
+// node_modules/@movie-web/providers/src/entrypoint/controls.ts
 function makeControls(ops) {
   const list = {
     embeds: ops.embeds,
@@ -893,7 +893,7 @@ function makeControls(ops) {
   };
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/dood.ts
+// node_modules/@movie-web/providers/src/providers/embeds/dood.ts
 var import_nanoid = require("nanoid");
 var nanoid = (0, import_nanoid.customAlphabet)("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", 10);
 var baseUrl2 = "https://d000d.com";
@@ -952,7 +952,7 @@ var doodScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/dropload.ts
+// node_modules/@movie-web/providers/src/providers/embeds/dropload.ts
 var import_unpacker = require("unpacker");
 var evalCodeRegex = /eval\((.*)\)/g;
 var fileRegex = /file:"(.*?)"/g;
@@ -995,7 +995,7 @@ var droploadScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/febbox/common.ts
+// node_modules/@movie-web/providers/src/providers/embeds/febbox/common.ts
 var febBoxBase = `https://www.febbox.com`;
 function parseInputUrl(url) {
   const [type, id, seasonId, episodeId] = url.slice(1).split("/");
@@ -1009,7 +1009,7 @@ function parseInputUrl(url) {
   };
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/febbox/fileList.ts
+// node_modules/@movie-web/providers/src/providers/embeds/febbox/fileList.ts
 async function getFileList(ctx, shareKey, parentId) {
   const query = {
     share_key: shareKey,
@@ -1054,7 +1054,7 @@ async function getStreams(ctx, shareKey, type, season, episode) {
   return streams.filter((v) => !v.is_dir).filter(isValidStream2);
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/showbox/common.ts
+// node_modules/@movie-web/providers/src/providers/sources/showbox/common.ts
 var iv = atob("d0VpcGhUbiE=");
 var key = atob("MTIzZDZjZWRmNjI2ZHk1NDIzM2FhMXc2");
 var apiUrls = [
@@ -1066,11 +1066,11 @@ var appId = atob("Y29tLnRkby5zaG93Ym94");
 var captionsDomains = [atob("bWJwaW1hZ2VzLmNodWF4aW4uY29t"), atob("aW1hZ2VzLnNoZWd1Lm5ldA==")];
 var showboxBase = "https://www.showbox.media";
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/showbox/sendRequest.ts
+// node_modules/@movie-web/providers/src/providers/sources/showbox/sendRequest.ts
 var import_crypto_js2 = __toESM(require("crypto-js"), 1);
 var import_nanoid2 = require("nanoid");
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/showbox/crypto.ts
+// node_modules/@movie-web/providers/src/providers/sources/showbox/crypto.ts
 var import_crypto_js = __toESM(require("crypto-js"), 1);
 function encrypt(str) {
   return import_crypto_js.default.TripleDES.encrypt(str, import_crypto_js.default.enc.Utf8.parse(key), {
@@ -1084,7 +1084,7 @@ function getVerify(str, str2, str3) {
   return null;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/showbox/sendRequest.ts
+// node_modules/@movie-web/providers/src/providers/sources/showbox/sendRequest.ts
 var randomId = (0, import_nanoid2.customAlphabet)("1234567890abcdef");
 var expiry = () => Math.floor(Date.now() / 1e3 + 60 * 60 * 12);
 var sendRequest = async (ctx, data2, altApi = false) => {
@@ -1131,7 +1131,7 @@ var sendRequest = async (ctx, data2, altApi = false) => {
   return JSON.parse(response);
 };
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/febbox/subtitles.ts
+// node_modules/@movie-web/providers/src/providers/embeds/febbox/subtitles.ts
 async function getSubtitles(ctx, id, fid, type, episodeId, seasonId) {
   const module2 = type === "movie" ? "Movie_srt_list_v2" : "TV_srt_list_v2";
   const subtitleApiQuery = {
@@ -1168,7 +1168,7 @@ async function getSubtitles(ctx, id, fid, type, episodeId, seasonId) {
   return output;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/febbox/hls.ts
+// node_modules/@movie-web/providers/src/providers/embeds/febbox/hls.ts
 function extractShareKey(url) {
   const parsedUrl = new URL(url);
   const shareKey = parsedUrl.pathname.split("/")[2];
@@ -1209,7 +1209,7 @@ var febboxHlsScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/febbox/qualities.ts
+// node_modules/@movie-web/providers/src/providers/embeds/febbox/qualities.ts
 var allowedQualities = ["360", "480", "720", "1080", "4k"];
 function mapToQuality(quality) {
   const q = quality.real_quality.replace("p", "").toLowerCase();
@@ -1239,7 +1239,7 @@ async function getStreamQualities(ctx, apiQuery) {
   };
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/febbox/mp4.ts
+// node_modules/@movie-web/providers/src/providers/embeds/febbox/mp4.ts
 var febboxMp4Scraper = makeEmbed({
   id: "febbox-mp4",
   name: "Febbox (MP4)",
@@ -1284,7 +1284,7 @@ var febboxMp4Scraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/filelions.ts
+// node_modules/@movie-web/providers/src/providers/embeds/filelions.ts
 var linkRegex = /file: ?"(http.*?)"/;
 var tracksRegex2 = /\{file:\s"([^"]+)",\skind:\s"thumbnails"\}/g;
 var filelionsScraper = makeEmbed({
@@ -1323,7 +1323,7 @@ var filelionsScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/mixdrop.ts
+// node_modules/@movie-web/providers/src/providers/embeds/mixdrop.ts
 var unpacker = __toESM(require("unpacker"), 1);
 var mixdropBase = "https://mixdrop.ag";
 var packedRegex = /(eval\(function\(p,a,c,k,e,d\){.*{}\)\))/;
@@ -1373,7 +1373,7 @@ var mixdropScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/mp4upload.ts
+// node_modules/@movie-web/providers/src/providers/embeds/mp4upload.ts
 var mp4uploadScraper = makeEmbed({
   id: "mp4upload",
   name: "mp4upload",
@@ -1403,7 +1403,7 @@ var mp4uploadScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/streambucket.ts
+// node_modules/@movie-web/providers/src/providers/embeds/streambucket.ts
 var hunterRegex = /eval\(function\(h,u,n,t,e,r\).*?\("(.*?)",\d*?,"(.*?)",(\d*?),(\d*?),\d*?\)\)/;
 var linkRegex3 = /file:"(.*?)"/;
 function decodeHunter(encoded, mask, charCodeOffset, delimiterOffset) {
@@ -1462,7 +1462,7 @@ var streambucketScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/streamsb.ts
+// node_modules/@movie-web/providers/src/providers/embeds/streamsb.ts
 var import_cheerio = require("cheerio");
 var import_enc_base64 = __toESM(require("crypto-js/enc-base64"), 1);
 var import_enc_utf8 = __toESM(require("crypto-js/enc-utf8"), 1);
@@ -1597,7 +1597,7 @@ var streamsbScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/streamwish.ts
+// node_modules/@movie-web/providers/src/providers/embeds/streamwish.ts
 var unpacker2 = __toESM(require("unpacker"), 1);
 var packedRegex2 = /(eval\(function\(p,a,c,k,e,d\).*\)\)\))/;
 var linkRegex4 = /file:"(https:\/\/[^"]+)"/;
@@ -1626,7 +1626,7 @@ var streamwishScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/turbovid.ts
+// node_modules/@movie-web/providers/src/providers/embeds/turbovid.ts
 function hexToChar(hex) {
   return String.fromCharCode(parseInt(hex, 16));
 }
@@ -1687,7 +1687,7 @@ var turbovidScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/upcloud.ts
+// node_modules/@movie-web/providers/src/providers/embeds/upcloud.ts
 var import_crypto_js3 = __toESM(require("crypto-js"), 1);
 var origin = "https://rabbitstream.net";
 var referer = "https://rabbitstream.net/";
@@ -1794,7 +1794,7 @@ var upcloudScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/upstream.ts
+// node_modules/@movie-web/providers/src/providers/embeds/upstream.ts
 var unpacker3 = __toESM(require("unpacker"), 1);
 var packedRegex3 = /(eval\(function\(p,a,c,k,e,d\).*\)\)\))/;
 var linkRegex5 = /sources:\[{file:"(.*?)"/;
@@ -1826,11 +1826,11 @@ var upstreamScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/vidsrc/common.ts
+// node_modules/@movie-web/providers/src/providers/sources/vidsrc/common.ts
 var vidsrcBase = "https://vidsrc.me";
 var vidsrcRCPBase = "https://vidsrc.stream";
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/vidsrc.ts
+// node_modules/@movie-web/providers/src/providers/embeds/vidsrc.ts
 var hlsURLRegex = /file:"(.*?)"/;
 var setPassRegex = /var pass_path = "(.*set_pass\.php.*)";/;
 function formatHlsB64(data2) {
@@ -1885,7 +1885,7 @@ var vidsrcembedScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/vtube.ts
+// node_modules/@movie-web/providers/src/providers/embeds/vtube.ts
 var import_cheerio2 = require("cheerio");
 var import_unpacker2 = require("unpacker");
 var evalCodeRegex2 = /eval\((.*)\)/g;
@@ -1929,7 +1929,7 @@ var vTubeScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/autoembed.ts
+// node_modules/@movie-web/providers/src/providers/sources/autoembed.ts
 var baseUrl3 = "https://autoembed.cc/";
 async function comboScraper2(ctx) {
   const playerPage = await ctx.proxiedFetcher(`/embed/player.php`, {
@@ -1965,7 +1965,7 @@ var autoembedScraper = makeSourcerer({
   scrapeShow: comboScraper2
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/bombtheirish.ts
+// node_modules/@movie-web/providers/src/providers/sources/bombtheirish.ts
 var import_cheerio3 = require("cheerio");
 async function comboScraper3(ctx) {
   const embedPage = await ctx.proxiedFetcher(
@@ -1989,10 +1989,10 @@ var bombtheirishScraper = makeSourcerer({
   scrapeShow: comboScraper3
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/catflix.ts
+// node_modules/@movie-web/providers/src/providers/sources/catflix.ts
 var import_cheerio4 = require("cheerio");
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/utils/compare.ts
+// node_modules/@movie-web/providers/src/utils/compare.ts
 function normalizeTitle(title) {
   let titleTrimmed = title.trim().toLowerCase();
   if (titleTrimmed !== "the movie" && titleTrimmed.endsWith("the movie")) {
@@ -2011,7 +2011,7 @@ function compareMedia(media, title, releaseYear) {
   return compareTitle(media.title, title) && isSameYear;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/catflix.ts
+// node_modules/@movie-web/providers/src/providers/sources/catflix.ts
 var baseUrl4 = "https://catflix.su";
 async function comboScraper4(ctx) {
   const searchPage = await ctx.proxiedFetcher("/", {
@@ -2064,7 +2064,7 @@ var catflixScraper = makeSourcerer({
   scrapeShow: comboScraper4
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/utils/cookie.ts
+// node_modules/@movie-web/providers/src/utils/cookie.ts
 var import_cookie = __toESM(require("cookie"), 1);
 var import_set_cookie_parser = __toESM(require("set-cookie-parser"), 1);
 function makeCookieHeader(cookies) {
@@ -2078,13 +2078,13 @@ function parseSetCookie(headerValue) {
   return parsedCookies;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/ee3/common.ts
+// node_modules/@movie-web/providers/src/providers/sources/ee3/common.ts
 var useAltEndpoint = false;
 var baseUrl5 = useAltEndpoint ? "https://rips.cc" : "https://ee3.me";
 var username = "_sf_";
 var password = "defonotscraping";
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/ee3/utils.ts
+// node_modules/@movie-web/providers/src/providers/sources/ee3/utils.ts
 var import_cheerio5 = require("cheerio");
 async function login(user, pass, ctx) {
   const req = await ctx.proxiedFetcher.full("/login", {
@@ -2115,7 +2115,7 @@ function parseSearch(body) {
   return result;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/ee3/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/ee3/index.ts
 async function comboScraper5(ctx) {
   const pass = await login(username, password, ctx);
   if (!pass) throw new Error("Login failed");
@@ -2192,7 +2192,7 @@ var ee3Scraper = makeSourcerer({
   scrapeMovie: comboScraper5
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/vidcloud.ts
+// node_modules/@movie-web/providers/src/providers/embeds/vidcloud.ts
 var vidCloudScraper = makeEmbed({
   id: "vidcloud",
   name: "VidCloud",
@@ -2209,13 +2209,13 @@ var vidCloudScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/flixhq/scrape.ts
+// node_modules/@movie-web/providers/src/providers/sources/flixhq/scrape.ts
 var import_cheerio6 = require("cheerio");
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/flixhq/common.ts
+// node_modules/@movie-web/providers/src/providers/sources/flixhq/common.ts
 var flixHqBase = "https://flixhq.to";
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/flixhq/scrape.ts
+// node_modules/@movie-web/providers/src/providers/sources/flixhq/scrape.ts
 async function getFlixhqSourceDetails(ctx, sourceId) {
   const jsonData = await ctx.proxiedFetcher(`/ajax/sources/${sourceId}`, {
     baseUrl: flixHqBase
@@ -2278,7 +2278,7 @@ async function getFlixhqShowSources(ctx, media, id) {
   return sourceLinks;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/flixhq/search.ts
+// node_modules/@movie-web/providers/src/providers/sources/flixhq/search.ts
 var import_cheerio7 = require("cheerio");
 async function getFlixhqId(ctx, media) {
   const searchResults = await ctx.proxiedFetcher(`/search/${media.title.replaceAll(/[^a-z0-9A-Z]/g, "-")}`, {
@@ -2310,7 +2310,7 @@ async function getFlixhqId(ctx, media) {
   return matchingItem.id;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/flixhq/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/flixhq/index.ts
 var flixhqScraper = makeSourcerer({
   id: "flixhq",
   name: "FlixHQ",
@@ -2362,10 +2362,10 @@ var flixhqScraper = makeSourcerer({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/fsharetv.ts
+// node_modules/@movie-web/providers/src/providers/sources/fsharetv.ts
 var import_cheerio8 = require("cheerio");
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/utils/quality.ts
+// node_modules/@movie-web/providers/src/utils/quality.ts
 function getValidQualityFromString(quality) {
   switch (quality.toLowerCase().replace("p", "")) {
     case "360":
@@ -2385,7 +2385,7 @@ function getValidQualityFromString(quality) {
   }
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/fsharetv.ts
+// node_modules/@movie-web/providers/src/providers/sources/fsharetv.ts
 var baseUrl6 = "https://fsharetv.co";
 async function comboScraper6(ctx) {
   const searchPage = await ctx.proxiedFetcher("/search", {
@@ -2454,10 +2454,10 @@ var fsharetvScraper = makeSourcerer({
   scrapeMovie: comboScraper6
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/gomovies/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/gomovies/index.ts
 var import_cheerio10 = require("cheerio");
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/voe.ts
+// node_modules/@movie-web/providers/src/providers/embeds/voe.ts
 var linkRegex6 = /'hls': ?'(http.*?)',/;
 var tracksRegex4 = /previewThumbnails:\s{.*src:\["([^"]+)"]/;
 var voeScraper = makeEmbed({
@@ -2494,7 +2494,7 @@ var voeScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/gomovies/source.ts
+// node_modules/@movie-web/providers/src/providers/sources/gomovies/source.ts
 var import_cheerio9 = require("cheerio");
 async function getSource(ctx, sources, title) {
   const source = (0, import_cheerio9.load)(sources)(`a[title*=${title} i]`);
@@ -2510,7 +2510,7 @@ async function getSource(ctx, sources, title) {
   return sourceData;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/gomovies/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/gomovies/index.ts
 var gomoviesBase = `https://gomovies.sx`;
 var goMoviesScraper = makeSourcerer({
   id: "gomovies",
@@ -2683,7 +2683,7 @@ var goMoviesScraper = makeSourcerer({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/insertunit/captions.ts
+// node_modules/@movie-web/providers/src/providers/sources/insertunit/captions.ts
 async function getCaptions(data2) {
   let captions = [];
   for (const subtitle of data2) {
@@ -2709,7 +2709,7 @@ async function getCaptions(data2) {
   return captions;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/insertunit/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/insertunit/index.ts
 var insertUnitBase = "https://api.insertunit.ws/";
 var insertunitScraper = makeSourcerer({
   id: "insertunit",
@@ -2787,10 +2787,10 @@ var insertunitScraper = makeSourcerer({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/kissasian/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/kissasian/index.ts
 var import_cheerio13 = require("cheerio");
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/kissasian/common.ts
+// node_modules/@movie-web/providers/src/providers/sources/kissasian/common.ts
 var kissasianBase = "https://kissasian.sh";
 var embedProviders = [
   {
@@ -2803,7 +2803,7 @@ var embedProviders = [
   }
 ];
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/kissasian/getEmbeds.ts
+// node_modules/@movie-web/providers/src/providers/sources/kissasian/getEmbeds.ts
 var import_cheerio11 = require("cheerio");
 async function getEmbeds(ctx, targetEpisode) {
   let embeds = await Promise.all(
@@ -2840,7 +2840,7 @@ async function getEmbeds(ctx, targetEpisode) {
   return embeds;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/kissasian/getEpisodes.ts
+// node_modules/@movie-web/providers/src/providers/sources/kissasian/getEpisodes.ts
 function getEpisodes(dramaPage) {
   const episodesEl = dramaPage(".episodeSub");
   return episodesEl.toArray().map((ep) => {
@@ -2850,7 +2850,7 @@ function getEpisodes(dramaPage) {
   }).filter((e) => !!e.url);
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/kissasian/search.ts
+// node_modules/@movie-web/providers/src/providers/sources/kissasian/search.ts
 var import_cheerio12 = require("cheerio");
 var import_form_data2 = __toESM(require("form-data"), 1);
 async function search(ctx, title, seasonNumber) {
@@ -2871,7 +2871,7 @@ async function search(ctx, title, seasonNumber) {
   });
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/kissasian/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/kissasian/index.ts
 var kissAsianScraper = makeSourcerer({
   id: "kissasian",
   name: "KissAsian",
@@ -2917,7 +2917,7 @@ var kissAsianScraper = makeSourcerer({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/lookmovie/video.ts
+// node_modules/@movie-web/providers/src/providers/sources/lookmovie/video.ts
 async function getVideoSources(ctx, id, media) {
   let path = "";
   if (media.type === "show") {
@@ -2960,7 +2960,7 @@ async function getVideo(ctx, id, media) {
   };
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/lookmovie/util.ts
+// node_modules/@movie-web/providers/src/providers/sources/lookmovie/util.ts
 var baseUrl7 = "https://lmscript.xyz";
 async function searchAndFindMedia(ctx, media) {
   if (media.type === "show") {
@@ -3001,7 +3001,7 @@ async function scrape(ctx, media, result) {
   return video;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/lookmovie/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/lookmovie/index.ts
 async function universalScraper(ctx) {
   const lookmovieData = await searchAndFindMedia(ctx, ctx.media);
   if (!lookmovieData) throw new NotFoundError("Media not found");
@@ -3031,7 +3031,7 @@ var lookmovieScraper = makeSourcerer({
   scrapeMovie: universalScraper
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/mp4hydra.ts
+// node_modules/@movie-web/providers/src/providers/sources/mp4hydra.ts
 var import_cheerio14 = require("cheerio");
 var baseUrl8 = "https://mp4hydra.org/";
 async function comboScraper7(ctx) {
@@ -3081,7 +3081,7 @@ var mp4hydraScraper = makeSourcerer({
   scrapeShow: comboScraper7
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/nsbx.ts
+// node_modules/@movie-web/providers/src/providers/sources/nsbx.ts
 async function comboScraper8(ctx) {
   const query = {
     title: ctx.media.title,
@@ -3117,7 +3117,7 @@ var nsbxScraper = makeSourcerer({
   scrapeShow: comboScraper8
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/redstar.ts
+// node_modules/@movie-web/providers/src/providers/sources/redstar.ts
 var universalScraper2 = async (ctx) => {
   try {
     const res = await ctx.fetcher.full(`https://red-star.ningai.workers.dev/scrape/showbox`, {
@@ -3154,7 +3154,7 @@ var redStarScraper = makeSourcerer({
   scrapeShow: universalScraper2
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/remotestream.ts
+// node_modules/@movie-web/providers/src/providers/sources/remotestream.ts
 var remotestreamBase = atob("aHR0cHM6Ly9mc2IuOG1ldDNkdGpmcmNxY2hjb25xcGtsd3hzeGIyb2N1bWMuc3RyZWFt");
 var origin2 = "https://remotestre.am";
 var referer2 = "https://remotestre.am/";
@@ -3227,7 +3227,7 @@ var remotestreamScraper = makeSourcerer({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/showbox/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/showbox/index.ts
 async function comboScraper9(ctx) {
   const searchQuery = {
     module: "Search4",
@@ -3263,7 +3263,7 @@ var showboxScraper = makeSourcerer({
   scrapeMovie: comboScraper9
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/theyallsayflix.ts
+// node_modules/@movie-web/providers/src/providers/sources/theyallsayflix.ts
 var baseUrl9 = "https://theyallsayflix.su/";
 async function comboScraper10(ctx) {
   const apiRes = await ctx.proxiedFetcher.full("/api/v1/search", {
@@ -3315,10 +3315,10 @@ var TASFScraper = makeSourcerer({
   scrapeShow: comboScraper10
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/tugaflix/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/tugaflix/index.ts
 var import_cheerio16 = require("cheerio");
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/tugaflix/common.ts
+// node_modules/@movie-web/providers/src/providers/sources/tugaflix/common.ts
 var import_cheerio15 = require("cheerio");
 var baseUrl10 = "https://tugaflix.best/";
 function parseSearch2(page) {
@@ -3334,7 +3334,7 @@ function parseSearch2(page) {
   return results;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/tugaflix/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/tugaflix/index.ts
 var tugaflixScraper = makeSourcerer({
   id: "tugaflix",
   name: "Tugaflix",
@@ -3425,7 +3425,7 @@ var tugaflixScraper = makeSourcerer({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/vidsrc/scrape.ts
+// node_modules/@movie-web/providers/src/providers/sources/vidsrc/scrape.ts
 var import_cheerio17 = require("cheerio");
 function decodeSrc(encoded, seed) {
   let decoded = "";
@@ -3512,21 +3512,21 @@ async function getVidSrcShowSources(ctx) {
   return getVidSrcEmbeds(ctx, startingURL);
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/vidsrc/scrape-movie.ts
+// node_modules/@movie-web/providers/src/providers/sources/vidsrc/scrape-movie.ts
 async function scrapeMovie(ctx) {
   return {
     embeds: await getVidSrcMovieSources(ctx)
   };
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/vidsrc/scrape-show.ts
+// node_modules/@movie-web/providers/src/providers/sources/vidsrc/scrape-show.ts
 async function scrapeShow(ctx) {
   return {
     embeds: await getVidSrcShowSources(ctx)
   };
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/vidsrc/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/vidsrc/index.ts
 var vidsrcScraper = makeSourcerer({
   id: "vidsrc",
   name: "VidSrc",
@@ -3536,7 +3536,7 @@ var vidsrcScraper = makeSourcerer({
   scrapeShow
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/vidsrcsu.ts
+// node_modules/@movie-web/providers/src/providers/sources/vidsrcsu.ts
 async function comboScraper11(ctx) {
   const embedPage = await ctx.proxiedFetcher(
     `https://vidsrc.su/embed/${ctx.media.type === "movie" ? `movie/${ctx.media.tmdbId}` : `tv/${ctx.media.tmdbId}/${ctx.media.season.number}/${ctx.media.episode.number}`}`
@@ -3577,7 +3577,7 @@ var vidsrcsuScraper = makeSourcerer({
   scrapeShow: comboScraper11
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/zoechip/scrape.ts
+// node_modules/@movie-web/providers/src/providers/sources/zoechip/scrape.ts
 var import_cheerio18 = require("cheerio");
 async function getZoeChipSources(ctx, id) {
   const endpoint = ctx.media.type === "movie" ? "list" : "servers";
@@ -3660,7 +3660,7 @@ async function getZoeChipEpisodeID(ctx, media, seasonID) {
   return foundEpisode.id;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/zoechip/common.ts
+// node_modules/@movie-web/providers/src/providers/sources/zoechip/common.ts
 var zoeBase = "https://zoechip.cc";
 async function formatSource(ctx, source) {
   const link = await getZoeChipSourceURL(ctx, source.episodeId);
@@ -3704,7 +3704,7 @@ async function createZoeChipStreamData(ctx, id) {
   };
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/zoechip/search.ts
+// node_modules/@movie-web/providers/src/providers/sources/zoechip/search.ts
 var import_cheerio19 = require("cheerio");
 async function getZoeChipSearchResults(ctx, media) {
   const titleCleaned = media.title.toLocaleLowerCase().replace(/ /g, "-");
@@ -3779,7 +3779,7 @@ async function getZoeChipShowID(ctx, media) {
   return null;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/zoechip/scrape-movie.ts
+// node_modules/@movie-web/providers/src/providers/sources/zoechip/scrape-movie.ts
 async function scrapeMovie2(ctx) {
   const movieID = await getZoeChipMovieID(ctx, ctx.media);
   if (!movieID) {
@@ -3788,7 +3788,7 @@ async function scrapeMovie2(ctx) {
   return createZoeChipStreamData(ctx, movieID);
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/zoechip/scrape-show.ts
+// node_modules/@movie-web/providers/src/providers/sources/zoechip/scrape-show.ts
 async function scrapeShow2(ctx) {
   const showID = await getZoeChipShowID(ctx, ctx.media);
   if (!showID) {
@@ -3805,7 +3805,7 @@ async function scrapeShow2(ctx) {
   return createZoeChipStreamData(ctx, episodeID);
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/zoechip/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/zoechip/index.ts
 var zoechipScraper = makeSourcerer({
   id: "zoechip",
   name: "ZoeChip",
@@ -3815,7 +3815,7 @@ var zoechipScraper = makeSourcerer({
   scrapeShow: scrapeShow2
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/autoembed.ts
+// node_modules/@movie-web/providers/src/providers/embeds/autoembed.ts
 var providers3 = [
   {
     id: "autoembed-english",
@@ -3871,7 +3871,7 @@ var [
   autoembedTeluguScraper
 ] = providers3.map(embed3);
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/bflix.ts
+// node_modules/@movie-web/providers/src/providers/embeds/bflix.ts
 var import_unpacker3 = require("unpacker");
 var evalCodeRegex3 = /eval\((.*)\)/g;
 var mp4Regex = /https?:\/\/.*\.mp4/;
@@ -3909,7 +3909,7 @@ var bflixScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/closeload.ts
+// node_modules/@movie-web/providers/src/providers/embeds/closeload.ts
 var import_cheerio20 = require("cheerio");
 var import_unpacker4 = require("unpacker");
 var referer3 = "https://ridomovies.tv/";
@@ -3966,7 +3966,7 @@ var closeLoadScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/filemoon/index.ts
+// node_modules/@movie-web/providers/src/providers/embeds/filemoon/index.ts
 var import_cheerio21 = require("cheerio");
 var import_unpacker5 = require("unpacker");
 var evalCodeRegex4 = /eval\((.*)\)/g;
@@ -4019,7 +4019,7 @@ var fileMoonScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/filemoon/mp4.ts
+// node_modules/@movie-web/providers/src/providers/embeds/filemoon/mp4.ts
 var fileMoonMp4Scraper = makeEmbed({
   id: "filemoon-mp4",
   name: "Filemoon MP4",
@@ -4048,7 +4048,7 @@ var fileMoonMp4Scraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/hydrax.ts
+// node_modules/@movie-web/providers/src/providers/embeds/hydrax.ts
 var hydraxScraper = makeEmbed({
   id: "hydrax",
   name: "Hydrax",
@@ -4106,7 +4106,7 @@ var hydraxScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/mp4hydra.ts
+// node_modules/@movie-web/providers/src/providers/embeds/mp4hydra.ts
 var providers4 = [
   {
     id: "mp4hydra-1",
@@ -4145,7 +4145,7 @@ function embed4(provider) {
 }
 var [mp4hydraServer1Scraper, mp4hydraServer2Scraper] = providers4.map(embed4);
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/playm4u/nm.ts
+// node_modules/@movie-web/providers/src/providers/embeds/playm4u/nm.ts
 var import_cheerio22 = require("cheerio");
 var import_crypto_js4 = __toESM(require("crypto-js"), 1);
 var { AES: AES2, MD5 } = import_crypto_js4.default;
@@ -4232,7 +4232,7 @@ var playm4uNMScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/ridoo.ts
+// node_modules/@movie-web/providers/src/providers/embeds/ridoo.ts
 var referer4 = "https://ridomovies.tv/";
 var ridooScraper = makeEmbed({
   id: "ridoo",
@@ -4261,7 +4261,7 @@ var ridooScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/smashystream/video1.ts
+// node_modules/@movie-web/providers/src/providers/embeds/smashystream/video1.ts
 function decode(str) {
   const b = ["U0ZML2RVN0IvRGx4", "MGNhL0JWb0kvTlM5", "Ym94LzJTSS9aU0Zj", "SGJ0L1dGakIvN0dX", "eE52L1QwOC96N0Yz"];
   let formatedB64 = str.slice(2);
@@ -4316,7 +4316,7 @@ var smashyStreamFScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/smashystream/opstream.ts
+// node_modules/@movie-web/providers/src/providers/embeds/smashystream/opstream.ts
 var smashyStreamOScraper = makeEmbed({
   // the scraping logic for all smashystream embeds is the same
   // all the embeds can be added in the same way
@@ -4331,7 +4331,7 @@ var smashyStreamOScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/streamtape.ts
+// node_modules/@movie-web/providers/src/providers/embeds/streamtape.ts
 var streamtapeScraper = makeEmbed({
   id: "streamtape",
   name: "Streamtape",
@@ -4365,7 +4365,7 @@ var streamtapeScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/streamvid.ts
+// node_modules/@movie-web/providers/src/providers/embeds/streamvid.ts
 var unpacker4 = __toESM(require("unpacker"), 1);
 var packedRegex4 = /(eval\(function\(p,a,c,k,e,d\).*\)\)\))/;
 var linkRegex7 = /src:"(https:\/\/[^"]+)"/;
@@ -4394,7 +4394,7 @@ var streamvidScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/vidsrcto/common.ts
+// node_modules/@movie-web/providers/src/providers/sources/vidsrcto/common.ts
 var DECRYPTION_KEY = "WXrUARXb1aDLaZjI";
 var decodeBase64UrlSafe = (str) => {
   const standardizedInput = str.replace(/_/g, "/").replace(/-/g, "+");
@@ -4437,7 +4437,7 @@ var decryptSourceUrl = (sourceUrl) => {
   return decodeURIComponent(decodeURIComponent(decoded));
 };
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/vidplay/common.ts
+// node_modules/@movie-web/providers/src/providers/embeds/vidplay/common.ts
 var vidplayBase = "https://vidplay.online";
 var referer5 = `${vidplayBase}/`;
 var getDecryptionKeys = async (ctx) => {
@@ -4484,7 +4484,7 @@ var getFileUrl = async (ctx) => {
   });
 };
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/vidplay/index.ts
+// node_modules/@movie-web/providers/src/providers/embeds/vidplay/index.ts
 var vidplayScraper = makeEmbed({
   id: "vidplay",
   name: "VidPlay",
@@ -4543,7 +4543,7 @@ var vidplayScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/warezcdn/hls.ts
+// node_modules/@movie-web/providers/src/providers/embeds/warezcdn/hls.ts
 async function getVideowlUrlStream(ctx, decryptedId) {
   const sharePage = await ctx.proxiedFetcher("https://cloud.mail.ru/public/uaRH/2PYWcJRpH");
   const regex = /"videowl_view":\{"count":"(\d+)","url":"([^"]+)"\}/g;
@@ -4578,7 +4578,7 @@ var warezcdnembedHlsScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/warezcdn/warezplayer.ts
+// node_modules/@movie-web/providers/src/providers/embeds/warezcdn/warezplayer.ts
 var warezPlayerScraper = makeEmbed({
   id: "warezplayer",
   name: "warezPLAYER",
@@ -4620,7 +4620,7 @@ var warezPlayerScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/embeds/wootly.ts
+// node_modules/@movie-web/providers/src/providers/embeds/wootly.ts
 var import_cheerio23 = require("cheerio");
 var wootlyScraper = makeEmbed({
   id: "wootly",
@@ -4686,17 +4686,17 @@ var wootlyScraper = makeEmbed({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/goojara/util.ts
+// node_modules/@movie-web/providers/src/providers/sources/goojara/util.ts
 var import_cheerio25 = require("cheerio");
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/goojara/getEmbeds.ts
+// node_modules/@movie-web/providers/src/providers/sources/goojara/getEmbeds.ts
 var import_cheerio24 = require("cheerio");
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/goojara/type.ts
+// node_modules/@movie-web/providers/src/providers/sources/goojara/type.ts
 var baseUrl11 = "https://www.goojara.to";
 var baseUrl22 = "https://ww1.goojara.to";
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/goojara/getEmbeds.ts
+// node_modules/@movie-web/providers/src/providers/sources/goojara/getEmbeds.ts
 async function getEmbeds2(ctx, id) {
   const data2 = await ctx.fetcher.full(`/${id}`, {
     baseUrl: baseUrl22,
@@ -4745,7 +4745,7 @@ async function getEmbeds2(ctx, id) {
   return results;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/goojara/util.ts
+// node_modules/@movie-web/providers/src/providers/sources/goojara/util.ts
 var data;
 var headersData = {
   cookie: `aGooz=t9pmkdtef1b3lg3pmo1u2re816; bd9aa48e=0d7b89e8c79844e9df07a2; _b414=2151C6B12E2A88379AFF2C0DD65AC8298DEC2BF4; 9d287aaa=8f32ad589e1c4288fe152f`,
@@ -4806,7 +4806,7 @@ async function scrapeIds(ctx, media, result) {
   return embeds;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/goojara/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/goojara/index.ts
 async function universalScraper3(ctx) {
   const goojaraData = await searchAndFindMedia2(ctx, ctx.media);
   if (!goojaraData) throw new NotFoundError("Media not found");
@@ -4827,7 +4827,7 @@ var goojaraScraper = makeSourcerer({
   scrapeMovie: universalScraper3
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/hdrezka/utils.ts
+// node_modules/@movie-web/providers/src/providers/sources/hdrezka/utils.ts
 function generateRandomFavs() {
   const randomHex = () => Math.floor(Math.random() * 16).toString(16);
   const generateSegment = (length) => Array.from({ length }, randomHex).join("");
@@ -4884,7 +4884,7 @@ function extractTitleAndYear(input) {
   return null;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/hdrezka/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/hdrezka/index.ts
 var rezkaBase = "https://hdrezka.ag/";
 var baseHeaders = {
   "X-Hdrezka-Android-App": "1",
@@ -4975,7 +4975,7 @@ var hdRezkaScraper = makeSourcerer({
   scrapeMovie: universalScraper4
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/m4ufree.ts
+// node_modules/@movie-web/providers/src/providers/sources/m4ufree.ts
 var import_cheerio26 = require("cheerio");
 var baseUrl12 = "https://m4ufree.se";
 var universalScraper5 = async (ctx) => {
@@ -5076,7 +5076,7 @@ var m4uScraper = makeSourcerer({
   scrapeShow: universalScraper5
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/nepu/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/nepu/index.ts
 var import_cheerio27 = require("cheerio");
 var nepuBase = "https://rar.to";
 var nepuReferer = "https://rar.to/";
@@ -5139,7 +5139,7 @@ var nepuScraper = makeSourcerer({
   scrapeShow: universalScraper6
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/nites.ts
+// node_modules/@movie-web/providers/src/providers/sources/nites.ts
 var import_cheerio28 = require("cheerio");
 var baseUrl13 = "https://w1.nites.is";
 async function comboScraper12(ctx) {
@@ -5195,14 +5195,14 @@ var nitesScraper = makeSourcerer({
   scrapeShow: comboScraper12
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/primewire/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/primewire/index.ts
 var import_cheerio29 = require("cheerio");
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/primewire/common.ts
+// node_modules/@movie-web/providers/src/providers/sources/primewire/common.ts
 var primewireBase = "https://www.primewire.tf";
 var primewireApiKey = atob("bHpRUHNYU0tjRw==");
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/primewire/decryption/constants.ts
+// node_modules/@movie-web/providers/src/providers/sources/primewire/decryption/constants.ts
 var pArray = [
   608135816,
   2242054355,
@@ -6256,7 +6256,7 @@ var sBox3 = [
   985887462
 ];
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/primewire/decryption/blowfish.ts
+// node_modules/@movie-web/providers/src/providers/sources/primewire/decryption/blowfish.ts
 var Blowfish = class {
   constructor(t) {
     __publicField(this, "sBox0");
@@ -6484,7 +6484,7 @@ function getLinks(encryptedInput) {
   }
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/primewire/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/primewire/index.ts
 async function search2(ctx, imdbId) {
   const searchResult = await ctx.proxiedFetcher("/api/v1/show/", {
     baseUrl: primewireBase,
@@ -6581,7 +6581,7 @@ var primewireScraper = makeSourcerer({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/ridomovies/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/ridomovies/index.ts
 var import_cheerio30 = require("cheerio");
 var ridoMoviesBase = `https://ridomovies.tv`;
 var ridoMoviesApiBase = `${ridoMoviesBase}/core/api`;
@@ -6648,7 +6648,7 @@ var ridooMoviesScraper = makeSourcerer({
   scrapeShow: universalScraper7
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/smashystream/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/smashystream/index.ts
 var universalScraper8 = async (ctx) => {
   const query = ctx.media.type === "movie" ? `?tmdb=${ctx.media.tmdbId}` : `?tmdb=${ctx.media.tmdbId}&season=${ctx.media.season.number}&episode=${ctx.media.episode.number}`;
   return {
@@ -6673,10 +6673,10 @@ var smashyStreamScraper = makeSourcerer({
   scrapeShow: universalScraper8
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/soapertv/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/soapertv/index.ts
 var import_cheerio31 = require("cheerio");
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/utils/playlist.ts
+// node_modules/@movie-web/providers/src/utils/playlist.ts
 var import_hls_parser = require("hls-parser");
 async function convertPlaylistsToDataUrls(fetcher, playlistUrl, headers2) {
   const playlistData = await fetcher(playlistUrl, { headers: headers2 });
@@ -6693,7 +6693,7 @@ async function convertPlaylistsToDataUrls(fetcher, playlistUrl, headers2) {
   return `data:application/vnd.apple.mpegurl;base64,${btoa((0, import_hls_parser.stringify)(playlist))}`;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/soapertv/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/soapertv/index.ts
 var baseUrl14 = "https://soaper.live";
 var universalScraper9 = async (ctx) => {
   const searchResult = await ctx.proxiedFetcher("/search.html", {
@@ -6795,7 +6795,7 @@ var soaperTvScraper = makeSourcerer({
   scrapeShow: universalScraper9
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/vidsrcto/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/vidsrcto/index.ts
 var import_cheerio32 = require("cheerio");
 var vidSrcToBase = "https://vidsrc.to";
 var referer6 = `${vidSrcToBase}/`;
@@ -6868,7 +6868,7 @@ var vidSrcToScraper = makeSourcerer({
   rank: 260
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/sources/warezcdn/index.ts
+// node_modules/@movie-web/providers/src/providers/sources/warezcdn/index.ts
 async function getEmbeds3(id, servers, ctx) {
   const embeds = [];
   for (const server of servers.split(",")) {
@@ -6943,7 +6943,7 @@ var warezcdnScraper = makeSourcerer({
   }
 });
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/all.ts
+// node_modules/@movie-web/providers/src/providers/all.ts
 function gatherAllSources() {
   return [
     catflixScraper,
@@ -7030,7 +7030,7 @@ function gatherAllEmbeds() {
   ];
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/entrypoint/providers.ts
+// node_modules/@movie-web/providers/src/entrypoint/providers.ts
 function getBuiltinSources() {
   return gatherAllSources().filter((v) => !v.disabled && !v.externalSource);
 }
@@ -7041,12 +7041,12 @@ function getBuiltinEmbeds() {
   return gatherAllEmbeds().filter((v) => !v.disabled);
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/utils/predicates.ts
+// node_modules/@movie-web/providers/src/utils/predicates.ts
 function hasDuplicates(values) {
   return new Set(values).size !== values.length;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/providers/get.ts
+// node_modules/@movie-web/providers/src/providers/get.ts
 function getProviders(features, list) {
   const sources = list.sources.filter((v) => !v?.disabled);
   const embeds = list.embeds.filter((v) => !v?.disabled);
@@ -7063,7 +7063,7 @@ function getProviders(features, list) {
   };
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/entrypoint/declare.ts
+// node_modules/@movie-web/providers/src/entrypoint/declare.ts
 function makeProviders(ops) {
   const features = getTargetFeatures(
     ops.proxyStreams ? "any" : ops.target,
@@ -7093,7 +7093,7 @@ function makeProviders(ops) {
   });
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/entrypoint/builder.ts
+// node_modules/@movie-web/providers/src/entrypoint/builder.ts
 function buildProviders() {
   let consistentIpForRequests = false;
   let target = null;
@@ -7165,10 +7165,10 @@ function buildProviders() {
   };
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/fetchers/body.ts
+// node_modules/@movie-web/providers/src/fetchers/body.ts
 var import_form_data3 = __toESM(require("form-data"), 1);
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/utils/native.ts
+// node_modules/@movie-web/providers/src/utils/native.ts
 var isReactNative = () => {
   try {
     require("react-native");
@@ -7178,7 +7178,7 @@ var isReactNative = () => {
   }
 };
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/fetchers/body.ts
+// node_modules/@movie-web/providers/src/fetchers/body.ts
 function serializeBody(body) {
   if (body === void 0 || typeof body === "string" || body instanceof URLSearchParams || body instanceof import_form_data3.default) {
     if (body instanceof URLSearchParams && isReactNative()) {
@@ -7202,7 +7202,7 @@ function serializeBody(body) {
   };
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/fetchers/standardFetch.ts
+// node_modules/@movie-web/providers/src/fetchers/standardFetch.ts
 function getHeaders(list, res) {
   const output = new Headers();
   list.forEach((header) => {
@@ -7242,7 +7242,7 @@ function makeStandardFetcher(f) {
   return normalFetch;
 }
 
-// node_modules/.pnpm/@movie-web+providers@file+vendor+providers/node_modules/@movie-web/providers/src/fetchers/simpleProxy.ts
+// node_modules/@movie-web/providers/src/fetchers/simpleProxy.ts
 var headerMap = {
   cookie: "X-Cookie",
   referer: "X-Referer",

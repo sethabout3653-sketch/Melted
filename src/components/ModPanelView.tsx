@@ -1680,6 +1680,7 @@ export const ModPanelView: React.FC<ModPanelViewProps> = ({
                         <video
                           key={previewPreroll.id}
                           src={previewPreroll.videoSrc}
+                          preload="auto"
                           controls
                           playsInline
                           className="w-full h-full object-contain"

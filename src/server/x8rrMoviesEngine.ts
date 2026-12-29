@@ -740,12 +740,12 @@ function getAllTasks(_type: 'movie' | 'tv'): ProviderTask[] {
 // Only block known-broken/spam IDs while keeping the full MovieWeb + MZ server pool available.
 const DEAD_LEGACY_PROVIDER_REGEX = /^(?:mwsrc-wecima|mzsrc-wecima|mwsrc-hdrezka|mzsrc-hdrezka|mwsrc-tugaflix|mzsrc-tugaflix|mwsrc-frembed|mzsrc-frembed|mwsrc-wiflix|mzsrc-wiflix|mwsrc-coflix|mzsrc-coflix)$/i;
 const PROVIDER_HEALTH = new Map<string, { cooldownUntil: number; fails: number }>();
-const MAX_CONCURRENT_DESKTOP = 12;
-const MAX_CONCURRENT_EDGE = 6;
+const MAX_CONCURRENT_DESKTOP = 20;
+const MAX_CONCURRENT_EDGE = 8;
 
 const FAST_POOL_PROVIDER_IDS = [
-  'vidprime',
   'vn-flixhq',
+  'vidprime',
   'twoembed',
   'vidsrc-ts',
   'vn-primesrc',
@@ -756,8 +756,46 @@ const FAST_POOL_PROVIDER_IDS = [
   'vn-vidzee',
   'vn-yflix',
   'vn-rogflix',
+  'vn-ophim',
+  'vn-allmovies',
+  'vn-zeta',
+  'vn-hollymoviehd',
   'xpass',
   'vidlink',
+  'vidsrc',
+  'vidsrc-scraper',
+  'autoembed',
+  'vidspark',
+  'mw-vixsrc',
+  'mw-vidrock-nova',
+  'mw-vidrock-atlas',
+  'mw-vidrock-astra',
+  'mw-vidrock-orion',
+  'mw-vidrock-luna',
+  'mw-vidrock-lyra',
+  'mw-vidrock-elara',
+  'mw-vidrock-vega',
+  'mw-vidprime-titan',
+  'mw-vidprime-helix',
+  'mw-vidprime-prime',
+  'mw-vidprime-orion',
+  'mw-vidzee-english',
+  'mw-vidlink',
+  'mw-vidlink-hevc',
+  'mw-vidlink-hd',
+  'mwsrc-lookmovie',
+  'mwsrc-showbox',
+  'mwsrc-flixhq',
+  'mwsrc-zoechip',
+  'mwsrc-vidsrcsu',
+  'mwsrc-autoembed',
+  'mwsrc-soapertv',
+  'mwsrc-nepu',
+  'mwsrc-ridomovies',
+  'mwsrc-fsharetv',
+  'mzsrc-cloudnestra',
+  'mzsrc-rgshows',
+  'mzsrc-vidnest',
 ];
 
 function getActiveProviders(type: 'movie' | 'tv', requestedProvider?: string): ProviderTask[] {
@@ -1082,6 +1120,7 @@ function sortAndDedupeStreams(list: MovieStream[]): MovieStream[] {
     if (s.englishVerified) r -= 0.25;
     if (Array.isArray(s.captions) && s.captions.length > 0) r -= 0.3;
     if (RELIABLE_PRIMARY_RE.test(s.provider || '')) r -= 0.2;
+    if (/vidnest\.fun/i.test(s.url || '')) r += 2.5;
     if (s.provider === 'cinesrc') r += 2;
     return r;
   };
@@ -1526,7 +1565,7 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
 
   const controller = new AbortController();
   const isVidnestTarget = parsed.hostname.toLowerCase().endsWith('vidnest.fun');
-  const timer = setTimeout(() => controller.abort(), isVidnestTarget ? 9000 : 12000);
+  const timer = setTimeout(() => controller.abort(), isVidnestTarget ? 22000 : 24000);
   // Header-profile fallback: if the extractor (player-origin) profile is
   // 401/403'd — common from CF egress IPs — retry once with media-origin
   // Referer/Origin before giving up. Segment calls are separate Worker
@@ -1548,13 +1587,12 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
         activeHeaders = useHeaders;
       }
       try {
-        r = await fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
-        if ((r.status === 401 || r.status === 403) && !isEdgeWorkerRuntime()) {
-          const impit = await getEngineImpitClient();
-          if (impit) {
-            r.body?.cancel().catch(() => {});
-            r = await impit.fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
-          }
+        const impit = await getEngineImpitClient();
+        if (impit) {
+          r = await impit.fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
+        }
+        if (!r || !r.ok) {
+          r = await fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
         }
       } catch (fetchErr) {
         if (!isEdgeWorkerRuntime()) {
@@ -1616,11 +1654,14 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
       const rawText = new TextDecoder().decode(merged);
       const hostToken = new URL(targetUrl).searchParams.get('token');
       const resolvedBase = r.url || targetUrl;
+      const hdrs: Record<string, string | null> = { ...activeHeaders };
+      delete hdrs.Range;
+      const serializedHeaders = Object.keys(hdrs).length > 0 ? JSON.stringify(hdrs) : '';
       const wrap = (ref: string) => {
         const abs = childUrl(ref, resolvedBase, hostToken);
-        const hdrs: Record<string, string | null> = { ...activeHeaders };
-        delete hdrs.Range;
-        return mintProxyUrl(abs, hdrs);
+        return serializedHeaders
+          ? `/api/movie-server/proxy?url=${encodeURIComponent(abs)}&headers=${encodeURIComponent(serializedHeaders)}`
+          : `/api/movie-server/proxy?url=${encodeURIComponent(abs)}`;
       };
 
       let firstEnglishAudioAssigned = false;

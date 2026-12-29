@@ -1,10 +1,18 @@
 import type { WatchmodeMedia } from './watchmodeService';
 
+export const PREROLL_MAX_RESOLUTION = {
+  width: 3840,
+  height: 2160,
+  label: '4K',
+} as const;
+
 export interface PrerollConfig {
   id: string;
   name: string;
   videoSrc: string;
   badgeColor: string;
+  maxWidth?: number;
+  maxHeight?: number;
 }
 
 export const PREROLL_CONFIGS: Record<string, PrerollConfig> = {

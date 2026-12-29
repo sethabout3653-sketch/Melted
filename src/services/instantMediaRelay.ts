@@ -195,6 +195,7 @@ export function useInstantMediaRelay({
       const type = packet.type;
 
       if (type === 'MEDIA_FRAME') {
+        if (rtcConnectedSetRef.current.has(fromUserId)) return;
         const streamType = packet.streamType || 'camera';
         const isScreen = streamType === 'screen';
         const key = `${fromUserId}:${streamType}`;
@@ -207,6 +208,7 @@ export function useInstantMediaRelay({
         if (packet.frame) {
           const img = new Image();
           img.onload = () => {
+            if (rtcConnectedSetRef.current.has(fromUserId)) return;
             if (bundle.canvas.width !== img.width || bundle.canvas.height !== img.height) {
               bundle.canvas.width = img.width;
               bundle.canvas.height = img.height;
@@ -316,7 +318,7 @@ export function useInstantMediaRelay({
     let canvas: HTMLCanvasElement | null = null;
     let ctx: CanvasRenderingContext2D | null = null;
 
-    // Give WebRTC P2P 2.5s to establish before sending lightweight JPEG fallback frames over the signaling WS
+    // Give WebRTC P2P 8s to establish before sending lightweight async JPEG fallback frames
     const startDelay = setTimeout(() => {
       if (cancelled) return;
       const stillNeedsFallback = peersRef.current.some(
@@ -334,16 +336,18 @@ export function useInstantMediaRelay({
       canvas = document.createElement('canvas');
       ctx = canvas.getContext('2d', { alpha: false });
       wasSendingCamRef.current = true;
+      let encoding = false;
 
       timerId = setInterval(() => {
-        if (cancelled || !video || !canvas || !ctx) return;
+        if (cancelled || encoding || !video || !canvas || !ctx) return;
+        if (document.visibilityState === 'hidden') return;
         const needsNow = peersRef.current.some(
           (p) => p.id !== currentUserId && !rtcConnectedSetRef.current.has(p.id)
         );
         if (!needsNow) return;
         if (!video.videoWidth || !video.videoHeight) return;
 
-        const maxDim = 480;
+        const maxDim = 360;
         const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
         const targetW = Math.max(2, Math.round(video.videoWidth * scale));
         const targetH = Math.max(2, Math.round(video.videoHeight * scale));
@@ -353,21 +357,40 @@ export function useInstantMediaRelay({
         }
 
         ctx.drawImage(video, 0, 0, targetW, targetH);
+        encoding = true;
         try {
-          const frame = canvas.toDataURL('image/jpeg', 0.55);
-          sendMediaPacket({
-            type: 'MEDIA_FRAME',
-            fromUserId: currentUserId,
-            streamType: 'camera',
-            frame,
-            width: targetW,
-            height: targetH,
-            isVertical: targetH > targetW,
-            ts: Date.now(),
-          });
-        } catch {}
-      }, 200); // ~5 FPS lightweight fallback
-    }, 2500);
+          canvas.toBlob(
+            (blob) => {
+              if (!blob || cancelled) {
+                encoding = false;
+                return;
+              }
+              const reader = new FileReader();
+              reader.onloadend = () => {
+                encoding = false;
+                if (cancelled || typeof reader.result !== 'string') return;
+                sendMediaPacket({
+                  type: 'MEDIA_FRAME',
+                  fromUserId: currentUserId,
+                  streamType: 'camera',
+                  frame: reader.result,
+                  width: targetW,
+                  height: targetH,
+                  isVertical: targetH > targetW,
+                  ts: Date.now(),
+                });
+              };
+              reader.onerror = () => { encoding = false; };
+              reader.readAsDataURL(blob);
+            },
+            'image/jpeg',
+            0.5
+          );
+        } catch {
+          encoding = false;
+        }
+      }, 650);
+    }, 8000);
 
     return () => {
       cancelled = true;
@@ -426,16 +449,18 @@ export function useInstantMediaRelay({
       canvas = document.createElement('canvas');
       ctx = canvas.getContext('2d', { alpha: false });
       wasSendingScreenRef.current = true;
+      let encoding = false;
 
       timerId = setInterval(() => {
-        if (cancelled || !video || !canvas || !ctx) return;
+        if (cancelled || encoding || !video || !canvas || !ctx) return;
+        if (document.visibilityState === 'hidden') return;
         const needsNow = peersRef.current.some(
           (p) => p.id !== currentUserId && !rtcConnectedSetRef.current.has(p.id)
         );
         if (!needsNow) return;
         if (!video.videoWidth || !video.videoHeight) return;
 
-        const maxW = 960;
+        const maxW = 720;
         const scale = Math.min(1, maxW / video.videoWidth);
         const targetW = Math.max(2, Math.round(video.videoWidth * scale));
         const targetH = Math.max(2, Math.round(video.videoHeight * scale));
@@ -445,20 +470,39 @@ export function useInstantMediaRelay({
         }
 
         ctx.drawImage(video, 0, 0, targetW, targetH);
+        encoding = true;
         try {
-          const frame = canvas.toDataURL('image/jpeg', 0.6);
-          sendMediaPacket({
-            type: 'MEDIA_FRAME',
-            fromUserId: currentUserId,
-            streamType: 'screen',
-            frame,
-            width: targetW,
-            height: targetH,
-            ts: Date.now(),
-          });
-        } catch {}
-      }, 220); // ~4.5 FPS lightweight fallback
-    }, 2500);
+          canvas.toBlob(
+            (blob) => {
+              if (!blob || cancelled) {
+                encoding = false;
+                return;
+              }
+              const reader = new FileReader();
+              reader.onloadend = () => {
+                encoding = false;
+                if (cancelled || typeof reader.result !== 'string') return;
+                sendMediaPacket({
+                  type: 'MEDIA_FRAME',
+                  fromUserId: currentUserId,
+                  streamType: 'screen',
+                  frame: reader.result,
+                  width: targetW,
+                  height: targetH,
+                  ts: Date.now(),
+                });
+              };
+              reader.onerror = () => { encoding = false; };
+              reader.readAsDataURL(blob);
+            },
+            'image/jpeg',
+            0.55
+          );
+        } catch {
+          encoding = false;
+        }
+      }, 700);
+    }, 8000);
 
     return () => {
       cancelled = true;

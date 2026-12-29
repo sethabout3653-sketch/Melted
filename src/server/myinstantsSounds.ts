@@ -6,14 +6,16 @@ type SoundKey = 'startup' | 'notification';
 interface SoundSpec {
   query: string;
   preferredTitle: string;
+  instantPageUrl?: string;
   fallbackPath: string;
 }
 
 const SOUND_SPECS: Record<SoundKey, SoundSpec> = {
   startup: {
-    query: 'windows 7 startup',
-    preferredTitle: 'windows 7 startup',
-    fallbackPath: '/media/sounds/windows-7-startup.mp3',
+    query: 'macos startup sound',
+    preferredTitle: 'macos startup sound',
+    instantPageUrl: 'https://www.myinstants.com/en/instant/macos-startup-sound-46622/',
+    fallbackPath: '/media/sounds/macos-startup-sound.mp3',
   },
   notification: {
     query: 'windows 10 notification',
@@ -301,12 +303,28 @@ async function resolveAndCacheSound(key: SoundKey): Promise<CachedSound> {
     let targetUrl = `https://www.myinstants.com${spec.fallbackPath}`;
 
     try {
-      const searchUrl = `https://www.myinstants.com/en/search/?name=${encodeURIComponent(spec.query)}`;
-      const results = await scrapeListing(searchUrl, { maxPages: 1 });
-      const best = pickBestInstant(results, spec.preferredTitle);
-      if (best) {
-        targetTitle = best.title;
-        targetUrl = best.audioUrl;
+      let resolved = false;
+      if (spec.instantPageUrl) {
+        try {
+          const scraper = new MyinstantsScraper();
+          const html = await scraper.fetchPage(spec.instantPageUrl, 1);
+          const match = html.match(/\/media\/sounds\/[^"'\s)>]+\.(?:mp3|wav|ogg)/i);
+          if (match?.[0] && ALLOWED_AUDIO_PATH_RE.test(match[0])) {
+            targetUrl = `https://www.myinstants.com${match[0]}`;
+            resolved = true;
+          }
+        } catch {
+          // Fall through to listing search
+        }
+      }
+      if (!resolved) {
+        const searchUrl = `https://www.myinstants.com/en/search/?name=${encodeURIComponent(spec.query)}`;
+        const results = await scrapeListing(searchUrl, { maxPages: 1 });
+        const best = pickBestInstant(results, spec.preferredTitle);
+        if (best) {
+          targetTitle = best.title;
+          targetUrl = best.audioUrl;
+        }
       }
     } catch {
       // Fall back to the verified MyInstants path for this allowlisted sound
@@ -474,6 +492,10 @@ async function fetchSoundboardPage(
 }
 
 export function registerMyinstantsSoundRoutes(app: Express): void {
+  // Pre-warm system sounds at boot so the first play has zero external scrape/fetch delay.
+  void resolveAndCacheSound('startup').catch(() => {});
+  void resolveAndCacheSound('notification').catch(() => {});
+
   app.get('/api/sounds/myinstants/:soundKey', async (req: Request, res: Response) => {
     const rawKey = String(req.params.soundKey || '').trim().toLowerCase();
     if (!isSoundKey(rawKey)) {
@@ -483,11 +505,35 @@ export function registerMyinstantsSoundRoutes(app: Express): void {
 
     try {
       const sound = await resolveAndCacheSound(rawKey);
+      const total = sound.buffer.byteLength;
+      const versioned = typeof req.query.v === 'string' && req.query.v.trim().length > 0;
       res.setHeader('Content-Type', sound.contentType);
-      res.setHeader('Content-Length', String(sound.buffer.byteLength));
-      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader(
+        'Cache-Control',
+        versioned ? 'public, max-age=31536000, immutable' : 'no-cache'
+      );
       res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
       res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      const rangeHeader = req.headers.range;
+      if (rangeHeader && /^bytes=\d*-\d*$/i.test(rangeHeader)) {
+        const [startStr, endStr] = rangeHeader.replace(/bytes=/i, '').split('-');
+        const start = startStr ? Number.parseInt(startStr, 10) : 0;
+        const end = endStr ? Number.parseInt(endStr, 10) : total - 1;
+        if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start <= end && end < total) {
+          const slice = sound.buffer.subarray(start, end + 1);
+          res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+          res.setHeader('Content-Length', String(slice.byteLength));
+          res.status(206).send(slice);
+          return;
+        }
+        res.setHeader('Content-Range', `bytes */${total}`);
+        res.status(416).end();
+        return;
+      }
+
+      res.setHeader('Content-Length', String(total));
       res.status(200).send(sound.buffer);
     } catch {
       res.status(502).json({ error: 'Unable to load sound effect' });

@@ -764,16 +764,20 @@ function isNonMovieOrJunkTitle(title: string | undefined | null): boolean {
   return NON_MOVIE_JUNK_TITLE_RE.test(cleaned);
 }
 
-function isAuthenticCinemaEntry(item: {
-  title?: string;
-  voteCount?: number;
-  popularity?: number;
-  hasPoster?: boolean;
-  hasBackdrop?: boolean;
-  releaseDate?: string;
-}): boolean {
+function isAuthenticCinemaEntry(
+  item: {
+    title?: string;
+    voteCount?: number;
+    popularity?: number;
+    hasPoster?: boolean;
+    hasBackdrop?: boolean;
+    releaseDate?: string;
+  },
+  allowSearchRelaxed = false
+): boolean {
   if (!item.title || isNonMovieOrJunkTitle(item.title)) return false;
-  if (!item.hasPoster || !item.hasBackdrop) return false;
+  if (!item.hasPoster) return false;
+  if (!allowSearchRelaxed && !item.hasBackdrop) return false;
   if (!item.releaseDate) return false;
 
   const vc = item.voteCount ?? 0;
@@ -784,7 +788,15 @@ function isAuthenticCinemaEntry(item: {
   // Exclude unverified future placeholder entries with 0 votes
   if (rel > todayIso && vc < 5 && pop < 20) return false;
 
-  // Exclude YouTube uploads, obscure home videos, VHS storybooks, TV one-off filler:
+  // On explicit user search, allow real TV/game shows (e.g. Wheel of Fortune, Jeopardy!,
+  // Family Feud, The Price Is Right) and classic/niche movies that have artwork + real audience activity.
+  if (allowSearchRelaxed) {
+    if (vc >= 15 || pop >= 6) return true;
+    if (item.hasBackdrop && (vc >= 5 || pop >= 3)) return true;
+    return false;
+  }
+
+  // Exclude YouTube uploads, obscure home videos, VHS storybooks, TV one-off filler on curated shelves:
   // require >= 100 real audience votes, or recent release (within 21 days) with >= 25 votes & >= 18 popularity.
   if (vc >= 100) return true;
 
@@ -856,7 +868,8 @@ async function fetchTmdbImdbId(tmdbId: number, mediaType: 'movie' | 'tv'): Promi
 async function enrichTmdbCards(
   rawResults: any[],
   forcedType?: 'movie' | 'tv',
-  resolveMissingImdbLimit = 18
+  resolveMissingImdbLimit = 18,
+  allowSearchRelaxed = false
 ): Promise<WatchmodeTitleSummary[]> {
   if (!Array.isArray(rawResults) || rawResults.length === 0) return [];
 
@@ -880,7 +893,7 @@ async function enrichTmdbCards(
         hasBackdrop: r?.hasBackdrop !== undefined ? Boolean(r.hasBackdrop) : Boolean(r?.backdrop_path),
       };
     })
-    .filter((item) => item.tmdbId > 0 && isAuthenticCinemaEntry(item));
+    .filter((item) => item.tmdbId > 0 && isAuthenticCinemaEntry(item, allowSearchRelaxed));
 
   // Deduplicate by mediaType:tmdbId
   const uniqueMap = new Map<string, typeof parsed[number]>();
@@ -1685,7 +1698,7 @@ export async function searchWatchmodeTitles(params: {
   // Count how many direct strong authentic title matches we already found
   const strongDirectHits = rawRows.filter((r) => {
     const vc = typeof r?.vote_count === 'number' ? r.vote_count : 0;
-    if (vc < 60 || !r?.poster_path || !r?.backdrop_path) return false;
+    if (vc < 20 || !r?.poster_path) return false;
     const t = String(r?.title || r?.name || '');
     const alt = r?.original_title || r?.original_name;
     return scorePartialTitleMatch(t, alt, searchStr) >= 340;
@@ -1767,8 +1780,8 @@ export async function searchWatchmodeTitles(params: {
     }
   }
 
-  // Enrich authentic TMDB items (auto-drops missing-artwork, YouTube/low-vote <100, editions, & future 0-vote stubs)
-  let candidates = await enrichTmdbCards(rawRows, typeKind === 'all' ? undefined : typeKind, 24);
+  // Enrich authentic TMDB items (relaxed on explicit user search so TV/game shows like Wheel of Fortune are always found)
+  let candidates = await enrichTmdbCards(rawRows, typeKind === 'all' ? undefined : typeKind, 24, true);
 
   // Retain candidates matching the title OR matched via actor/director credits
   candidates = candidates.filter((card) => {
@@ -1962,18 +1975,26 @@ function extractUsContentRating(d: any, mediaType: 'movie' | 'tv'): string | nul
 
 function extractTmdbReleaseTimeline(d: any): { theatrical: string | null; digital: string | null } {
   const results = Array.isArray(d?.release_dates?.results) ? d.release_dates.results : [];
+  const todayIso = new Date().toISOString().slice(0, 10);
   const pickDates = (list: Array<{ type?: number; release_date?: string }>) => {
     const theatricals: string[] = [];
+    const limitedTheatricals: string[] = [];
     const digitals: string[] = [];
     for (const entry of list) {
       const iso = normalizeDateIso(entry?.release_date);
       if (!iso) continue;
       if (entry?.type === 3) theatricals.push(iso);
+      else if (entry?.type === 2 || entry?.type === 1) limitedTheatricals.push(iso);
       else if (entry?.type === 4) digitals.push(iso);
     }
     theatricals.sort();
+    limitedTheatricals.sort();
     digitals.sort();
-    return { theatrical: theatricals[0] || null, digital: digitals[0] || null };
+    const futureDigital = digitals.find((iso) => iso > todayIso) || null;
+    return {
+      theatrical: theatricals[0] || limitedTheatricals[0] || null,
+      digital: futureDigital || digitals[0] || null,
+    };
   };
   const us = results.find((r: any) => r?.iso_3166_1 === 'US');
   const usDates = us?.release_dates ? pickDates(us.release_dates) : { theatrical: null, digital: null };
