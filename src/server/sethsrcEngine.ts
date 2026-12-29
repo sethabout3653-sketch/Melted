@@ -705,6 +705,22 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
   });
 
   // 4. x8rr/movies Stream API, Subtitles API, Caption Proxy & CORS/HLS/Range Proxy Routes
+  // Live list of configured server IDs and names (GET /api/sources).
+  const handleListSources = async (_req: express.Request, res: express.Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    try {
+      const { listMovieSourcesAsync } = await import('./x8rrMoviesEngine');
+      const sources = await listMovieSourcesAsync();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ sources, providers: sources });
+    } catch {
+      const fallback = listMovieProviders().map(({ id, name }) => ({ id, name }));
+      res.json({ sources: fallback, providers: fallback });
+    }
+  };
+  app.get('/api/sources', handleListSources);
+  app.get('/api/movie-server/sources', handleListSources);
+
   app.get('/api/movie-server/providers', async (_req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     try {
