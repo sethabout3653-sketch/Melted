@@ -56,6 +56,7 @@ import {
 } from '../services/subtitleAudioSync';
 
 const PLAYBACK_RATES: number[] = [0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
+const THUMBNAIL_MATCH_TOLERANCE_SECONDS = 1.25;
 
 export interface MovieCaption {
   id: string;
@@ -3011,7 +3012,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     let seekRecoveryTimer: number | null = null;
     let seekSecondaryTimer: number | null = null;
     let seekMaxResetTimer: number | null = null;
+    let seekFailoverTimer: number | null = null;
     let seekHardReloadedForAt = 0;
+    let seekMediaProgressAt = 0;
+    let seekLastMediaTime = 0;
 
     const clearSeekRecoveryTimers = () => {
       if (seekRecoveryTimer !== null) {
@@ -3026,6 +3030,32 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         clearTimeout(seekMaxResetTimer);
         seekMaxResetTimer = null;
       }
+      if (seekFailoverTimer !== null) {
+        clearTimeout(seekFailoverTimer);
+        seekFailoverTimer = null;
+      }
+    };
+
+    const armSeekFailoverTimer = () => {
+      if (seekFailoverTimer !== null) clearTimeout(seekFailoverTimer);
+      seekFailoverTimer = window.setTimeout(() => {
+        seekFailoverTimer = null;
+        if (cancelled || isPrerollActiveRef.current) return;
+        if (!video.seeking && !isSeekingMainRef.current) return;
+        const now = Date.now();
+        if (Math.abs(video.currentTime - seekLastMediaTime) > 0.04) {
+          seekLastMediaTime = video.currentTime;
+          seekMediaProgressAt = now;
+          armSeekFailoverTimer();
+          return;
+        }
+        if (now - seekMediaProgressAt < 22_000) {
+          armSeekFailoverTimer();
+          return;
+        }
+        console.warn('[MovieServer] Seek stalled for 22s on', stream.providerName);
+        failoverToNext();
+      }, 22_000);
     };
 
     const isTimeInBuffered = (cur: number, pad = 0.2): boolean => {
@@ -3118,6 +3148,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         lastSeenTime = video.currentTime;
         lastProgressAt = Date.now();
         lastHlsProgressAtRef.current = Date.now();
+        if (video.seeking || isSeekingMainRef.current) {
+          seekLastMediaTime = video.currentTime;
+          seekMediaProgressAt = Date.now();
+          armSeekFailoverTimer();
+        }
         if (!video.seeking && isSeekingMainRef.current) {
           isSeekingMainRef.current = false;
           clearSeekRecoveryTimers();
@@ -3130,7 +3165,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       lastSeekAtRef.current = seekStamp;
       lastProgressAt = seekStamp;
       lastHlsProgressAtRef.current = seekStamp;
+      seekMediaProgressAt = seekStamp;
+      seekLastMediaTime = video.currentTime;
       clearSeekRecoveryTimers();
+      armSeekFailoverTimer();
       syncEngineRef.current?.resetHistory();
 
       // Immediately pause hover preview requests & timers so main seek gets full
@@ -4456,9 +4494,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   }, [hoverPosition, hoverTime]);
 
   // Bind a lightweight low-res preview video instance for instant, exact timestamp frame thumbnails
-  const isWarmSeekRef = useRef(false);
   const previewSeekWatchdogRef = useRef<number | null>(null);
-  const lastGoodThumbCanvasRef = useRef<{ time: number; canvas: HTMLCanvasElement } | null>(null);
 
   useEffect(() => {
     const pv = previewVideoRef.current;
@@ -4472,12 +4508,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     if (prevThumbnailEpisodeKeyRef.current !== activeEpisodeKey) {
       prevThumbnailEpisodeKeyRef.current = activeEpisodeKey;
       thumbnailCacheRef.current.clear();
-      lastGoodThumbCanvasRef.current = null;
       setHasPreviewFrame(false);
     }
     lastPreviewHlsJumpRef.current = -999;
     previewSeekingRef.current = false;
-    isWarmSeekRef.current = false;
     previewTargetTimeRef.current = null;
     if (hoverSeekTimerRef.current) {
       window.clearTimeout(hoverSeekTimerRef.current);
@@ -4512,7 +4546,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     let warmTimer: number | null = null;
     let unlockedDecode = false;
     const getBucket = (sec: number) => Math.round(sec / 2);
-
     const isTimeBuffered = (vid: HTMLVideoElement, t: number): boolean => {
       try {
         for (let i = 0; i < vid.buffered.length; i++) {
@@ -4528,14 +4561,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if (previewSeekWatchdogRef.current) window.clearTimeout(previewSeekWatchdogRef.current);
       previewSeekWatchdogRef.current = window.setTimeout(() => {
         previewSeekingRef.current = false;
-        isWarmSeekRef.current = false;
       }, 2500);
     };
 
     const storeFrame = (sourceVideo: HTMLVideoElement, atTime: number): HTMLCanvasElement | null => {
       if (sourceVideo.readyState < 2 || sourceVideo.videoWidth === 0 || !isFinite(atTime)) return null;
       const bucket = getBucket(atTime);
-      if (thumbnailCacheRef.current.size >= 900 && !thumbnailCacheRef.current.has(bucket)) {
+      if (thumbnailCacheRef.current.size >= 120 && !thumbnailCacheRef.current.has(bucket)) {
         const oldest = thumbnailCacheRef.current.keys().next().value;
         if (oldest !== undefined) thumbnailCacheRef.current.delete(oldest);
       }
@@ -4554,17 +4586,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       return null;
     };
 
-    const drawPreviewFrameIfHovered = (wasWarm: boolean) => {
+    const drawPreviewFrameIfHovered = () => {
       if (pv.readyState < 2 || pv.videoWidth === 0) return;
-      const savedCanvas = storeFrame(pv, pv.currentTime);
-      if (savedCanvas) {
-        lastGoodThumbCanvasRef.current = { time: pv.currentTime, canvas: savedCanvas };
-      }
+      storeFrame(pv, pv.currentTime);
       if (hoverPositionRef.current === null) return;
       const hoveredTime = hoverTimeRef.current;
-      const dur = effectiveDurationRef.current || pv.duration || 3600;
-      const tol = wasWarm ? Math.max(4, dur * 0.015) : Math.max(20, dur * 0.045);
-      if (Math.abs(pv.currentTime - hoveredTime) > tol) {
+      if (Math.abs(pv.currentTime - hoveredTime) > THUMBNAIL_MATCH_TOLERANCE_SECONDS) {
         return;
       }
       const canvas = previewCanvasRef.current;
@@ -4583,10 +4610,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if (mainVideo && mainVideo.readyState >= 2 && mainVideo.videoWidth > 0) {
         const b = getBucket(mainVideo.currentTime);
         if (!thumbnailCacheRef.current.has(b)) {
-          const saved = storeFrame(mainVideo, mainVideo.currentTime);
-          if (saved && !lastGoodThumbCanvasRef.current) {
-            lastGoodThumbCanvasRef.current = { time: mainVideo.currentTime, canvas: saved };
-          }
+          storeFrame(mainVideo, mainVideo.currentTime);
         }
       }
     };
@@ -4625,12 +4649,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             lastPreviewHlsJumpRef.current = nextTime;
             phls.startLoad(nextTime);
           }
-          isWarmSeekRef.current = true;
           previewSeekingRef.current = true;
           armPreviewSeekWatchdog();
           pv.currentTime = nextTime;
         } catch {
-          isWarmSeekRef.current = false;
           previewSeekingRef.current = false;
           scheduleNextWarm(900);
         }
@@ -4646,7 +4668,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           phls.startLoad(target);
         } catch {}
       }
-      isWarmSeekRef.current = false;
       previewSeekingRef.current = true;
       armPreviewSeekWatchdog();
       try {
@@ -4657,14 +4678,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     };
 
     const onSeeked = () => {
-      const wasWarm = isWarmSeekRef.current;
-      isWarmSeekRef.current = false;
       previewSeekingRef.current = false;
       if (previewSeekWatchdogRef.current) {
         window.clearTimeout(previewSeekWatchdogRef.current);
         previewSeekWatchdogRef.current = null;
       }
-      drawPreviewFrameIfHovered(wasWarm);
+      drawPreviewFrameIfHovered();
       const pending = previewTargetTimeRef.current;
       if (hoverPositionRef.current !== null && pending !== null && Math.abs(pv.currentTime - pending) > 1.2) {
         previewTargetTimeRef.current = null;
@@ -4698,10 +4717,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     const onLoadedData = () => {
       if (pv.readyState >= 2 && pv.videoWidth > 0) {
-        const saved = storeFrame(pv, pv.currentTime);
-        if (saved && !lastGoodThumbCanvasRef.current) {
-          lastGoodThumbCanvasRef.current = { time: pv.currentTime, canvas: saved };
-        }
+        storeFrame(pv, pv.currentTime);
       }
       if (!warmStarted && pv.duration && isFinite(pv.duration) && pv.duration > 30) {
         warmStarted = true;
@@ -4811,68 +4827,46 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     const canvas = previewCanvasRef.current;
     const mainVideo = videoRef.current;
     const pv = previewVideoRef.current;
-    const tightTol = Math.max(4, activeDur * 0.015);
-    const looseTol = Math.max(20, activeDur * 0.05);
-
-    // 1. Paint exact frame if cached within 4s (or 1.5% of duration), or keep closest nearby cached scene while new segment loads
+    // Only show cached frames that are close to the requested timestamp.
     let hasTightHit = false;
-    let paintedSomething = false;
     if (canvas) {
       const ctx = canvas.getContext('2d');
       if (ctx) {
-        if (mainVideo && mainVideo.readyState >= 2 && mainVideo.videoWidth > 0 && Math.abs(clamped - mainVideo.currentTime) <= 2.5) {
+        if (
+          mainVideo &&
+          mainVideo.readyState >= 2 &&
+          mainVideo.videoWidth > 0 &&
+          !mainVideo.seeking &&
+          Math.abs(clamped - mainVideo.currentTime) <= 0.75
+        ) {
           try {
             ctx.drawImage(mainVideo, 0, 0, canvas.width, canvas.height);
             setHasPreviewFrame(true);
             hasTightHit = true;
-            paintedSomething = true;
           } catch {}
         }
         if (!hasTightHit) {
-          for (let offset = 0; offset <= 3; offset++) {
+          for (let offset = 0; offset <= 1; offset++) {
             const candidates = [
               thumbnailCacheRef.current.get(targetBucket + offset),
               offset > 0 ? thumbnailCacheRef.current.get(targetBucket - offset) : undefined,
             ];
-            const hit = candidates.find((c) => c && Math.abs(c.time - clamped) <= tightTol);
+            const hit = candidates.find(
+              (c) => c && Math.abs(c.time - clamped) <= THUMBNAIL_MATCH_TOLERANCE_SECONDS
+            );
             if (hit) {
               try {
                 ctx.drawImage(hit.canvas, 0, 0, canvas.width, canvas.height);
                 setHasPreviewFrame(true);
                 hasTightHit = true;
-                paintedSomething = true;
               } catch {}
               break;
             }
           }
         }
-        // While downloading uncached segment, avoid jarring flash back to static movie poster by showing closest cached video frame
         if (!hasTightHit) {
-          let bestEntry: { time: number; canvas: HTMLCanvasElement } | null = null;
-          let bestDiff = Infinity;
-          for (const entry of thumbnailCacheRef.current.values()) {
-            const diff = Math.abs(entry.time - clamped);
-            if (diff < bestDiff) {
-              bestDiff = diff;
-              bestEntry = entry;
-            }
-          }
-          if (bestEntry && bestDiff <= looseTol) {
-            try {
-              ctx.drawImage(bestEntry.canvas, 0, 0, canvas.width, canvas.height);
-              setHasPreviewFrame(true);
-              paintedSomething = true;
-            } catch {}
-          } else if (lastGoodThumbCanvasRef.current && Math.abs(lastGoodThumbCanvasRef.current.time - clamped) <= looseTol) {
-            try {
-              ctx.drawImage(lastGoodThumbCanvasRef.current.canvas, 0, 0, canvas.width, canvas.height);
-              setHasPreviewFrame(true);
-              paintedSomething = true;
-            } catch {}
-          } else if (!paintedSomething) {
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            setHasPreviewFrame(false);
-          }
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          setHasPreviewFrame(false);
         }
       }
     }
@@ -4931,7 +4925,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         } catch {}
       }
       if (Math.abs(pv.currentTime - target) > 0.4) {
-        isWarmSeekRef.current = false;
         previewSeekingRef.current = true;
         if (previewSeekWatchdogRef.current) window.clearTimeout(previewSeekWatchdogRef.current);
         previewSeekWatchdogRef.current = window.setTimeout(() => {
