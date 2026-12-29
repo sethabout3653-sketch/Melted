@@ -1,11 +1,10 @@
-// Server-side catalog, search, and metadata powered by TMDB API v3
-// while preserving Watchmode CDN pictures, Metahub clean textless artwork, and Watchmode streaming source IDs.
+// Server-side catalog, search, and metadata powered exclusively by TMDB API v3
+// while preserving Watchmode CDN pictures (cdn.watchmode.com) and Metahub artwork.
 
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-const WATCHMODE_BASE = 'https://api.watchmode.com/v1';
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 const DEFAULT_TMDB_API_KEY = 'e378bd904d6b4952f9261f8f27882a9c';
 
@@ -105,7 +104,7 @@ const TMDB_PROVIDER_TO_WATCHMODE: Record<number, { sourceId: number; name: strin
 
 export class WatchmodeConfigError extends Error {
   statusCode = 503;
-  constructor(message = 'Catalog API key is not configured.') {
+  constructor(message = 'TMDB API key is not configured.') {
     super(message);
     this.name = 'WatchmodeConfigError';
   }
@@ -120,15 +119,6 @@ export class WatchmodeUpstreamError extends Error {
   }
 }
 
-function getWatchmodeApiKey(): string {
-  try {
-    if (typeof process !== 'undefined' && process.env?.WATCHMODE_API_KEY) {
-      return process.env.WATCHMODE_API_KEY.trim();
-    }
-  } catch {}
-  return '';
-}
-
 function getTmdbApiKey(): string {
   try {
     if (typeof process !== 'undefined') {
@@ -140,7 +130,7 @@ function getTmdbApiKey(): string {
 }
 
 export function isWatchmodeConfigured(): boolean {
-  return Boolean(getTmdbApiKey() || getWatchmodeApiKey());
+  return Boolean(getTmdbApiKey());
 }
 
 function safeHttpUrl(raw: unknown): string | null {
@@ -339,76 +329,11 @@ const WM_TMP_FALLBACK_FILE = path.join(os.tmpdir(), 'frosthub-watchmode-cache.js
 
 const apiCache = new Map<string, CacheEntry<any>>();
 const inflight = new Map<string, Promise<any>>();
-const resolveInflight = new Map<string, Promise<number | null>>();
 const idLookupCache = new Map<string, { at: number; wmId: number; tmdbId?: number | null; imdbId?: string | null; mediaType?: 'movie' | 'tv' }>();
 const sourceLogoCache = new Map<string, { at: number; map: Map<number, string> }>();
 
 let wmDiskLoaded = false;
 let wmDiskSaveTimer: ReturnType<typeof setTimeout> | null = null;
-
-// Watchmode outbound limiter (used strictly for optional source / Watchmode CDN ID enrichment)
-const MAX_WM_CONCURRENCY = 2;
-const WM_MIN_GAP_MS = 180;
-let wmActiveRequests = 0;
-let wmLastDispatchAt = 0;
-let wmRateLimitUntil = 0;
-let wmConsecutive429s = 0;
-const wmQueue: Array<() => void> = [];
-
-function isWatchmodeCoolingDown(): boolean {
-  return Date.now() < wmRateLimitUntil;
-}
-
-function noteWatchmode429(retryAfterHeader?: string | null): number {
-  wmConsecutive429s = Math.min(wmConsecutive429s + 1, 5);
-  let waitMs = Math.min(30_000, 3_000 * Math.pow(2, wmConsecutive429s - 1));
-  if (retryAfterHeader) {
-    const secs = Number(retryAfterHeader);
-    if (Number.isFinite(secs) && secs > 0) {
-      waitMs = Math.min(30_000, Math.max(1000, secs * 1000));
-    } else {
-      const parsed = Date.parse(retryAfterHeader);
-      if (!Number.isNaN(parsed) && parsed > Date.now()) {
-        waitMs = Math.min(30_000, Math.max(1000, parsed - Date.now()));
-      }
-    }
-  }
-  wmRateLimitUntil = Math.max(wmRateLimitUntil, Date.now() + waitMs);
-  return waitMs;
-}
-
-function drainWmQueue(): void {
-  while (wmActiveRequests < MAX_WM_CONCURRENCY && wmQueue.length > 0) {
-    const next = wmQueue.shift();
-    if (!next) break;
-    next();
-  }
-}
-
-async function runInWmQueue<T>(fn: () => Promise<T>): Promise<T> {
-  await new Promise<void>((resolve) => {
-    const start = () => {
-      wmActiveRequests++;
-      const now = Date.now();
-      const gap = Math.max(0, WM_MIN_GAP_MS - (now - wmLastDispatchAt));
-      wmLastDispatchAt = now + gap;
-      if (gap > 0) setTimeout(resolve, gap);
-      else resolve();
-    };
-    if (wmActiveRequests < MAX_WM_CONCURRENCY && wmQueue.length === 0) start();
-    else wmQueue.push(start);
-  });
-  try {
-    return await fn();
-  } finally {
-    wmActiveRequests = Math.max(0, wmActiveRequests - 1);
-    drainWmQueue();
-  }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function ensureWmDiskLoaded(): void {
   if (wmDiskLoaded) return;
@@ -513,85 +438,6 @@ function rememberIdLinks(item: {
     const oldest = idLookupCache.keys().next().value;
     if (oldest) idLookupCache.delete(oldest);
   }
-}
-
-async function fetchAndCacheWatchmode<T>(urlStr: string, cacheKey: string, apiKey: string, ttl: number): Promise<T> {
-  const existing = inflight.get(cacheKey);
-  if (existing) return existing as Promise<T>;
-
-  const p = runInWmQueue(async (): Promise<T> => {
-    const stale = getCacheEntry<T>(cacheKey);
-    const maxAttempts = 2;
-    let lastError: WatchmodeUpstreamError | null = null;
-
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      let resp: Response;
-      try {
-        resp = await fetch(urlStr, {
-          headers: { 'X-API-Key': apiKey, Accept: 'application/json' },
-          signal: AbortSignal.timeout(7000),
-        });
-      } catch (err: any) {
-        if (stale) return stale.value;
-        lastError = new WatchmodeUpstreamError(err?.message || 'Watchmode network error', 502);
-        if (attempt < maxAttempts - 1) {
-          await sleep(300);
-          continue;
-        }
-        throw lastError;
-      }
-
-      if (resp.status === 429) {
-        noteWatchmode429(resp.headers.get('retry-after'));
-        if (stale) return stale.value;
-        throw new WatchmodeUpstreamError('Watchmode rate limit reached', 429);
-      }
-
-      if (!resp.ok) {
-        if (stale && resp.status >= 500) return stale.value;
-        throw new WatchmodeUpstreamError(`Watchmode request failed (${resp.status})`, resp.status === 404 ? 404 : 502);
-      }
-
-      wmConsecutive429s = 0;
-      const data = (await resp.json()) as T;
-      setCached(cacheKey, data, ttl);
-      return data;
-    }
-
-    if (stale) return stale.value;
-    throw lastError || new WatchmodeUpstreamError('Watchmode temporarily unavailable', 429);
-  }).finally(() => {
-    inflight.delete(cacheKey);
-  });
-
-  inflight.set(cacheKey, p);
-  return p;
-}
-
-async function watchmodeFetch<T>(pathStr: string, params: Record<string, string | number | undefined>, ttl: number): Promise<T> {
-  const apiKey = getWatchmodeApiKey();
-  if (!apiKey) throw new WatchmodeConfigError();
-
-  const url = new URL(`${WATCHMODE_BASE}${pathStr}`);
-  for (const [k, v] of Object.entries(params)) {
-    if (v !== undefined && v !== null && String(v) !== '') {
-      url.searchParams.set(k, String(v));
-    }
-  }
-  const cacheKey = url.pathname + url.search;
-  const cached = getCacheEntry<T>(cacheKey);
-  if (cached) {
-    if (!cached.fresh && !inflight.has(cacheKey) && !isWatchmodeCoolingDown()) {
-      void fetchAndCacheWatchmode<T>(url.toString(), cacheKey, apiKey, ttl).catch(() => {});
-    }
-    return cached.value;
-  }
-
-  if (isWatchmodeCoolingDown()) {
-    throw new WatchmodeUpstreamError('Watchmode cooling down after 429', 429);
-  }
-
-  return fetchAndCacheWatchmode<T>(url.toString(), cacheKey, apiKey, ttl);
 }
 
 async function tmdbFetch<T>(
@@ -924,12 +770,10 @@ async function enrichTmdbCards(
 
   return unique.map((item) => {
     const { wmId, imdbId } = lookupCachedIdsForTmdb(item.tmdbId, item.mediaType);
-    const cachedWmRaw = wmId ? getCachedWatchmodeDetailRaw(wmId, false) : null;
     const art = buildCatalogArtworkUrl({
-      imdbId: imdbId || cachedWmRaw?.imdb_id,
+      imdbId,
       wmId,
       tmdbId: item.tmdbId,
-      rawBackdrop: cachedWmRaw?.backdrop,
     });
 
     return {
@@ -953,8 +797,8 @@ async function enrichTmdbCards(
       vote_average: item.voteAverage,
       vote_count: item.voteCount,
       popularity: item.popularity,
-      critic_score: typeof cachedWmRaw?.critic_score === 'number' ? cachedWmRaw.critic_score : null,
-      content_rating: cachedWmRaw?.us_rating ? String(cachedWmRaw.us_rating) : null,
+      critic_score: null,
+      content_rating: null,
     };
   });
 }
@@ -1004,21 +848,38 @@ export async function getWatchmodeGenres(): Promise<{ id: number; name: string; 
 }
 
 export async function getWatchmodeSourcesCatalog(regions = 'US'): Promise<any[]> {
-  if (getWatchmodeApiKey() && !isWatchmodeCoolingDown()) {
-    try {
-      const data = await watchmodeFetch<any[]>('/sources/', { regions }, TTL.SOURCES_LIST);
-      if (Array.isArray(data)) {
-        return data.map((s) => ({
-          id: Number(s.id),
-          name: String(s.name || ''),
-          type: String(s.type || ''),
-          logo_100px: safeHttpUrl(s.logo_100px),
-          regions: Array.isArray(s.regions) ? s.regions : [],
-        }));
+  const region = sanitizeRegions(regions).split(',')[0] || 'US';
+  try {
+    const [movieProv, tvProv] = await Promise.all([
+      tmdbFetch<{ results?: any[] }>('/watch/providers/movie', { watch_region: region }, TTL.SOURCES_LIST).catch(() => null),
+      tmdbFetch<{ results?: any[] }>('/watch/providers/tv', { watch_region: region }, TTL.SOURCES_LIST).catch(() => null),
+    ]);
+    const combined = [
+      ...(Array.isArray(movieProv?.results) ? movieProv!.results : []),
+      ...(Array.isArray(tvProv?.results) ? tvProv!.results : []),
+    ];
+    const byId = new Map<number, any>();
+    for (const p of combined) {
+      const pid = Number(p?.provider_id);
+      if (!Number.isFinite(pid) || pid <= 0) continue;
+      const mapped = TMDB_PROVIDER_TO_WATCHMODE[pid];
+      const id = mapped ? mapped.sourceId : 100000 + pid;
+      const name = mapped ? mapped.name : String(p?.provider_name || 'Streaming');
+      const logoUrl = p?.logo_path ? buildWatchmodeArtworkProxy(`https://image.tmdb.org/t/p/w92${p.logo_path}`) : null;
+      if (!byId.has(id)) {
+        byId.set(id, {
+          id,
+          name,
+          type: 'sub',
+          logo_100px: logoUrl,
+          regions: [region],
+        });
       }
-    } catch {}
+    }
+    return Array.from(byId.values());
+  } catch {
+    return [];
   }
-  return [];
 }
 
 function sanitizeRegions(raw?: string): string {
@@ -1029,36 +890,6 @@ function sanitizeRegions(raw?: string): string {
     .filter((r) => /^[A-Z]{2}$/.test(r))
     .slice(0, 5);
   return cleaned.length > 0 ? cleaned.join(',') : 'US';
-}
-
-function formatSourcesArray(rawSources: any[] | undefined, sourceLogoMap?: Map<number, string>): WatchmodeSourceItem[] {
-  if (!Array.isArray(rawSources)) return [];
-  const seen = new Set<string>();
-  const out: WatchmodeSourceItem[] = [];
-  for (const s of rawSources) {
-    const sid = Number(s?.source_id);
-    if (!Number.isFinite(sid) || sid <= 0) continue;
-    const type = String(s?.type || '');
-    const region = String(s?.region || 'US');
-    const dedupeKey = `${sid}:${type}:${region}`;
-    if (seen.has(dedupeKey)) continue;
-    seen.add(dedupeKey);
-    out.push({
-      source_id: sid,
-      name: String(s?.name || 'Streaming'),
-      type,
-      region,
-      web_url: safeHttpUrl(s?.web_url),
-      format: s?.format ? String(s.format) : null,
-      price: typeof s?.price === 'number' ? s.price : null,
-      seasons: typeof s?.seasons === 'number' ? s.seasons : null,
-      episodes: typeof s?.episodes === 'number' ? s.episodes : null,
-      logo_100px: sourceLogoMap?.get(sid) || null,
-    });
-  }
-  const typeRank: Record<string, number> = { sub: 0, free: 1, tve: 2, rent: 3, buy: 4 };
-  out.sort((a, b) => (typeRank[a.type] ?? 9) - (typeRank[b.type] ?? 9));
-  return out;
 }
 
 async function getSourceLogoMap(regions = 'US'): Promise<Map<number, string>> {
@@ -1099,6 +930,7 @@ function formatTmdbWatchProvidersToSources(
       const key = `${sid}:${type}`;
       if (seen.has(key)) continue;
       seen.add(key);
+      const tmdbLogo = p?.logo_path ? buildWatchmodeArtworkProxy(`https://image.tmdb.org/t/p/w92${p.logo_path}`) : null;
       out.push({
         source_id: sid,
         name,
@@ -1107,7 +939,7 @@ function formatTmdbWatchProvidersToSources(
         web_url: rawLink,
         format: 'HD',
         price: null,
-        logo_100px: sourceLogoMap?.get(sid) || null,
+        logo_100px: sourceLogoMap?.get(sid) || tmdbLogo,
       });
     }
   };
@@ -1869,21 +1701,7 @@ export async function resolveWatchmodeId(
   if (!raw) return null;
   if (/^tt\d{4,12}$/i.test(raw)) {
     const hit = idLookupCache.get(`imdb:${raw.toLowerCase()}`);
-    if (hit) return hit.wmId;
-    if (getWatchmodeApiKey() && !isWatchmodeCoolingDown()) {
-      try {
-        const d = await watchmodeFetch<{ title_results?: any[] }>(
-          '/search/',
-          { search_field: 'imdb_id', search_value: raw.toLowerCase() },
-          TTL.ID_MAP
-        );
-        if (d?.title_results?.[0]?.id) {
-          rememberIdLinks(d.title_results[0]);
-          return Number(d.title_results[0].id);
-        }
-      } catch {}
-    }
-    return null;
+    return hit ? hit.wmId : null;
   }
   if (!/^\d{1,12}$/.test(raw)) return null;
   const num = Number(raw);
@@ -1892,28 +1710,7 @@ export async function resolveWatchmodeId(
     if (hit) return hit.wmId;
   }
   const anyHit = idLookupCache.get(`tmdb:any:${num}`) || idLookupCache.get(`wm:${num}`);
-  if (anyHit) return anyHit.wmId;
-
-  if (getWatchmodeApiKey() && !isWatchmodeCoolingDown()) {
-    const key = `${hintType || 'auto'}:${raw}`;
-    if (resolveInflight.has(key)) return resolveInflight.get(key)!;
-    const p = (async () => {
-      const fields = hintType === 'tv' ? ['tmdb_tv_id', 'tmdb_movie_id'] : ['tmdb_movie_id', 'tmdb_tv_id'];
-      for (const field of fields) {
-        try {
-          const d = await watchmodeFetch<{ title_results?: any[] }>('/search/', { search_field: field, search_value: raw }, TTL.ID_MAP);
-          if (d?.title_results?.[0]?.id) {
-            rememberIdLinks(d.title_results[0]);
-            return Number(d.title_results[0].id);
-          }
-        } catch {}
-      }
-      return null;
-    })().finally(() => resolveInflight.delete(key));
-    resolveInflight.set(key, p);
-    return p;
-  }
-  return null;
+  return anyHit ? anyHit.wmId : null;
 }
 
 async function resolveTmdbTarget(
@@ -1975,26 +1772,18 @@ function extractUsContentRating(d: any, mediaType: 'movie' | 'tv'): string | nul
 
 function extractTmdbReleaseTimeline(d: any): { theatrical: string | null; digital: string | null } {
   const results = Array.isArray(d?.release_dates?.results) ? d.release_dates.results : [];
-  const todayIso = new Date().toISOString().slice(0, 10);
   const pickDates = (list: Array<{ type?: number; release_date?: string }>) => {
     const theatricals: string[] = [];
-    const limitedTheatricals: string[] = [];
     const digitals: string[] = [];
     for (const entry of list) {
       const iso = normalizeDateIso(entry?.release_date);
       if (!iso) continue;
       if (entry?.type === 3) theatricals.push(iso);
-      else if (entry?.type === 2 || entry?.type === 1) limitedTheatricals.push(iso);
       else if (entry?.type === 4) digitals.push(iso);
     }
     theatricals.sort();
-    limitedTheatricals.sort();
     digitals.sort();
-    const futureDigital = digitals.find((iso) => iso > todayIso) || null;
-    return {
-      theatrical: theatricals[0] || limitedTheatricals[0] || null,
-      digital: futureDigital || digitals[0] || null,
-    };
+    return { theatrical: theatricals[0] || null, digital: digitals[0] || null };
   };
   const us = results.find((r: any) => r?.iso_3166_1 === 'US');
   const usDates = us?.release_dates ? pickDates(us.release_dates) : { theatrical: null, digital: null };
@@ -2059,38 +1848,21 @@ export async function getWatchmodeTitleDetails(
   const rawImdb = d?.imdb_id || d?.external_ids?.imdb_id;
   const imdbId = rawImdb && /^tt\d{4,12}$/i.test(String(rawImdb)) ? String(rawImdb).toLowerCase() : resolved.imdbId;
 
-  // Resolve Watchmode ID for Watchmode CDN fallback pictures & Watchmode source links
-  let wmId = Number(directWmId) || resolved.wmId || lookupCachedIdsForTmdb(tmdbId, mediaType).wmId || 0;
-  if (!wmId && getWatchmodeApiKey() && !isWatchmodeCoolingDown()) {
-    wmId = (await resolveWatchmodeId(tmdbId, mediaType, null).catch(() => null)) || 0;
-  }
+  // Keep locally cached Watchmode ID solely for cdn.watchmode.com image fallbacks
+  const wmId = Number(directWmId) || resolved.wmId || lookupCachedIdsForTmdb(tmdbId, mediaType).wmId || 0;
   if (wmId) {
     rememberIdLinks({ id: wmId, watchmode_id: wmId, imdb_id: imdbId, tmdb_id: tmdbId, type: mediaType });
   }
 
-  const cachedWmDetail = wmId ? getCachedWatchmodeDetailRaw(wmId, includeSources) : null;
   const sourceLogoMap = includeSources ? await getSourceLogoMap(cleanRegion) : undefined;
-
-  let sources: WatchmodeSourceItem[] = [];
-  if (includeSources) {
-    if (Array.isArray(cachedWmDetail?.sources) && cachedWmDetail.sources.length > 0) {
-      sources = formatSourcesArray(cachedWmDetail.sources, sourceLogoMap);
-    } else if (wmId && getWatchmodeApiKey() && !isWatchmodeCoolingDown()) {
-      try {
-        const wmSources = await watchmodeFetch<any[]>(`/title/${wmId}/sources/`, { regions: cleanRegion }, TTL.TITLE_SOURCES);
-        sources = formatSourcesArray(wmSources, sourceLogoMap);
-      } catch {}
-    }
-    if (sources.length === 0) {
-      sources = formatTmdbWatchProvidersToSources(d?.['watch/providers'], cleanRegion, sourceLogoMap);
-    }
-  }
+  const sources: WatchmodeSourceItem[] = includeSources
+    ? formatTmdbWatchProvidersToSources(d?.['watch/providers'], cleanRegion, sourceLogoMap)
+    : [];
 
   const art = buildCatalogArtworkUrl({
     imdbId,
     wmId,
     tmdbId,
-    rawBackdrop: cachedWmDetail?.backdrop,
   });
 
   const relDates = mediaType === 'movie' ? extractTmdbReleaseTimeline(d) : { theatrical: null, digital: null };
@@ -2140,7 +1912,7 @@ export async function getWatchmodeTitleDetails(
     original_title: d.original_title || d.original_name || undefined,
     original_name: d.original_name || d.original_title || undefined,
     tagline: d.tagline ? String(d.tagline) : undefined,
-    overview: String(d.overview || cachedWmDetail?.plot_overview || ''),
+    overview: String(d.overview || ''),
     poster_path: art,
     backdrop_path: art,
     logo_path: buildTitleLogoProxy(imdbId, tmdbId),
@@ -2154,9 +1926,9 @@ export async function getWatchmodeTitleDetails(
     end_year: mediaType === 'tv' && d.last_air_date ? Number(String(d.last_air_date).slice(0, 4)) || null : null,
     vote_average: typeof d.vote_average === 'number' ? d.vote_average : 0,
     vote_count: typeof d.vote_count === 'number' ? d.vote_count : 0,
-    critic_score: typeof cachedWmDetail?.critic_score === 'number' ? cachedWmDetail.critic_score : null,
+    critic_score: null,
     popularity: typeof d.popularity === 'number' ? d.popularity : undefined,
-    content_rating: extractUsContentRating(d, mediaType) || (cachedWmDetail?.us_rating ? String(cachedWmDetail.us_rating) : null),
+    content_rating: extractUsContentRating(d, mediaType),
     genres: Array.isArray(d.genres) ? d.genres.map((g: any) => ({ id: Number(g.id), name: String(g.name) })) : [],
     runtime: runtimeVal,
     number_of_seasons: mediaType === 'tv' ? (typeof d.number_of_seasons === 'number' ? d.number_of_seasons : seasons?.filter((s: any) => s.season_number > 0).length) : undefined,

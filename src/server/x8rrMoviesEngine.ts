@@ -1120,7 +1120,6 @@ function sortAndDedupeStreams(list: MovieStream[]): MovieStream[] {
     if (s.englishVerified) r -= 0.25;
     if (Array.isArray(s.captions) && s.captions.length > 0) r -= 0.3;
     if (RELIABLE_PRIMARY_RE.test(s.provider || '')) r -= 0.2;
-    if (/vidnest\.fun/i.test(s.url || '')) r += 2.5;
     if (s.provider === 'cinesrc') r += 2;
     return r;
   };
@@ -1331,15 +1330,11 @@ export async function scrapeMovieStreams(
     const waveAbort = new AbortController();
     const tasks = executeBatch(batch, phase, deadlineMs, (prov) => {
       liveIds.add(prov.id);
-      const now = Date.now();
-      if (liveIds.size === 1 || now - lastPartialAt >= 500) {
-        lastPartialAt = now;
-        const partial = collectLiveOnly();
-        if (partial.length) {
-          try {
-            options?.onPartialStreams?.(partial);
-          } catch {}
-        }
+      const partial = collectLiveOnly();
+      if (partial.length) {
+        try {
+          options?.onPartialStreams?.(partial);
+        } catch {}
       }
       onHit();
     }, waveAbort.signal);
@@ -1557,15 +1552,24 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
   const rangeMatch = reqRange?.match(/^bytes=(\d+)-(\d*)$/);
   if (rangeMatch) {
     const start = Number(rangeMatch[1]);
-    const end = rangeMatch[2] ? Math.min(Number(rangeMatch[2]), start + MAX_CHUNK - 1) : start + MAX_CHUNK - 1;
+    const OPEN_ENDED_CHUNK = 4 * 1024 * 1024;
+    const end = rangeMatch[2]
+      ? Math.min(Number(rangeMatch[2]), start + MAX_CHUNK - 1)
+      : start + OPEN_ENDED_CHUNK - 1;
     headers.Range = `bytes=${start}-${end}`;
   } else if (reqRange) {
     headers.Range = reqRange;
   }
 
   const controller = new AbortController();
+  const onClientAbort = () => controller.abort();
+  if (request.signal?.aborted) {
+    controller.abort();
+  } else {
+    request.signal?.addEventListener('abort', onClientAbort, { once: true });
+  }
   const isVidnestTarget = parsed.hostname.toLowerCase().endsWith('vidnest.fun');
-  const timer = setTimeout(() => controller.abort(), isVidnestTarget ? 22000 : 24000);
+  const timer = setTimeout(() => controller.abort(), isVidnestTarget ? 22000 : 28000);
   // Header-profile fallback: if the extractor (player-origin) profile is
   // 401/403'd — common from CF egress IPs — retry once with media-origin
   // Referer/Origin before giving up. Segment calls are separate Worker
@@ -1578,6 +1582,7 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
       isVidnestTarget ||
       (headers.Referer === mediaOrigin + '/' && headers.Origin === mediaOrigin);
     for (let attempt = 0; attempt < 3; attempt++) {
+      if (controller.signal.aborted) break;
       const useHeaders =
         attempt === 2
           ? { ...headers, Referer: mediaOrigin + '/', Origin: mediaOrigin }
@@ -1587,31 +1592,32 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
         activeHeaders = useHeaders;
       }
       try {
-        const impit = await getEngineImpitClient();
-        if (impit) {
-          r = await impit.fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
-        }
-        if (!r || !r.ok) {
-          r = await fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
-        }
-      } catch (fetchErr) {
         if (!isEdgeWorkerRuntime()) {
           const impit = await getEngineImpitClient();
           if (impit) {
-            try {
-              r = await impit.fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
-            } catch {}
+            r = await impit.fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
           }
         }
+        if (!controller.signal.aborted && (!r || (!r.ok && (r.status === 401 || r.status === 403)))) {
+          r?.body?.cancel().catch(() => {});
+          r = await fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
+        }
+      } catch (fetchErr) {
+        if (controller.signal.aborted) throw fetchErr;
+        try {
+          r = await fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
+        } catch {}
         if (!r) {
           if (attempt === 2 || controller.signal.aborted) throw fetchErr;
           await new Promise((resolve) => setTimeout(resolve, 250));
           continue;
         }
       }
+      if (!r) break;
       if (r.ok) break;
       const status = r.status;
       r.body?.cancel().catch(() => {});
+      if (controller.signal.aborted) break;
       if (status === 401 || status === 403 || status === 407) {
         if (!primaryIsMediaProfile && attempt < 2) {
           attempt = 1; // next iteration (attempt 2) = alternate profile
@@ -1629,6 +1635,10 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
       break;
     }
     clearTimeout(timer);
+    if (controller.signal.aborted) {
+      r?.body?.cancel().catch(() => {});
+      return new Response(null, { status: 499, headers: corsHeaders });
+    }
     if (!r || !r.ok) return new Response(null, { status: r?.status || 502, headers: corsHeaders });
 
     const ct = r.headers.get('content-type') || '';
@@ -1654,14 +1664,11 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
       const rawText = new TextDecoder().decode(merged);
       const hostToken = new URL(targetUrl).searchParams.get('token');
       const resolvedBase = r.url || targetUrl;
-      const hdrs: Record<string, string | null> = { ...activeHeaders };
-      delete hdrs.Range;
-      const serializedHeaders = Object.keys(hdrs).length > 0 ? JSON.stringify(hdrs) : '';
       const wrap = (ref: string) => {
         const abs = childUrl(ref, resolvedBase, hostToken);
-        return serializedHeaders
-          ? `/api/movie-server/proxy?url=${encodeURIComponent(abs)}&headers=${encodeURIComponent(serializedHeaders)}`
-          : `/api/movie-server/proxy?url=${encodeURIComponent(abs)}`;
+        const hdrs: Record<string, string | null> = { ...activeHeaders };
+        delete hdrs.Range;
+        return mintProxyUrl(abs, hdrs);
       };
 
       let firstEnglishAudioAssigned = false;
@@ -1763,6 +1770,7 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
         }
       },
       cancel() {
+        controller.abort();
         reader?.cancel().catch(() => {});
       },
     });

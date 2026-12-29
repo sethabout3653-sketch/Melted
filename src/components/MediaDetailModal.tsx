@@ -19,23 +19,6 @@ import { MovieTitleLogo } from './MovieTitleLogo';
 import { BorderBeam } from './magicui/border-beam';
 import { ShimmerButton } from './magicui/shimmer-button';
 
-const RELEASE_MONTHS = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-];
-
-function formatRealReleaseDate(raw?: string | null): string {
-  const value = String(raw || '').trim();
-  if (!value) return '';
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
-  if (!match) return value;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  if (!year || month < 1 || month > 12 || day < 1 || day > 31) return value;
-  return `${RELEASE_MONTHS[month - 1]} ${day}, ${year}`;
-}
-
 interface MediaDetailModalProps {
   media: WatchmodeMedia;
   onClose: () => void;
@@ -203,7 +186,6 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
     .filter((s) => s.season_number > 0)
     .sort((a, b) => a.season_number - b.season_number);
   const runtimeMinutes = detailedMedia.runtime || detailedMedia.episode_run_time?.[0] || 0;
-  const releaseYear = (detailedMedia.release_date || detailedMedia.first_air_date || '').slice(0, 4);
   const safeExternalUrl = (raw?: string | null): string | null => {
     if (!raw) return null;
     try {
@@ -300,12 +282,6 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                         <span className="text-white/95 font-semibold">{contentRating}</span>
                       </>
                     )}
-                    {releaseYear && (
-                      <>
-                        <span aria-hidden="true" className="text-white/40">·</span>
-                        <span>{releaseYear}</span>
-                      </>
-                    )}
                     {runtimeMinutes > 0 && (
                       <>
                         <span aria-hidden="true" className="text-white/40">·</span>
@@ -350,7 +326,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                         <span>
                           {releaseAvailability.waitDateLabel && releaseAvailability.waitDateLabel !== 'TBA'
                             ? `Wait till ${releaseAvailability.waitDateLabel}`
-                            : 'Release date TBA'}
+                            : 'Not released yet'}
                         </span>
                       </button>
                     ) : (
@@ -437,12 +413,6 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                     <span className="text-white/95 font-semibold">{contentRating}</span>
                   </>
                 )}
-                {releaseYear && (
-                  <>
-                    <span aria-hidden="true" className="text-white/40">·</span>
-                    <span>{releaseYear}</span>
-                  </>
-                )}
                 {runtimeMinutes > 0 && (
                   <>
                     <span aria-hidden="true" className="text-white/40">·</span>
@@ -483,7 +453,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                     <span>
                       {releaseAvailability.waitDateLabel && releaseAvailability.waitDateLabel !== 'TBA'
                         ? `Wait till ${releaseAvailability.waitDateLabel}`
-                        : 'Release date TBA'}
+                        : 'Not released yet'}
                     </span>
                   </button>
                 ) : (
@@ -590,24 +560,6 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                     <span className="font-bold text-emerald-400 tabular-nums">{detailedMedia.critic_score}%</span>
                   </div>
                 )}
-                {releaseYear && (
-                  <div className="flex items-center justify-between">
-                    <span className="text-white/50">Released</span>
-                    <span className="font-semibold text-white">
-                      {formatRealReleaseDate(detailedMedia.release_date || detailedMedia.first_air_date)}
-                    </span>
-                  </div>
-                )}
-                {!isTV &&
-                  detailedMedia.digital_release_date &&
-                  detailedMedia.digital_release_date !== detailedMedia.release_date && (
-                    <div className="flex items-center justify-between">
-                      <span className="text-white/50">Digital</span>
-                      <span className="font-semibold text-white">
-                        {formatRealReleaseDate(detailedMedia.digital_release_date)}
-                      </span>
-                    </div>
-                  )}
                 {detailedMedia.networks && detailedMedia.networks.length > 0 && (
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-white/50">Network</span>
@@ -626,7 +578,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
               </div>
             </div>
 
-            {/* Watchmode Streaming Availability */}
+            {/* Streaming Availability (TMDB) */}
             {watchSources.length > 0 && (
               <div className="space-y-3">
                 <h3 className="text-xs font-medium text-white/60">Where to watch</h3>
@@ -769,9 +721,6 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                               <span className="text-[10px] text-white/45 shrink-0 tabular-nums">{ep.runtime}m</span>
                             ) : null}
                           </div>
-                          {ep.air_date && (
-                            <p className="text-[10px] text-white/40 tabular-nums">{ep.air_date}</p>
-                          )}
                           <p className="text-[11px] text-white/60 line-clamp-2 leading-snug">
                             {ep.overview || 'Click to play episode'}
                           </p>
@@ -890,7 +839,6 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                       </div>
                       <div className="p-2">
                         <h4 className="text-xs font-bold truncate text-white">{rec.title || rec.name}</h4>
-                        <p className="text-[10px] text-white/50 mt-0.5">{(rec.release_date || rec.first_air_date || '').slice(0, 4)}</p>
                       </div>
                     </button>
                   ))}

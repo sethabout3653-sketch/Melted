@@ -277,23 +277,6 @@ function streamMatchesProvider(stream: ResolvedMovieStream, providerId: string):
   return sp === pid || sp.startsWith(`${pid}-`) || pid.startsWith(`${sp}-`);
 }
 
-const RELEASE_MONTH_NAMES = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-];
-
-function formatRealReleaseDate(raw?: string | null): string {
-  const value = String(raw || '').trim();
-  if (!value) return '';
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
-  if (!match) return value;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  if (!year || month < 1 || month > 12 || day < 1 || day > 31) return value;
-  return `${RELEASE_MONTH_NAMES[month - 1]} ${day}, ${year}`;
-}
-
 function formatTime(seconds: number): string {
   if (!isFinite(seconds) || seconds < 0) return '0:00';
   const total = Math.floor(seconds);
@@ -1359,13 +1342,22 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     mode: 'auto',
   });
   const scanMode = scanState.key === currentMediaKey ? scanState.mode : 'auto';
+  const scanModeRef = useRef<'auto' | 'fallback'>(scanMode);
+  scanModeRef.current = scanMode;
   const setScanMode = (nextMode: 'auto' | 'fallback') =>
     setScanState({ key: currentMediaKey, mode: nextMode });
   const [searchElapsedSec, setSearchElapsedSec] = useState(0);
   const [streams, setStreams] = useState<ResolvedMovieStream[]>([]);
   const [currentStreamIndex, setCurrentStreamIndex] = useState(0);
   const [retryCount, setRetryCount] = useState(0);
+  const [manualServerReloadSeq, setManualServerReloadSeq] = useState(0);
+  const manualServerReloadSeqRef = useRef(0);
+  const handledManualReloadSeqRef = useRef(0);
+  const manualSelectedUrlRef = useRef<string | null>(null);
   const connectedProviderIdRef = useRef<string | null>(null);
+  const isScanActiveRef = useRef(false);
+  const awaitingNextStreamRef = useRef(false);
+  const failedStreamUrlsRef = useRef<Set<string>>(new Set());
 
   // Quality levels
   const [hlsLevels, setHlsLevels] = useState<Array<{ id: number; height: number; bitrate: number }>>([]);
@@ -1712,15 +1704,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   );
 
   const title = media.title || media.name || 'Untitled';
-  const rawReleaseDate =
-    (isTV ? enrichedMedia.first_air_date : enrichedMedia.release_date) ||
-    enrichedMedia.release_date ||
-    enrichedMedia.first_air_date ||
-    (isTV ? media.first_air_date : media.release_date) ||
-    media.release_date ||
-    media.first_air_date ||
-    '';
-  const realReleaseDateLabel = rawReleaseDate ? `Released ${formatRealReleaseDate(rawReleaseDate)}` : '';
   const currentStream = streams[currentStreamIndex];
 
   // ---------- Control visibility timer ----------
@@ -2001,6 +1984,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     if (pendingSeekTimeRef.current && pendingSeekTimeRef.current > 5) {
       return pendingSeekTimeRef.current;
     }
+    if (lastManualSeekRef.current && lastManualSeekRef.current.time > 5 && Date.now() - lastManualSeekRef.current.at < 30_000) {
+      return lastManualSeekRef.current.time;
+    }
     if (
       latestSnapshotRef.current &&
       latestSnapshotRef.current.episodeKey === activeEpisodeKey &&
@@ -2110,12 +2096,15 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     }
     setReleaseGate(null);
 
+    isScanActiveRef.current = true;
+    awaitingNextStreamRef.current = false;
     if (scanMode === 'auto') {
       streamsRef.current = [];
       setStreams([]);
       setCurrentStreamIndex(0);
       activePlaybackUrlRef.current = null;
       connectedProviderIdRef.current = null;
+      failedStreamUrlsRef.current.clear();
     }
     setHlsLevels([]);
     setDetectedHeight(null);
@@ -2219,6 +2208,22 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           }
           streamsRef.current = mergedNow;
           setStreams(mergedNow);
+          const manualPinned = manualSelectedUrlRef.current === activeUrl;
+          const activeFailed = !manualPinned && failedStreamUrlsRef.current.has(activeUrl);
+          if (awaitingNextStreamRef.current || activeFailed) {
+            const nextWorkingIdx = mergedNow.findIndex(
+              (s, idx) => idx !== existingIdx && s?.url && !failedStreamUrlsRef.current.has(s.url)
+            );
+            if (nextWorkingIdx >= 0) {
+              awaitingNextStreamRef.current = false;
+              activePlaybackUrlRef.current = null;
+              setConnectionPhase('player');
+              setStatusMessage('Starting your show…');
+              setCurrentStreamIndex(nextWorkingIdx);
+              harvestCaptions(incomingList);
+              return;
+            }
+          }
           const pinnedIdx = mergedNow.findIndex((s) => s.url === activeUrl);
           if (pinnedIdx >= 0) {
             setCurrentStreamIndex((prev) => (prev === pinnedIdx ? prev : pinnedIdx));
@@ -2711,17 +2716,84 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         }
       })
       .finally(() => {
+        isScanActiveRef.current = false;
         window.clearTimeout(fetchTimeout);
         window.clearInterval(elapsedInterval);
+        if (!cancelled && awaitingNextStreamRef.current) {
+          const unfailedIdx = streamsRef.current.findIndex(
+            (s) => s?.url && !failedStreamUrlsRef.current.has(s.url)
+          );
+          if (unfailedIdx >= 0) {
+            awaitingNextStreamRef.current = false;
+            activePlaybackUrlRef.current = null;
+            setCurrentStreamIndex(unfailedIdx);
+          } else if (scanMode === 'auto') {
+            awaitingNextStreamRef.current = false;
+            setScanMode('fallback');
+          } else if (!autoRefreshedRef.current) {
+            awaitingNextStreamRef.current = false;
+            autoRefreshedRef.current = true;
+            setRetryCount((c) => c + 1);
+          } else {
+            awaitingNextStreamRef.current = false;
+            setStatus('error');
+            setStatusMessage('None of our sources are responding right now. Please try again in a moment.');
+          }
+        }
       });
 
     return () => {
       cancelled = true;
+      isScanActiveRef.current = false;
       window.clearTimeout(fetchTimeout);
       window.clearInterval(elapsedInterval);
       abortCtrl.abort();
     };
   }, [media.id, isTV, season, episode, retryCount, scanMode]);
+
+  const selectServerAtIndex = useCallback(
+    (idx: number) => {
+      const list = streamsRef.current.length ? streamsRef.current : streams;
+      const targetStream = list[idx];
+      if (!targetStream) return;
+
+      const preserved = getPreservedResumeTime();
+      if (preserved && preserved > 5) {
+        pendingSeekTimeRef.current = preserved;
+        resumeTargetRef.current = preserved;
+        initialResumeHandled.current = false;
+      }
+
+      failedStreamUrlsRef.current.delete(targetStream.url);
+      awaitingNextStreamRef.current = false;
+      autoRefreshedRef.current = false;
+      isSeekingMainRef.current = false;
+      isScrubbingRef.current = false;
+      setIsScrubbing(false);
+      activePlaybackUrlRef.current = '';
+      hasStartedPlayingRef.current = false;
+      connectedProviderIdRef.current = targetStream.provider;
+      manualSelectedUrlRef.current = targetStream.url;
+
+      setServerAttempts((prev) =>
+        prev.map((item) =>
+          item.id === targetStream.provider ? { ...item, state: 'connecting' as const } : item
+        )
+      );
+      setConnectionPhase('player');
+      setStatus('loading');
+      setStatusMessage(`Connecting to ${formatNormalSourceName(targetStream)}…`);
+      setSwitchingServerLabel(null);
+      setCurrentStreamIndex(idx);
+      manualServerReloadSeqRef.current += 1;
+      setManualServerReloadSeq(manualServerReloadSeqRef.current);
+      setShowServersMenu(false);
+      try {
+        localStorage.setItem(`frosthub_manual_server_${media.id}`, targetStream.provider);
+      } catch {}
+    },
+    [streams, getPreservedResumeTime, media.id]
+  );
 
   // ---------- Mount and Play Active Stream URL (never tear down when SSE updates list with same URL) ----------
   const activeStreamUrl = streams[currentStreamIndex]?.url || '';
@@ -2737,7 +2809,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     let mediaRecoveries = 0;
     let networkRecoveries = 0;
 
-    if (activePlaybackUrlRef.current === stream.url && hasStartedPlayingRef.current) {
+    const isForcedReload = handledManualReloadSeqRef.current !== manualServerReloadSeqRef.current;
+    handledManualReloadSeqRef.current = manualServerReloadSeqRef.current;
+
+    if (!isForcedReload && activePlaybackUrlRef.current === stream.url && hasStartedPlayingRef.current) {
       return;
     }
 
@@ -2748,6 +2823,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       resumeTargetRef.current = preSwitchPosition;
       initialResumeHandled.current = false;
     }
+    // Clear recent manual-seek guard now that any switch/reconnect target is safely in pendingSeekTimeRef
+    lastManualSeekRef.current = null;
 
     activePlaybackUrlRef.current = stream.url;
 
@@ -2826,6 +2903,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       setServerAttempts((prev) =>
         prev.map((item) => (item.id === stream.provider ? { ...item, state: 'unavailable' } : item))
       );
+      failedStreamUrlsRef.current.add(stream.url);
       // Use the live ref list (closure `streams`/`currentStreamIndex` go stale
       // when SSE/job updates land mid-playback).
       const list = streamsRef.current.length ? streamsRef.current : streams;
@@ -2833,19 +2911,38 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         0,
         list.findIndex((s) => s.url === stream.url)
       );
-      const distinctNextIdx = list.findIndex((s, idx) => idx > curIdx && s.url !== stream.url);
-      const nextIdx = distinctNextIdx >= 0 ? distinctNextIdx : curIdx + 1;
-      if (nextIdx < list.length) {
+      const distinctNextIdx = list.findIndex(
+        (s, idx) => idx > curIdx && s.url !== stream.url && !failedStreamUrlsRef.current.has(s.url)
+      );
+      const anyUnfailedIdx =
+        distinctNextIdx >= 0
+          ? distinctNextIdx
+          : list.findIndex((s) => s.url !== stream.url && !failedStreamUrlsRef.current.has(s.url));
+      if (anyUnfailedIdx >= 0) {
+        awaitingNextStreamRef.current = false;
         const nextMsg = 'Switching to a faster source…';
-        console.info('[MovieServer] Switching to next server:', list[nextIdx]?.providerName, `(${list[nextIdx]?.provider})`);
+        console.info('[MovieServer] Switching to next server:', list[anyUnfailedIdx]?.providerName, `(${list[anyUnfailedIdx]?.provider})`);
         setStatusMessage('Starting your show…');
         if (!hasStartedPlayingRef.current) setStatus('loading');
         else setSwitchingServerLabel(nextMsg);
-        setCurrentStreamIndex(nextIdx);
-      } else if (scanMode === 'auto') {
+        setCurrentStreamIndex(anyUnfailedIdx);
+      } else if (isScanActiveRef.current) {
+        // Active server search is still running and more servers may connect any second —
+        // keep the SSE/provider scan alive and connect immediately when the next server arrives.
+        console.info('[MovieServer] Waiting for next server from active search…');
+        awaitingNextStreamRef.current = true;
+        if (!hasStartedPlayingRef.current) {
+          setStatus('loading');
+          setConnectionPhase('pstream');
+          setStatusMessage('Connecting to next available source…');
+        } else {
+          setSwitchingServerLabel('Finding another source…');
+        }
+      } else if (scanModeRef.current === 'auto') {
         // Every known server died (e.g. CF IP-blocked): expand the search
         // once instead of dead-ending on the first list.
         console.warn('[MovieServer] Primary servers exhausted — expanding to fallback scan');
+        awaitingNextStreamRef.current = false;
         hasStartedPlayingRef.current = false;
         setSwitchingServerLabel(null);
         setStatus('loading');
@@ -2856,6 +2953,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       } else if (!autoRefreshedRef.current) {
         // Signed URLs expire (esp. on edge): one fresh re-scan before giving up.
         console.warn('[MovieServer] Fallback servers exhausted — refreshing signed URLs');
+        awaitingNextStreamRef.current = false;
         autoRefreshedRef.current = true;
         hasStartedPlayingRef.current = false;
         setSwitchingServerLabel(null);
@@ -2865,6 +2963,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         setRetryCount((c) => c + 1);
       } else {
         console.warn('[MovieServer] All servers failed to respond.');
+        awaitingNextStreamRef.current = false;
         failoverExhausted = true;
         setSwitchingServerLabel(null);
         setStatus('error');
@@ -2873,6 +2972,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     };
 
+    let serverReloadAttempts = 0;
     const armStallTimer = (timeoutMs = 20000) => {
       if (stallTimer) clearTimeout(stallTimer);
       stallTimer = window.setTimeout(() => {
@@ -2882,6 +2982,21 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           return;
         }
         if (!streamStarted) {
+          if (serverReloadAttempts < 1) {
+            serverReloadAttempts += 1;
+            console.warn(`[MovieServer] Initial connection sluggish for ${stream.providerName} — auto-reloading stream...`);
+            try {
+              if (hlsRef.current) {
+                hlsRef.current.stopLoad();
+                hlsRef.current.startLoad(desiredResume && desiredResume > 5 ? desiredResume : -1);
+              } else {
+                video.load();
+                safelyPlayVideo();
+              }
+            } catch {}
+            armStallTimer(timeoutMs);
+            return;
+          }
           console.warn(`[MovieServer] Initial connection timed out (${Math.round(timeoutMs / 1000)}s) for`, stream.providerName);
           failoverToNext();
         }
@@ -2930,9 +3045,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       const cur = video.currentTime;
       const now = Date.now();
 
-      // Never abort an actively downloading/appending HLS fragment — killing a
-      // healthy segment fetch mid-flight is the #1 cause of scrubbing freezes.
-      if (hlsRef.current && now - lastHlsProgressAtRef.current < 2200 && !allowHardRecover) {
+      // Never abort an actively downloading/appending HLS fragment or MP4 range
+      // fetch — killing a healthy far-scrub download mid-flight causes severe lag.
+      if (now - lastHlsProgressAtRef.current < 4500) {
         return;
       }
 
@@ -2955,18 +3070,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         }
       }
 
-      // HLS recovery: gently restart load only when truly stalled at an unbuffered position
+      // HLS recovery: gently startLoad only when unbuffered & idle (never call
+      // speculative recoverMediaError() during a far seek — that wipes MSE!).
       if (hlsRef.current) {
-        if (allowHardRecover && !isTimeInBuffered(cur, 0.35)) {
-          lastHlsStartLoadAtRef.current = now;
-          try {
-            hlsRef.current.recoverMediaError();
-            hlsRef.current.startLoad(cur > 0 ? cur : -1);
-            if (!hasUserPausedRef.current) safelyPlayVideo();
-          } catch {}
-          return;
-        }
-        if (now - lastHlsStartLoadAtRef.current > 2400) {
+        if (!isTimeInBuffered(cur, 0.35) && now - lastHlsStartLoadAtRef.current > 4500) {
           lastHlsStartLoadAtRef.current = now;
           try {
             hlsRef.current.startLoad(cur > 0 ? cur : -1);
@@ -2976,9 +3083,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         return;
       }
 
-      // Progressive MP4 / native HLS seek recovery: nudge off a stuck keyframe
-      // or reload once at the exact target timestamp if completely wedged.
-      if (video.seeking && isFinite(cur)) {
+      // Progressive MP4 / native HLS seek recovery: only act after generous wait
+      // if network progress actually stalled completely.
+      if (video.seeking && isFinite(cur) && now - lastProgressAt > 7000) {
         const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : effectiveDurationRef.current;
         if (!allowHardRecover) {
           const nudge = dur > 0 && cur >= dur - 0.5 ? Math.max(0, cur - 0.12) : cur + 0.08;
@@ -2986,7 +3093,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             video.currentTime = nudge;
             if (!hasUserPausedRef.current) safelyPlayVideo();
           } catch {}
-        } else if (seekHardReloadedForAt !== lastSeekAtRef.current) {
+        } else if (seekHardReloadedForAt !== lastSeekAtRef.current && now - lastProgressAt > 12_000) {
           seekHardReloadedForAt = lastSeekAtRef.current;
           const resumeAt = Math.max(0, dur > 0 ? Math.min(dur - 0.2, cur) : cur);
           pendingSeekTimeRef.current = resumeAt;
@@ -2998,6 +3105,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           } catch {}
         }
       }
+    };
+
+    const onProgressNet = () => {
+      const now = Date.now();
+      lastProgressAt = now;
+      lastHlsProgressAtRef.current = now;
     };
 
     const onTimeUpdate = () => {
@@ -3016,6 +3129,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       isSeekingMainRef.current = true;
       lastSeekAtRef.current = seekStamp;
       lastProgressAt = seekStamp;
+      lastHlsProgressAtRef.current = seekStamp;
       clearSeekRecoveryTimers();
       syncEngineRef.current?.resetHistory();
 
@@ -3030,24 +3144,24 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         try { previewHlsRef.current.stopLoad(); } catch {}
       }
 
-      // Let HLS/browser fetch naturally first; only step in if truly stuck.
+      // Let HLS/browser fetch far segments/ranges undisturbed first; only nudge if truly wedged.
       seekRecoveryTimer = window.setTimeout(() => {
         if (cancelled || lastSeekAtRef.current !== seekStamp) return;
         if (video.seeking || video.readyState < 3) {
           tryUnstickSeekOrBuffer(false);
         }
-      }, 3200);
+      }, 5500);
       seekSecondaryTimer = window.setTimeout(() => {
         if (cancelled || lastSeekAtRef.current !== seekStamp) return;
         if (video.seeking || video.readyState < 3) {
           tryUnstickSeekOrBuffer(true);
         }
-      }, 6500);
+      }, 13_000);
       seekMaxResetTimer = window.setTimeout(() => {
         if (!cancelled && lastSeekAtRef.current === seekStamp) {
           isSeekingMainRef.current = false;
         }
-      }, 8500);
+      }, 16_000);
     };
     const onWaitingMain = () => {
       if (cancelled || isPrerollActiveRef.current) return;
@@ -3057,20 +3171,25 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           if (!cancelled && !video.paused && video.readyState < 3) {
             tryUnstickSeekOrBuffer(false);
           }
-        }, 2600);
+        }, 4200);
       }
     };
+    video.addEventListener('progress', onProgressNet);
     video.addEventListener('timeupdate', onTimeUpdate);
     video.addEventListener('seeking', onSeekingMain);
     video.addEventListener('waiting', onWaitingMain);
     video.addEventListener('stalled', onWaitingMain);
     const stallWatchdog = window.setInterval(() => {
       if (cancelled || !streamStarted || video.paused || video.ended) return;
-      if (video.seeking || isSeekingMainRef.current || Date.now() - lastSeekAtRef.current < 16_000) {
+      const now = Date.now();
+      if (video.seeking || isSeekingMainRef.current || now - lastSeekAtRef.current < 28_000) {
         return;
       }
-      const latestActivity = Math.max(lastProgressAt, lastHlsProgressAtRef.current);
-      if (Date.now() - latestActivity > 24_000 && video.readyState < 3) {
+      if (
+        now - lastProgressAt > 24_000 &&
+        video.readyState < 3 &&
+        (!hlsRef.current || now - lastHlsProgressAtRef.current > 18_000)
+      ) {
         console.warn('[MovieServer] Playback stalled >24s without active seek on', stream.providerName);
         failoverToNext();
       }
@@ -3079,9 +3198,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     let seekAttemptCount = 0;
     const tryApplyDesiredSeek = () => {
       if (cancelled) return;
-      if (lastManualSeekRef.current && Date.now() - lastManualSeekRef.current.at < 5000) {
+      if (
+        !pendingSeekTimeRef.current &&
+        lastManualSeekRef.current &&
+        Date.now() - lastManualSeekRef.current.at < 5000
+      ) {
         initialResumeHandled.current = true;
-        pendingSeekTimeRef.current = null;
         resumeTargetRef.current = null;
         return;
       }
@@ -3248,10 +3370,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           highBufferWatchdogPeriod: 2,
           nudgeMaxRetry: 12,
           nudgeOffset: 0.15,
-          fragLoadingTimeOut: 28000,
-          fragLoadingMaxRetry: 8,
+          fragLoadingTimeOut: 30000,
+          fragLoadingMaxRetry: 10,
           fragLoadingRetryDelay: 350,
-          fragLoadingMaxRetryTimeout: 20000,
+          fragLoadingMaxRetryTimeout: 25000,
           startPosition: desiredResume && desiredResume > 5 ? desiredResume : -1,
           // Allow large 1080p/4K manifests and segments to finish downloading before failing over.
           manifestLoadingTimeOut: 22000,
@@ -3265,7 +3387,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           subtitleDisplay: false,
         } as any);
         hlsRef.current = hls;
-        let firstFragExtended = false;
+        hls.on(Hls.Events.MANIFEST_LOADED, () => {
+          lastHlsProgressAtRef.current = Date.now();
+          lastProgressAt = Date.now();
+          if (!streamStarted) armStallTimer(20000);
+        });
         hls.on(Hls.Events.LEVEL_LOADED, () => {
           lastHlsProgressAtRef.current = Date.now();
           lastProgressAt = Date.now();
@@ -3273,10 +3399,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         });
         hls.on(Hls.Events.FRAG_LOADING, () => {
           lastHlsProgressAtRef.current = Date.now();
-          if (!streamStarted && !firstFragExtended) {
-            firstFragExtended = true;
-            armStallTimer(22000);
-          }
+          lastProgressAt = Date.now();
+          if (!streamStarted) armStallTimer(22000);
         });
         hls.on(Hls.Events.FRAG_LOADED, () => {
           lastHlsProgressAtRef.current = Date.now();
@@ -3325,8 +3449,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
         hls.on(Hls.Events.MANIFEST_PARSED, (_ev, data) => {
           if (cancelled) return;
-          // Server is alive and delivered the manifest; give it a fresh window to buffer the first segment.
-          if (!streamStarted) armStallTimer();
           if (!enforceEnglishAudioTracks(hls.audioTracks || [])) return;
           const seenHeights = new Set<number>();
           const levels = data.levels
@@ -3495,7 +3617,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
           if (
             data.type === Hls.ErrorTypes.NETWORK_ERROR &&
-            networkRecoveries < 8
+            networkRecoveries < 10
           ) {
             networkRecoveries += 1;
             const targetStart = recoverAt && recoverAt > 5 ? recoverAt : (desiredResume || -1);
@@ -3524,6 +3646,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       cancelled = true;
       clearSeekRecoveryTimers();
       window.clearInterval(stallWatchdog);
+      video.removeEventListener('progress', onProgressNet);
       video.removeEventListener('timeupdate', onTimeUpdate);
       video.removeEventListener('seeking', onSeekingMain);
       video.removeEventListener('waiting', onWaitingMain);
@@ -3556,7 +3679,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       video.removeEventListener('error', onNativeError);
       stopCurrentPlayback();
     };
-  }, [activeStreamUrl, retryCount, scanMode, media.id, isTV, season, episode, activeEpisodeKey, stopCurrentPlayback, getPreservedResumeTime]);
+  }, [activeStreamUrl, manualServerReloadSeq, media.id, isTV, season, episode, activeEpisodeKey, stopCurrentPlayback, getPreservedResumeTime]);
 
   // ---------- Load Selected Caption File ----------
   useEffect(() => {
@@ -4249,6 +4372,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
         if (totalDur > 0 && latestTarget >= 5) {
           lastSavedTime.current = latestTarget;
+          latestSnapshotRef.current = {
+            episodeKey: activeEpisodeKey,
+            currentTime: latestTarget,
+            duration: totalDur,
+            season,
+            episode,
+          };
           watchHistoryService.saveProgress(media, latestTarget, totalDur, isTV, season, episode, {
             forceImmediate: true,
           });
@@ -4472,6 +4602,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           previewSeekingRef.current ||
           isSeekingMainRef.current ||
           isScrubbingRef.current ||
+          Date.now() - lastSeekAtRef.current < 5000 ||
           (mainVid && (mainVid.seeking || mainVid.readyState < 3))
         ) {
           scheduleNextWarm(1200);
@@ -4744,11 +4875,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     if (!pv) return;
     // Never contend with the main video for network sockets or hardware decoders
-    // while scrubbing, seeking, buffering, or within 2.5s of a recent seek.
+    // while scrubbing, seeking, buffering, or within 5s of a recent seek.
     if (
       isScrubbingRef.current ||
       isSeekingMainRef.current ||
-      Date.now() - lastSeekAtRef.current < 2500 ||
+      Date.now() - lastSeekAtRef.current < 5000 ||
       (mainVideo && (mainVideo.seeking || mainVideo.readyState < 3))
     ) {
       if (hoverSeekTimerRef.current) {
@@ -4774,7 +4905,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         pv.readyState < 1 ||
         isScrubbingRef.current ||
         isSeekingMainRef.current ||
-        Date.now() - lastSeekAtRef.current < 2500 ||
+        Date.now() - lastSeekAtRef.current < 5000 ||
         (videoRef.current && (videoRef.current.seeking || videoRef.current.readyState < 3))
       ) {
         return;
@@ -5032,12 +5163,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             <div className="flex items-center gap-2 min-w-0">
               <h1 className="text-base sm:text-lg font-semibold text-white truncate drop-shadow">{title}</h1>
             </div>
-            {(isTV || realReleaseDateLabel) && (
+            {isTV && (
               <p className="text-xs sm:text-[13px] text-white/70 truncate max-w-[200px] sm:max-w-md">
-                {isTV ? `Season ${season}, Episode ${episode}` : ''}
-                {isTV && currentEpMeta?.name ? ` · ${currentEpMeta.name}` : ''}
-                {isTV && realReleaseDateLabel ? ' · ' : ''}
-                {realReleaseDateLabel}
+                {`Season ${season}, Episode ${episode}`}
+                {currentEpMeta?.name ? ` · ${currentEpMeta.name}` : ''}
               </p>
             )}
           </div>
@@ -5208,7 +5337,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             )}
             <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-black/75 to-black" />
 
-            <BlurFade className="relative z-10 w-full max-w-md">
+            <BlurFade className="relative z-10 w-full max-w-md pointer-events-auto">
               <div className="relative overflow-hidden rounded-3xl bg-neutral-950/75 border border-white/10 backdrop-blur-xl px-7 py-7 shadow-2xl flex flex-col items-center gap-5">
                 <ShineBorder borderWidth={1.5} duration={10} shineColor={['#38bdf8', '#60a5fa', '#e0f2fe']} />
                 <BorderBeam size={180} duration={6} />
@@ -5232,11 +5361,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   <p className="text-xs font-medium text-white/55 tracking-wide truncate max-w-xs mx-auto">
                     {isTV ? `${title} · Season ${season}, Episode ${episode}` : title}
                   </p>
-                  {realReleaseDateLabel && (
-                    <p className="text-[11px] font-medium text-white/45 tracking-wide">
-                      {realReleaseDateLabel}
-                    </p>
-                  )}
                   <h2 className="text-2xl sm:text-3xl font-semibold text-white tracking-tight">
                     {loadingCopy.headline}
                   </h2>
@@ -5256,6 +5380,39 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                     </p>
                   )}
                 </div>
+
+                {streams.length > 0 && (
+                  <div className="w-full pt-1 space-y-1.5 text-left" onClick={(e) => e.stopPropagation()}>
+                    <p className="text-[11px] font-medium text-white/50 text-center">
+                      Pick or return to a server anytime
+                    </p>
+                    <div className="max-h-36 overflow-y-auto overscroll-contain space-y-1 pr-1 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/20">
+                      {streams.map((s, idx) => {
+                        const isActive = idx === currentStreamIndex;
+                        return (
+                          <button
+                            key={`loading-srv-${s.provider}-${idx}`}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              selectServerAtIndex(idx);
+                            }}
+                            className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl text-xs transition-colors cursor-pointer ${
+                              isActive
+                                ? 'bg-white/15 text-white font-semibold'
+                                : 'bg-white/5 hover:bg-white/12 text-white/80 hover:text-white'
+                            }`}
+                          >
+                            <span className="truncate">{formatNormalSourceName(s)}</span>
+                            <span className="text-[10px] text-white/55 shrink-0 ml-2">
+                              {isActive ? 'Connecting' : 'Use'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {searchElapsedSec >= 8 && unavailableSourceCount > 0 && (
                   <p className="text-[11px] text-white/40">
@@ -5323,8 +5480,19 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
+                      const preserved = getPreservedResumeTime();
+                      if (preserved && preserved > 5) {
+                        pendingSeekTimeRef.current = preserved;
+                        resumeTargetRef.current = preserved;
+                        initialResumeHandled.current = false;
+                      }
+                      failedStreamUrlsRef.current.clear();
+                      autoRefreshedRef.current = false;
+                      manualSelectedUrlRef.current = null;
                       setScanMode('auto');
                       setRetryCount((c) => c + 1);
+                      manualServerReloadSeqRef.current += 1;
+                      setManualServerReloadSeq(manualServerReloadSeqRef.current);
                     }}
                     className="rounded-full bg-[var(--brand-blue)] hover:bg-[var(--brand-blue-hover)] px-6 h-11 text-sm font-semibold text-white shadow-lg"
                   >
@@ -5346,6 +5514,38 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   Go back
                 </Button>
               </div>
+              {!releaseGate?.unavailable && streams.length > 0 && (
+                <div className="w-full pt-1 space-y-2 text-left" onClick={(e) => e.stopPropagation()}>
+                  <p className="text-xs font-medium text-white/55 text-center">
+                    Or reconnect / switch to a source:
+                  </p>
+                  <div className="max-h-40 overflow-y-auto overscroll-contain space-y-1 pr-1 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/20">
+                    {streams.map((s, idx) => {
+                      const isActive = idx === currentStreamIndex;
+                      return (
+                        <button
+                          key={`err-srv-${s.provider}-${idx}`}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            selectServerAtIndex(idx);
+                          }}
+                          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition-colors cursor-pointer ${
+                            isActive
+                              ? 'bg-white/15 hover:bg-white/20 text-white font-semibold'
+                              : 'bg-white/5 hover:bg-white/12 text-white/85 hover:text-white'
+                          }`}
+                        >
+                          <span className="truncate">{formatNormalSourceName(s)}</span>
+                          <span className="text-[11px] text-sky-300 shrink-0 ml-2">
+                            {isActive ? 'Reconnect' : 'Switch'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </BlurFade>
           </div>
         )}
@@ -5738,8 +5938,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                           size="pill-sm"
                           onClick={() => {
                             setShowServersMenu(false);
+                            failedStreamUrlsRef.current.clear();
+                            autoRefreshedRef.current = false;
+                            manualSelectedUrlRef.current = null;
                             setScanMode('auto');
                             setRetryCount((c) => c + 1);
+                            manualServerReloadSeqRef.current += 1;
+                            setManualServerReloadSeq(manualServerReloadSeqRef.current);
                           }}
                           className="h-7 px-3 bg-white/10 hover:bg-white/20 border-white/10 text-white"
                         >
@@ -5757,19 +5962,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                               key={`${s.provider}-${idx}`}
                               type="button"
                               variant="ghost"
-                              onClick={() => {
-                                const preserved = getPreservedResumeTime();
-                                if (preserved && preserved > 5) {
-                                  pendingSeekTimeRef.current = preserved;
-                                  resumeTargetRef.current = preserved;
-                                  initialResumeHandled.current = false;
-                                }
-                                setCurrentStreamIndex(idx);
-                                setShowServersMenu(false);
-                                try {
-                                  localStorage.setItem(`frosthub_manual_server_${media.id}`, s.provider);
-                                } catch {}
-                              }}
+                              onClick={() => selectServerAtIndex(idx)}
                               className={`w-full h-auto justify-between px-3 py-2.5 rounded-xl font-normal ${
                                 isActive ? 'bg-white/12 text-white font-semibold hover:bg-white/15' : 'text-white/80 hover:bg-white/10 hover:text-white'
                               }`}

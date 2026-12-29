@@ -909,14 +909,32 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
   });
 
   app.get('/api/movie-server/proxy', async (req, res) => {
+    const abortCtrl = new AbortController();
+    const onReqClose = () => {
+      if (!res.writableEnded) {
+        abortCtrl.abort();
+      }
+    };
+    req.on('close', onReqClose);
+    res.on('close', onReqClose);
+
     try {
       const fullUrl = `${req.protocol}://${req.get('host') || 'localhost:3000'}${req.originalUrl}`;
       const webHeaders = new Headers();
       if (typeof req.headers.range === 'string') {
         webHeaders.set('range', req.headers.range);
       }
-      const webReq = new Request(fullUrl, { method: req.method, headers: webHeaders });
+      const webReq = new Request(fullUrl, {
+        method: req.method,
+        headers: webHeaders,
+        signal: abortCtrl.signal,
+      });
       const webRes = await handleMovieStreamProxy(webReq);
+
+      if (abortCtrl.signal.aborted || res.destroyed) {
+        webRes.body?.cancel().catch(() => {});
+        return;
+      }
 
       res.status(webRes.status);
       webRes.headers.forEach((value, key) => {
@@ -931,14 +949,21 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
         if (!res.headersSent) res.status(502).end();
         else res.end();
       });
-      res.on('close', () => {
+      res.once('close', () => {
         stream.destroy();
       });
       stream.pipe(res);
     } catch (err: any) {
+      if (abortCtrl.signal.aborted || err?.name === 'AbortError') {
+        if (!res.writableEnded) res.end();
+        return;
+      }
       if (!res.headersSent) {
         res.status(502).json({ error: err?.message || 'Movie proxy failed' });
       }
+    } finally {
+      req.off('close', onReqClose);
+      res.off('close', onReqClose);
     }
   });
 
