@@ -359,8 +359,8 @@ export function useGlobalChat({
       stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: 'user',
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
           frameRate: { ideal: 30, max: 60 },
         },
         audio: false,
@@ -368,11 +368,23 @@ export function useGlobalChat({
     } catch {
       try {
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user' },
+          video: {
+            facingMode: 'user',
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            frameRate: { ideal: 30, max: 60 },
+          },
           audio: false,
         });
       } catch {
-        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: 'user' },
+            audio: false,
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
       }
     }
     const track = stream.getVideoTracks()[0];
@@ -408,26 +420,28 @@ export function useGlobalChat({
     }
   }, []);
 
-  // Acquire mic with strict acoustic echo cancellation + close-device anti-feedback suppressor
-  // (Screen share audio is NEVER routed through this pipeline — stays full-range stereo.)
+  // Acquire mic with uncompressed 48kHz fullband audio (no heavy compression, no 7.2kHz lowpass, no polling loop)
+  // (Echo cancellation stays enabled so speakers don't loop back while voice remains natural and crisp.)
   const acquireCleanMicStream = useCallback(async (): Promise<{ raw: MediaStream; processed: MediaStream; cleanup: () => void }> => {
     let raw: MediaStream;
     try {
       raw = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
-          noiseSuppression: true,
-          // Avoid AGC boosting speaker bleed from nearby devices into a feedback howl
+          noiseSuppression: false,
           autoGainControl: false,
-          channelCount: 1,
-          sampleRate: 48000,
+          channelCount: { ideal: 2 },
+          sampleRate: { ideal: 48000 },
+          sampleSize: { ideal: 24 },
           advanced: [
             { googEchoCancellation: true } as any,
             { googDAEchoCancellation: true } as any,
-            { googNoiseSuppression: true } as any,
-            { googHighpassFilter: true } as any,
-            { googTypingNoiseDetection: true } as any,
+            { googNoiseSuppression: false } as any,
+            { googNoiseSuppression2: false } as any,
+            { googHighpassFilter: false } as any,
+            { googTypingNoiseDetection: false } as any,
             { googAutoGainControl: false } as any,
+            { googAutoGainControl2: false } as any,
           ],
         } as MediaTrackConstraints,
         video: false,
@@ -437,16 +451,17 @@ export function useGlobalChat({
         raw = await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: true,
-            noiseSuppression: true,
+            noiseSuppression: false,
             autoGainControl: false,
-            channelCount: 1,
+            channelCount: { ideal: 2 },
+            sampleRate: { ideal: 48000 },
           },
           video: false,
         });
       } catch {
         try {
           raw = await navigator.mediaDevices.getUserMedia({
-            audio: { echoCancellation: true, noiseSuppression: true },
+            audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false },
             video: false,
           });
         } catch {
@@ -455,124 +470,55 @@ export function useGlobalChat({
       }
     }
 
+    const rawTrack = raw.getAudioTracks()[0];
+    if (rawTrack && 'contentHint' in rawTrack) {
+      try { rawTrack.contentHint = 'music'; } catch {}
+    }
+
     try {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioCtx) {
         return { raw, processed: raw, cleanup: () => {} };
       }
 
-      const ctx: AudioContext = new AudioCtx();
+      const ctx: AudioContext = new AudioCtx({ sampleRate: 48000 });
       if (ctx.state === 'suspended') {
         ctx.resume().catch(() => {});
       }
 
       const source = ctx.createMediaStreamSource(raw);
 
-      // Cut low-end speaker/table rumble that triggers echo loops
+      // Gentle sub-bass rumble filter only (preserves full vocal body and crisp highs up to 24kHz)
       const highpass = ctx.createBiquadFilter();
       highpass.type = 'highpass';
-      highpass.frequency.value = 120;
-      highpass.Q.value = 0.7;
+      highpass.frequency.value = 50;
+      highpass.Q.value = 0.707;
 
-      // Cut piercing high-frequency acoustic feedback band (>7.2kHz)
-      const lowpass = ctx.createBiquadFilter();
-      lowpass.type = 'lowpass';
-      lowpass.frequency.value = 7200;
-      lowpass.Q.value = 0.7;
-
-      // Modest clean voice makeup gain (since AGC is off)
-      const makeupGain = ctx.createGain();
-      makeupGain.gain.value = 1.25;
-
-      // Hard safety limiter prevents loud feedback screeches/clipping from ever leaving the mic
+      // Transparent true-peak safety limiter at -1dB only (zero audible compression on normal speech)
       const limiter = ctx.createDynamicsCompressor();
-      limiter.threshold.value = -14;
-      limiter.knee.value = 6;
-      limiter.ratio.value = 12;
-      limiter.attack.value = 0.003;
-      limiter.release.value = 0.14;
-
-      // Adaptive anti-howl & close-device echo ducking gain
-      const gateGain = ctx.createGain();
-      gateGain.gain.value = 1.0;
-
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 512;
-      analyser.smoothingTimeConstant = 0.35;
+      limiter.threshold.value = -1;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.001;
+      limiter.release.value = 0.08;
 
       const dest = ctx.createMediaStreamDestination();
+      const rawChannels = rawTrack?.getSettings?.().channelCount;
+      dest.channelCount = typeof rawChannels === 'number' && rawChannels >= 2 ? 2 : 1;
 
       source.connect(highpass);
-      highpass.connect(lowpass);
-      lowpass.connect(analyser);
-      lowpass.connect(makeupGain);
-      makeupGain.connect(limiter);
-      limiter.connect(gateGain);
-      gateGain.connect(dest);
+      highpass.connect(limiter);
+      limiter.connect(dest);
 
-      const timeData = new Float32Array(analyser.fftSize);
-      const freqData = new Uint8Array(analyser.frequencyBinCount);
-      let howlHoldUntil = 0;
-
-      const timer = window.setInterval(() => {
-        if (ctx.state === 'suspended') {
-          ctx.resume().catch(() => {});
-          return;
-        }
-        analyser.getFloatTimeDomainData(timeData);
-        analyser.getByteFrequencyData(freqData);
-
-        let sumSq = 0;
-        for (let i = 0; i < timeData.length; i++) {
-          sumSq += timeData[i] * timeData[i];
-        }
-        const rms = Math.sqrt(sumSq / timeData.length);
-
-        // Detect narrowband acoustic feedback howl (one frequency bin drastically louder than average)
-        let maxBin = 0;
-        let sumBin = 0;
-        // Skip lowest DC/rumble bins (0..4)
-        const startBin = 4;
-        for (let i = startBin; i < freqData.length; i++) {
-          const v = freqData[i];
-          if (v > maxBin) maxBin = v;
-          sumBin += v;
-        }
-        const avgBin = sumBin / Math.max(1, freqData.length - startBin);
-        const now = Date.now();
-        const isHowlSpike = maxBin > 165 && avgBin > 4 && maxBin / avgBin > 9.5 && rms > 0.035;
-
-        if (isHowlSpike) {
-          howlHoldUntil = now + 450;
-        }
-
-        const remoteSpeaking = remoteSpeakingAnyRef.current;
-        let targetGain = 1.0;
-
-        if (now < howlHoldUntil) {
-          // Immediately choke out any screeching feedback loop
-          targetGain = 0.015;
-        } else if (remoteSpeaking && rms < 0.055) {
-          // Smoothly duck quiet nearby-speaker bleed when another device is speaking
-          targetGain = 0.06;
-        } else if (rms < 0.008) {
-          // Soft noise floor gate so idle mics stay silent
-          targetGain = 0.15;
-        }
-
-        const tau = targetGain < gateGain.gain.value ? 0.012 : 0.045;
-        gateGain.gain.setTargetAtTime(targetGain, ctx.currentTime, tau);
-      }, 40);
+      const processedTrack = dest.stream.getAudioTracks()[0];
+      if (processedTrack && 'contentHint' in processedTrack) {
+        try { processedTrack.contentHint = 'music'; } catch {}
+      }
 
       const cleanup = () => {
-        clearInterval(timer);
         try { source.disconnect(); } catch {}
         try { highpass.disconnect(); } catch {}
-        try { lowpass.disconnect(); } catch {}
-        try { analyser.disconnect(); } catch {}
-        try { makeupGain.disconnect(); } catch {}
         try { limiter.disconnect(); } catch {}
-        try { gateGain.disconnect(); } catch {}
         if (ctx.state !== 'closed') {
           ctx.close().catch(() => {});
         }
@@ -886,7 +832,7 @@ export function useGlobalChat({
       };
 
       checkSpeech();
-      timerId = window.setInterval(checkSpeech, 25);
+      timerId = window.setInterval(checkSpeech, 65);
     } catch (err) {
       console.warn('[useGlobalChat] VAD setup warning:', err);
     }
@@ -1191,16 +1137,17 @@ export function useGlobalChat({
           try {
             stream = await navigator.mediaDevices.getDisplayMedia({
               video: {
-                width: { ideal: 1920, max: 1920 },
-                height: { ideal: 1080, max: 1080 },
-                frameRate: { ideal: 60, min: 30, max: 60 },
+                width: { ideal: 1920 },
+                height: { ideal: 1080 },
+                frameRate: { ideal: 60, max: 60 },
               },
               audio: {
                 echoCancellation: false,
                 noiseSuppression: false,
                 autoGainControl: false,
-                channelCount: 2,
-                sampleRate: 48000,
+                channelCount: { ideal: 2 },
+                sampleRate: { ideal: 48000 },
+                sampleSize: { ideal: 24 },
               } as any,
               systemAudio: 'include',
               surfaceSwitching: 'include',

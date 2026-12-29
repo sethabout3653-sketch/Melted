@@ -1,5 +1,5 @@
-// Full Watchmode API client service (via server-side /api/watchmode/* proxy).
-// Keeps WATCHMODE_API_KEY strictly on the server (sent via X-API-Key header to Watchmode).
+// Client catalog service powered by TMDB (via server-side /api/tmdb/* proxy).
+// Preserves Watchmode CDN artwork proxy (/api/watchmode/artwork & /api/watchmode/logo).
 
 export interface WatchmodeSource {
   source_id: number;
@@ -90,7 +90,7 @@ export interface CastMember {
 }
 
 export class WatchmodeNotConfiguredError extends Error {
-  constructor(message = 'Watchmode API key is not configured. Set WATCHMODE_API_KEY in Settings -> Secrets.') {
+  constructor(message = 'TMDB API key is not configured on the server.') {
     super(message);
     this.name = 'WatchmodeNotConfiguredError';
   }
@@ -458,7 +458,7 @@ async function apiGet<T>(path: string): Promise<T> {
   const p = (async (): Promise<T> => {
     const resp = await fetch(path, { headers: { Accept: 'application/json' } });
     if (resp.status === 503) {
-      let msg = 'Watchmode API key is not configured. Set WATCHMODE_API_KEY in Settings -> Secrets.';
+      let msg = 'TMDB API key is not configured on the server.';
       try {
         const body = await resp.json();
         if (body?.error) msg = String(body.error);
@@ -466,7 +466,7 @@ async function apiGet<T>(path: string): Promise<T> {
       throw new WatchmodeNotConfiguredError(msg);
     }
     if (!resp.ok) {
-      let msg = `Watchmode request failed (${resp.status})`;
+      let msg = `TMDB request failed (${resp.status})`;
       try {
         const body = await resp.json();
         if (body?.error) msg = String(body.error);
@@ -729,7 +729,7 @@ function collectAllCachedClientMedia(): WatchmodeMedia[] {
 export const watchmodeService = {
   getWatchmodeStatus: async (): Promise<{ configured: boolean }> => {
     try {
-      return await apiGet<{ configured: boolean }>('/api/watchmode/status');
+      return await apiGet<{ configured: boolean }>('/api/tmdb/status');
     } catch {
       return { configured: false };
     }
@@ -917,7 +917,7 @@ export const watchmodeService = {
     const types = mediaType === 'tv' ? 'tv' : mediaType === 'movie' ? 'movies' : 'all';
     const limit = getCatalogPageLimit();
     const data = await apiGet<{ titles: WatchmodeMedia[]; page: number; total_pages: number; total_results?: number }>(
-      `/api/watchmode/list?types=${encodeURIComponent(types)}&sort_by=popularity_desc&page=${page}&limit=${limit}`
+      `/api/tmdb/list?types=${encodeURIComponent(types)}&sort_by=popularity_desc&page=${page}&limit=${limit}`
     );
     const items = Array.isArray(data.titles) ? applyCachedArtwork(data.titles) : [];
     const hasMore = (data.page || page) < (data.total_pages || 1);
@@ -932,7 +932,7 @@ export const watchmodeService = {
 
     const limit = getCatalogPageLimit();
     const data = await apiGet<{ titles: WatchmodeMedia[]; page: number; total_pages: number; total_results?: number }>(
-      `/api/watchmode/list?types=movies&sort_by=popularity_desc&page=${page}&limit=${limit}`
+      `/api/tmdb/list?types=movies&sort_by=popularity_desc&page=${page}&limit=${limit}`
     );
     const items = Array.isArray(data.titles) ? applyCachedArtwork(data.titles) : [];
     const hasMore = (data.page || page) < (data.total_pages || 1);
@@ -947,7 +947,7 @@ export const watchmodeService = {
 
     const limit = getCatalogPageLimit();
     const data = await apiGet<{ titles: WatchmodeMedia[]; page: number; total_pages: number; total_results?: number }>(
-      `/api/watchmode/list?types=tv&sort_by=popularity_desc&page=${page}&limit=${limit}`
+      `/api/tmdb/list?types=tv&sort_by=popularity_desc&page=${page}&limit=${limit}`
     );
     const items = Array.isArray(data.titles) ? applyCachedArtwork(data.titles) : [];
     const hasMore = (data.page || page) < (data.total_pages || 1);
@@ -962,7 +962,7 @@ export const watchmodeService = {
 
     const limit = getCatalogPageLimit();
     const data = await apiGet<{ titles: WatchmodeMedia[]; page: number; total_pages: number; total_results?: number }>(
-      `/api/watchmode/list?types=all&sort_by=relevance_desc&page=${page}&limit=${limit}`
+      `/api/tmdb/list?types=all&sort_by=relevance_desc&page=${page}&limit=${limit}`
     );
     const items = Array.isArray(data.titles) ? applyCachedArtwork(data.titles) : [];
     const hasMore = (data.page || page) < (data.total_pages || 1);
@@ -973,7 +973,7 @@ export const watchmodeService = {
   getReleases: async (types: 'all' | 'movie' | 'tv' = 'all', sourceIds?: string, limit = 48): Promise<WatchmodeMedia[]> => {
     const qs = new URLSearchParams({ types, limit: String(limit) });
     if (sourceIds) qs.set('source_ids', sourceIds);
-    const data = await apiGet<{ releases: WatchmodeMedia[] }>(`/api/watchmode/releases?${qs.toString()}`);
+    const data = await apiGet<{ releases: WatchmodeMedia[] }>(`/api/tmdb/releases?${qs.toString()}`);
     const items = Array.isArray(data.releases) ? applyCachedArtwork(data.releases) : [];
     saveArtworkForItems(items);
     return items;
@@ -991,7 +991,7 @@ export const watchmodeService = {
 
     const limit = getCatalogPageLimit();
     const data = await apiGet<{ titles: WatchmodeMedia[]; page: number; total_pages: number; total_results?: number }>(
-      `/api/watchmode/list?types=${mediaType}&genres=${encodeURIComponent(String(genreId))}&sort_by=popularity_desc&page=${page}&limit=${limit}`
+      `/api/tmdb/list?types=${mediaType}&genres=${encodeURIComponent(String(genreId))}&sort_by=popularity_desc&page=${page}&limit=${limit}`
     );
     const items = Array.isArray(data.titles) ? applyCachedArtwork(data.titles) : [];
     const hasMore = (data.page || page) < (data.total_pages || 1);
@@ -1023,7 +1023,7 @@ export const watchmodeService = {
     if (genreId !== null && genreId !== undefined) qs.set('genres', String(genreId));
 
     const data = await apiGet<{ titles: WatchmodeMedia[]; page: number; total_pages: number; total_results?: number }>(
-      `/api/watchmode/list?${qs.toString()}`
+      `/api/tmdb/list?${qs.toString()}`
     );
     const items = Array.isArray(data.titles) ? applyCachedArtwork(data.titles) : [];
     const hasMore = (data.page || page) < (data.total_pages || 1);
@@ -1053,7 +1053,7 @@ export const watchmodeService = {
     if (genreId !== null && genreId !== undefined) qs.set('genres', String(genreId));
 
     const data = await apiGet<{ titles: WatchmodeMedia[]; page: number; total_pages: number; total_results?: number }>(
-      `/api/watchmode/list?${qs.toString()}`
+      `/api/tmdb/list?${qs.toString()}`
     );
     const items = Array.isArray(data.titles) ? applyCachedArtwork(data.titles) : [];
     const hasMore = (data.page || page) < (data.total_pages || 1);
@@ -1078,7 +1078,7 @@ export const watchmodeService = {
     const cacheKey = `${typeParam}:${page}:${clean.toLowerCase()}`;
     const hit = searchMemCache.get(cacheKey) || readSearchFromStorage(cacheKey);
     const qs = new URLSearchParams({ q: clean, type: typeParam, page: String(page) });
-    const reqUrl = `/api/watchmode/search?${qs.toString()}`;
+    const reqUrl = `/api/tmdb/search?${qs.toString()}`;
 
     if (hit) {
       if (Date.now() - hit.at > SEARCH_TTL_MS) {
@@ -1105,7 +1105,7 @@ export const watchmodeService = {
     if (!cleanId) return null;
     const cacheKey = `movie:${cleanId}`;
     const hit = detailMemCache.get(cacheKey) || readDetailFromStorage(cacheKey);
-    const reqUrl = `/api/watchmode/details/${encodeURIComponent(cleanId)}?type=movie&include_sources=1${getWmIdQuery(cleanId)}`;
+    const reqUrl = `/api/tmdb/details/${encodeURIComponent(cleanId)}?type=movie&include_sources=1${getWmIdQuery(cleanId)}`;
     if (hit) {
       if (Date.now() - hit.at > DETAIL_TTL_MS) {
         void apiGet<WatchmodeMedia>(reqUrl).then((data) => { if (data) saveDetailEntry(cacheKey, data); }).catch(() => {});
@@ -1131,7 +1131,7 @@ export const watchmodeService = {
     if (!cleanId) return null;
     const cacheKey = `tv:${cleanId}`;
     const hit = detailMemCache.get(cacheKey) || readDetailFromStorage(cacheKey);
-    const reqUrl = `/api/watchmode/details/${encodeURIComponent(cleanId)}?type=tv&include_sources=1${getWmIdQuery(cleanId)}`;
+    const reqUrl = `/api/tmdb/details/${encodeURIComponent(cleanId)}?type=tv&include_sources=1${getWmIdQuery(cleanId)}`;
     if (hit) {
       if (Date.now() - hit.at > DETAIL_TTL_MS) {
         void apiGet<WatchmodeMedia>(reqUrl).then((data) => { if (data) saveDetailEntry(cacheKey, data); }).catch(() => {});
@@ -1161,13 +1161,13 @@ export const watchmodeService = {
     if (!cleanId) return [];
     const hint = resolveMediaTypeHint(cleanId, mediaType) || mediaType;
     const data = await apiGet<{ sources: WatchmodeSource[] }>(
-      `/api/watchmode/title/${encodeURIComponent(cleanId)}/sources?type=${hint}&regions=${encodeURIComponent(regions)}${getWmIdQuery(cleanId)}`
+      `/api/tmdb/title/${encodeURIComponent(cleanId)}/sources?type=${hint}&regions=${encodeURIComponent(regions)}${getWmIdQuery(cleanId)}`
     );
     return Array.isArray(data.sources) ? data.sources : [];
   },
 
   getWatchmodeSources: async (regions = 'US') => {
-    const data = await apiGet<{ sources: any[] }>(`/api/watchmode/sources?regions=${encodeURIComponent(regions)}`);
+    const data = await apiGet<{ sources: any[] }>(`/api/tmdb/sources?regions=${encodeURIComponent(regions)}`);
     return Array.isArray(data.sources) ? data.sources : [];
   },
 
@@ -1182,7 +1182,7 @@ export const watchmodeService = {
 
     try {
       const data = await apiGet<{ episodes: WatchmodeEpisode[] }>(
-        `/api/watchmode/title/${encodeURIComponent(cleanId)}/episodes?type=tv&season=${encodeURIComponent(String(seasonNumber))}${getWmIdQuery(cleanId)}`
+        `/api/tmdb/title/${encodeURIComponent(cleanId)}/episodes?type=tv&season=${encodeURIComponent(String(seasonNumber))}${getWmIdQuery(cleanId)}`
       );
       const episodes = Array.isArray(data.episodes) ? data.episodes : [];
       seasonMemCache.set(cacheKey, { at: Date.now(), episodes });
@@ -1195,7 +1195,7 @@ export const watchmodeService = {
 
   getGenres: async (_mediaType: 'movie' | 'tv' = 'movie') => {
     try {
-      return await apiGet<{ genres: { id: number; name: string }[] }>('/api/watchmode/genres');
+      return await apiGet<{ genres: { id: number; name: string }[] }>('/api/tmdb/genres');
     } catch {
       return {
         genres: [
@@ -1227,7 +1227,7 @@ export const watchmodeService = {
 
     try {
       const data = await apiGet<{ cast: CastMember[] }>(
-        `/api/watchmode/title/${encodeURIComponent(cleanId)}/cast-crew?type=${mediaType}${getWmIdQuery(cleanId)}`
+        `/api/tmdb/title/${encodeURIComponent(cleanId)}/cast-crew?type=${mediaType}${getWmIdQuery(cleanId)}`
       );
       const cast = Array.isArray(data.cast) ? data.cast : [];
       castMemCache.set(cacheKey, { at: Date.now(), cast });
@@ -1247,7 +1247,7 @@ export const watchmodeService = {
     if (hit && Date.now() - hit.at < DETAIL_TTL_MS) return hit.items;
     try {
       const data = await apiGet<{ results: WatchmodeMedia[] }>(
-        `/api/watchmode/title/${encodeURIComponent(cleanId)}/similar?type=${mediaType}&limit=10${getWmIdQuery(cleanId)}`
+        `/api/tmdb/title/${encodeURIComponent(cleanId)}/similar?type=${mediaType}&limit=10${getWmIdQuery(cleanId)}`
       );
       const items = Array.isArray(data.results) ? applyCachedArtwork(data.results) : [];
       rememberWmIds(items);
@@ -1307,129 +1307,16 @@ export interface TitleReleaseAvailability {
   reason: 'unreleased' | 'no_digital_sources' | null;
 }
 
-function getLocalTodayIso(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-}
-
-function parseIsoUtcMs(iso: string): number | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
-  if (!m) return null;
-  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-}
-
-function formatPrettyReleaseDate(iso: string): string {
-  const ms = parseIsoUtcMs(iso);
-  if (ms === null) return iso;
-  try {
-    return new Intl.DateTimeFormat('en-US', {
-      month: 'long',
-      day: 'numeric',
-      year: 'numeric',
-      timeZone: 'UTC',
-    }).format(new Date(ms));
-  } catch {
-    return iso;
-  }
-}
-
-function addDaysIso(iso: string, days: number): string {
-  const ms = parseIsoUtcMs(iso);
-  if (ms === null) return iso;
-  return new Date(ms + days * 86_400_000).toISOString().slice(0, 10);
-}
-
 export function getTitleReleaseAvailability(
-  media: WatchmodeMedia | null | undefined,
-  explicitSources?: WatchmodeSource[]
+  _media: WatchmodeMedia | null | undefined,
+  _explicitSources?: WatchmodeSource[]
 ): TitleReleaseAvailability {
-  const available: TitleReleaseAvailability = {
+  return {
     unavailable: false,
     waitDateLabel: '',
     message: '',
     subMessage: '',
     reason: null,
   };
-  if (!media) return available;
-
-  const todayIso = getLocalTodayIso();
-  const isTV =
-    media.media_type === 'tv' ||
-    (media.media_type !== 'movie' && (!!media.first_air_date || (!media.title && !!media.name)));
-
-  const sources = explicitSources !== undefined ? explicitSources : media.sources;
-  const sourcesResolved = Array.isArray(sources);
-  const sourceCount = sourcesResolved ? sources.length : -1;
-
-  const rawPrimaryDate = (isTV ? media.first_air_date : media.release_date) || media.theatrical_release_date || '';
-  const releaseIso = /^\d{4}-\d{2}-\d{2}/.test(rawPrimaryDate) ? rawPrimaryDate.slice(0, 10) : '';
-  const digitalIso =
-    media.digital_release_date && /^\d{4}-\d{2}-\d{2}/.test(media.digital_release_date)
-      ? media.digital_release_date.slice(0, 10)
-      : '';
-
-  // Already streaming or available to rent/buy on Watchmode (e.g. Prime Video, Fandango, Apple TV, Disney+)
-  if (sourceCount > 0 && (!releaseIso || releaseIso <= todayIso)) {
-    return available;
-  }
-  if (sourceCount > 0) {
-    return available;
-  }
-
-  // 1. Not released yet in theaters / broadcast (future release_date or first_air_date)
-  if (releaseIso && releaseIso > todayIso) {
-    const isSyntheticYearOnly = releaseIso.endsWith('-01-01') && !media.overview && !sourcesResolved;
-    const waitDateLabel = isSyntheticYearOnly ? releaseIso.slice(0, 4) : formatPrettyReleaseDate(releaseIso);
-    return {
-      unavailable: true,
-      waitDateLabel,
-      message: `This title isn't released yet, wait till ${waitDateLabel}`,
-      subMessage: isTV ? 'Upcoming series premiere.' : 'Upcoming release — not yet available in theaters or streaming.',
-      reason: 'unreleased',
-    };
-  }
-
-  // 2. Digital VOD release date is explicitly scheduled in the future
-  if (digitalIso && digitalIso > todayIso) {
-    const waitDateLabel = formatPrettyReleaseDate(digitalIso);
-    return {
-      unavailable: true,
-      waitDateLabel,
-      message: `This title isn't released yet, wait till ${waitDateLabel}`,
-      subMessage: 'Digital release on services like Prime Video and Fandango has not arrived yet.',
-      reason: 'no_digital_sources',
-    };
-  }
-
-  // 3. Confirmed zero Watchmode sources (not on Prime Video, Fandango, Apple TV, Disney+, etc.)
-  // Applies to recent theatrical releases (within 180 days) or unscheduled titles with zero sources.
-  if (sourcesResolved && sourceCount === 0) {
-    const todayMs = parseIsoUtcMs(todayIso) ?? Date.now();
-    const relMs = releaseIso ? parseIsoUtcMs(releaseIso) : null;
-    const daysSinceRelease = relMs !== null ? Math.floor((todayMs - relMs) / 86_400_000) : null;
-
-    if (relMs === null) {
-      return {
-        unavailable: true,
-        waitDateLabel: 'TBA',
-        message: "This title isn't released yet, wait till a release date is announced",
-        subMessage: 'Not yet available on Prime Video, Fandango, or any streaming service.',
-        reason: 'unreleased',
-      };
-    }
-
-    if (daysSinceRelease !== null && daysSinceRelease >= 0 && daysSinceRelease <= 180) {
-      const realReleaseLabel = formatPrettyReleaseDate(releaseIso);
-      return {
-        unavailable: true,
-        waitDateLabel: realReleaseLabel,
-        message: `Not available to stream yet — released ${realReleaseLabel}`,
-        subMessage: 'Not yet available on streaming or digital stores like Prime Video or Fandango.',
-        reason: 'no_digital_sources',
-      };
-    }
-  }
-
-  return available;
 }
 

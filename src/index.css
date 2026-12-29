@@ -1665,16 +1665,28 @@ html.mobile-mode body {
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
   -webkit-text-size-adjust: 100%;
+  overflow: hidden;
+  width: 100%;
 }
 
 html.mobile-mode * {
   -webkit-tap-highlight-color: transparent;
 }
 
+html.mobile-mode input,
+html.mobile-mode textarea,
+html.mobile-mode select,
+html.mobile-mode [contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+  touch-action: manipulation;
+}
+
 html.mobile-mode .overflow-y-auto,
 html.mobile-mode .overflow-x-auto {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
 }
 
 html.mobile-mode button,

@@ -129,7 +129,7 @@ type NavPage =
 interface MusicViewProps {
   isActive: boolean;
   onReturnToMusic?: () => void;
-  onActiveTrackChange?: (track: { title: string; artist: string } | null) => void;
+  onActiveTrackChange?: (track: { title: string; artist: string; cover?: string | null } | null) => void;
   requestedSection?: { section: 'discover' | 'library'; nonce: number } | null;
   onSectionChange?: (
     section: 'discover' | 'library' | 'album' | 'artist' | 'search',
@@ -398,8 +398,12 @@ export const MusicView: React.FC<MusicViewProps> = ({
   const linePointerDownRef = useRef<{ x: number; y: number; time: number } | null>(null);
 
   useEffect(() => {
-    onActiveTrackChange?.(currentTrack ? { title: currentTrack.title, artist: currentTrack.artist } : null);
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, onActiveTrackChange]);
+    onActiveTrackChange?.(
+      currentTrack
+        ? { title: currentTrack.title, artist: currentTrack.artist, cover: currentTrack.cover }
+        : null
+    );
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.cover, onActiveTrackChange]);
 
   // Guarantee complete audio/stream teardown whenever the Music window closes/unmounts
   useEffect(() => {

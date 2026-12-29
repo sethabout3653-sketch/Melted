@@ -20,7 +20,7 @@ type MobileNavEntry = (typeof APP_ENTRIES)[number];
 interface ActiveMusicTrackSummary {
   title: string;
   artist?: string;
-  cover?: string;
+  cover?: string | null;
 }
 
 interface MobileShellProps {
@@ -105,9 +105,9 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   };
 
   return (
-    <div className="relative flex flex-col h-[100dvh] w-screen overflow-hidden bg-[var(--background)] text-[var(--foreground)] select-none">
+    <div className="relative flex flex-col h-full h-[100dvh] max-h-[100dvh] w-full overflow-hidden bg-[var(--background)] text-[var(--foreground)]">
       {/* Slim Native Mobile Top Bar */}
-      <header className="shrink-0 z-30 flex items-center justify-between gap-2 px-3.5 pt-[max(0.4rem,env(safe-area-inset-top))] pb-2 min-h-[52px] border-b border-[var(--border)] bg-[var(--background)]/92 backdrop-blur-xl">
+      <header className="shrink-0 relative z-40 flex items-center justify-between gap-2 px-3.5 pt-[max(0.4rem,env(safe-area-inset-top))] pb-2 min-h-[52px] border-b border-[var(--border)] bg-[var(--background)]/95 backdrop-blur-xl select-none">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="w-8 h-8 rounded-full bg-[var(--brand-blue)]/14 text-[var(--brand-blue)] flex items-center justify-center shrink-0">
             <currentMeta.icon className="w-4 h-4" />
@@ -151,20 +151,17 @@ export const MobileShell: React.FC<MobileShellProps> = ({
         </div>
       </header>
 
-      {/* Edge-to-Edge Fullscreen Mobile Content Area */}
-      <div className="relative flex-1 min-h-0 w-full overflow-hidden">
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={currentTab}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-            className="absolute inset-0 w-full h-full overflow-hidden"
-          >
-            {renderContent(currentTab)}
-          </motion.div>
-        </AnimatePresence>
+      {/* Edge-to-Edge Fullscreen Mobile Content Area (isolated stacking so inner z-indexes never block nav chrome) */}
+      <div className="relative isolate z-0 flex-1 min-h-0 w-full h-full overflow-hidden">
+        <motion.div
+          key={currentTab}
+          initial={{ opacity: 0.72, y: 6, scale: 0.992 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+          className="relative w-full h-full overflow-hidden"
+        >
+          {renderContent(currentTab)}
+        </motion.div>
       </div>
 
       {/* Slim Floating Now-Playing Pill (when listening outside Music tab) */}
@@ -178,7 +175,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
             exit={{ opacity: 0, y: 10 }}
             transition={snappySpring}
             onClick={() => handleSelect('music')}
-            className="shrink-0 mx-3 mb-2 flex items-center gap-3 px-3 py-2 rounded-2xl border border-[var(--border)] bg-[var(--card)]/95 backdrop-blur-xl shadow-lg text-left cursor-pointer active:scale-[0.98] touch-manipulation"
+            className="shrink-0 relative z-40 mx-3 mb-2 flex items-center gap-3 px-3 py-2 rounded-2xl border border-[var(--border)] bg-[var(--card)]/95 backdrop-blur-xl shadow-lg text-left cursor-pointer active:scale-[0.98] touch-manipulation select-none"
           >
             {activeMusicTrack.cover ? (
               <img
@@ -205,7 +202,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
       {/* Native Floating Circular Mobile Bottom Dock */}
       <nav
         aria-label="Mobile app dock"
-        className="shrink-0 z-40 mx-3 mb-[max(0.6rem,env(safe-area-inset-bottom))] mt-1 rounded-[9999px] border border-black/[0.08] dark:border-white/[0.11] ring-1 ring-inset ring-white/55 dark:ring-white/[0.06] bg-neutral-100/94 dark:bg-[#171718]/94 backdrop-blur-2xl shadow-[0_14px_34px_-6px_rgba(0,0,0,0.34)] px-2.5 py-1.5"
+        className="shrink-0 relative z-50 mx-3 mb-[max(0.6rem,env(safe-area-inset-bottom))] mt-1 rounded-[9999px] border border-black/[0.08] dark:border-white/[0.11] ring-1 ring-inset ring-white/55 dark:ring-white/[0.06] bg-neutral-100/95 dark:bg-[#171718]/95 backdrop-blur-2xl shadow-[0_14px_34px_-6px_rgba(0,0,0,0.34)] px-2.5 py-1.5 select-none pointer-events-auto"
       >
         <div
           className="grid items-center gap-1"
@@ -228,14 +225,17 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                     : 'text-[var(--muted-foreground)]'
                 }`}
               >
-                <span
-                  className={`relative flex items-center justify-center w-9 h-9 rounded-full transition-colors ${
-                    active ? 'bg-[var(--brand-blue)]/16 shadow-sm' : ''
-                  }`}
-                >
-                  <Icon className="w-[18px] h-[18px]" />
+                <span className="relative flex items-center justify-center w-9 h-9 rounded-full">
+                  {active && (
+                    <motion.span
+                      layoutId="mobile-dock-active-indicator"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                      className="absolute inset-0 rounded-full bg-[var(--brand-blue)]/16 shadow-sm"
+                    />
+                  )}
+                  <Icon className="relative z-10 w-[18px] h-[18px]" />
                   {item.id === 'chat' && onlineCount > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[var(--brand-blue)] text-white text-[9.5px] font-bold flex items-center justify-center tabular-nums">
+                    <span className="absolute -top-0.5 -right-0.5 z-20 min-w-[16px] h-4 px-1 rounded-full bg-[var(--brand-blue)] text-white text-[9.5px] font-bold flex items-center justify-center tabular-nums">
                       {onlineCount > 99 ? '99+' : onlineCount}
                     </span>
                   )}
@@ -285,7 +285,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               exit={{ opacity: 0 }}
               transition={{ duration: 0.16 }}
               onClick={() => setDrawerOpen(false)}
-              className="fixed inset-0 z-[440] bg-black/50 backdrop-blur-[2px]"
+              className="fixed inset-0 z-[440] bg-black/50 backdrop-blur-[2px] touch-manipulation"
             />
             <motion.div
               key="mobile-drawer-sheet"
@@ -293,7 +293,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
               transition={{ type: 'spring', stiffness: 420, damping: 36, mass: 0.7 }}
-              className="fixed inset-x-0 bottom-0 z-[450] rounded-t-3xl border-t border-[var(--border)] bg-[var(--background)] px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl max-h-[82dvh] overflow-y-auto"
+              className="fixed inset-x-0 bottom-0 z-[450] rounded-t-3xl border-t border-[var(--border)] bg-[var(--background)] px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl max-h-[82dvh] overflow-y-auto select-none pointer-events-auto"
             >
               {/* Drag Handle */}
               <div className="w-10 h-1 rounded-full bg-zinc-300 dark:bg-white/20 mx-auto mb-3.5" />

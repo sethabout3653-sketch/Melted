@@ -740,12 +740,12 @@ function getAllTasks(_type: 'movie' | 'tv'): ProviderTask[] {
 // Only block known-broken/spam IDs while keeping the full MovieWeb + MZ server pool available.
 const DEAD_LEGACY_PROVIDER_REGEX = /^(?:mwsrc-wecima|mzsrc-wecima|mwsrc-hdrezka|mzsrc-hdrezka|mwsrc-tugaflix|mzsrc-tugaflix|mwsrc-frembed|mzsrc-frembed|mwsrc-wiflix|mzsrc-wiflix|mwsrc-coflix|mzsrc-coflix)$/i;
 const PROVIDER_HEALTH = new Map<string, { cooldownUntil: number; fails: number }>();
-const MAX_CONCURRENT_DESKTOP = 12;
-const MAX_CONCURRENT_EDGE = 6;
+const MAX_CONCURRENT_DESKTOP = 20;
+const MAX_CONCURRENT_EDGE = 8;
 
 const FAST_POOL_PROVIDER_IDS = [
-  'vidprime',
   'vn-flixhq',
+  'vidprime',
   'twoembed',
   'vidsrc-ts',
   'vn-primesrc',
@@ -756,8 +756,46 @@ const FAST_POOL_PROVIDER_IDS = [
   'vn-vidzee',
   'vn-yflix',
   'vn-rogflix',
+  'vn-ophim',
+  'vn-allmovies',
+  'vn-zeta',
+  'vn-hollymoviehd',
   'xpass',
   'vidlink',
+  'vidsrc',
+  'vidsrc-scraper',
+  'autoembed',
+  'vidspark',
+  'mw-vixsrc',
+  'mw-vidrock-nova',
+  'mw-vidrock-atlas',
+  'mw-vidrock-astra',
+  'mw-vidrock-orion',
+  'mw-vidrock-luna',
+  'mw-vidrock-lyra',
+  'mw-vidrock-elara',
+  'mw-vidrock-vega',
+  'mw-vidprime-titan',
+  'mw-vidprime-helix',
+  'mw-vidprime-prime',
+  'mw-vidprime-orion',
+  'mw-vidzee-english',
+  'mw-vidlink',
+  'mw-vidlink-hevc',
+  'mw-vidlink-hd',
+  'mwsrc-lookmovie',
+  'mwsrc-showbox',
+  'mwsrc-flixhq',
+  'mwsrc-zoechip',
+  'mwsrc-vidsrcsu',
+  'mwsrc-autoembed',
+  'mwsrc-soapertv',
+  'mwsrc-nepu',
+  'mwsrc-ridomovies',
+  'mwsrc-fsharetv',
+  'mzsrc-cloudnestra',
+  'mzsrc-rgshows',
+  'mzsrc-vidnest',
 ];
 
 function getActiveProviders(type: 'movie' | 'tv', requestedProvider?: string): ProviderTask[] {
@@ -1292,15 +1330,11 @@ export async function scrapeMovieStreams(
     const waveAbort = new AbortController();
     const tasks = executeBatch(batch, phase, deadlineMs, (prov) => {
       liveIds.add(prov.id);
-      const now = Date.now();
-      if (liveIds.size === 1 || now - lastPartialAt >= 500) {
-        lastPartialAt = now;
-        const partial = collectLiveOnly();
-        if (partial.length) {
-          try {
-            options?.onPartialStreams?.(partial);
-          } catch {}
-        }
+      const partial = collectLiveOnly();
+      if (partial.length) {
+        try {
+          options?.onPartialStreams?.(partial);
+        } catch {}
       }
       onHit();
     }, waveAbort.signal);
@@ -1518,15 +1552,24 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
   const rangeMatch = reqRange?.match(/^bytes=(\d+)-(\d*)$/);
   if (rangeMatch) {
     const start = Number(rangeMatch[1]);
-    const end = rangeMatch[2] ? Math.min(Number(rangeMatch[2]), start + MAX_CHUNK - 1) : start + MAX_CHUNK - 1;
+    const OPEN_ENDED_CHUNK = 4 * 1024 * 1024;
+    const end = rangeMatch[2]
+      ? Math.min(Number(rangeMatch[2]), start + MAX_CHUNK - 1)
+      : start + OPEN_ENDED_CHUNK - 1;
     headers.Range = `bytes=${start}-${end}`;
   } else if (reqRange) {
     headers.Range = reqRange;
   }
 
   const controller = new AbortController();
+  const onClientAbort = () => controller.abort();
+  if (request.signal?.aborted) {
+    controller.abort();
+  } else {
+    request.signal?.addEventListener('abort', onClientAbort, { once: true });
+  }
   const isVidnestTarget = parsed.hostname.toLowerCase().endsWith('vidnest.fun');
-  const timer = setTimeout(() => controller.abort(), isVidnestTarget ? 9000 : 12000);
+  const timer = setTimeout(() => controller.abort(), isVidnestTarget ? 22000 : 28000);
   // Header-profile fallback: if the extractor (player-origin) profile is
   // 401/403'd — common from CF egress IPs — retry once with media-origin
   // Referer/Origin before giving up. Segment calls are separate Worker
@@ -1539,6 +1582,7 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
       isVidnestTarget ||
       (headers.Referer === mediaOrigin + '/' && headers.Origin === mediaOrigin);
     for (let attempt = 0; attempt < 3; attempt++) {
+      if (controller.signal.aborted) break;
       const useHeaders =
         attempt === 2
           ? { ...headers, Referer: mediaOrigin + '/', Origin: mediaOrigin }
@@ -1548,32 +1592,32 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
         activeHeaders = useHeaders;
       }
       try {
-        r = await fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
-        if ((r.status === 401 || r.status === 403) && !isEdgeWorkerRuntime()) {
-          const impit = await getEngineImpitClient();
-          if (impit) {
-            r.body?.cancel().catch(() => {});
-            r = await impit.fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
-          }
-        }
-      } catch (fetchErr) {
         if (!isEdgeWorkerRuntime()) {
           const impit = await getEngineImpitClient();
           if (impit) {
-            try {
-              r = await impit.fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
-            } catch {}
+            r = await impit.fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
           }
         }
+        if (!controller.signal.aborted && (!r || (!r.ok && (r.status === 401 || r.status === 403)))) {
+          r?.body?.cancel().catch(() => {});
+          r = await fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
+        }
+      } catch (fetchErr) {
+        if (controller.signal.aborted) throw fetchErr;
+        try {
+          r = await fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
+        } catch {}
         if (!r) {
           if (attempt === 2 || controller.signal.aborted) throw fetchErr;
           await new Promise((resolve) => setTimeout(resolve, 250));
           continue;
         }
       }
+      if (!r) break;
       if (r.ok) break;
       const status = r.status;
       r.body?.cancel().catch(() => {});
+      if (controller.signal.aborted) break;
       if (status === 401 || status === 403 || status === 407) {
         if (!primaryIsMediaProfile && attempt < 2) {
           attempt = 1; // next iteration (attempt 2) = alternate profile
@@ -1591,6 +1635,10 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
       break;
     }
     clearTimeout(timer);
+    if (controller.signal.aborted) {
+      r?.body?.cancel().catch(() => {});
+      return new Response(null, { status: 499, headers: corsHeaders });
+    }
     if (!r || !r.ok) return new Response(null, { status: r?.status || 502, headers: corsHeaders });
 
     const ct = r.headers.get('content-type') || '';
@@ -1722,6 +1770,7 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
         }
       },
       cancel() {
+        controller.abort();
         reader?.cancel().catch(() => {});
       },
     });

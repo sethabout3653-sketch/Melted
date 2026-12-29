@@ -64,6 +64,63 @@ const BUTTON_LOGO_SRC = '/assets/myinstants-button-logo.png';
 const FAVORITES_STORAGE_KEY = 'frosthub_soundboard_favorites_v1';
 const VOLUME_STORAGE_KEY = 'frosthub_soundboard_volume_v1';
 const OVERLAP_STORAGE_KEY = 'frosthub_soundboard_overlap_v1';
+const MAX_DECODED_BUFFERS = 60;
+
+let sharedSoundboardCtx: AudioContext | null = null;
+const soundBufferCache = new Map<string, AudioBuffer>();
+const soundBufferInflight = new Map<string, Promise<AudioBuffer | null>>();
+
+function getSoundboardAudioCtx(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedSoundboardCtx || sharedSoundboardCtx.state === 'closed') {
+    sharedSoundboardCtx = new AudioCtx();
+  }
+  if (sharedSoundboardCtx.state === 'suspended') {
+    sharedSoundboardCtx.resume().catch(() => {});
+  }
+  return sharedSoundboardCtx;
+}
+
+function setCachedSoundBuffer(audioPath: string, buffer: AudioBuffer): void {
+  if (soundBufferCache.has(audioPath)) soundBufferCache.delete(audioPath);
+  soundBufferCache.set(audioPath, buffer);
+  while (soundBufferCache.size > MAX_DECODED_BUFFERS) {
+    const oldest = soundBufferCache.keys().next().value;
+    if (oldest === undefined) break;
+    soundBufferCache.delete(oldest);
+  }
+}
+
+function preloadSoundClip(audioPath: string, url: string): Promise<AudioBuffer | null> {
+  const existing = soundBufferCache.get(audioPath);
+  if (existing) return Promise.resolve(existing);
+  const pending = soundBufferInflight.get(audioPath);
+  if (pending) return pending;
+
+  const task = (async (): Promise<AudioBuffer | null> => {
+    try {
+      const ctx = getSoundboardAudioCtx();
+      if (!ctx) return null;
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const arr = await res.arrayBuffer();
+      const decoded = await ctx.decodeAudioData(arr.slice(0));
+      setCachedSoundBuffer(audioPath, decoded);
+      return decoded;
+    } catch {
+      return null;
+    } finally {
+      soundBufferInflight.delete(audioPath);
+    }
+  })();
+
+  soundBufferInflight.set(audioPath, task);
+  return task;
+}
 
 const CATEGORIES: CategoryDef[] = [
   { id: 'trending', label: 'Trending', icon: Flame, activeBg: '#EF4444' },
@@ -264,7 +321,17 @@ export const SoundboardApp: React.FC<SoundboardAppProps> = ({ reloadNonce = 0 })
   const [lastPlayedTitle, setLastPlayedTitle] = useState<string>('');
   const [lastPlayedColor, setLastPlayedColor] = useState<string>('#EF4444');
 
-  const activeAudioRef = useRef<Map<string, { audio: HTMLAudioElement; audioPath: string }>>(new Map());
+  const activeAudioRef = useRef<
+    Map<
+      string,
+      {
+        audio?: HTMLAudioElement;
+        source?: AudioBufferSourceNode;
+        gain?: GainNode;
+        audioPath: string;
+      }
+    >
+  >(new Map());
   const playIdRef = useRef<number>(0);
   const abortRef = useRef<AbortController | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -302,9 +369,10 @@ export const SoundboardApp: React.FC<SoundboardAppProps> = ({ reloadNonce = 0 })
   }, [overlap]);
 
   useEffect(() => {
-    activeAudioRef.current.forEach(({ audio }) => {
+    activeAudioRef.current.forEach(({ audio, gain }) => {
       try {
-        audio.volume = effectiveVolume;
+        if (audio) audio.volume = effectiveVolume;
+        if (gain) gain.gain.value = effectiveVolume;
       } catch {}
     });
   }, [effectiveVolume]);
@@ -323,11 +391,18 @@ export const SoundboardApp: React.FC<SoundboardAppProps> = ({ reloadNonce = 0 })
   }, [reloadNonce]);
 
   const stopAll = useCallback(() => {
-    activeAudioRef.current.forEach(({ audio }) => {
+    activeAudioRef.current.forEach(({ audio, source }) => {
       try {
-        audio.pause();
-        audio.currentTime = 0;
-        audio.src = '';
+        if (audio) {
+          audio.pause();
+          audio.currentTime = 0;
+          audio.src = '';
+        }
+        if (source) {
+          source.onended = null;
+          source.stop();
+          source.disconnect();
+        }
       } catch {}
     });
     activeAudioRef.current.clear();
@@ -363,6 +438,14 @@ export const SoundboardApp: React.FC<SoundboardAppProps> = ({ reloadNonce = 0 })
     []
   );
 
+  // Pre-decode top visible clips so first clicks play instantaneously.
+  useEffect(() => {
+    const top = items.slice(0, 12);
+    top.forEach((item) => {
+      void preloadSoundClip(item.audioPath, getSafePlayUrl(item.audioPath));
+    });
+  }, [items]);
+
   const playSound = useCallback(
     (item: SoundboardItem, visualHex: string) => {
       const currentlyPlaying = (playingCounts[item.audioPath] || 0) > 0;
@@ -379,14 +462,56 @@ export const SoundboardApp: React.FC<SoundboardAppProps> = ({ reloadNonce = 0 })
       }
 
       const playId = `p_${++playIdRef.current}`;
-      const audio = new Audio(getSafePlayUrl(item.audioPath));
+      const url = getSafePlayUrl(item.audioPath);
+      setLastPlayedTitle(item.title);
+      setLastPlayedColor(visualHex);
+
+      // Instant 0ms path: play directly from decoded Web Audio buffer when cached.
+      const cachedBuffer = soundBufferCache.get(item.audioPath);
+      const ctx = cachedBuffer ? getSoundboardAudioCtx() : null;
+      if (cachedBuffer && ctx) {
+        const source = ctx.createBufferSource();
+        const gain = ctx.createGain();
+        source.buffer = cachedBuffer;
+        gain.gain.value = effectiveVolume;
+        source.connect(gain);
+        gain.connect(ctx.destination);
+
+        activeAudioRef.current.set(playId, { source, gain, audioPath: item.audioPath });
+        bumpMapCount(setPlayingCounts, item.audioPath, 1);
+
+        let cleanedUp = false;
+        const finish = () => {
+          if (cleanedUp) return;
+          cleanedUp = true;
+          try {
+            source.disconnect();
+            gain.disconnect();
+          } catch {}
+          if (activeAudioRef.current.has(playId)) {
+            activeAudioRef.current.delete(playId);
+            bumpMapCount(setPlayingCounts, item.audioPath, -1);
+          }
+        };
+
+        source.onended = finish;
+        try {
+          source.start(0);
+          return;
+        } catch {
+          finish();
+        }
+      }
+
+      // Warm decoded buffer for next click while playing immediately via HTMLAudioElement.
+      void preloadSoundClip(item.audioPath, url);
+
+      const audio = new Audio(url);
       audio.preload = 'auto';
       audio.volume = effectiveVolume;
 
       activeAudioRef.current.set(playId, { audio, audioPath: item.audioPath });
       bumpMapCount(setLoadingPaths, item.audioPath, 1);
-      setLastPlayedTitle(item.title);
-      setLastPlayedColor(visualHex);
 
       let loadingCleared = false;
       let cleanedUp = false;
@@ -962,6 +1087,9 @@ export const SoundboardApp: React.FC<SoundboardAppProps> = ({ reloadNonce = 0 })
                       whileHover={{ scale: 1.07 }}
                       whileTap={{ scale: 0.9, y: 5 }}
                       transition={{ type: 'spring', stiffness: 520, damping: 24, mass: 0.5 }}
+                      onPointerEnter={() => void preloadSoundClip(item.audioPath, getSafePlayUrl(item.audioPath))}
+                      onFocus={() => void preloadSoundClip(item.audioPath, getSafePlayUrl(item.audioPath))}
+                      onTouchStart={() => void preloadSoundClip(item.audioPath, getSafePlayUrl(item.audioPath))}
                       onClick={() => playSound(item, visual.hex)}
                       aria-label={`Play ${item.title}`}
                       className="relative w-24 h-24 sm:w-[104px] sm:h-[104px] p-0 bg-transparent border-none outline-none cursor-pointer focus-visible:ring-4 focus-visible:ring-blue-400/50 rounded-full"

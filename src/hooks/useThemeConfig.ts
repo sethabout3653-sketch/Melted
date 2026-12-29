@@ -128,18 +128,38 @@ export const BG_GRADIENT_PRESETS: readonly { id: GradientPresetId; name: string;
 ];
 
 export const BG_IMAGE_PRESETS = [
-  { name: 'Frosted Crystal', url: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?q=80&w=1600' },
-  { name: 'Deep Space Nebula', url: 'https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?q=80&w=1600' },
-  { name: 'Abstract Dark Waves', url: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=1600' },
-  { name: 'Northern Lights', url: 'https://images.unsplash.com/photo-1483347756197-71ef80e95f73?q=80&w=1600' },
-  { name: 'Sierra Peaks', url: 'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?q=80&w=1600' },
-  { name: 'Alpine Lake', url: 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?q=80&w=1600' },
-  { name: 'Desert Dunes', url: 'https://images.unsplash.com/photo-1509316975850-ff9c5deb0cd9?q=80&w=1600' },
-  { name: 'Misty Pines', url: 'https://images.unsplash.com/photo-1448375240586-882707db888b?q=80&w=1600' },
-  { name: 'Ocean Twilight', url: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?q=80&w=1600' },
-  { name: 'Starfield Void', url: 'https://images.unsplash.com/photo-1538370965046-79c0d6907d47?q=80&w=1600' },
-  { name: 'Neon Cyber Grid', url: 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?q=80&w=1600' },
-  { name: 'Minimalist Horizon', url: 'https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?q=80&w=1600' },
+  {
+    name: 'Windows 11 Dark Bloom (Uploaded)',
+    url: '/assets/aistudio/windows-11-dark-mode-blue-stock-official-3840x2400-5630_d5426203.jpg',
+  },
+  {
+    name: 'macOS Sonoma Horizon',
+    url: 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?q=80&w=2560&auto=format&fit=crop',
+  },
+  {
+    name: 'Deep Cosmos Nebula',
+    url: 'https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?q=80&w=2560&auto=format&fit=crop',
+  },
+  {
+    name: 'Alps Twilight Peak',
+    url: 'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?q=80&w=2560&auto=format&fit=crop',
+  },
+  {
+    name: 'Pacific Mist Coastline',
+    url: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?q=80&w=2560&auto=format&fit=crop',
+  },
+  {
+    name: 'Starfield Night Sky',
+    url: 'https://images.unsplash.com/photo-1538370965046-79c0d6907d47?q=80&w=2560&auto=format&fit=crop',
+  },
+  {
+    name: 'Minimal Dark Wave',
+    url: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=2560&auto=format&fit=crop',
+  },
+  {
+    name: 'Misty Alpine Forest',
+    url: 'https://images.unsplash.com/photo-1448375240586-882707db888b?q=80&w=2560&auto=format&fit=crop',
+  },
 ];
 
 export const DEFAULT_THEME_CONFIG: ThemeConfig = {
@@ -147,22 +167,45 @@ export const DEFAULT_THEME_CONFIG: ThemeConfig = {
   accentHover: '#0284c7',
   accentGlow: 'rgba(14, 165, 233, 0.28)',
   radius: 'balanced',
-  bgMode: 'drape',
+  bgMode: 'image',
   bgSolidColor: '#090d16',
   bgGradientPreset: 'glacier',
-  bgImageUrl: '',
+  bgImageUrl: '/assets/aistudio/windows-11-dark-mode-blue-stock-official-3840x2400-5630_d5426203.jpg',
   bgBlur: 0,
-  bgOverlayOpacity: 0.5,
+  bgOverlayOpacity: 0,
   monochrome: false,
 };
 
 export function useThemeConfig() {
   const [config, setConfig] = useState<ThemeConfig>(() => {
     try {
+      const forcedKey = 'frosthub_forced_win11_wallpaper_v3';
+      const hasForced = localStorage.getItem(forcedKey);
       const saved = localStorage.getItem('frosted_theme_config');
+      const win11Path = '/assets/aistudio/windows-11-dark-mode-blue-stock-official-3840x2400-5630_d5426203.jpg';
+
+      if (!hasForced) {
+        localStorage.setItem(forcedKey, 'true');
+        const parsedSaved = saved ? JSON.parse(saved) : {};
+        const merged = {
+          ...DEFAULT_THEME_CONFIG,
+          ...parsedSaved,
+          bgMode: 'image' as const,
+          bgImageUrl: win11Path,
+          bgOverlayOpacity: 0,
+          bgBlur: 0,
+        };
+        localStorage.setItem('frosted_theme_config', JSON.stringify(merged));
+        return merged;
+      }
+
       if (saved) {
         const parsed = JSON.parse(saved);
-        return { ...DEFAULT_THEME_CONFIG, ...parsed };
+        return {
+          ...DEFAULT_THEME_CONFIG,
+          ...parsed,
+          bgOverlayOpacity: parsed.bgOverlayOpacity ?? 0,
+        };
       }
     } catch {}
     return DEFAULT_THEME_CONFIG;

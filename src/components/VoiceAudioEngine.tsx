@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 
 // Single Audio Track Player - plays a specific track with full volume, unmute detection, and autoplay resilience
-const SingleAudioTrackPlayer: React.FC<{ track: MediaStreamTrack; isDeafened: boolean; volume: number }> = ({ track, isDeafened, volume }) => {
+const SingleAudioTrackPlayer: React.FC<{ track: MediaStreamTrack; isDeafened: boolean; volume: number }> = React.memo(({ track, isDeafened, volume }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   // 1. Attach track to element once; only re-run if track identity changes
@@ -42,12 +42,12 @@ const SingleAudioTrackPlayer: React.FC<{ track: MediaStreamTrack; isDeafened: bo
     const events = ['click', 'touchstart', 'keydown', 'mousedown', 'touchend'];
     events.forEach((ev) => window.addEventListener(ev, onUserGesture, { once: true }));
 
-    // Watchdog to ensure audio stays playing without building playback lag
+    // Gentle watchdog to recover paused audio without polling tightly every second
     const watchdog = setInterval(() => {
       if (el && el.paused && el.srcObject && track.readyState === 'live' && track.enabled) {
         tryPlay();
       }
-    }, 1000);
+    }, 4000);
 
     return () => {
       clearInterval(watchdog);
@@ -76,10 +76,10 @@ const SingleAudioTrackPlayer: React.FC<{ track: MediaStreamTrack; isDeafened: bo
       className="fixed -top-10 -left-10 w-1 h-1 opacity-0 pointer-events-none"
     />
   );
-};
+});
 
 // Dedicated audio player for WebRTC voice peers (plays both microphone and screen share audio tracks!)
-export const RemoteAudioPlayer: React.FC<{ stream: MediaStream | undefined; isDeafened: boolean; volume?: number }> = ({ stream, isDeafened, volume = 1 }) => {
+export const RemoteAudioPlayer: React.FC<{ stream: MediaStream | undefined; isDeafened: boolean; volume?: number }> = React.memo(({ stream, isDeafened, volume = 1 }) => {
   const [tracks, setTracks] = useState<MediaStreamTrack[]>([]);
 
   useEffect(() => {
@@ -117,7 +117,7 @@ export const RemoteAudioPlayer: React.FC<{ stream: MediaStream | undefined; isDe
       ))}
     </>
   );
-};
+});
 
 interface VoiceAudioEngineProps {
   remoteStreams: Record<string, MediaStream>;
@@ -125,7 +125,7 @@ interface VoiceAudioEngineProps {
   isDeafened: boolean;
 }
 
-export const VoiceAudioEngine: React.FC<VoiceAudioEngineProps> = ({ 
+export const VoiceAudioEngine: React.FC<VoiceAudioEngineProps> = React.memo(({ 
   remoteStreams, 
   remoteScreenAudioStreams, 
   isDeafened 
@@ -151,4 +151,4 @@ export const VoiceAudioEngine: React.FC<VoiceAudioEngineProps> = ({
       ))}
     </>
   );
-};
+});

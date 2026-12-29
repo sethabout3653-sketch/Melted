@@ -239,7 +239,7 @@ function useLiveClock() {
 interface MacMenuBarProps extends NavigationProps {
   windows: OSWindow[];
   focusedWindowId: string | null;
-  activeMusicTrack: { title: string; artist: string } | null;
+  activeMusicTrack: { title: string; artist: string; cover?: string | null } | null;
   onFocusWindow: (windowId: string) => void;
   onOpenApp: (req: AppLaunchRequest) => void;
   onMinimizeWindow: (windowId: string) => void;
@@ -909,9 +909,17 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
                       onClick={() => closeAndRun(() => onOpenApp({ app: 'music' }))}
                       className="w-full flex items-center gap-2.5 p-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.07] dark:border-white/[0.08] hover:border-[var(--brand-blue)]/45 transition-colors cursor-pointer text-left"
                     >
-                      <span className="w-8 h-8 rounded-full bg-pink-500/18 text-pink-500 flex items-center justify-center shrink-0">
-                        <Music className="w-4 h-4" />
-                      </span>
+                      {activeMusicTrack.cover ? (
+                        <img
+                          src={activeMusicTrack.cover}
+                          alt=""
+                          className="w-8 h-8 rounded-lg object-cover shrink-0 bg-zinc-200 dark:bg-zinc-800 shadow-sm"
+                        />
+                      ) : (
+                        <span className="w-8 h-8 rounded-full bg-pink-500/18 text-pink-500 flex items-center justify-center shrink-0">
+                          <Music className="w-4 h-4" />
+                        </span>
+                      )}
                       <div className="min-w-0 flex-1">
                         <div className="text-[12px] font-semibold text-zinc-900 dark:text-white truncate">
                           {activeMusicTrack.title}
@@ -2581,7 +2589,7 @@ export const MacAppDock: React.FC<MacAppDockProps> = React.memo((props) => {
 interface MacDesktopCanvasProps {
   availableApps: NavEntry[];
   windows: OSWindow[];
-  activeMusicTrack: { title: string; artist: string } | null;
+  activeMusicTrack: { title: string; artist: string; cover?: string | null } | null;
   onOpenApp: (req: AppLaunchRequest) => void;
   onOpenSettings: () => void;
   onOpenWallpaper: () => void;

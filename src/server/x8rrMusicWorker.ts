@@ -40,6 +40,10 @@ const ALLOWED_ART_SUFFIXES = [
   '.sndcdn.com',
   '.saavncdn.com',
   '.mzstatic.com',
+  '.tidal.com',
+  '.dzcdn.net',
+  'deezer.com',
+  '.apple.com',
 ];
 
 function isDisallowedHost(rawHost: string): boolean {

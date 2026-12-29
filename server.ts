@@ -232,9 +232,9 @@ const WATCHMODE_GENRE_NAME_TO_ID: Record<string, string> = {
   western: '19',
 };
 
-const searchWatchmodeMoviesDecl: FunctionDeclaration = {
-  name: 'search_watchmode_movies',
-  description: 'Search for movies on Watchmode by title and optional release year.',
+const searchTmdbMoviesDecl: FunctionDeclaration = {
+  name: 'search_tmdb_movies',
+  description: 'Search for movies on TMDB by title and optional release year.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -251,9 +251,9 @@ const searchWatchmodeMoviesDecl: FunctionDeclaration = {
   },
 };
 
-const searchWatchmodeTvDecl: FunctionDeclaration = {
-  name: 'search_watchmode_tv',
-  description: 'Search for TV shows / series on Watchmode by title and optional first air year.',
+const searchTmdbTvDecl: FunctionDeclaration = {
+  name: 'search_tmdb_tv',
+  description: 'Search for TV shows / series on TMDB by title and optional first air year.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -270,9 +270,9 @@ const searchWatchmodeTvDecl: FunctionDeclaration = {
   },
 };
 
-const searchWatchmodeMultiDecl: FunctionDeclaration = {
-  name: 'search_watchmode_multi',
-  description: 'Search across both movies and TV shows on Watchmode when the user query could match either.',
+const searchTmdbMultiDecl: FunctionDeclaration = {
+  name: 'search_tmdb_multi',
+  description: 'Search across both movies and TV shows on TMDB when the user query could match either.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -285,9 +285,9 @@ const searchWatchmodeMultiDecl: FunctionDeclaration = {
   },
 };
 
-const discoverWatchmodeMediaDecl: FunctionDeclaration = {
-  name: 'discover_watchmode_media',
-  description: 'Discover movies or TV shows on Watchmode by genre, year, or popularity/relevance when the user asks a descriptive query like "best horror movies" or "top action shows".',
+const discoverTmdbMediaDecl: FunctionDeclaration = {
+  name: 'discover_tmdb_media',
+  description: 'Discover movies or TV shows on TMDB by genre, year, or popularity/relevance when the user asks a descriptive query like "best horror movies" or "top action shows".',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -315,22 +315,22 @@ const discoverWatchmodeMediaDecl: FunctionDeclaration = {
 const AI_SEARCH_TOOLS = [
   {
     functionDeclarations: [
-      searchWatchmodeMoviesDecl,
-      searchWatchmodeTvDecl,
-      searchWatchmodeMultiDecl,
-      discoverWatchmodeMediaDecl,
+      searchTmdbMoviesDecl,
+      searchTmdbTvDecl,
+      searchTmdbMultiDecl,
+      discoverTmdbMediaDecl,
     ],
   },
 ];
 
-async function executeWatchmodeToolCall(
+async function executeTmdbToolCall(
   name: string,
   args: Record<string, any>,
   tab?: string
 ): Promise<any[]> {
   if (!isWatchmodeConfigured()) return [];
 
-  if (name === 'discover_watchmode_media') {
+  if (name === 'discover_tmdb_media') {
     const mType: 'movie' | 'tv' = args.media_type === 'tv' || tab === 'tv' ? 'tv' : 'movie';
     const genreKey = args.genre ? String(args.genre).trim().toLowerCase() : '';
     const genres = genreKey ? WATCHMODE_GENRE_NAME_TO_ID[genreKey] : undefined;
@@ -348,8 +348,8 @@ async function executeWatchmodeToolCall(
   const query = String(args.query || '').trim();
   if (!query) return [];
   let type: 'all' | 'movie' | 'tv' = 'all';
-  if (name === 'search_watchmode_movies' || tab === 'movies') type = 'movie';
-  else if (name === 'search_watchmode_tv' || tab === 'tv') type = 'tv';
+  if (name === 'search_tmdb_movies' || tab === 'movies') type = 'movie';
+  else if (name === 'search_tmdb_tv' || tab === 'tv') type = 'tv';
 
   const data = await searchWatchmodeTitles({ query, type, page: 1 });
   const results = data.results || [];
@@ -379,7 +379,7 @@ app.post('/api/ai-search', express.json(), async (req, res) => {
       contents: [{ role: 'user', parts: [{ text: `${cleanPrompt}${tabHint}` }] }],
       config: {
         systemInstruction:
-          'You are a Watchmode media search assistant. Always call the best Watchmode search or discover function for the user request. Never invent fake titles. Use search_watchmode_multi for general title queries, search_watchmode_movies when a movie or release year is specified, search_watchmode_tv when a series is specified, and discover_watchmode_media for genre/mood/top-rated recommendations.',
+          'You are a TMDB media search assistant. Always call the best TMDB search or discover function for the user request. Never invent fake titles. Use search_tmdb_multi for general title queries, search_tmdb_movies when a movie or release year is specified, search_tmdb_tv when a series is specified, and discover_tmdb_media for genre/mood/top-rated recommendations.',
         tools: AI_SEARCH_TOOLS,
         toolConfig: {
           functionCallingConfig: {
@@ -393,7 +393,7 @@ app.post('/api/ai-search', express.json(), async (req, res) => {
     if (functionCalls && functionCalls.length > 0) {
       const call = functionCalls[0];
       const args = (call.args || {}) as Record<string, any>;
-      const results = await executeWatchmodeToolCall(call.name || 'search_watchmode_multi', args, tab);
+      const results = await executeTmdbToolCall(call.name || 'search_tmdb_multi', args, tab);
 
       const previousContent = response.candidates?.[0]?.content;
       let finalSummary = '';
@@ -418,7 +418,7 @@ app.post('/api/ai-search', express.json(), async (req, res) => {
                   {
                     functionResponse: {
                       id: call.id,
-                      name: call.name || 'search_watchmode_multi',
+                      name: call.name || 'search_tmdb_multi',
                       response: { results: trimmedForModel },
                     },
                   },
@@ -3424,17 +3424,17 @@ app.get('/api/omdb/season/:id', async (req, res) => {
   }
 });
 
-// Watchmode Full API Proxy Endpoints (keeps WATCHMODE_API_KEY strictly server-side)
-const handleWatchmodeError = (res: express.Response, err: any) => {
+// TMDB Catalog & Metadata Proxy Endpoints (keeps Watchmode CDN image routes intact)
+const handleCatalogError = (res: express.Response, err: any) => {
   if (err instanceof WatchmodeConfigError) {
-    res.status(503).json({ error: err.message, code: 'WATCHMODE_NOT_CONFIGURED' });
+    res.status(503).json({ error: err.message, code: 'TMDB_NOT_CONFIGURED' });
     return;
   }
   if (err instanceof WatchmodeUpstreamError) {
-    res.status(err.statusCode).json({ error: err.message, code: 'WATCHMODE_UPSTREAM_ERROR' });
+    res.status(err.statusCode).json({ error: err.message, code: 'TMDB_UPSTREAM_ERROR' });
     return;
   }
-  res.status(500).json({ error: err?.message || 'Watchmode request failed' });
+  res.status(500).json({ error: err?.message || 'TMDB request failed' });
 };
 
 const queryStr = (val: unknown): string => {
@@ -3450,32 +3450,32 @@ const parseHintType = (raw: string): 'movie' | 'tv' | undefined => {
   return undefined;
 };
 
-app.get('/api/watchmode/status', (_req, res) => {
+app.get(['/api/tmdb/status', '/api/watchmode/status'], (_req, res) => {
   res.json({ configured: isWatchmodeConfigured() });
 });
 
-app.get('/api/watchmode/genres', async (_req, res) => {
+app.get(['/api/tmdb/genres', '/api/watchmode/genres'], async (_req, res) => {
   try {
     const genres = await getWatchmodeGenres();
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.json({ genres });
   } catch (err: any) {
-    handleWatchmodeError(res, err);
+    handleCatalogError(res, err);
   }
 });
 
-app.get('/api/watchmode/sources', async (req, res) => {
+app.get(['/api/tmdb/sources', '/api/watchmode/sources'], async (req, res) => {
   try {
     const regions = queryStr(req.query.regions) || 'US';
     const sources = await getWatchmodeSourcesCatalog(regions);
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.json({ sources });
   } catch (err: any) {
-    handleWatchmodeError(res, err);
+    handleCatalogError(res, err);
   }
 });
 
-app.get('/api/watchmode/list', async (req, res) => {
+app.get(['/api/tmdb/list', '/api/watchmode/list'], async (req, res) => {
   try {
     const data = await listWatchmodeTitles({
       types: queryStr(req.query.types),
@@ -3489,11 +3489,11 @@ app.get('/api/watchmode/list', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json(data);
   } catch (err: any) {
-    handleWatchmodeError(res, err);
+    handleCatalogError(res, err);
   }
 });
 
-app.get('/api/watchmode/releases', async (req, res) => {
+app.get(['/api/tmdb/releases', '/api/watchmode/releases'], async (req, res) => {
   try {
     const data = await getWatchmodeReleases({
       types: queryStr(req.query.types),
@@ -3504,11 +3504,11 @@ app.get('/api/watchmode/releases', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json(data);
   } catch (err: any) {
-    handleWatchmodeError(res, err);
+    handleCatalogError(res, err);
   }
 });
 
-app.get('/api/watchmode/search', async (req, res) => {
+app.get(['/api/tmdb/search', '/api/watchmode/search'], async (req, res) => {
   try {
     const q = queryStr(req.query.q) || queryStr(req.query.query);
     const type = queryStr(req.query.type) as 'all' | 'movie' | 'movies' | 'tv' | '';
@@ -3517,7 +3517,7 @@ app.get('/api/watchmode/search', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json(data);
   } catch (err: any) {
-    handleWatchmodeError(res, err);
+    handleCatalogError(res, err);
   }
 });
 
@@ -3527,7 +3527,7 @@ const parseWmId = (raw?: string): number | undefined => {
   return Number.isFinite(n) && n > 0 ? n : undefined;
 };
 
-app.get('/api/watchmode/details/:id', async (req, res) => {
+app.get(['/api/tmdb/details/:id', '/api/watchmode/details/:id'], async (req, res) => {
   try {
     const id = req.params.id;
     if (!/^(tt\d{4,12}|\d{1,12})$/i.test(id)) {
@@ -3546,11 +3546,11 @@ app.get('/api/watchmode/details/:id', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json(data);
   } catch (err: any) {
-    handleWatchmodeError(res, err);
+    handleCatalogError(res, err);
   }
 });
 
-app.get('/api/watchmode/title/:id/sources', async (req, res) => {
+app.get(['/api/tmdb/title/:id/sources', '/api/watchmode/title/:id/sources'], async (req, res) => {
   try {
     const id = req.params.id;
     if (!/^(tt\d{4,12}|\d{1,12})$/i.test(id)) {
@@ -3564,11 +3564,11 @@ app.get('/api/watchmode/title/:id/sources', async (req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
     res.json({ sources });
   } catch (err: any) {
-    handleWatchmodeError(res, err);
+    handleCatalogError(res, err);
   }
 });
 
-app.get('/api/watchmode/title/:id/seasons', async (req, res) => {
+app.get(['/api/tmdb/title/:id/seasons', '/api/watchmode/title/:id/seasons'], async (req, res) => {
   try {
     const id = req.params.id;
     if (!/^(tt\d{4,12}|\d{1,12})$/i.test(id)) {
@@ -3580,11 +3580,11 @@ app.get('/api/watchmode/title/:id/seasons', async (req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
     res.json({ seasons });
   } catch (err: any) {
-    handleWatchmodeError(res, err);
+    handleCatalogError(res, err);
   }
 });
 
-app.get('/api/watchmode/title/:id/episodes', async (req, res) => {
+app.get(['/api/tmdb/title/:id/episodes', '/api/watchmode/title/:id/episodes'], async (req, res) => {
   try {
     const id = req.params.id;
     if (!/^(tt\d{4,12}|\d{1,12})$/i.test(id)) {
@@ -3598,11 +3598,11 @@ app.get('/api/watchmode/title/:id/episodes', async (req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
     res.json({ episodes });
   } catch (err: any) {
-    handleWatchmodeError(res, err);
+    handleCatalogError(res, err);
   }
 });
 
-app.get('/api/watchmode/title/:id/cast-crew', async (req, res) => {
+app.get(['/api/tmdb/title/:id/cast-crew', '/api/watchmode/title/:id/cast-crew'], async (req, res) => {
   try {
     const id = req.params.id;
     if (!/^(tt\d{4,12}|\d{1,12})$/i.test(id)) {
@@ -3614,11 +3614,11 @@ app.get('/api/watchmode/title/:id/cast-crew', async (req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
     res.json({ cast });
   } catch (err: any) {
-    handleWatchmodeError(res, err);
+    handleCatalogError(res, err);
   }
 });
 
-app.get('/api/watchmode/title/:id/similar', async (req, res) => {
+app.get(['/api/tmdb/title/:id/similar', '/api/watchmode/title/:id/similar'], async (req, res) => {
   try {
     const id = req.params.id;
     if (!/^(tt\d{4,12}|\d{1,12})$/i.test(id)) {
@@ -3631,11 +3631,11 @@ app.get('/api/watchmode/title/:id/similar', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ results });
   } catch (err: any) {
-    handleWatchmodeError(res, err);
+    handleCatalogError(res, err);
   }
 });
 
-app.post('/api/watchmode/artwork/resolve', (_req, res) => {
+app.post(['/api/tmdb/artwork/resolve', '/api/watchmode/artwork/resolve'], (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json({ artwork: {} });
 });

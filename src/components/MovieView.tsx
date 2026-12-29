@@ -50,25 +50,6 @@ const IS_MOVIE_PERF_LITE =
   typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite');
 const MAX_AUTO_SCROLL_ITEMS = IS_MOVIE_PERF_LITE ? 36 : 240;
 
-function formatRealReleaseDate(raw?: string | null, short = false): string {
-  const value = String(raw || '').trim();
-  if (!value) return '';
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
-  if (!match) return value;
-  const ms = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  if (!Number.isFinite(ms)) return value;
-  try {
-    return new Intl.DateTimeFormat('en-US', {
-      month: short ? 'short' : 'long',
-      day: 'numeric',
-      year: 'numeric',
-      timeZone: 'UTC',
-    }).format(new Date(ms));
-  } catch {
-    return value;
-  }
-}
-
 interface MovieViewProps {
   onActiveMediaChange?: (info: { title: string; mediaType: 'movie' | 'tv'; season?: number; episode?: number } | null) => void;
   searchQuery?: string;
@@ -85,7 +66,7 @@ const CATALOG_VIEWS: { id: CatalogTab; label: string; icon: React.ComponentType<
   { id: 'top_rated', label: 'Top rated', icon: Flame },
 ];
 
-// Watchmode Genre IDs (https://api.watchmode.com/v1/genres/)
+// Catalog Genre IDs (mapped to TMDB genres on server)
 const GENRES = [
   { id: 1, name: 'Action' },
   { id: 4, name: 'Comedy' },
@@ -256,8 +237,6 @@ const HeroShowcase = React.memo(function HeroShowcase({
     return () => window.clearInterval(timer);
   }, [activeIdx, isPaused, slides, onSelectSpotlight]);
 
-  const date = isTV ? featuredItem.first_air_date : featuredItem.release_date;
-
   const stepSlide = (delta: number, e: React.MouseEvent) => {
     e.stopPropagation();
     if (slides.length <= 1) return;
@@ -355,12 +334,6 @@ const HeroShowcase = React.memo(function HeroShowcase({
               <AnimatedShinyText className="font-semibold tracking-tight from-sky-200/80 via-white to-sky-200/80 dark:from-sky-300/80 dark:via-white dark:to-sky-300/80">
                 Featured
               </AnimatedShinyText>
-              {date ? (
-                <>
-                  <span aria-hidden="true" className="text-white/40">·</span>
-                  <span>{formatRealReleaseDate(date)}</span>
-                </>
-              ) : null}
               {featuredItem.vote_average ? (
                 <>
                   <span aria-hidden="true" className="text-white/40">·</span>
@@ -472,7 +445,6 @@ const MovieCard = React.memo(function MovieCard({
   const cardImageUrl = rawCardArt ? getBackdropUrl(rawCardArt, 'w780') : null;
   const logoUrl = getTitleLogoUrl(item);
 
-  const date = isTV ? item.first_air_date : item.release_date;
   const name = isTV ? (item.name || item.title || 'Untitled') : (item.title || item.name || 'Untitled');
 
   return (
@@ -560,12 +532,10 @@ const MovieCard = React.memo(function MovieCard({
           {highlightTokens.length > 0 ? renderHighlightedTitle(name, highlightTokens) : name}
         </h4>
         <div className="flex items-center gap-1.5 text-[11.5px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
-          {date ? <span>{formatRealReleaseDate(date, true)}</span> : null}
-          {date && item.vote_average ? <span aria-hidden="true">·</span> : null}
           {item.vote_average ? (
             <span className="text-amber-600 dark:text-amber-400 font-medium">★ {item.vote_average.toFixed(1)}</span>
           ) : null}
-          {date || item.vote_average ? <span aria-hidden="true">·</span> : null}
+          {item.vote_average ? <span aria-hidden="true">·</span> : null}
           <span>{isTV ? 'Series' : 'Movie'}</span>
         </div>
       </div>
@@ -891,8 +861,8 @@ export const MovieView: React.FC<MovieViewProps> = ({
       console.error('Failed to load catalog:', error);
       const message =
         error instanceof WatchmodeNotConfiguredError
-          ? 'Watchmode is not connected yet. Add WATCHMODE_API_KEY in Settings -> Secrets to load the catalog.'
-          : error?.message || 'Unable to load titles from Watchmode right now.';
+          ? 'TMDB catalog service is unavailable right now.'
+          : error?.message || 'Unable to load titles from TMDB right now.';
       setCatalogError(message);
       if (reset) {
         setItems([]);
@@ -1617,7 +1587,6 @@ export const MovieView: React.FC<MovieViewProps> = ({
                       {popularSearchSuggestions.map((popItem) => {
                         const pIsTV = popItem.media_type === 'tv' || (!popItem.title && !!popItem.first_air_date);
                         const pTitle = pIsTV ? popItem.name || popItem.title || 'Untitled' : popItem.title || popItem.name || 'Untitled';
-                        const pYear = String(popItem.release_date || popItem.first_air_date || '').slice(0, 4);
                         const pRating = Number(popItem.vote_average) > 0 ? Number(popItem.vote_average).toFixed(1) : null;
                         const rawArt = popItem.backdrop_path || popItem.poster_path;
                         const thumb = rawArt ? getBackdropUrl(rawArt, 'w780') : null;
@@ -1649,7 +1618,6 @@ export const MovieView: React.FC<MovieViewProps> = ({
                               </p>
                               <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                                 <span>{pIsTV ? 'TV' : 'Movie'}</span>
-                                {pYear && <span>· {pYear}</span>}
                                 {pRating && (
                                   <span className="inline-flex items-center gap-0.5 text-amber-500 font-medium">
                                     <Star className="w-2.5 h-2.5 fill-current" />
@@ -1995,7 +1963,7 @@ export const MovieView: React.FC<MovieViewProps> = ({
                           </div>
                         )}
 
-                        <div className="absolute top-2 right-2 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity z-10">
+                        <div className="absolute top-2 right-2 flex items-center gap-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity z-10">
                           <button
                             type="button"
                             onClick={(e) => {

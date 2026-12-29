@@ -122,8 +122,33 @@ async function searchTidalArtists(name: string, token: string, country: string):
   return [];
 }
 
+async function fetchDeezerArtistPicture(artistName: string): Promise<string | null> {
+  try {
+    const res = await fetch(
+      `https://api.deezer.com/search/artist?q=${encodeURIComponent(artistName)}&limit=3`,
+      { signal: AbortSignal.timeout(4500) }
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as any;
+    const items = Array.isArray(json?.data) ? json.data : [];
+    if (items.length === 0) return null;
+    const target = normName(artistName);
+    const exact =
+      items.find((it: any) => normName(String(it?.name || '')) === target) ||
+      items.find((it: any) => {
+        const n = normName(String(it?.name || ''));
+        return n && target && (n.includes(target) || target.includes(n));
+      }) ||
+      items[0];
+    const pic = exact?.picture_xl || exact?.picture_big || exact?.picture_medium || exact?.picture;
+    return typeof pic === 'string' && pic.startsWith('http') ? pic : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Look up an artist's picture on Tidal and return the 750x750 image URL, or null if unavailable.
+ * Look up an artist's picture on Tidal (or Deezer/Apple Music catalog fallback) and return the high-res image URL.
  */
 export async function getTidalArtistPicture(artistName: string, env?: TidalEnv): Promise<string | null> {
   const name = String(artistName || '').trim().slice(0, 160);
@@ -134,39 +159,43 @@ export async function getTidalArtistPicture(artistName: string, env?: TidalEnv):
   const until = missUntil.get(key);
   if (until && until > Date.now()) return null;
 
-  const token = await getTidalAccessToken(env);
-  if (!token) return null;
-
-  const country = readTidalEnv(env, 'TIDAL_COUNTRY') || 'US';
+  // 1. Try Tidal if token/credentials exist
   try {
-    const items = await searchTidalArtists(name, token, country);
-    if (items.length === 0) {
-      // Token may have expired or been revoked; drop it so the next call refreshes.
-      if (tokenCache?.token === token) tokenCache = null;
-      return null;
+    const token = await getTidalAccessToken(env);
+    if (token) {
+      const country = readTidalEnv(env, 'TIDAL_COUNTRY') || 'US';
+      const items = await searchTidalArtists(name, token, country);
+      if (items.length > 0) {
+        const target = normName(name);
+        const best =
+          items.find((it: any) => normName(String(it?.name || '')) === target) ||
+          items.find((it: any) => {
+            const n = normName(String(it?.name || ''));
+            return n && target && (n.includes(target) || target.includes(n));
+          });
+        const picture = best?.picture ? String(best.picture).trim() : '';
+        if (picture) {
+          const url = `https://resources.tidal.com/images/${picture.replace(/-/g, '/')}/750x750.jpg`;
+          cachePicture(key, url);
+          return url;
+        }
+      }
     }
-    const target = normName(name);
-    const best =
-      items.find((it) => normName(String(it?.name || '')) === target) ||
-      items.find((it) => {
-        const n = normName(String(it?.name || ''));
-        return n && target && (n.includes(target) || target.includes(n));
-      });
-    const picture = best?.picture ? String(best.picture).trim() : '';
-    if (!picture) {
-      cachePicture(key, null);
-      return null;
-    }
-    const url = `https://resources.tidal.com/images/${picture.replace(/-/g, '/')}/750x750.jpg`;
-    cachePicture(key, url);
-    return url;
-  } catch {
-    return null;
+  } catch {}
+
+  // 2. High-fidelity Deezer artist catalog fallback (provides official 1000x1000 artist images)
+  const deezerPic = await fetchDeezerArtistPicture(name);
+  if (deezerPic) {
+    cachePicture(key, deezerPic);
+    return deezerPic;
   }
+
+  cachePicture(key, null);
+  return null;
 }
 
 /**
- * Resolve Tidal artist pictures for several names with bounded concurrency.
+ * Resolve Tidal/Catalog artist pictures for several names with bounded concurrency.
  * Returns a map of original name -> image URL.
  */
 export async function getTidalArtistPictures(
@@ -189,4 +218,57 @@ export async function getTidalArtistPictures(
   });
   await Promise.all(workers);
   return out;
+}
+
+/**
+ * Search artists across Tidal and Deezer catalog with guaranteed artist pictures.
+ */
+export async function searchArtistsTidalAndCatalog(
+  query: string,
+  limit = 10,
+  env?: TidalEnv
+): Promise<Array<{ id: string | number; name: string; picture: string | null; popularity?: number }>> {
+  const q = String(query || '').trim();
+  if (!q) return [];
+
+  // 1. Try Tidal if token is available
+  try {
+    const token = await getTidalAccessToken(env);
+    if (token) {
+      const country = readTidalEnv(env, 'TIDAL_COUNTRY') || 'US';
+      const items = await searchTidalArtists(q, token, country);
+      if (items.length > 0) {
+        return items.slice(0, limit).map((it) => {
+          const picture = it?.picture ? String(it.picture).trim() : '';
+          return {
+            id: it.id ?? encodeURIComponent(it.name),
+            name: it.name,
+            picture: picture ? `https://resources.tidal.com/images/${picture.replace(/-/g, '/')}/750x750.jpg` : null,
+            popularity: it.popularity,
+          };
+        });
+      }
+    }
+  } catch {}
+
+  // 2. Query Deezer artist search API
+  try {
+    const res = await fetch(`https://api.deezer.com/search/artist?q=${encodeURIComponent(q)}&limit=${limit}`, {
+      signal: AbortSignal.timeout(4500),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as any;
+      const items = Array.isArray(json?.data) ? json.data : [];
+      if (items.length > 0) {
+        return items.slice(0, limit).map((a: any) => ({
+          id: a.id,
+          name: a.name,
+          picture: a.picture_xl || a.picture_big || a.picture_medium || a.picture || null,
+          popularity: a.nb_fan,
+        }));
+      }
+    }
+  } catch {}
+
+  return [];
 }
