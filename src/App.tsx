@@ -163,7 +163,7 @@ function MainPortalApp() {
 
   const [isStartupConfigOpen, setIsStartupConfigOpen] = useState(false);
   const [hasOpenedMusic, setHasOpenedMusic] = useState(false);
-  const [activeMusicTrack, setActiveMusicTrack] = useState<{ title: string; artist: string } | null>(null);
+  const [activeMusicTrack, setActiveMusicTrack] = useState<{ title: string; artist: string; cover?: string | null } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const deferredQuery = useDeferredValue(searchQuery);
 
@@ -645,13 +645,13 @@ function MainPortalApp() {
 
   // If the user hides a tab in setup/settings, switch away if it was active
   useEffect(() => {
-    if (disabledTabs.includes(currentTab)) {
+    if (effectiveNavDisabledTabs.includes(currentTab)) {
       const fallback = getFirstVisibleTab(effectiveNavDisabledTabs);
       setActiveGame(null);
       setActiveMedia(null);
       setCurrentTab(fallback);
     }
-  }, [disabledTabs, currentTab, effectiveNavDisabledTabs, setCurrentTab]);
+  }, [effectiveNavDisabledTabs, currentTab, setCurrentTab]);
 
   // If staff locks the tab a non-staff user is currently on, smoothly redirect them to the first open tab
   useEffect(() => {
@@ -1147,10 +1147,10 @@ function MainPortalApp() {
         );
         return false;
       }
-      return !disabledTabs.includes(tab);
+      return !effectiveNavDisabledTabs.includes(tab);
     },
     [
-      disabledTabs,
+      effectiveNavDisabledTabs,
       moderation.effectiveBlockedTabs,
       moderation.isAdmin,
       moderation.isHeadAdmin,
@@ -2172,6 +2172,8 @@ function MainPortalApp() {
             activeMusicTrack={activeMusicTrack}
             onlineCount={globalChat.users?.length || 0}
             onSelectTab={(tab) => {
+              if (activeGame) setActiveGame(null);
+              if (activeMedia) setActiveMedia(null);
               if (!canOpenTab(tab)) return;
               setCurrentTab(tab);
             }}

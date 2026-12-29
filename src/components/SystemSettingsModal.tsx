@@ -1215,7 +1215,7 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                             </Slider.Root>
 
                             <Slider.Root
-                              min={10}
+                              min={0}
                               max={95}
                               step={5}
                               value={Math.round(config.bgOverlayOpacity * 100)}

@@ -20,7 +20,7 @@ type MobileNavEntry = (typeof APP_ENTRIES)[number];
 interface ActiveMusicTrackSummary {
   title: string;
   artist?: string;
-  cover?: string;
+  cover?: string | null;
 }
 
 interface MobileShellProps {

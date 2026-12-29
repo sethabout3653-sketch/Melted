@@ -25,7 +25,7 @@ import { formatBytes } from '../services/osFileSystem';
 
 interface MorphingDockWidgetProps {
   onOpenApp?: (tab: AppTab) => void;
-  activeMusicTrack?: { title: string; artist: string } | null;
+  activeMusicTrack?: { title: string; artist: string; cover?: string | null } | null;
   theme?: 'light' | 'dark';
   onToggleTheme?: () => void;
   windowsCount?: number;
@@ -148,9 +148,17 @@ export const MorphingDockWidget: React.FC<MorphingDockWidgetProps> = ({
       panel: (
         <div className="space-y-3 py-1">
           <div className="flex items-center gap-3 p-2.5 rounded-2xl bg-black/[0.04] dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.07]">
-            <div className="w-10 h-10 rounded-full bg-[var(--brand-blue)]/15 text-[var(--brand-blue)] flex items-center justify-center shrink-0">
-              <Music className="w-5 h-5" />
-            </div>
+            {activeMusicTrack?.cover ? (
+              <img
+                src={activeMusicTrack.cover}
+                alt=""
+                className="w-10 h-10 rounded-full object-cover shrink-0 bg-zinc-200 dark:bg-zinc-800 shadow-sm"
+              />
+            ) : (
+              <div className="w-10 h-10 rounded-full bg-[var(--brand-blue)]/15 text-[var(--brand-blue)] flex items-center justify-center shrink-0">
+                <Music className="w-5 h-5" />
+              </div>
+            )}
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold truncate text-zinc-900 dark:text-white">
                 {activeMusicTrack?.title || 'FrostHub Ambient Wave'}

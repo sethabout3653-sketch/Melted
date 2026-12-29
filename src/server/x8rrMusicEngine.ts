@@ -23,7 +23,12 @@ import {
   type LyricWord,
   type LyricsResponse,
 } from './lyricsEngine';
-import { getTidalArtistPicture, getTidalArtistPictures, type TidalEnv } from './tidalArtistImages';
+import {
+  getTidalArtistPicture,
+  getTidalArtistPictures,
+  searchArtistsTidalAndCatalog,
+  type TidalEnv,
+} from './tidalArtistImages';
 import { scoreSoundCloudTrack, searchSoundCloudExpanded } from './musicSearchShared';
 
 export type { LyricLine, LyricSyllable, LyricWord, LyricsResponse };
@@ -60,6 +65,10 @@ const ALLOWED_ART_HOSTS = [
   'sndcdn.com',
   'c.saavncdn.com',
   'a.saavncdn.com',
+  'resources.tidal.com',
+  'cdn-images.dzcdn.net',
+  'e-cdns-images.dzcdn.net',
+  'cdns-images.dzcdn.net',
 ];
 const ALLOWED_ART_SUFFIXES = [
   '.ytimg.com',
@@ -68,9 +77,13 @@ const ALLOWED_ART_SUFFIXES = [
   '.sndcdn.com',
   '.saavncdn.com',
   '.mzstatic.com',
+  '.tidal.com',
+  '.dzcdn.net',
+  'deezer.com',
+  '.apple.com',
 ];
 
-export type MusicSourceName = 'ytm' | 'soundcloud';
+export type MusicSourceName = 'ytm' | 'soundcloud' | 'tidal' | 'catalog';
 
 export interface ClientArtistRef {
   id?: number | string;
@@ -1084,7 +1097,7 @@ async function buildBrowsePayload() {
     shelves = [...shelves, ...extraShelves];
   }
 
-  // Collect unique artists from all tracks across shelves
+  // Collect unique artists from all tracks across shelves and fetch real pictures
   const artistMap = new Map<string, string>();
   for (const shelf of shelves) {
     for (const track of shelf.tracks) {
@@ -1097,11 +1110,104 @@ async function buildBrowsePayload() {
     }
   }
 
-  const payload = { shelves, albums: [], artists: Array.from(artistMap.values()).map((name) => ({ name })) };
+  const artistNames = Array.from(artistMap.values()).slice(0, 16);
+  const artistPics = await getTidalArtistPictures(artistNames).catch(() => ({} as Record<string, string>));
+  const artists = artistNames.map((name) => ({
+    id: encodeURIComponent(name),
+    name,
+    picture: proxiedArtUrl(artistPics[name]) || null,
+  }));
+
+  const payload = { shelves, albums: [], artists };
   if (payload.shelves.length > 0) {
     metaCache.set('browse:home', payload, 20 * 60_000);
   }
   return payload;
+}
+
+// ---------- Official Catalog & Tidal Search Helpers (Zero Fake Titles) ----------
+
+async function searchOfficialCatalogTracks(q: string, limit = 25): Promise<ClientTrack[]> {
+  const [deezerRes, itunesItems] = await Promise.all([
+    fetch(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=${limit}`, {
+      signal: AbortSignal.timeout(5000),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
+    searchItunesTracks(q, limit).catch(() => []),
+  ]);
+
+  const tracks: ClientTrack[] = [];
+  const seen = new Set<string>();
+
+  // 1. Deezer official tracks (high quality metadata + cover art)
+  if (deezerRes && Array.isArray(deezerRes.data)) {
+    for (const d of deezerRes.data) {
+      if (!d.title || !d.artist?.name) continue;
+      const key = `${d.title.toLowerCase().trim()}::${d.artist.name.toLowerCase().trim()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const coverUrl =
+        d.album?.cover_xl || d.album?.cover_big || d.album?.cover_medium || d.album?.cover;
+      tracks.push({
+        id: `dz:${d.id}`,
+        title: d.title,
+        artist: d.artist.name,
+        artists: [{ id: d.artist.id, name: d.artist.name }],
+        album: d.album
+          ? {
+              id: d.album.id,
+              title: d.album.title,
+              cover: proxiedArtUrl(coverUrl),
+            }
+          : undefined,
+        duration: Number(d.duration) || 0,
+        explicit: Boolean(d.explicit_lyrics),
+        cover: proxiedArtUrl(coverUrl),
+        source: 'catalog',
+      });
+      if (tracks.length >= limit) break;
+    }
+  }
+
+  // 2. iTunes official tracks fallback/supplement
+  for (const it of itunesItems) {
+    if (tracks.length >= limit) break;
+    const key = `${it.title.toLowerCase().trim()}::${it.artist.toLowerCase().trim()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    tracks.push({
+      ...it,
+      source: 'catalog',
+      cover: proxiedArtUrl(it.cover),
+    });
+  }
+
+  return tracks;
+}
+
+async function searchOfficialAlbums(q: string, limit = 10): Promise<ClientAlbum[]> {
+  try {
+    const res = await fetch(`https://api.deezer.com/search/album?q=${encodeURIComponent(q)}&limit=${limit}`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as any;
+    if (!Array.isArray(json?.data)) return [];
+    return json.data.map((al: any) => ({
+      id: al.id,
+      title: al.title,
+      artist: al.artist?.name || 'Artist',
+      artistId: al.artist?.id,
+      cover: proxiedArtUrl(al.cover_xl || al.cover_big || al.cover_medium || al.cover),
+      numberOfTracks: al.nb_tracks,
+      type: al.record_type || 'album',
+      explicit: Boolean(al.explicit_lyrics),
+    }));
+  } catch {
+    return [];
+  }
 }
 
 // ---------- Express Router Mount ----------
@@ -1118,8 +1224,8 @@ export function initX8rrMusicEngine(app: express.Express): void {
 
   app.get('/api/music/source', (_req, res) => {
     res.json({
-      sources: ['ytm', 'soundcloud'],
-      primaryAudio: 'ytm',
+      sources: ['tidal', 'catalog', 'soundcloud'],
+      primaryAudio: 'catalog',
       unrestricted: true,
       wordSyncLyrics: true,
     });
@@ -1138,7 +1244,7 @@ export function initX8rrMusicEngine(app: express.Express): void {
     }
   });
 
-  // Unified search (never returns empty on valid queries thanks to YTM + SoundCloud + Saavn + iTunes fallback)
+  // Unified official music search (zero fake titles, real official artist pictures)
   app.get('/api/music/search', async (req, res) => {
     const q = String(req.query.q || '').trim().slice(0, 200);
     if (!q) return res.json({ tracks: [], albums: [], artists: [] });
@@ -1149,61 +1255,26 @@ export function initX8rrMusicEngine(app: express.Express): void {
     if (cached) return res.json(cached);
 
     try {
-      // SoundCloud-only search: avoids YouTube Music podcasts/covers/unlisted junk.
-      const mapScTrack = (tr: any): ClientTrack => ({
-        id: tr.id,
-        scId: tr.scId,
-        title: tr.title,
-        artist: tr.artist,
-        artists: [{ id: encodeURIComponent(tr.artist), name: tr.artist }],
-        duration: tr.duration,
-        explicit: false,
-        cover: proxiedArtUrl(tr.cover),
-        source: 'soundcloud',
-      });
+      const [tracks, albums, artists] = await Promise.all([
+        searchOfficialCatalogTracks(q, limit).catch(() => [] as ClientTrack[]),
+        searchOfficialAlbums(q, 8).catch(() => [] as ClientAlbum[]),
+        searchArtistsTidalAndCatalog(q, 8).catch(() => [] as any[]),
+      ]);
 
-      let scItems = await searchSoundCloudExpanded(q, limit).catch(() => []);
-      if (scItems.length === 0) {
-        const words = q.replace(/[^a-zA-Z0-9\s]/g, ' ').trim().split(/\s+/).filter((w) => w.length > 1);
-        const broadQ = words.slice(0, Math.min(3, words.length)).join(' ') || q;
-        if (broadQ.toLowerCase() !== q.toLowerCase()) {
-          scItems = await searchSoundCloudExpanded(broadQ, limit).catch(() => []);
-        }
-      }
-
-      const scored = scItems
-        .map((tr, idx) => ({ t: mapScTrack(tr), s: scoreSoundCloudTrack(tr, q), idx }))
-        .sort((a, b) => b.s - a.s || a.idx - b.idx);
-      const tracks = scored.slice(0, limit).map((x) => x.t);
-
-      // Unique artists from the ranked pool, with Tidal pictures.
-      const artistOrder: string[] = [];
-      const seenArtists = new Set<string>();
-      for (const item of [...scored.slice(0, limit), ...scored.slice(limit)]) {
-        const name = String(item.t.artist || '').trim();
-        if (!name || isBogusArtistName(name)) continue;
-        const key = name.toLowerCase();
-        if (seenArtists.has(key)) continue;
-        seenArtists.add(key);
-        artistOrder.push(name);
-        if (artistOrder.length >= 18) break;
-      }
-      const pictureTargets = artistOrder.slice(0, 6);
-      const pictures = await getTidalArtistPictures(pictureTargets).catch(
-        () => ({} as Record<string, string>)
-      );
-      const artists = artistOrder.map((name) => ({
-        id: encodeURIComponent(name),
-        name,
-        picture: pictures[name] || null,
+      const formattedArtists = artists.map((a) => ({
+        id: a.id ?? encodeURIComponent(a.name),
+        name: a.name,
+        picture: proxiedArtUrl(a.picture),
+        popularity: a.popularity,
       }));
 
       const result = {
         tracks,
-        albums: [],
-        artists,
+        albums,
+        artists: formattedArtists,
       };
-      if (tracks.length > 0) {
+
+      if (tracks.length > 0 || formattedArtists.length > 0) {
         searchCache.set(cacheKey, result);
       }
       res.json(result);
@@ -1223,16 +1294,63 @@ export function initX8rrMusicEngine(app: express.Express): void {
   app.get('/api/music/album/:id', async (req, res) => {
     const rawId = decodeURIComponent(String(req.params.id || '')).trim();
     if (!rawId) return res.status(400).json({ error: 'Invalid album id' });
-    const cacheKey = `ytm-sc-album:${rawId.toLowerCase()}`;
+    const cacheKey = `album:${rawId.toLowerCase()}`;
     const cached = metaCache.get(cacheKey);
     if (cached) return res.json(cached);
 
     try {
-      const [ytmTracks, scTracks] = await Promise.all([
-        ytmSearchTracks(rawId, 20, true),
-        soundCloudSearchTracks(rawId, 10),
-      ]);
-      const tracks = [...ytmTracks, ...scTracks].slice(0, 24);
+      let albumData: any = null;
+      if (/^\d+$/.test(rawId)) {
+        albumData = await fetch(`https://api.deezer.com/album/${rawId}`, {
+          signal: AbortSignal.timeout(5000),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+      }
+
+      if (albumData && albumData.title) {
+        const coverUrl =
+          albumData.cover_xl || albumData.cover_big || albumData.cover_medium || albumData.cover;
+        const tracks: ClientTrack[] = Array.isArray(albumData.tracks?.data)
+          ? albumData.tracks.data.map((d: any) => ({
+              id: `dz:${d.id}`,
+              title: d.title,
+              artist: d.artist?.name || albumData.artist?.name || 'Artist',
+              artists: [
+                {
+                  id: d.artist?.id,
+                  name: d.artist?.name || albumData.artist?.name || 'Artist',
+                },
+              ],
+              album: {
+                id: albumData.id,
+                title: albumData.title,
+                cover: proxiedArtUrl(coverUrl),
+              },
+              duration: Number(d.duration) || 0,
+              explicit: Boolean(d.explicit_lyrics),
+              cover: proxiedArtUrl(coverUrl),
+              source: 'catalog' as const,
+            }))
+          : [];
+
+        const payload = {
+          album: {
+            id: albumData.id,
+            title: albumData.title,
+            artist: albumData.artist?.name || 'Artist',
+            cover: proxiedArtUrl(coverUrl),
+            releaseDate: albumData.release_date,
+            numberOfTracks: albumData.nb_tracks,
+          },
+          tracks,
+        };
+        metaCache.set(cacheKey, payload);
+        return res.json(payload);
+      }
+
+      // Fallback: search tracks for album title
+      const tracks = await searchOfficialCatalogTracks(rawId, 24);
       const parts = rawId.split(' - ');
       const artist = parts.length > 1 ? parts[0].trim() : tracks[0]?.artist || 'Various Artists';
       const title = parts.length > 1 ? parts.slice(1).join(' - ').trim() : rawId;
@@ -1262,61 +1380,120 @@ export function initX8rrMusicEngine(app: express.Express): void {
     return res.json({ id: encodeURIComponent(name) });
   });
 
+  // Official artist details: real pictures, official greatest hits, real albums
   app.get('/api/music/artist/:id', async (req, res) => {
     const rawParam = String(req.params.id || '');
-    const artistName = (() => {
+    const artistNameOrId = (() => {
       try {
         return decodeURIComponent(rawParam).trim();
       } catch {
         return rawParam.trim();
       }
     })();
-    if (!artistName || artistName === 'undefined' || artistName === 'null' || artistName === '0') {
+    if (!artistNameOrId || artistNameOrId === 'undefined' || artistNameOrId === 'null' || artistNameOrId === '0') {
       return res.status(400).json({ error: 'Invalid artist id' });
     }
-    const cacheKey = `sc-artist:${artistName.toLowerCase()}`;
+    const cacheKey = `artist:${artistNameOrId.toLowerCase()}`;
     const cached = metaCache.get(cacheKey);
     if (cached) return res.json(cached);
 
     try {
-      const [scItems, artistPic] = await Promise.all([
-        searchSoundCloudExpanded(artistName, 24).catch(() => []),
-        getTidalArtistPicture(artistName).catch(() => null),
-      ]);
-      const mapTrack = (tr: any): ClientTrack => ({
-        id: tr.id,
-        scId: tr.scId,
-        title: tr.title,
-        artist: tr.artist,
-        artists: [{ id: encodeURIComponent(tr.artist), name: tr.artist }],
-        duration: tr.duration,
-        explicit: false,
-        cover: proxiedArtUrl(tr.cover),
-        source: 'soundcloud',
-      });
-      const mapped = scItems.map((tr, idx) => ({
-        t: mapTrack(tr),
-        s: scoreSoundCloudTrack(tr, artistName),
-        idx,
-      }));
-      const aNorm = normalizeMatchText(artistName);
-      const filtered = mapped.filter(({ t }) => {
-        const ta = normalizeMatchText(t.artist);
-        const tt = normalizeMatchText(t.title);
-        return !aNorm || ta.includes(aNorm) || aNorm.includes(ta) || tt.includes(aNorm);
-      });
-      const ranked = (filtered.length > 0 ? filtered : mapped).sort(
-        (a, b) => b.s - a.s || a.idx - b.idx
-      );
-      const topTracks = ranked.slice(0, 24).map((x) => x.t);
+      let artistData: any = null;
+      if (/^\d+$/.test(artistNameOrId)) {
+        artistData = await fetch(`https://api.deezer.com/artist/${artistNameOrId}`, {
+          signal: AbortSignal.timeout(5000),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+      }
+      if (!artistData || !artistData.id) {
+        const searchRes = await fetch(
+          `https://api.deezer.com/search/artist?q=${encodeURIComponent(artistNameOrId)}&limit=1`,
+          { signal: AbortSignal.timeout(5000) }
+        )
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+        if (searchRes && Array.isArray(searchRes.data) && searchRes.data.length > 0) {
+          artistData = searchRes.data[0];
+        }
+      }
+
+      const artistName = artistData?.name || artistNameOrId;
+      const rawArtistPic =
+        artistData?.picture_xl ||
+        artistData?.picture_big ||
+        artistData?.picture_medium ||
+        (await getTidalArtistPicture(artistName).catch(() => null));
+      const artistPic = proxiedArtUrl(rawArtistPic);
+
+      let topTracks: ClientTrack[] = [];
+      let albums: ClientAlbum[] = [];
+
+      if (artistData?.id) {
+        const [tracksRes, albumsRes] = await Promise.all([
+          fetch(`https://api.deezer.com/artist/${artistData.id}/top?limit=30`, {
+            signal: AbortSignal.timeout(5000),
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
+          fetch(`https://api.deezer.com/artist/${artistData.id}/albums?limit=20`, {
+            signal: AbortSignal.timeout(5000),
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
+        ]);
+
+        if (tracksRes && Array.isArray(tracksRes.data)) {
+          topTracks = tracksRes.data.map((d: any) => ({
+            id: `dz:${d.id}`,
+            title: d.title,
+            artist: d.artist?.name || artistName,
+            artists: [{ id: d.artist?.id || artistData.id, name: d.artist?.name || artistName }],
+            album: d.album
+              ? {
+                  id: d.album.id,
+                  title: d.album.title,
+                  cover: proxiedArtUrl(
+                    d.album.cover_xl || d.album.cover_big || d.album.cover_medium || d.album.cover
+                  ),
+                }
+              : undefined,
+            duration: Number(d.duration) || 0,
+            explicit: Boolean(d.explicit_lyrics),
+            cover: proxiedArtUrl(
+              d.album?.cover_xl || d.album?.cover_big || d.album?.cover_medium || d.album?.cover
+            ),
+            source: 'catalog' as const,
+          }));
+        }
+
+        if (albumsRes && Array.isArray(albumsRes.data)) {
+          albums = albumsRes.data.map((al: any) => ({
+            id: al.id,
+            title: al.title,
+            artist: artistName,
+            artistId: artistData.id,
+            cover: proxiedArtUrl(al.cover_xl || al.cover_big || al.cover_medium || al.cover),
+            releaseDate: al.release_date,
+            type: al.record_type || 'album',
+            explicit: Boolean(al.explicit_lyrics),
+          }));
+        }
+      }
+
+      if (topTracks.length === 0) {
+        topTracks = await searchOfficialCatalogTracks(artistName, 24);
+      }
+
       const payload = {
         artist: {
-          id: encodeURIComponent(artistName),
+          id: artistData?.id ?? encodeURIComponent(artistName),
           name: artistName,
           picture: artistPic || topTracks[0]?.cover || null,
+          popularity: artistData?.nb_fan,
         },
         topTracks,
-        albums: [],
+        albums,
         epsAndSingles: [],
       };
       metaCache.set(cacheKey, payload);

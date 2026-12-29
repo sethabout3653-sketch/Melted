@@ -708,7 +708,7 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                         </div>
                         <input
                           type="range"
-                          min={0.1}
+                          min={0}
                           max={0.95}
                           step={0.05}
                           value={config.bgOverlayOpacity}

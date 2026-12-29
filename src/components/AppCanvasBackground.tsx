@@ -177,30 +177,22 @@ export const AppCanvasBackground: React.FC<AppCanvasBackgroundProps> = React.mem
   if (bgMode === 'image' && bgImageUrl) {
     const isPerfLite =
       typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite');
+    const safeOpacity = Math.max(0, Number(bgOverlayOpacity) || 0);
     return (
       <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
-        <motion.div
-          className="absolute inset-0 bg-cover bg-center bg-no-repeat will-change-transform"
-          initial={false}
-          animate={
-            isPerfLite
-              ? undefined
-              : { scale: [bgBlur > 0 ? 1.05 : 1.02, bgBlur > 0 ? 1.1 : 1.07, bgBlur > 0 ? 1.05 : 1.02] }
-          }
-          transition={{ duration: 28, repeat: Infinity, ease: 'easeInOut' }}
-          style={
-            isPerfLite
-              ? { backgroundImage: `url(${bgImageUrl})` }
-              : {
-                  backgroundImage: `url(${bgImageUrl})`,
-                  filter: bgBlur > 0 ? `blur(${bgBlur}px)` : 'none',
-                }
-          }
-        />
         <div
-          className="absolute inset-0 bg-white dark:bg-slate-950 transition-opacity duration-300"
-          style={{ opacity: bgOverlayOpacity }}
+          className="absolute inset-0 bg-cover bg-center bg-no-repeat"
+          style={{
+            backgroundImage: `url(${bgImageUrl})`,
+            filter: bgBlur > 0 ? `blur(${bgBlur}px)` : 'none',
+          }}
         />
+        {safeOpacity > 0 && (
+          <div
+            className="absolute inset-0 bg-white dark:bg-slate-950 transition-opacity duration-300"
+            style={{ opacity: safeOpacity }}
+          />
+        )}
       </div>
     );
   }

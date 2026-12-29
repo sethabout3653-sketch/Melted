@@ -780,6 +780,7 @@ export interface GenerateReplyResult {
 }
 
 export interface StreamCallbacks {
+  voiceMode?: boolean;
   onDelta?: (fullTextSoFar: string) => void;
   onThinking?: (thinkingSoFar: string) => void;
   onSearching?: (queries: string[]) => void;
