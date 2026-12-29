@@ -147,10 +147,10 @@ export const DEFAULT_THEME_CONFIG: ThemeConfig = {
   accentHover: '#0284c7',
   accentGlow: 'rgba(14, 165, 233, 0.28)',
   radius: 'balanced',
-  bgMode: 'drape',
+  bgMode: 'image',
   bgSolidColor: '#090d16',
   bgGradientPreset: 'glacier',
-  bgImageUrl: '',
+  bgImageUrl: '/public/assets/aistudio/windows-11-dark-mode-blue-stock-official-3840x2400-5630_d5426203.jpg',
   bgBlur: 0,
   bgOverlayOpacity: 0.5,
   monochrome: false,
@@ -159,7 +159,18 @@ export const DEFAULT_THEME_CONFIG: ThemeConfig = {
 export function useThemeConfig() {
   const [config, setConfig] = useState<ThemeConfig>(() => {
     try {
+      const forcedKey = 'frosthub_forced_win11_wallpaper_v1';
+      const hasForced = localStorage.getItem(forcedKey);
       const saved = localStorage.getItem('frosted_theme_config');
+      const win11Path = '/public/assets/aistudio/windows-11-dark-mode-blue-stock-official-3840x2400-5630_d5426203.jpg';
+
+      if (!hasForced) {
+        localStorage.setItem(forcedKey, 'true');
+        const merged = saved ? { ...JSON.parse(saved), bgMode: 'image', bgImageUrl: win11Path } : { ...DEFAULT_THEME_CONFIG, bgMode: 'image', bgImageUrl: win11Path };
+        localStorage.setItem('frosted_theme_config', JSON.stringify(merged));
+        return merged;
+      }
+
       if (saved) {
         const parsed = JSON.parse(saved);
         return { ...DEFAULT_THEME_CONFIG, ...parsed };
