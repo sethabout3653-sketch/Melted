@@ -562,13 +562,18 @@ export async function vixsrcAttempt(
 
   const parsePlaylistFromHtml = (html: string): MovieStream[] => {
     try {
+      const masterBlock = html.match(/window\.masterPlaylist\s*=\s*\{([\s\S]*?)\};/i)?.[1] || '';
       const token =
+        masterBlock.match(/['"]token['"]\s*:\s*['"]([^'"]+)['"]/)?.[1] ||
         html.match(/['"]token['"]\s*:\s*['"]([^'"]+)['"]/)?.[1] ||
         html.match(/token\s*=\s*['"]([^'"]+)['"]/)?.[1];
       const expires =
+        masterBlock.match(/['"]expires['"]\s*:\s*['"]([^'"]+)['"]/)?.[1] ||
         html.match(/['"]expires['"]\s*:\s*['"]([^'"]+)['"]/)?.[1] ||
         html.match(/expires\s*=\s*['"]([^'"]+)['"]/)?.[1];
+      const asn = masterBlock.match(/['"]asn['"]\s*:\s*['"]([^'"]*)['"]/)?.[1] || '';
       const rawUrl =
+        masterBlock.match(/url\s*:\s*['"]([^'"]+)['"]/i)?.[1] ||
         html.match(/masterPlaylist\s*=\s*\{[\s\S]*?url\s*:\s*['"]([^'"]+)['"]/)?.[1] ||
         html.match(/masterPlaylist[\s\S]*?url\s*:\s*['"]([^'"]+)['"]/)?.[1] ||
         html.match(/url\s*:\s*['"](https?:\/\/[^'"]+\.m3u8[^'"]*)['"]/)?.[1] ||
@@ -576,24 +581,43 @@ export async function vixsrcAttempt(
       if (!rawUrl) return [];
 
       const fhd = /window\.canPlayFHD\s*=\s*true/i.test(html) || /1080p|fhd/i.test(html);
-      const u = new URL(rawUrl.replace(/\\\//g, '/'));
-      if (token) u.searchParams.set('token', token);
-      if (expires) u.searchParams.set('expires', expires);
-      u.searchParams.set('h', '1');
-      if (!u.searchParams.has('lang')) u.searchParams.set('lang', 'en');
-      const finalUrl = u.toString();
-      if (!isValidMediaUrl(finalUrl)) return [];
+      // VixSrc exposes multiple CDN servers in window.streams (Server1 cf=1, Server2 cf=0).
+      // Build each exact playlist URL with masterPlaylist.params so none hit a 403.
+      let streamDefs: Array<{ name: string; url: string }> = [];
+      const streamsRaw = html.match(/window\.streams\s*=\s*(\[[\s\S]*?\]);/i)?.[1];
+      if (streamsRaw) {
+        try { streamDefs = JSON.parse(streamsRaw.replace(/\\\//g, '/')); } catch {}
+      }
+      if (!streamDefs.length) {
+        streamDefs = [
+          { name: 'Server1', url: `${rawUrl}?cf=1` },
+          { name: 'Server2', url: `${rawUrl}?cf=0` },
+        ];
+      }
 
-      return [
-        {
+      const out: MovieStream[] = [];
+      for (let idx = 0; idx < streamDefs.length; idx++) {
+        const def = streamDefs[idx];
+        let u: URL;
+        try { u = new URL(String(def.url || rawUrl).replace(/\\\//g, '/'), BASE); } catch { continue; }
+        if (token) u.searchParams.set('token', token);
+        if (expires) u.searchParams.set('expires', expires);
+        if (asn) u.searchParams.set('asn', asn);
+        if (/canPlayFHD\s*=\s*true/i.test(html)) u.searchParams.set('h', '1');
+        if (!u.searchParams.has('lang')) u.searchParams.set('lang', 'en');
+        const finalUrl = u.toString();
+        if (!isValidMediaUrl(finalUrl)) continue;
+        const name = String(def.name || `Server${idx + 1}`).replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+        out.push({
           url: finalUrl,
           type: 'hls',
           quality: fhd ? '1080p' : '720p',
-          provider: 'vixsrc',
-          providerName: 'VixSrc',
+          provider: `vixsrc-${name}`,
+          providerName: `VixSrc ${def.name || `Server ${idx + 1}`}`,
           headers: { Referer: BASE + '/', Origin: BASE },
-        },
-      ];
+        });
+      }
+      return out;
     } catch {
       return [];
     }
@@ -1116,6 +1140,8 @@ export const OWN_PROVIDERS: ProviderTask[] = [
   { id: 'autoembed', name: 'AutoEmbed', timeout: 100000, extract: autoembedExtractRaw },
   { id: 'vixsrc', name: 'VixSrc', timeout: 100000, extract: (type, tmdbId, season, episode) => vixsrcAttempt(tmdbId, type !== 'movie', season, episode) },
   { id: 'vixsrc-fhd', name: 'VixSrc 1080p FHD', timeout: 100000, extract: (type, tmdbId, season, episode) => vixsrcAttempt(tmdbId, type !== 'movie', season, episode) },
+  { id: 'vixsrc-server1', name: 'VixSrc Server 1 (CF)', timeout: 100000, extract: async (type, tmdbId, season, episode) => (await vixsrcAttempt(tmdbId, type !== 'movie', season, episode)).filter((s) => /server1|vixsrc$/i.test(s.provider)) },
+  { id: 'vixsrc-server2', name: 'VixSrc Server 2 (Direct)', timeout: 100000, extract: async (type, tmdbId, season, episode) => (await vixsrcAttempt(tmdbId, type !== 'movie', season, episode)).filter((s) => /server2/i.test(s.provider)) },
   { id: 'vidrock', name: 'VidRock (4K/HD)', timeout: 100000, extract: vidrockExtractRaw },
   {
     id: 'vidrock-astra',

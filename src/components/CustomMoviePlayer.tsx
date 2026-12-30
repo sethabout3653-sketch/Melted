@@ -1,7 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import Hls from 'hls.js';
+import { HlsJsVideo } from '@videojs/react/media/hlsjs-video';
+import '@videojs/react/video/skin.css';
+import {
+  BROWSER_MOVIE_SERVERS,
+  getBrowserServerUrl,
+  type BrowserMovieServer,
+} from '../utils/browserMovieServers';
 import { popoverVariants } from '../utils/animations';
 import {
   Play,
@@ -57,6 +63,62 @@ import {
 
 const PLAYBACK_RATES: number[] = [0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
 const THUMBNAIL_MATCH_TOLERANCE_SECONDS = 1.25;
+
+// Video.js 10 HLS engine controller — replaces direct hls.js usage.
+// Mirrors the small surface the player's resilience logic needs while Video.js 10's
+// HlsJsVideo adapter owns the actual MSE/HLS engine.
+interface VideojsHlsHandle {
+  levels: Array<{ height: number; bitrate: number }>;
+  currentLevel: number;
+  config: { backBufferLength: number };
+  loadSource: (url: string) => void;
+  startLoad: (pos?: number) => void;
+  stopLoad: () => void;
+  destroy: () => void;
+  swapAudioCodec: () => void;
+  recoverMediaError: () => void;
+}
+
+function makeVideojsHlsHandle(
+  setSource: (s: any) => void,
+  onProgress: () => void
+): VideojsHlsHandle {
+  const makeSource = (url: string, pos?: number) => ({
+    src: url,
+    type: 'application/vnd.apple.mpegurl',
+    preferPlayback: 'mse',
+    startTime: pos && pos > 0 ? pos : undefined,
+    engine: {
+      hlsJs: {
+        enableWorker: true,
+        backBufferLength: 30,
+        maxBufferLength: 30,
+        maxMaxBufferLength: 90,
+        maxBufferSize: 80 * 1000 * 1000,
+        fragLoadingMaxRetry: 6,
+        manifestLoadingMaxRetry: 4,
+        levelLoadingMaxRetry: 5,
+      },
+    },
+  });
+  let urlCurrent = '';
+  let lastPos = 0;
+  return {
+    levels: [],
+    currentLevel: -1,
+    config: { backBufferLength: 30 },
+    loadSource(url) { urlCurrent = url; onProgress(); setSource(makeSource(url)); },
+    startLoad(pos) {
+      if (typeof pos === 'number') lastPos = pos;
+      onProgress();
+      if (urlCurrent) setSource(makeSource(urlCurrent, pos));
+    },
+    stopLoad() {},
+    destroy() { urlCurrent = ''; setSource(null); },
+    swapAudioCodec() {},
+    recoverMediaError() { onProgress(); if (urlCurrent) setSource(makeSource(urlCurrent, lastPos)); },
+  };
+}
 
 export interface MovieCaption {
   id: string;
@@ -1125,7 +1187,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const hlsRef = useRef<Hls | null>(null);
+  const hlsRef = useRef<VideojsHlsHandle | null>(null);
   const activePlaybackUrlRef = useRef<string | null>(null);
   const activeEpisodeKey = `${media.id}:${isTV ? `s${season}e${episode}` : 'movie'}`;
   const playingEpisodeKeyRef = useRef<string>('');
@@ -1641,9 +1703,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const [hoverPosition, setHoverPosition] = useState<number | null>(null);
   const [hoverTime, setHoverTime] = useState<number>(0);
   const [hasPreviewFrame, setHasPreviewFrame] = useState(false);
+  const [videojsSource, setVideojsSource] = useState<any>(null);
+  const [previewSource, setPreviewSource] = useState<any>(null);
+  const [browserOnlyMode, setBrowserOnlyMode] = useState(false);
+  const [browserServerIndex, setBrowserServerIndex] = useState(0);
+  const [showBrowserServers, setShowBrowserServers] = useState(false);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
-  const previewHlsRef = useRef<Hls | null>(null);
+  const previewHlsRef = useRef<VideojsHlsHandle | null>(null);
   const previewTargetTimeRef = useRef<number | null>(null);
   const previewPendingTargetRef = useRef<number | null>(null);
   const previewSeekRetryRef = useRef<number | null>(null);
@@ -2811,6 +2878,47 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     verifyReleaseBeforeScan()
       .then(async (allowed) => {
         if (!allowed || cancelled) return undefined;
+        // Google AI Studio published previews are static: no /api/* backend exists.
+        // Probe once, then switch to the 60+ browser-only iframe server catalog.
+        try {
+          const probe = await fetch('/api/movie-server/providers', {
+            signal: abortCtrl.signal,
+            cache: 'no-store',
+          });
+          const ct = probe.headers.get('content-type') || '';
+          if (!probe.ok || !ct.includes('json')) {
+            setBrowserOnlyMode(true);
+            setStatus('playing');
+            setConnectionPhase('player');
+            setStatusMessage('');
+            setIsServerScanDone(true);
+            setServerAttempts(
+              BROWSER_MOVIE_SERVERS.map((s, idx) => ({
+                id: s.id,
+                name: s.name,
+                phase: 'fallback' as const,
+                state: idx === 0 ? ('connecting' as const) : ('idle' as const),
+              }))
+            );
+            return undefined;
+          }
+        } catch {
+          if (cancelled) return undefined;
+          setBrowserOnlyMode(true);
+          setStatus('playing');
+          setConnectionPhase('player');
+          setStatusMessage('');
+          setIsServerScanDone(true);
+          setServerAttempts(
+            BROWSER_MOVIE_SERVERS.map((s, idx) => ({
+              id: s.id,
+              name: s.name,
+              phase: 'fallback' as const,
+              state: idx === 0 ? ('connecting' as const) : ('idle' as const),
+            }))
+          );
+          return undefined;
+        }
         try {
           await runSseStream();
           if (!cancelled && streamsRef.current.length === 0) {
@@ -3592,6 +3700,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     video.addEventListener('seeked', onSeeked);
     video.addEventListener('error', onNativeError);
 
+    const cleanups: Array<() => void> = [];
     // Proxy token URLs already point at our stream-through proxy
     // with upstream headers bound server-side — use them as-is.
     const isFrostProxy = stream.url.startsWith('/api/movie-server/proxy?');
@@ -3605,120 +3714,50 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       hlsRef.current = null;
     }
 
-    if (stream.type === 'hls' && Hls.isSupported()) {
-      const hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-        backBufferLength: 30,
-        maxBufferLength: 30,
-        maxMaxBufferLength: 90,
-        maxBufferSize: 80 * 1000 * 1000,
-        maxBufferHole: 0.8,
-        nudgeOffset: 0.15,
-        nudgeMaxRetry: 8,
-        startFragPrefetch: true,
-        manifestLoadingTimeOut: 20000,
-        manifestLoadingMaxRetry: 4,
-        manifestLoadingRetryDelay: 600,
-        levelLoadingTimeOut: 20000,
-        levelLoadingMaxRetry: 5,
-        levelLoadingRetryDelay: 600,
-        fragLoadingTimeOut: 25000,
-        fragLoadingMaxRetry: 6,
-        fragLoadingRetryDelay: 500,
-        fragLoadingMaxRetryTimeout: 8000,
-        appendErrorMaxRetry: 5,
-      });
-      hlsRef.current = hls;
-      hls.loadSource(proxied);
-      hls.attachMedia(video);
+    if (stream.type === 'hls') {
       const markHlsActive = () => {
         if (cancelled) return;
         const now = Date.now();
         lastHlsProgressAtRef.current = now;
         lastProgressAt = now;
-      };
-      hls.on(Hls.Events.FRAG_LOADING, markHlsActive);
-      hls.on(Hls.Events.FRAG_LOADED, () => {
-        markHlsActive();
         networkRecoveries = 0;
-      });
-      hls.on(Hls.Events.FRAG_PARSED, markHlsActive);
-      hls.on(Hls.Events.FRAG_BUFFERED, markHlsActive);
-      hls.on(Hls.Events.BUFFER_APPENDED, markHlsActive);
-      hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
-        if (cancelled) return;
-        const levels = (data.levels || [])
-          .map((lvl, idx) => ({ id: idx, height: Number(lvl.height) || 0, bitrate: Number(lvl.bitrate) || 0 }))
-          .filter((lvl) => lvl.height > 0)
-          .sort((a, b) => b.height - a.height);
-        if (levels.length) setHlsLevels(levels);
-        markHlsActive();
+      };
+      const hls = makeVideojsHlsHandle(setVideojsSource, markHlsActive);
+      hlsRef.current = hls;
+      hls.loadSource(proxied);
+      // Duration/rendered height come from the Video.js 10 media element's metadata
+      const onMeta = () => {
+        if (cancelled || !video.videoHeight) return;
+        setDetectedHeight(video.videoHeight);
         if (desiredResume && desiredResume > 5 && video.currentTime < desiredResume - 3) {
           try { video.currentTime = desiredResume; } catch {}
         }
         safelyPlayVideo();
-      });
-      hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
-        if (cancelled) return;
-        const lvl = hls.levels[data.level];
-        if (lvl?.height) setDetectedHeight(lvl.height);
-      });
-      hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (cancelled) return;
-        if (
-          data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR ||
-          data.details === Hls.ErrorDetails.BUFFER_SEEK_OVER_HOLE
-        ) {
-          markHlsActive();
-          return;
+      };
+      video.addEventListener('loadedmetadata', onMeta);
+      // HLS load failure recovery via Video.js 10 source reload
+      const onErr = () => {
+        if (cancelled || hlsRef.current !== hls) return;
+        const now = Date.now();
+        if (networkRecoveries < 4) {
+          networkRecoveries += 1;
+          if (networkRetryTimer !== null) clearTimeout(networkRetryTimer);
+          networkRetryTimer = window.setTimeout(() => {
+            networkRetryTimer = null;
+            if (cancelled || hlsRef.current !== hls) return;
+            hls.startLoad(isFinite(video.currentTime) ? video.currentTime : undefined);
+          }, Math.min(1600, networkRecoveries * 300));
+        } else {
+          failoverToNext();
         }
-        if (data.details === Hls.ErrorDetails.BUFFER_FULL_ERROR) {
-          hls.config.backBufferLength = 10;
-          return;
-        }
-        if (!data.fatal) return;
-
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          if (networkRecoveries < 6) {
-            networkRecoveries += 1;
-            const delayMs = Math.min(2000, networkRecoveries * 350);
-            if (networkRetryTimer !== null) clearTimeout(networkRetryTimer);
-            networkRetryTimer = window.setTimeout(() => {
-              networkRetryTimer = null;
-              if (cancelled || hlsRef.current !== hls) return;
-              try {
-                const resumePos = isFinite(video.currentTime) && video.currentTime > 0 ? video.currentTime : undefined;
-                hls.startLoad(resumePos);
-              } catch {}
-            }, delayMs);
-          } else {
-            try { hls.destroy(); } catch {}
-            failoverToNext();
-          }
-          return;
-        }
-
-        if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          const now = Date.now();
-          if (mediaRecoveries < 4 && now - mediaRecoveryAt > 1200) {
-            mediaRecoveries += 1;
-            mediaRecoveryAt = now;
-            try {
-              if (mediaRecoveries >= 2) hls.swapAudioCodec();
-              hls.recoverMediaError();
-            } catch {}
-          } else if (mediaRecoveries >= 4) {
-            try { hls.destroy(); } catch {}
-            failoverToNext();
-          }
-          return;
-        }
-
-        try { hls.destroy(); } catch {}
-        failoverToNext();
+      };
+      video.addEventListener('error', onErr);
+      cleanups.push(() => {
+        video.removeEventListener('loadedmetadata', onMeta);
+        video.removeEventListener('error', onErr);
       });
     } else {
+      setVideojsSource(null);
       video.src = proxied;
       video.load();
       safelyPlayVideo();
@@ -3733,6 +3772,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     return () => {
       cancelled = true;
+      cleanups.forEach((fn) => { try { fn(); } catch {} });
       if (networkRetryTimer !== null) {
         clearTimeout(networkRetryTimer);
         networkRetryTimer = null;
@@ -4548,6 +4588,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       } catch {}
       previewHlsRef.current = null;
     }
+    setPreviewSource(null);
 
     if (prevThumbnailEpisodeKeyRef.current !== activeEpisodeKey) {
       prevThumbnailEpisodeKeyRef.current = activeEpisodeKey;
@@ -4594,7 +4635,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           previewSeekRetryRef.current = window.setTimeout(() => {
             previewSeekRetryRef.current = null;
             const goal = previewPendingTargetRef.current;
-            if (goal === null || previewHlsRef.current !== previewHls) return;
+            if (goal === null) return;
             try { pv.currentTime = goal; } catch {}
           }, 180);
         }
@@ -4634,56 +4675,61 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     pv.addEventListener('loadeddata', paintPreviewFrame);
     pv.addEventListener('canplay', paintPreviewFrame);
 
-    let previewHls: Hls | null = null;
-
-    if (stream.type === 'hls' && Hls.isSupported()) {
+    // Video.js 10 HlsJsVideo drives the preview stream (lowest rendition for instant seeks)
+    previewHlsRef.current = makeVideojsHlsHandle(setPreviewSource, () => {});
+    if (stream.type === 'hls') {
       const isFrostProxy = stream.url.startsWith('/api/movie-server/proxy?');
       let proxied = isFrostProxy ? stream.url : `/api/movie-server/proxy?url=${encodeURIComponent(stream.url)}`;
       if (!isFrostProxy && stream.headers && Object.keys(stream.headers).length > 0) {
         proxied += `&headers=${encodeURIComponent(JSON.stringify(stream.headers))}`;
       }
-      previewHls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-        startLevel: 0, // lowest bitrate variant = fastest segment fetches & decoding
-        capLevelToPlayerSize: true,
-        maxBufferLength: 8,
-        maxMaxBufferLength: 16,
-        backBufferLength: 4,
-        maxBufferSize: 16 * 1000 * 1000,
-        fragLoadingTimeOut: 10000,
-        fragLoadingMaxRetry: 2,
-        manifestLoadingTimeOut: 10000,
-        manifestLoadingMaxRetry: 2,
-        levelLoadingTimeOut: 10000,
-        levelLoadingMaxRetry: 2,
+      setPreviewSource({
+        src: proxied,
+        type: 'application/vnd.apple.mpegurl',
+        preferPlayback: 'mse',
+        engine: {
+          hlsJs: {
+            startLevel: 0,
+            capLevelToPlayerSize: true,
+            maxBufferLength: 8,
+            maxMaxBufferLength: 16,
+            backBufferLength: 4,
+            maxBufferSize: 16 * 1000 * 1000,
+            fragLoadingTimeOut: 8000,
+          },
+        },
       });
-      const phls = previewHls;
-      previewHlsRef.current = phls;
-      phls.on(Hls.Events.MANIFEST_PARSED, () => {
-        if (previewHlsRef.current !== phls) return;
-        if (phls.levels.length > 1) phls.currentLevel = 0;
-        if (previewPendingTargetRef.current === null) phls.startLoad(0);
-      });
-      phls.on(Hls.Events.ERROR, (_event, data) => {
-        if (!data.fatal || previewHlsRef.current !== phls) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          try { phls.startLoad(); } catch {}
-        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          try { phls.recoverMediaError(); } catch {}
-        } else {
-          try { phls.destroy(); } catch {}
-          previewHlsRef.current = null;
-        }
-      });
-      phls.loadSource(proxied);
-      phls.attachMedia(pv);
     } else {
-      pv.src = activeStreamUrl;
-      pv.load();
+      setPreviewSource({ src: activeStreamUrl });
     }
 
+    // Harvest exact frames from the main Video.js 10 player as it plays so every
+    // hovered timestamp already watched paints in 0ms (no extra network/seek at all).
+    const harvestMainFrame = () => {
+      const mv = videoRef.current;
+      if (!mv || mv.readyState < 2 || !mv.videoWidth || mv.seeking) return;
+      const t = mv.currentTime;
+      if (!isFinite(t)) return;
+      const bucket = Math.round(t / 2);
+      const existing = thumbnailCacheRef.current.get(bucket);
+      if (existing && Math.abs(existing.time - t) < 0.75) return;
+      try {
+        const snap = document.createElement('canvas');
+        snap.width = 256;
+        snap.height = 144;
+        snap.getContext('2d')?.drawImage(mv, 0, 0, snap.width, snap.height);
+        thumbnailCacheRef.current.set(bucket, { time: t, canvas: snap });
+        if (thumbnailCacheRef.current.size > 180) {
+          const oldest = thumbnailCacheRef.current.keys().next().value;
+          if (oldest !== undefined) thumbnailCacheRef.current.delete(oldest);
+        }
+      } catch {}
+    };
+    const harvestTimer = window.setInterval(harvestMainFrame, 750);
+    harvestMainFrame();
+
     return () => {
+      window.clearInterval(harvestTimer);
       pv.removeEventListener('seeked', paintPreviewFrame);
       pv.removeEventListener('loadeddata', paintPreviewFrame);
       pv.removeEventListener('canplay', paintPreviewFrame);
@@ -4692,10 +4738,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         previewSeekRetryRef.current = null;
       }
       previewPendingTargetRef.current = null;
-      if (previewHlsRef.current === previewHls) {
-        try { previewHls?.destroy(); } catch {}
-        previewHlsRef.current = null;
-      }
+      setPreviewSource(null);
     };
   }, [activeStreamUrl, activeEpisodeKey, streams, currentStreamIndex]);
 
@@ -5081,8 +5124,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       {/* 2. Main Video Frame */}
       <div className="relative flex-1 w-full h-full flex items-center justify-center bg-black overflow-hidden" onClick={togglePlay}>
         <div data-vjs-player className="w-full h-full">
-        <video
+        <HlsJsVideo
           ref={videoRef}
+          source={videojsSource}
           playsInline
           x-webkit-airplay="allow"
           onTimeUpdate={handleTimeUpdate}
@@ -5118,6 +5162,73 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           className="video-js w-full h-full object-contain pointer-events-none"
         />
         </div>
+
+        {/* Browser-only 60+ server iframe player (Google AI Studio published previews) */}
+        {browserOnlyMode && (() => {
+          const srv: BrowserMovieServer = BROWSER_MOVIE_SERVERS[browserServerIndex] || BROWSER_MOVIE_SERVERS[0];
+          const imdbId = typeof media.imdb_id === 'string' ? media.imdb_id : undefined;
+          const src = getBrowserServerUrl(srv, isTV, media.id, season, episode, imdbId);
+          return (
+            <div className="absolute inset-0 z-20 bg-black">
+              <iframe
+                key={`${srv.id}:${media.id}:${isTV ? `${season}:${episode}` : 'movie'}`}
+                src={src}
+                title={srv.name}
+                allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                allowFullScreen
+                referrerPolicy="no-referrer"
+                className="w-full h-full border-0"
+              />
+              {showBrowserServers && (
+                <div className="absolute top-3 right-3 z-50 w-72 max-h-[75%] overflow-y-auto rounded-xl bg-black/95 border border-white/15 shadow-2xl p-2">
+                  <div className="flex items-center justify-between px-2 py-1.5 mb-1">
+                    <span className="text-xs font-semibold text-white">Servers ({BROWSER_MOVIE_SERVERS.length})</span>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setShowBrowserServers(false); }}
+                      className="text-white/60 hover:text-white text-sm px-1"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  {BROWSER_MOVIE_SERVERS.map((item, idx) => (
+                    <button
+                      key={item.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setBrowserServerIndex(idx);
+                        setShowBrowserServers(false);
+                        setServerAttempts((prev) =>
+                          prev.map((a) => ({
+                            ...a,
+                            state: a.id === item.id ? 'connected' : a.id === srv.id ? 'idle' : a.state,
+                          }))
+                        );
+                      }}
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
+                        idx === browserServerIndex
+                          ? 'bg-[var(--brand-blue)] text-white font-semibold'
+                          : 'text-white/80 hover:bg-white/10'
+                      }`}
+                    >
+                      <span className="block truncate">{item.name}</span>
+                      <span className="block text-[10px] text-white/40">{item.family}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowBrowserServers((v) => !v);
+                }}
+                className="absolute top-3 left-3 z-50 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black/75 border border-white/20 text-white text-xs font-medium hover:bg-black/95"
+              >
+                <Server className="w-3.5 h-3.5" />
+                <span>{srv.name}</span>
+              </button>
+            </div>
+          );
+        })()}
 
         {/* Preroll Video Player Overlay */}
         {isPrerollActive && activePreroll && (
@@ -5179,8 +5290,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
         {/* Off-screen low-res preview video element (skipped on Echo Show / perf-lite to save decoder + RAM) */}
         {!(typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite')) && (
-          <video
+          <HlsJsVideo
             ref={previewVideoRef}
+            source={previewSource}
             muted
             playsInline
             preload="auto"
