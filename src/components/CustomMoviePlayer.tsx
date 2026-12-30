@@ -8,6 +8,23 @@ import {
   getBrowserServerUrl,
   type BrowserMovieServer,
 } from '../utils/browserMovieServers';
+import { EXPANDED_MOVIE_SERVERS } from '../utils/expandedServers';
+
+const PRIORITY_SERVER_IDS = [
+  'vidsrc-sh', 'vidsrc2-ru', 'vidsrc-ir', 'vidsrc-milkyway', 'vidstuck-milkyway',
+  'vixsrc-server1', 'vixsrc-server2', 'cinesrc-main', 'vidfast-pro', 'vidlink',
+];
+const ALL_BROWSER_SERVERS: BrowserMovieServer[] = (() => {
+  const all = [
+    ...BROWSER_MOVIE_SERVERS,
+    ...EXPANDED_MOVIE_SERVERS.filter((s) => !BROWSER_MOVIE_SERVERS.some((b) => b.id === s.id)),
+  ];
+  const rank = (s: BrowserMovieServer) => {
+    const i = PRIORITY_SERVER_IDS.indexOf(s.id);
+    return i < 0 ? 999 : i;
+  };
+  return all.sort((a, b) => rank(a) - rank(b));
+})();
 import { popoverVariants } from '../utils/animations';
 import {
   Play,
@@ -1708,6 +1725,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const [browserOnlyMode, setBrowserOnlyMode] = useState(false);
   const [browserServerIndex, setBrowserServerIndex] = useState(0);
   const [showBrowserServers, setShowBrowserServers] = useState(false);
+  const [browserServerQuery, setBrowserServerQuery] = useState('');
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const previewHlsRef = useRef<VideojsHlsHandle | null>(null);
@@ -2893,7 +2911,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             setStatusMessage('');
             setIsServerScanDone(true);
             setServerAttempts(
-              BROWSER_MOVIE_SERVERS.map((s, idx) => ({
+              ALL_BROWSER_SERVERS.map((s, idx) => ({
                 id: s.id,
                 name: s.name,
                 phase: 'fallback' as const,
@@ -2910,7 +2928,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           setStatusMessage('');
           setIsServerScanDone(true);
           setServerAttempts(
-            BROWSER_MOVIE_SERVERS.map((s, idx) => ({
+            ALL_BROWSER_SERVERS.map((s, idx) => ({
               id: s.id,
               name: s.name,
               phase: 'fallback' as const,
@@ -4624,29 +4642,33 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       return;
     }
 
-    // Paint the decoded preview frame onto the thumbnail canvas and cache it by time bucket
+    // Paint ONLY when the decoded preview frame matches the exact hovered timestamp.
+    // Never draw a stale frame from a previous seek (that's what caused wrong thumbnails).
     const paintPreviewFrame = () => {
       if (!pv.videoWidth || !pv.videoHeight) return;
       const pending = previewPendingTargetRef.current;
+      const wanted = previewTargetTimeRef.current;
       const t = pv.currentTime;
-      // If the browser clamped our seek to a buffered edge, retry once HLS loads the target segment
-      if (pending !== null && Math.abs(t - pending) > 1.2) {
+      if (!isFinite(t)) return;
+      // Retry if the browser clamped our seek to a buffered edge
+      if (pending !== null && Math.abs(t - pending) > 0.6) {
         if (previewSeekRetryRef.current === null) {
           previewSeekRetryRef.current = window.setTimeout(() => {
             previewSeekRetryRef.current = null;
-            const goal = previewPendingTargetRef.current;
+            const goal = previewTargetTimeRef.current ?? previewPendingTargetRef.current;
             if (goal === null) return;
             try { pv.currentTime = goal; } catch {}
-          }, 180);
+          }, 120);
         }
         return;
       }
+      // Reject stale events whose frame doesn't match the current hover position
+      if (wanted !== null && Math.abs(t - wanted) > 0.6) return;
       if (previewSeekRetryRef.current !== null) {
         window.clearTimeout(previewSeekRetryRef.current);
         previewSeekRetryRef.current = null;
       }
       previewPendingTargetRef.current = null;
-      if (!isFinite(t)) return;
       const canvas = previewCanvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
@@ -4753,6 +4775,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       return;
     }
     const clamped = Math.max(0.2, Math.min(activeDur - 0.2, hoverTime));
+    previewTargetTimeRef.current = clamped;
     const targetBucket = Math.round(clamped / 2);
     const canvas = previewCanvasRef.current;
     const mainVideo = videoRef.current;
@@ -4768,7 +4791,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           mainVideo.readyState >= 2 &&
           mainVideo.videoWidth > 0 &&
           !mainVideo.seeking &&
-          Math.abs(clamped - mainVideo.currentTime) <= 0.6
+          Math.abs(clamped - mainVideo.currentTime) <= 0.35
         ) {
           try {
             ctx.drawImage(mainVideo, 0, 0, canvas.width, canvas.height);
@@ -4783,7 +4806,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               offset > 0 ? thumbnailCacheRef.current.get(targetBucket - offset) : undefined,
             ];
             const hit = candidates.find(
-              (c) => c && Math.abs(c.time - clamped) <= THUMBNAIL_MATCH_TOLERANCE_SECONDS
+              (c) => c && Math.abs(c.time - clamped) <= 0.6
             );
             if (hit) {
               try {
@@ -5165,7 +5188,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
         {/* Browser-only 60+ server iframe player (Google AI Studio published previews) */}
         {browserOnlyMode && (() => {
-          const srv: BrowserMovieServer = BROWSER_MOVIE_SERVERS[browserServerIndex] || BROWSER_MOVIE_SERVERS[0];
+          const srv: BrowserMovieServer = ALL_BROWSER_SERVERS[browserServerIndex] || ALL_BROWSER_SERVERS[0];
           const imdbId = typeof media.imdb_id === 'string' ? media.imdb_id : undefined;
           const src = getBrowserServerUrl(srv, isTV, media.id, season, episode, imdbId);
           return (
@@ -5182,7 +5205,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               {showBrowserServers && (
                 <div className="absolute top-3 right-3 z-50 w-72 max-h-[75%] overflow-y-auto rounded-xl bg-black/95 border border-white/15 shadow-2xl p-2">
                   <div className="flex items-center justify-between px-2 py-1.5 mb-1">
-                    <span className="text-xs font-semibold text-white">Servers ({BROWSER_MOVIE_SERVERS.length})</span>
+                    <span className="text-xs font-semibold text-white">Servers ({ALL_BROWSER_SERVERS.length})</span>
                     <button
                       onClick={(e) => { e.stopPropagation(); setShowBrowserServers(false); }}
                       className="text-white/60 hover:text-white text-sm px-1"
@@ -5190,7 +5213,20 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                       <X className="w-4 h-4" />
                     </button>
                   </div>
-                  {BROWSER_MOVIE_SERVERS.map((item, idx) => (
+                  <input
+                    type="text"
+                    value={browserServerQuery}
+                    onChange={(e) => setBrowserServerQuery(e.target.value)}
+                    onClick={(e) => e.stopPropagation()}
+                    placeholder="Search 661 servers..."
+                    className="w-full mb-1.5 px-2.5 py-1.5 rounded-lg bg-white/10 border border-white/15 text-xs text-white placeholder-white/40 outline-none focus:border-sky-400"
+                  />
+                  {ALL_BROWSER_SERVERS.map((item, idx) => ({ item, idx }))
+                    .filter(({ item }) =>
+                      !browserServerQuery.trim() ||
+                      `${item.name} ${item.family}`.toLowerCase().includes(browserServerQuery.trim().toLowerCase())
+                    )
+                    .map(({ item, idx }) => (
                     <button
                       key={item.id}
                       onClick={(e) => {
@@ -5331,24 +5367,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 </p>
               </div>
             </div>
-          </div>
-        )}
-
-        {/* Muted-autoplay sound restore button */}
-        {!isPrerollActive && status === 'playing' && isMuted && (
-          <div
-            className="absolute top-20 right-4 sm:right-6 z-40"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <RippleButton
-              type="button"
-              onClick={toggleMute}
-              rippleColor="rgba(56, 189, 248, 0.4)"
-              className="rounded-full bg-neutral-950/85 hover:bg-neutral-900 border border-white/20 text-white px-4 h-9 text-xs font-semibold shadow-xl backdrop-blur-md"
-            >
-              <VolumeX className="w-3.5 h-3.5 text-sky-400" />
-              <span>Tap to unmute</span>
-            </RippleButton>
           </div>
         )}
 
@@ -5581,23 +5599,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               }}
             >
               <div className="w-44 sm:w-52 aspect-video bg-black rounded-xl overflow-hidden shadow-2xl ring-1 ring-white/20 relative flex items-center justify-center">
-                {/* Fallback Episode Still or Backdrop (hidden once real seeked frame renders) */}
+                {/* Neutral placeholder until the exact timestamp frame is decoded (no wrong stills) */}
                 {!hasPreviewFrame && (
-                  previewBackdropUrl ? (
-                    <img
-                      src={previewBackdropUrl}
-                      alt=""
-                      referrerPolicy="no-referrer"
-                      onError={(e) => handleWatchmodeImgError(e, previewBackdropUrl)}
-                      className="absolute inset-0 w-full h-full object-cover opacity-85 transition-transform duration-150"
-                      style={{
-                        objectPosition: `${panProgress}% center`,
-                        transform: `scale(${1 + (panProgress % 20) * 0.002})`,
-                      }}
-                    />
-                  ) : (
-                    <div className="absolute inset-0 bg-gradient-to-br from-slate-900 to-black" />
-                  )
+                  <div className="absolute inset-0 bg-gradient-to-br from-slate-900 to-black flex items-center justify-center">
+                    <span className="w-4 h-4 rounded-full border-2 border-white/25 border-t-sky-400 animate-spin" />
+                  </div>
                 )}
 
                 {/* Live Video Frame Canvas */}
