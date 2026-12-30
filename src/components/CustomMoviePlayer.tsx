@@ -9,16 +9,21 @@ import {
   type BrowserMovieServer,
 } from '../utils/browserMovieServers';
 import { EXPANDED_MOVIE_SERVERS } from '../utils/expandedServers';
+import { MORE_MOVIE_SERVERS } from '../utils/moreServers';
 
 const PRIORITY_SERVER_IDS = [
   'vidsrc-sh', 'vidsrc2-ru', 'vidsrc-ir', 'vidsrcnet', 'whisperingaurorascom', 'vidstuck-milkyway',
+  'zxcstreamcc-milkyway', 'vidboltst', 'vidfastvc', 'stellarconductornexus', 'playercinezo',
   'vixsrc-server1', 'vixsrc-server2', 'cinesrc-main', 'vidfast-pro', 'vidlink',
 ];
 const ALL_BROWSER_SERVERS: BrowserMovieServer[] = (() => {
-  const all = [
-    ...BROWSER_MOVIE_SERVERS,
-    ...EXPANDED_MOVIE_SERVERS.filter((s) => !BROWSER_MOVIE_SERVERS.some((b) => b.id === s.id)),
-  ];
+  const seen = new Set<string>();
+  const all: BrowserMovieServer[] = [];
+  for (const s of [...BROWSER_MOVIE_SERVERS, ...MORE_MOVIE_SERVERS, ...EXPANDED_MOVIE_SERVERS]) {
+    if (seen.has(s.id)) continue;
+    seen.add(s.id);
+    all.push(s);
+  }
   const rank = (s: BrowserMovieServer) => {
     const i = PRIORITY_SERVER_IDS.indexOf(s.id);
     return i < 0 ? 999 : i;
