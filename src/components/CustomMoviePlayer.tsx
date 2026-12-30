@@ -11,7 +11,7 @@ import {
 import { EXPANDED_MOVIE_SERVERS } from '../utils/expandedServers';
 
 const PRIORITY_SERVER_IDS = [
-  'vidsrc-sh', 'vidsrc2-ru', 'vidsrc-ir', 'vidsrc-milkyway', 'vidstuck-milkyway',
+  'vidsrc-sh', 'vidsrc2-ru', 'vidsrc-ir', 'vidsrcnet', 'whisperingaurorascom', 'vidstuck-milkyway',
   'vixsrc-server1', 'vixsrc-server2', 'cinesrc-main', 'vidfast-pro', 'vidlink',
 ];
 const ALL_BROWSER_SERVERS: BrowserMovieServer[] = (() => {
@@ -5218,7 +5218,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                     value={browserServerQuery}
                     onChange={(e) => setBrowserServerQuery(e.target.value)}
                     onClick={(e) => e.stopPropagation()}
-                    placeholder="Search 661 servers..."
+                    placeholder={`Search ${ALL_BROWSER_SERVERS.length} servers...`}
                     className="w-full mb-1.5 px-2.5 py-1.5 rounded-lg bg-white/10 border border-white/15 text-xs text-white placeholder-white/40 outline-none focus:border-sky-400"
                   />
                   {ALL_BROWSER_SERVERS.map((item, idx) => ({ item, idx }))
@@ -5782,6 +5782,21 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
           {/* Right: Server picker (once scan finishes), Quality, Subtitles, Settings, Fullscreen */}
           <div className="flex items-center gap-0.5 sm:gap-1.5 relative">
+            {/* Browser-only server picker (shows VidSrc + all 661 servers in AI Studio) */}
+            {browserOnlyMode && (
+              <button
+                type="button"
+                onClick={() => setShowBrowserServers((v) => !v)}
+                aria-label="Servers"
+                title="Switch server"
+                className="press h-9 px-3 rounded-full flex items-center gap-1.5 transition-colors cursor-pointer text-xs font-medium whitespace-nowrap shrink-0 bg-sky-500/20 hover:bg-sky-500/30 text-white"
+              >
+                <Server className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline max-w-[140px] truncate">
+                  {ALL_BROWSER_SERVERS[browserServerIndex]?.name || 'VidSrc'}
+                </span>
+              </button>
+            )}
             {/* Show server picker immediately once any stream is available */}
             {streams.length > 0 ? (
               <div className="relative">

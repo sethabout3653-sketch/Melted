@@ -6,7 +6,7 @@ import type { BrowserMovieServer } from './browserMovieServers';
 interface SiteDef {
   name: string;
   base: string;
-  style: 'embed' | 'path' | 'v2' | 'query' | 'vidsrc' | 'cinesrc' | 'vidstuck' | 'vixsrc' | 'vidfast' | 'multiembed' | 'screenscape' | 'rivestream' | 'autoembed' | 'twoembed';
+  style: 'embed' | 'path' | 'v2' | 'query' | 'vidsrc' | 'vidsrctmdb' | 'cinesrc' | 'vidstuck' | 'vixsrc' | 'vidfast' | 'multiembed' | 'screenscape' | 'rivestream' | 'autoembed' | 'twoembed';
   note?: string;
 }
 
@@ -31,6 +31,9 @@ const SITES: SiteDef[] = [
   { name: 'VidSrc.xyz', base: 'https://vidsrc.xyz', style: 'vidsrc' },
   { name: 'VidSrc.pro', base: 'https://vidsrc.pro', style: 'vidsrc' },
   { name: 'VidSrc.stream', base: 'https://vidsrc.stream', style: 'vidsrc' },
+  // cool-dev-guy/vidsrc.ts endpoints (.serversList -> /rcp/ -> /prorcp/)
+  { name: 'VidSrc.net (vidsrc.ts)', base: 'https://vidsrc.net', style: 'vidsrctmdb' },
+  { name: 'VidSrc WhisperingAuroras (vidsrc.ts)', base: 'https://whisperingauroras.com', style: 'vidsrctmdb' },
 
   // VidStuck / ZXCStream / 0VidAds (server slugs incl. Milky Way 4K)
   { name: 'VidStuck.st', base: 'https://vidstuck.st', style: 'vidstuck' },
@@ -182,6 +185,11 @@ function standardUrls(site: SiteDef): { movie: (id: string) => string; tv: (id: 
         movie: (id) => `${b}/v2/embed/movie/${id}`,
         tv: (id, s, e) => `${b}/v2/embed/tv/${id}/${s}/${e}`,
       };
+    case 'vidsrctmdb':
+      return {
+        movie: (id) => `${b}/embed/movie?tmdb=${id}`,
+        tv: (id, s, e) => `${b}/embed/tv?tmdb=${id}&season=${s}&episode=${e}`,
+      };
     case 'path':
       return {
         movie: (id) => `${b}/movie/${id}`,
@@ -282,24 +290,27 @@ export function buildExpandedServers(): BrowserMovieServer[] {
   }
 
   // 5. VidSrc official/active mirrors × parameters × languages
-  for (const site of SITES.filter((s) => s.style === 'vidsrc' || s.style === 'v2')) {
+  for (const site of SITES.filter((s) => s.style === 'vidsrc' || s.style === 'v2' || s.style === 'vidsrctmdb')) {
     const u = standardUrls(site);
+    const slug = site.base.replace(/^https?:\/\//, '').replace(/\W+/g, '');
+    const append = (url: string, qs: string) => qs ? `${url}${url.includes('?') ? '&' : '?'}${qs.replace(/^\?/, '')}` : url;
     for (const p of VIDSRC_PARAMS) {
+      const qs = p.replace(/^\?/, '');
       add(mk(
-        `${site.base.replace(/\W+/g, '')}${p ? '-' + p.replace(/\W+/g, '') : ''}`,
-        `${site.name}${p ? ` ${p.replace(/[?&=]/g, ' ').trim()}` : ''}`,
+        `${slug}${qs ? '-' + qs.replace(/\W+/g, '') : ''}`,
+        `${site.name}${qs ? ` ${qs.replace(/[?&=]/g, ' ').trim()}` : ''}`,
         'VidSrc',
-        (id) => `${u.movie(id)}${p}`,
-        (id, s, e) => `${u.tv(id, s, e)}${p}`
+        (id) => append(u.movie(id), qs),
+        (id, s, e) => append(u.tv(id, s, e), qs)
       ));
     }
     for (const lang of VIDSRC_LANGS.slice(0, 8)) {
       add(mk(
-        `${site.base.replace(/\W+/g, '')}-lang-${lang}`,
+        `${slug}-lang-${lang}`,
         `${site.name} (${lang.toUpperCase()})`,
         'VidSrc',
-        (id) => `${u.movie(id)}?ds_lang=${lang}`,
-        (id, s, e) => `${u.tv(id, s, e)}?ds_lang=${lang}`
+        (id) => append(u.movie(id), `ds_lang=${lang}`),
+        (id, s, e) => append(u.tv(id, s, e), `ds_lang=${lang}`)
       ));
     }
   }
