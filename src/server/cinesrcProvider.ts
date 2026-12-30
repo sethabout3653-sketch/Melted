@@ -1,5 +1,5 @@
-﻿import vm from 'node:vm';
-import type { MovieStream, ProviderTask } from './x8rrMoviesEngine';
+import vm from 'node:vm';
+import { fastFetch, type MovieStream, type ProviderTask } from './providers';
 
 type CinesrcMirror = { id: string; name: string; rank?: number };
 
@@ -61,7 +61,7 @@ function mergeCookies(existing: string | undefined, fresh: string | undefined): 
 async function fetchWithCookies(url: string, opts: any = {}, cookies?: string) {
   const h: Record<string, string> = { 'User-Agent': UA, Referer: BASE + '/', ...(opts.headers || {}) };
   if (cookies) h.Cookie = cookies;
-  return fetch(url.startsWith('/') ? BASE + url : url, { ...opts, headers: h });
+  return fastFetch(url.startsWith('/') ? BASE + url : url, { ...opts, headers: h });
 }
 
 function fetchAsset(path: string, cookies?: string, as: 'text' | 'arrayBuffer' = 'text') {
@@ -213,7 +213,7 @@ function encodeQuery(type: string, tmdbId: string, season?: number | string, epi
 }
 
 async function callBootstrap(encoded: string, cookies?: string) {
-  const resp = await fetch(BASE + '/api/c/bootstrap', {
+  const resp = await fastFetch(BASE + '/api/c/bootstrap', {
     method: 'POST',
     headers: {
       'User-Agent': UA,
@@ -249,7 +249,7 @@ async function callAction(actionId: string, args: any[], path: string, headers: 
     ...headers,
   };
   if (cookies) h.Cookie = cookies;
-  const resp = await fetch(BASE + path, {
+  const resp = await fastFetch(BASE + path, {
     method: 'POST',
     headers: h as any,
     body: JSON.stringify(args),
@@ -297,7 +297,7 @@ function makeSandboxWorker(url: any, blobStore: Map<string, Blob>, _parentFetch:
         (bytes: ArrayBuffer) => new Response(bytes, { headers: { 'Content-Type': 'application/wasm' } }),
       );
     }
-    return fetch(u, { ...opts, headers: h });
+    return fastFetch(u, { ...opts, headers: h });
   };
 
   let codePromise: Promise<string>;
@@ -398,14 +398,14 @@ function buildContext(embedPath: string, searchStr: string, encoded: string, rTo
       h.set('User-Agent', UA);
       h.set('Referer', fullUrl);
       if (cookies) h.set('Cookie', cookies);
-      return fetch(url, { ...opts, headers: h });
+      return fastFetch(url, { ...opts, headers: h });
     }
 
     const h = new Headers(opts.headers);
     if (!h.has('User-Agent')) h.set('User-Agent', UA);
     if (!h.has('Referer')) h.set('Referer', BASE + '/');
     if (cookies && !h.has('Cookie')) h.set('Cookie', cookies);
-    return fetch(url, { ...opts, headers: h });
+    return fastFetch(url, { ...opts, headers: h });
   };
 
   function makeCanvasMock() {
@@ -717,6 +717,9 @@ export async function cinesrcExtract(
           deadMirrorIds.add(prov.id);
           return results;
         }
+        const mirrorSlug = String(prov.id || `m${i + 1}`).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `m${i + 1}`;
+        const mirrorLabelRaw = String(prov.name || prov.id || `Mirror ${i + 1}`).trim();
+        const mirrorLabel = mirrorLabelRaw.charAt(0).toUpperCase() + mirrorLabelRaw.slice(1);
         for (const u of rawUrls) {
           let streamUrl = typeof u === 'string' ? u : u?.url;
           if (!streamUrl && u?.hash && config.streamUrlActionId) {
@@ -731,8 +734,8 @@ export async function cinesrcExtract(
             url: streamUrl,
             type: hls ? 'hls' : 'file',
             quality: u?.height ? `${u.height}p` : label ? String(label) : undefined,
-            provider: 'cinesrc',
-            providerName: 'CineSrc',
+            provider: `cinesrc-${mirrorSlug}`,
+            providerName: `CineSrc ${mirrorLabel}`,
             headers: { Referer: BASE + '/', Origin: BASE },
           });
         }
@@ -744,7 +747,7 @@ export async function cinesrcExtract(
       return results;
     };
 
-    const topMirrors = mirrors.slice(0, 4);
+    const topMirrors = mirrors.slice(0, 14);
     const perMirror = topMirrors.map((): MovieStream[] => []);
     await new Promise<void>((resolve) => {
       let grace: ReturnType<typeof setTimeout> | undefined;
@@ -764,14 +767,108 @@ export async function cinesrcExtract(
 
     return perMirror.flat();
   } catch (e: any) {
-    console.log('[cinesrc] error:', e?.stack || e?.message || e);
+    console.warn('[cinesrc] unavailable:', e?.message || e);
     return [];
   }
 }
 
+const cinesrcRunCache = new Map<string, { at: number; promise: Promise<MovieStream[]> }>();
+
+export function cinesrcExtractCached(
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season?: number | string,
+  episode?: number | string
+): Promise<MovieStream[]> {
+  const key = `${type}:${tmdbId}:${season ?? ''}:${episode ?? ''}`;
+  const hit = cinesrcRunCache.get(key);
+  if (hit && Date.now() - hit.at < 45_000) return hit.promise;
+  const p = cinesrcExtract(type, tmdbId, season, episode).catch(() => [] as MovieStream[]);
+  cinesrcRunCache.set(key, { at: Date.now(), promise: p });
+  if (cinesrcRunCache.size > 150) {
+    const oldest = cinesrcRunCache.keys().next().value;
+    if (oldest) cinesrcRunCache.delete(oldest);
+  }
+  return p;
+}
+
+function makeCinesrcMirrorTask(id: string, name: string, matchRe: RegExp): ProviderTask {
+  return {
+    id,
+    name,
+    timeout: 16000,
+    extract: async (type, tmdbId, season, episode) => {
+      const res = await cinesrcExtractCached(type, tmdbId, season, episode);
+      return res.filter(
+        (s) => matchRe.test(s.provider || '') || matchRe.test(s.providerName || '')
+      );
+    },
+  };
+}
+
 export const CINESRC_PROVIDER: ProviderTask = {
   id: 'cinesrc',
-  name: 'CineSrc',
+  name: 'CineSrc (4K/HD)',
   timeout: 16000,
-  extract: cinesrcExtract,
+  extract: cinesrcExtractCached,
 };
+
+export const CINESRC_PROVIDERS: ProviderTask[] = [
+  CINESRC_PROVIDER,
+  makeCinesrcMirrorTask('cinesrc-nebula', 'CineSrc Nebula', /nebula/i),
+  makeCinesrcMirrorTask('cinesrc-thunder', 'CineSrc Thunder', /thunder/i),
+  makeCinesrcMirrorTask('cinesrc-erebus', 'CineSrc Erebus', /erebus/i),
+  makeCinesrcMirrorTask('cinesrc-ember', 'CineSrc Ember', /ember/i),
+  makeCinesrcMirrorTask('cinesrc-comet', 'CineSrc Comet', /comet/i),
+  makeCinesrcMirrorTask('cinesrc-nova', 'CineSrc Nova', /nova/i),
+  makeCinesrcMirrorTask('cinesrc-vortex', 'CineSrc Vortex', /vortex/i),
+  makeCinesrcMirrorTask('cinesrc-zenith', 'CineSrc Zenith', /zenith/i),
+  {
+    id: 'cinesrc-light',
+    name: 'CineSrc Light',
+    timeout: 16000,
+    extract: async (type, tmdbId, season, episode) => {
+      const res = await cinesrcExtractCached(type, tmdbId, season, episode);
+      const filtered = res.filter((s) => /light/i.test(s.provider || '') || /light/i.test(s.providerName || ''));
+      return filtered.length ? filtered : res;
+    },
+  },
+  {
+    id: 'cinesrc-light-4k',
+    name: 'CineSrc Light 4K',
+    timeout: 16000,
+    extract: async (type, tmdbId, season, episode) => {
+      const res = await cinesrcExtractCached(type, tmdbId, season, episode);
+      const q4k = res.filter((s) => /4k|2160/i.test(s.quality || ''));
+      return q4k.length ? q4k : res;
+    },
+  },
+  {
+    id: 'cinesrc-light-1080p',
+    name: 'CineSrc Light 1080p',
+    timeout: 16000,
+    extract: async (type, tmdbId, season, episode) => {
+      const res = await cinesrcExtractCached(type, tmdbId, season, episode);
+      const q1080 = res.filter((s) => /1080/i.test(s.quality || ''));
+      return q1080.length ? q1080 : res;
+    },
+  },
+  {
+    id: 'cinesrc-fast',
+    name: 'CineSrc Fast',
+    timeout: 16000,
+    extract: cinesrcExtractCached,
+  },
+  {
+    id: 'cinesrc-ultra',
+    name: 'CineSrc Ultra (4K)',
+    timeout: 16000,
+    extract: cinesrcExtractCached,
+  },
+  {
+    id: 'cinesrc-core',
+    name: 'CineSrc Core',
+    timeout: 16000,
+    extract: cinesrcExtractCached,
+  },
+];

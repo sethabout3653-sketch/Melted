@@ -16,7 +16,7 @@ import {
   toClientProviders,
   isNonEnglishAudioLine,
   type ScrapeProgressEvent,
-} from './x8rrMoviesEngine';
+} from './providers';
 
 import { initX8rrMusicEngine } from './x8rrMusicEngine';
 import {
@@ -709,7 +709,7 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
   const handleListSources = async (_req: express.Request, res: express.Response) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     try {
-      const { listMovieSourcesAsync } = await import('./x8rrMoviesEngine');
+      const { listMovieSourcesAsync } = await import('./providers');
       const sources = await listMovieSourcesAsync();
       res.setHeader('Cache-Control', 'no-store');
       res.json({ sources, providers: sources });
@@ -931,7 +931,7 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
         abortCtrl.abort();
       }
     };
-    req.on('close', onReqClose);
+    req.on('aborted', onReqClose);
     res.on('close', onReqClose);
 
     try {
@@ -978,7 +978,7 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
         res.status(502).json({ error: err?.message || 'Movie proxy failed' });
       }
     } finally {
-      req.off('close', onReqClose);
+      req.off('aborted', onReqClose);
       res.off('close', onReqClose);
     }
   });

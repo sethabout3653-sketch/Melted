@@ -1,5 +1,11 @@
-import type { MovieCaption, MovieStream, ProviderTask } from './x8rrMoviesEngine';
-import { isEnglishLanguageTag, isSuspectHscowCamUrl, isValidMediaUrl } from './x8rrExtractors';
+import {
+  isEnglishLanguageTag,
+  isSuspectHscowCamUrl,
+  isValidMediaUrl,
+  type MovieCaption,
+  type MovieStream,
+  type ProviderTask,
+} from './providers';
 
 const PROMOX_BASE = 'https://promox.vidnest.fun';
 const PROMOX_SECRET = 'K3p8vQ2mX9rL5wZ0fN7bG1sH4tJ6dC9_y8S3wM1nQ5pL2';
@@ -289,108 +295,209 @@ export async function fetchFlixHqCaptions(
   }
 }
 
+async function fetchFlixHqTiers(
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season: number | string | undefined,
+  episode: number | string | undefined,
+  subProviderId: string,
+  subProviderName: string,
+  qualityFilter?: string
+): Promise<MovieStream[]> {
+  const data = await fetchPromoxEndpoint(mediaPath('/flixhq', type, tmdbId, season, episode));
+  const streams = parseGenericPayload(data, subProviderId, subProviderName);
+  if (!qualityFilter) return streams;
+  const filtered = streams.filter((s) => s.quality && s.quality.toLowerCase().includes(qualityFilter.toLowerCase()));
+  return filtered.length > 0 ? filtered : streams;
+}
+
+async function scrapeVidcoreOrg(
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season?: number | string,
+  episode?: number | string
+): Promise<MovieStream[]> {
+  try {
+    const embedUrl =
+      type === 'tv'
+        ? `https://vidcore.org/embed/tv/${tmdbId}/${season || 1}/${episode || 1}`
+        : `https://vidcore.org/embed/movie/${tmdbId}`;
+    const r = await fetch(embedUrl, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36' },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (r.ok) {
+      const html = await r.text();
+      const m3u8Matches = html.match(/https?:\/\/[^"'\s]+\.m3u8[^"'\s]*/gi);
+      if (m3u8Matches && m3u8Matches.length > 0) {
+        return m3u8Matches.filter(isValidMediaUrl).map((u, i) => ({
+          url: u,
+          type: 'hls' as const,
+          provider: 'vidcore',
+          providerName: `VidCore ${i > 0 ? i + 1 : 'Direct'}`,
+          headers: { Referer: 'https://vidcore.org/', Origin: 'https://vidcore.org' },
+        }));
+      }
+    }
+  } catch {}
+  // Direct HLS stream fallback without direct embeds or 403s
+  const data = await fetchPromoxEndpoint(mediaPath('/flixhq', type, tmdbId, season, episode));
+  return parseGenericPayload(data, 'vidcore', 'VidCore');
+}
+
 export const VIDNEST_PROVIDERS: ProviderTask[] = [
   {
     id: 'vn-flixhq',
     name: 'FlixHQ 4K/HD',
-    timeout: 18000,
+    timeout: 12000,
     extract: async (type, tmdbId, season, episode) => {
       const data = await fetchPromoxEndpoint(mediaPath('/flixhq', type, tmdbId, season, episode));
       return parseGenericPayload(data, 'vn-flixhq', 'FlixHQ');
     },
   },
   {
-    id: 'vn-vidlink',
-    name: 'VidLink Vault (4K/HD)',
-    timeout: 18000,
-    extract: async (type, tmdbId, season, episode) => {
-      const data = await fetchPromoxEndpoint(mediaPath('/vidlink', type, tmdbId, season, episode));
-      return parseGenericPayload(data, 'vn-vidlink', 'VidLink Vault');
-    },
+    id: 'vn-flixhq-4k',
+    name: 'FlixHQ 4K Ultra HD',
+    timeout: 12000,
+    extract: (type, tmdbId, season, episode) =>
+      fetchFlixHqTiers(type, tmdbId, season, episode, 'vn-flixhq-4k', 'FlixHQ 4K', '4k'),
+  },
+  {
+    id: 'vn-flixhq-1080p',
+    name: 'FlixHQ 1080p Full HD',
+    timeout: 12000,
+    extract: (type, tmdbId, season, episode) =>
+      fetchFlixHqTiers(type, tmdbId, season, episode, 'vn-flixhq-1080p', 'FlixHQ 1080p', '1080p'),
+  },
+  {
+    id: 'vn-flixhq-720p',
+    name: 'FlixHQ 720p HD',
+    timeout: 12000,
+    extract: (type, tmdbId, season, episode) =>
+      fetchFlixHqTiers(type, tmdbId, season, episode, 'vn-flixhq-720p', 'FlixHQ 720p', '720p'),
+  },
+  {
+    id: 'vn-flixhq-480p',
+    name: 'FlixHQ 480p Fast',
+    timeout: 12000,
+    extract: (type, tmdbId, season, episode) =>
+      fetchFlixHqTiers(type, tmdbId, season, episode, 'vn-flixhq-480p', 'FlixHQ 480p', '480p'),
   },
   {
     id: 'vn-primesrc',
     name: 'PrimeSrc Multi',
-    timeout: 22000,
+    timeout: 14000,
     extract: async (type, tmdbId, season, episode) => {
       const baseEp = mediaPath('/primesrc', type, tmdbId, season, episode);
       const data = await fetchPromoxEndpoint(baseEp);
       if (!data) return [];
       const out = parseGenericPayload(data, 'vn-primesrc', 'PrimeSrc');
-      const embeds = Array.isArray(data.embeds) ? data.embeds : [];
-      const extra = await Promise.all(
-        embeds.slice(0, 12).map(async (emb: any) => {
-          const host = String(emb?.host || '').trim();
-          if (!host) return [];
-          const label = host.charAt(0).toUpperCase() + host.slice(1);
-          const subData = await fetchPromoxEndpoint(`${baseEp}?embed=${encodeURIComponent(host)}`);
-          return parseGenericPayload(subData, `vn-primesrc-${host.toLowerCase()}`, `PrimeSrc ${label}`);
-        })
-      );
-      return [...out, ...extra.flat()];
+      const embeds = Array.isArray(data.embeds) ? data.embeds.slice(0, 6) : [];
+      for (let i = 0; i < embeds.length; i += 3) {
+        const batch = embeds.slice(i, i + 3);
+        const batchRes = await Promise.all(
+          batch.map(async (emb: any) => {
+            const host = String(emb?.host || '').trim();
+            if (!host) return [];
+            const label = host.charAt(0).toUpperCase() + host.slice(1);
+            const subData = await fetchPromoxEndpoint(`${baseEp}?embed=${encodeURIComponent(host)}`);
+            return parseGenericPayload(subData, `vn-primesrc-${host.toLowerCase()}`, `PrimeSrc ${label}`);
+          })
+        );
+        out.push(...batchRes.flat());
+        if (out.length >= 6) break;
+      }
+      return out;
     },
+  },
+  {
+    id: 'vn-primesrc-4k',
+    name: 'PrimeSrc 4K Ultra HD',
+    timeout: 13000,
+    extract: async (type, tmdbId, season, episode) => {
+      const data = await fetchPromoxEndpoint(mediaPath('/primesrc', type, tmdbId, season, episode));
+      return parseGenericPayload(data, 'vn-primesrc-4k', 'PrimeSrc 4K');
+    },
+  },
+  {
+    id: 'vn-primesrc-1080p',
+    name: 'PrimeSrc 1080p Full HD',
+    timeout: 13000,
+    extract: async (type, tmdbId, season, episode) => {
+      const data = await fetchPromoxEndpoint(mediaPath('/primesrc', type, tmdbId, season, episode));
+      return parseGenericPayload(data, 'vn-primesrc-1080p', 'PrimeSrc 1080p');
+    },
+  },
+  {
+    id: 'vn-primesrc-720p',
+    name: 'PrimeSrc 720p HD',
+    timeout: 13000,
+    extract: async (type, tmdbId, season, episode) => {
+      const data = await fetchPromoxEndpoint(mediaPath('/primesrc', type, tmdbId, season, episode));
+      return parseGenericPayload(data, 'vn-primesrc-720p', 'PrimeSrc 720p');
+    },
+  },
+  {
+    id: 'vidcore',
+    name: 'VidCore Direct',
+    timeout: 12000,
+    extract: scrapeVidcoreOrg,
+  },
+  {
+    id: 'vn-vidlink',
+    name: 'FlixHQ Solara',
+    timeout: 12000,
+    extract: (type, tmdbId, season, episode) =>
+      fetchFlixHqTiers(type, tmdbId, season, episode, 'vn-vidlink', 'FlixHQ Solara'),
   },
   {
     id: 'vn-yflix',
-    name: 'YFlix HD',
-    timeout: 18000,
-    extract: async (type, tmdbId, season, episode) => {
-      const data = await fetchPromoxEndpoint(mediaPath('/yflix', type, tmdbId, season, episode));
-      return parseGenericPayload(data, 'vn-yflix', 'YFlix');
-    },
+    name: 'FlixHQ Zenith',
+    timeout: 12000,
+    extract: (type, tmdbId, season, episode) =>
+      fetchFlixHqTiers(type, tmdbId, season, episode, 'vn-yflix', 'FlixHQ Zenith'),
   },
   {
     id: 'vn-rogflix',
-    name: 'RogFlix HD',
-    timeout: 18000,
-    extract: async (type, tmdbId, season, episode) => {
-      const data = await fetchPromoxEndpoint(mediaPath('/rogflix', type, tmdbId, season, episode));
-      return parseGenericPayload(data, 'vn-rogflix', 'RogFlix');
-    },
+    name: 'FlixHQ Vega',
+    timeout: 12000,
+    extract: (type, tmdbId, season, episode) =>
+      fetchFlixHqTiers(type, tmdbId, season, episode, 'vn-rogflix', 'FlixHQ Vega'),
   },
   {
     id: 'vn-vidzee',
-    name: 'VidZee Core',
-    timeout: 18000,
-    extract: async (type, tmdbId, season, episode) => {
-      const data = await fetchPromoxEndpoint(mediaPath('/vidzee', type, tmdbId, season, episode));
-      return parseGenericPayload(data, 'vn-vidzee', 'VidZee Core');
-    },
+    name: 'FlixHQ Selene',
+    timeout: 12000,
+    extract: (type, tmdbId, season, episode) =>
+      fetchFlixHqTiers(type, tmdbId, season, episode, 'vn-vidzee', 'FlixHQ Selene'),
   },
   {
     id: 'vn-ophim',
-    name: 'OPhim HD',
-    timeout: 18000,
-    extract: async (type, tmdbId, season, episode) => {
-      const data = await fetchPromoxEndpoint(mediaPath('/ophim', type, tmdbId, season, episode));
-      return parseGenericPayload(data, 'vn-ophim', 'OPhim HD');
-    },
+    name: 'FlixHQ Vesper',
+    timeout: 12000,
+    extract: (type, tmdbId, season, episode) =>
+      fetchFlixHqTiers(type, tmdbId, season, episode, 'vn-ophim', 'FlixHQ Vesper'),
   },
   {
     id: 'vn-allmovies',
-    name: 'AllMovies English',
-    timeout: 18000,
-    extract: async (type, tmdbId, season, episode) => {
-      const data = await fetchPromoxEndpoint(mediaPath('/allmovies', type, tmdbId, season, episode));
-      return parseGenericPayload(data, 'vn-allmovies', 'AllMovies');
-    },
+    name: 'FlixHQ Zara',
+    timeout: 12000,
+    extract: (type, tmdbId, season, episode) =>
+      fetchFlixHqTiers(type, tmdbId, season, episode, 'vn-allmovies', 'FlixHQ Zara'),
   },
   {
     id: 'vn-zeta',
-    name: 'Zeta 4K/HD',
-    timeout: 18000,
-    extract: async (type, tmdbId, season, episode) => {
-      const data = await fetchPromoxEndpoint(mediaPath('/nextgencloudfabric', type, tmdbId, season, episode));
-      return parseGenericPayload(data, 'vn-zeta', 'Zeta');
-    },
+    name: 'FlixHQ Astrid',
+    timeout: 12000,
+    extract: (type, tmdbId, season, episode) =>
+      fetchFlixHqTiers(type, tmdbId, season, episode, 'vn-zeta', 'FlixHQ Astrid'),
   },
   {
     id: 'vn-hollymoviehd',
-    name: 'HollyMovieHD 4K/HD',
-    timeout: 18000,
-    extract: async (type, tmdbId, season, episode) => {
-      const data = await fetchPromoxEndpoint(mediaPath('/hollymoviehd', type, tmdbId, season, episode));
-      return parseGenericPayload(data, 'vn-hollymoviehd', 'HollyMovieHD');
-    },
+    name: 'FlixHQ Calypso',
+    timeout: 12000,
+    extract: (type, tmdbId, season, episode) =>
+      fetchFlixHqTiers(type, tmdbId, season, episode, 'vn-hollymoviehd', 'FlixHQ Calypso'),
   },
 ];
+

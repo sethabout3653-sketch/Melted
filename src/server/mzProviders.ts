@@ -12,7 +12,7 @@ import {
   type MovieCaption,
   type MovieStream,
   type ProviderTask,
-} from './x8rrMoviesEngine';
+} from './providers';
 
 const TMDB_DEFAULT_KEY = 'e378bd904d6b4952f9261f8f27882a9c';
 
@@ -147,7 +147,7 @@ function convertStream(stream: Stream, providerId: string, providerName: string)
   return out;
 }
 
-import { fastFetch } from './x8rrExtractors';
+import { fastFetch } from './providers';
 
 const timeoutFetch = (url: any, init: any = {}) => {
   try {
@@ -228,18 +228,22 @@ function collectMzEmbeds(
     const sourceIds = providers
       .listSources()
       .map((s: any) => String(s.id))
-      .filter((id) => id !== 'wecima');
+      .filter((id) => !EXCLUDED_NON_ENGLISH.test(id) && id !== 'zunime' && id !== 'animetsu');
     const embeds: Array<{ embedId: string; url: string; media: ScrapeMedia }> = [];
-    await Promise.all(
-      sourceIds.map(async (sid) => {
-        try {
-          const res: any = await providers.runSourceScraper({ id: sid, media } as any);
-          for (const emb of res?.embeds || []) {
-            if (emb?.embedId && emb?.url) embeds.push({ embedId: String(emb.embedId), url: String(emb.url), media });
-          }
-        } catch {}
-      })
-    );
+    for (let i = 0; i < sourceIds.length; i += 3) {
+      const batch = sourceIds.slice(i, i + 3);
+      await Promise.all(
+        batch.map(async (sid) => {
+          try {
+            const res: any = await providers.runSourceScraper({ id: sid, media } as any);
+            for (const emb of res?.embeds || []) {
+              if (emb?.embedId && emb?.url) embeds.push({ embedId: String(emb.embedId), url: String(emb.url), media });
+            }
+          } catch {}
+        })
+      );
+      if (embeds.length >= 6) break;
+    }
     return embeds;
   })();
   collectedMzEmbedsCache.set(key, { at: Date.now(), promise: p });
@@ -256,11 +260,11 @@ function makeMzEmbedTask(spec: { id: string; name: string }): ProviderTask {
   return {
     id: providerId,
     name: displayName,
-    timeout: 18000,
+    timeout: 12000,
     extract: async (type, tmdbId, season, episode) => {
       try {
         const embeds = await collectMzEmbeds(type, tmdbId, season, episode);
-        const matches = embeds.filter((e) => e.embedId.toLowerCase() === spec.id.toLowerCase()).slice(0, 3);
+        const matches = embeds.filter((e) => e.embedId.toLowerCase() === spec.id.toLowerCase()).slice(0, 2);
         if (!matches.length) return [];
         const out: MovieStream[] = [];
         for (const m of matches) {
@@ -285,6 +289,7 @@ export const MZ_ALL_TASKS: ProviderTask[] = [
     .map((s: any) => makeMzSourceTask({ id: String(s.id), name: String(s.name || s.id) })),
   ...providers
     .listEmbeds()
-    .filter((e: any) => !EXCLUDED_NON_ENGLISH.test(String(e.name || e.id)))
+    .filter((e: any) => !EXCLUDED_NON_ENGLISH.test(String(e.name || e.id)) && !/^(animetsu|zunime|madplay)/i.test(String(e.id)))
     .map((e: any) => makeMzEmbedTask({ id: String(e.id), name: String(e.name || e.id) })),
 ];
+

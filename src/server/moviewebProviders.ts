@@ -14,7 +14,7 @@ import {
   type MovieCaption,
   type MovieStream,
   type ProviderTask,
-} from './x8rrMoviesEngine';
+} from './providers';
 import {
   autoembedExtractRaw,
   fastFetch,

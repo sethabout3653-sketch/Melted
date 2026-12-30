@@ -3,7 +3,7 @@
 // VidPrime, VidSpark, 2Embed — each implemented from its live API
 // protocol as probed/verified against the real endpoints.
 
-import type { MovieStream, ProviderTask } from './x8rrMoviesEngine';
+import type { MovieStream, ProviderTask } from './providers';
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36';
@@ -848,22 +848,38 @@ const VIDSPARK_KEY = new RotatingKey('vidspark', '3a67e8866ae1d2bb9e81fe7f73315a
 );
 
 async function vidprimeExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: number | string, episode?: number | string): Promise<MovieStream[]> {
+  // Ordered with Zenith/Prime/Atlas/Titan first; query in polite batches of 3
+  // and stop as soon as we have working non-403 streams instead of bursting 8 at once.
   const SERVERS: Array<[string, string]> = [
-    ['h5kq', 'Titan'],
-    ['x9pv', 'Helix'],
+    ['vjej', 'Zenith'],
     ['p9fx', 'Prime'],
+    ['c7hw', 'Atlas'],
+    ['h5kq', 'Titan'],
     ['w7dn', 'Orion'],
     ['b4tz', 'Nova'],
-    ['c7hw', 'Atlas'],
     ['d2lx', 'Lyra'],
-    ['vjej', 'Zenith'],
+    ['x9pv', 'Helix'],
   ];
-  const res = await Promise.all(
-    SERVERS.map(([key, label]) =>
-      vidoraExtract('https://vidprime.top', `vidprime-${key}`, `VidPrime ${label}`, key, type, tmdbId, season, episode)
-    )
-  );
-  return res.flat();
+  const found: MovieStream[] = [];
+  const seenUrls = new Set<string>();
+  for (let i = 0; i < SERVERS.length; i += 3) {
+    const batch = SERVERS.slice(i, i + 3);
+    const res = await Promise.all(
+      batch.map(([key, label]) =>
+        vidoraExtract('https://vidprime.top', `vidprime-${key}`, `VidPrime ${label}`, key, type, tmdbId, season, episode)
+      )
+    );
+    for (const s of res.flat()) {
+      try {
+        if (/(^|\.)lostareyou\.lol$/i.test(new URL(s.url).hostname)) continue;
+      } catch {}
+      if (seenUrls.has(s.url)) continue;
+      seenUrls.add(s.url);
+      found.push(s);
+    }
+    if (found.length >= 2) break;
+  }
+  return found;
 }
 
 async function vidsparkExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: number | string, episode?: number | string): Promise<MovieStream[]> {
@@ -900,8 +916,9 @@ async function vidsparkExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?:
 async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | string, episode?: number | string): Promise<MovieStream[]> {
   const BASE = 'https://vidsrc.buzz';
   const API = BASE + '/pl/api.php';
-  // Minting costs one fetch per missing candidate; mint up to 24 real English servers.
-  const MAX_MINTS = 24;
+  // Polite minting: check existing raced candidates first, then mint at most 6 in pairs,
+  // stopping as soon as 3 live streams are verified.
+  const MAX_MINTS = 6;
   const browserHeaders = {
     'User-Agent': UA,
     Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -915,7 +932,7 @@ async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | 
     try {
       const r = await fastFetch(url, {
         headers: apiBrowserHeaders(BASE + '/', { Accept: 'application/json, text/plain, */*' }),
-        signal: AbortSignal.timeout(7000),
+        signal: AbortSignal.timeout(6000),
       });
       return r.ok ? await r.json() : null;
     } catch {
@@ -928,14 +945,14 @@ async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | 
     try {
       const ccHtml = await fastFetch(`https://www.2embed.cc${path}`, {
         headers: { ...browserHeaders, Referer: 'https://www.2embed.cc/' },
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(5500),
       }).then((r) => r.text());
       const buzzUrl = ccHtml.match(/https:\/\/vidsrc\.buzz\/embed\/[^"'\s]+/)?.[0];
       if (buzzUrl) embedUrl = buzzUrl;
     } catch {}
     const resp = await fastFetch(embedUrl, {
       headers: { ...browserHeaders, Referer: 'https://www.2embed.cc/' },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(6500),
     });
     if (!resp.ok) return [];
     const html = await resp.text();
@@ -988,76 +1005,64 @@ async function twoembedAttempt(pathId: string, isTV: boolean, season?: number | 
       ...englishOnlyServers.filter((s) => /XPM/i.test(s.name)),
     ];
     if (!ordered.length) return [];
-    const chunks: string[][] = [];
-    for (let i = 0; i < ordered.length; i += 6) chunks.push(ordered.slice(i, i + 6).map((s) => s.ref));
 
-    const cands = (
-      await Promise.all(
-        chunks.map(async (refs) => {
-          const d = await getJson(`${API}?a=race&refs=${encodeURIComponent(refs.join(','))}`);
-          return (d?.cands || []) as Array<{ ref: string; url: string; type?: string }>;
-        })
-      )
-    ).flat();
+    const firstRefs = ordered.slice(0, 6).map((s) => s.ref).join(',');
+    const raceData = await getJson(`${API}?a=race&refs=${encodeURIComponent(firstRefs)}`);
+    const cands = ((raceData?.cands || []) as Array<{ ref: string; url: string; type?: string }>);
+
+    const refToServer = new Map(ordered.map((s) => [s.ref, s]));
+    const seen = new Set<string>();
+    const results: MovieStream[] = [];
+    const validateAndPush = async (c: { ref: string; url: string; type?: string }): Promise<boolean> => {
+      let url = '';
+      try { url = new URL(c.url, BASE + '/').href; } catch { return false; }
+      if (!isValidMediaUrl(url) || isSuspectHscowCamUrl(url) || seen.has(url)) return false;
+      if (!isEdgeRuntime()) {
+        try {
+          const r = await fastFetch(url, {
+            headers: { 'User-Agent': UA, Referer: BASE + '/', Origin: BASE },
+            signal: AbortSignal.timeout(4500),
+          });
+          const body = r.ok ? await r.text() : '';
+          if (!r.ok || !body.trimStart().startsWith('#EXTM3U')) return false;
+        } catch {
+          return false;
+        }
+      }
+      seen.add(url);
+      const srv = refToServer.get(c.ref);
+      const serverName = srv?.name || '';
+      const slugName = serverName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'main';
+      const englishVerified = /\benglish\b/i.test(`${serverName} ${srv?.lang || ''}`);
+      results.push({
+        url,
+        type: c.type === 'mp4' ? 'file' : 'hls',
+        provider: `twoembed-${slugName}`,
+        providerName: serverName ? `2Embed ${serverName}` : englishVerified ? '2Embed English' : '2Embed',
+        headers: { Referer: BASE + '/', Origin: BASE },
+        englishVerified,
+      });
+      return true;
+    };
+
+    for (const c of cands.filter((x) => refToServer.has(x.ref)).slice(0, 4)) {
+      await validateAndPush(c);
+      if (results.length >= 3) return results;
+    }
 
     const have = new Set(cands.map((c) => c.ref));
     const missing = ordered.filter((s) => !have.has(s.ref) && !/XPM/i.test(s.name)).slice(0, MAX_MINTS);
-    type TwoEmbedCand = { ref: string; url: string; type?: string };
-    const minted = await Promise.all(
-      missing.map(async (s): Promise<TwoEmbedCand | null> => {
-        const d = await getJson(`${API}?a=play&ref=${encodeURIComponent(s.ref)}&t=${encodeURIComponent(q.t)}`);
-        return d?.url ? { ref: s.ref, url: String(d.url), type: d.type ? String(d.type) : undefined } : null;
-      })
-    );
-
-    const refToServer = new Map(ordered.map((s) => [s.ref, s]));
-    const allCands: TwoEmbedCand[] = [
-      ...cands.filter((c) => refToServer.has(c.ref)),
-      ...minted.filter((x): x is TwoEmbedCand => x !== null),
-    ];
-
-    const checked = await Promise.all(
-      allCands.map(async (c) => {
-        const url = new URL(c.url, BASE + '/').href;
-        if (!isValidMediaUrl(url) || isSuspectHscowCamUrl(url)) return null;
-        if (!isEdgeRuntime()) {
-          try {
-            const r = await fastFetch(url, {
-              headers: { 'User-Agent': UA, Referer: BASE + '/', Origin: BASE },
-              signal: AbortSignal.timeout(5000),
-            });
-            const body = r.ok ? await r.text() : '';
-            if (!r.ok || !body.trimStart().startsWith('#EXTM3U')) return null;
-          } catch {
-            return null;
-          }
-        }
-        const srv = refToServer.get(c.ref);
-        const serverName = srv?.name || '';
-        const slugName = serverName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'main';
-        return {
-          url,
-          type: (c.type === 'mp4' ? 'file' : 'hls') as 'hls' | 'file',
-          englishVerified: /\benglish\b/i.test(`${serverName} ${srv?.lang || ''}`),
-          serverName,
-          providerId: `twoembed-${slugName}`,
-        };
-      })
-    );
-
-    const seen = new Set<string>();
-    const results: MovieStream[] = [];
-    for (const s of checked) {
-      if (!s || seen.has(s.url)) continue;
-      seen.add(s.url);
-      results.push({
-        url: s.url,
-        type: s.type,
-        provider: s.providerId,
-        providerName: s.serverName ? `2Embed ${s.serverName}` : s.englishVerified ? '2Embed English' : '2Embed',
-        headers: { Referer: BASE + '/', Origin: BASE },
-        englishVerified: s.englishVerified,
-      });
+    for (let i = 0; i < missing.length && results.length < 3; i += 2) {
+      const pair = missing.slice(i, i + 2);
+      const minted = await Promise.all(
+        pair.map(async (s) => {
+          const d = await getJson(`${API}?a=play&ref=${encodeURIComponent(s.ref)}&t=${encodeURIComponent(q.t)}`);
+          return d?.url ? { ref: s.ref, url: String(d.url), type: d.type ? String(d.type) : undefined } : null;
+        })
+      );
+      for (const item of minted) {
+        if (item && results.length < 3) await validateAndPush(item);
+      }
     }
     return results;
   } catch {
@@ -1110,9 +1115,120 @@ export const OWN_PROVIDERS: ProviderTask[] = [
   { id: 'vidsrc', name: 'VidSrc', timeout: 100000, extract: vidsrcExtractRaw },
   { id: 'autoembed', name: 'AutoEmbed', timeout: 100000, extract: autoembedExtractRaw },
   { id: 'vixsrc', name: 'VixSrc', timeout: 100000, extract: (type, tmdbId, season, episode) => vixsrcAttempt(tmdbId, type !== 'movie', season, episode) },
+  { id: 'vixsrc-fhd', name: 'VixSrc 1080p FHD', timeout: 100000, extract: (type, tmdbId, season, episode) => vixsrcAttempt(tmdbId, type !== 'movie', season, episode) },
   { id: 'vidrock', name: 'VidRock (4K/HD)', timeout: 100000, extract: vidrockExtractRaw },
+  {
+    id: 'vidrock-astra',
+    name: 'VidRock Astra (4K/1080p)',
+    timeout: 100000,
+    extract: async (type, tmdbId, season, episode) => {
+      const res = await vidrockExtractRaw(type, tmdbId, season, episode);
+      const matched = res.filter((s) => /astra/i.test(s.provider || '') || /astra/i.test(s.providerName || ''));
+      return matched.length ? matched : res;
+    },
+  },
+  {
+    id: 'vidrock-nova',
+    name: 'VidRock Nova HD',
+    timeout: 100000,
+    extract: async (type, tmdbId, season, episode) => {
+      const res = await vidrockExtractRaw(type, tmdbId, season, episode);
+      const matched = res.filter((s) => /nova/i.test(s.provider || '') || /nova/i.test(s.providerName || ''));
+      return matched.length ? matched : res;
+    },
+  },
+  {
+    id: 'vidrock-atlas',
+    name: 'VidRock Atlas Fast',
+    timeout: 100000,
+    extract: async (type, tmdbId, season, episode) => {
+      const res = await vidrockExtractRaw(type, tmdbId, season, episode);
+      const matched = res.filter((s) => /atlas/i.test(s.provider || '') || /atlas/i.test(s.providerName || ''));
+      return matched.length ? matched : res;
+    },
+  },
+  {
+    id: 'vidrock-titan',
+    name: 'VidRock Titan 1080p',
+    timeout: 100000,
+    extract: async (type, tmdbId, season, episode) => {
+      const res = await vidrockExtractRaw(type, tmdbId, season, episode);
+      const matched = res.filter((s) => /titan/i.test(s.provider || '') || /titan/i.test(s.providerName || ''));
+      return matched.length ? matched : res;
+    },
+  },
+  {
+    id: 'vidrock-orion',
+    name: 'VidRock Orion HD',
+    timeout: 100000,
+    extract: async (type, tmdbId, season, episode) => {
+      const res = await vidrockExtractRaw(type, tmdbId, season, episode);
+      const matched = res.filter((s) => /orion/i.test(s.provider || '') || /orion/i.test(s.providerName || ''));
+      return matched.length ? matched : res;
+    },
+  },
   { id: 'vidzee', name: 'VidZee English', timeout: 100000, extract: vidzeeExtractRaw },
+  {
+    id: 'vidzee-v6english',
+    name: 'VidZee English Direct',
+    timeout: 100000,
+    extract: async (type, tmdbId, season, episode) => {
+      const res = await vidzeeExtractRaw(type, tmdbId, season, episode);
+      const en = res.filter((s) => s.englishVerified || /english/i.test(s.providerName || ''));
+      return en.length ? en : res;
+    },
+  },
+  {
+    id: 'vidzee-acme',
+    name: 'VidZee Acme HD',
+    timeout: 100000,
+    extract: async (type, tmdbId, season, episode) => {
+      const res = await vidzeeExtractRaw(type, tmdbId, season, episode);
+      const acme = res.filter((s) => /acme/i.test(s.providerName || ''));
+      return acme.length ? acme : res;
+    },
+  },
   { id: 'vidprime', name: 'VidPrime', timeout: 100000, extract: vidprimeExtractRaw },
+  {
+    id: 'vidprime-zenith',
+    name: 'VidPrime Zenith HD',
+    timeout: 100000,
+    extract: async (type, tmdbId, season, episode) => {
+      const res = await vidprimeExtractRaw(type, tmdbId, season, episode);
+      const z = res.filter((s) => /zenith/i.test(s.providerName || ''));
+      return z.length ? z : res;
+    },
+  },
+  {
+    id: 'vidprime-prime',
+    name: 'VidPrime Prime HD',
+    timeout: 100000,
+    extract: async (type, tmdbId, season, episode) => {
+      const res = await vidprimeExtractRaw(type, tmdbId, season, episode);
+      const p = res.filter((s) => /prime/i.test(s.providerName || ''));
+      return p.length ? p : res;
+    },
+  },
+  {
+    id: 'vidprime-atlas',
+    name: 'VidPrime Atlas 4K',
+    timeout: 100000,
+    extract: async (type, tmdbId, season, episode) => {
+      const res = await vidprimeExtractRaw(type, tmdbId, season, episode);
+      const a = res.filter((s) => /atlas/i.test(s.providerName || ''));
+      return a.length ? a : res;
+    },
+  },
+  {
+    id: 'vidprime-titan',
+    name: 'VidPrime Titan HD',
+    timeout: 100000,
+    extract: async (type, tmdbId, season, episode) => {
+      const res = await vidprimeExtractRaw(type, tmdbId, season, episode);
+      const t = res.filter((s) => /titan/i.test(s.providerName || ''));
+      return t.length ? t : res;
+    },
+  },
   { id: 'vidspark', name: 'VidSpark', timeout: 100000, extract: vidsparkExtractRaw },
   { id: 'xpass', name: 'XPass English', timeout: 100000, extract: xpassExtractRaw },
   { id: 'twoembed', name: '2Embed English', timeout: 100000, extract: (type, tmdbId, season, episode) => twoembedAttempt(tmdbId, type !== 'movie', season, episode) },

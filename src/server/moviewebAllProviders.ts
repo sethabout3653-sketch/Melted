@@ -16,7 +16,7 @@ import {
   type MovieCaption,
   type MovieStream,
   type ProviderTask,
-} from './x8rrMoviesEngine';
+} from './providers';
 
 const TMDB_DEFAULT_KEY = 'e378bd904d6b4952f9261f8f27882a9c';
 
@@ -156,7 +156,7 @@ function convertStream(stream: Stream, providerId: string, providerName: string)
 // externalSources:'all' registers the full pool. The fetcher wrapper adds
 // a hard 6s timeout per request so dead/slow upstream sites can't hang a
 // Cloudflare invocation or burn the subrequest budget.
-import { fastFetch } from './x8rrExtractors';
+import { fastFetch } from './providers';
 
 const timeoutFetch = (url: any, init: any = {}) => {
   try {
@@ -245,18 +245,22 @@ function collectEmbedsForMedia(
   const p = (async () => {
     const media = await resolveScrapeMedia(type, tmdbId, season, episode);
     if (!media) return [];
-    const topSourceIds = ['nsbx', 'redstar', 'whvx', 'vidsrcto', 'showbox', 'zoechip', 'flixhq', 'vidsrcsu', 'autoembed', 'vidsrc'];
+    const topSourceIds = ['flixhq', 'zoechip', 'lookmovie', 'soapertv', 'ee3', 'fsharetv', 'ridomovies', 'mp4hydra'];
     const embeds: Array<{ embedId: string; url: string; media: ScrapeMedia }> = [];
-    await Promise.all(
-      topSourceIds.map(async (sid) => {
-        try {
-          const res: any = await providers.runSourceScraper({ id: sid, media } as any);
-          for (const emb of res?.embeds || []) {
-            if (emb?.embedId && emb?.url) embeds.push({ embedId: String(emb.embedId), url: String(emb.url), media });
-          }
-        } catch {}
-      })
-    );
+    for (let i = 0; i < topSourceIds.length; i += 3) {
+      const batch = topSourceIds.slice(i, i + 3);
+      await Promise.all(
+        batch.map(async (sid) => {
+          try {
+            const res: any = await providers.runSourceScraper({ id: sid, media } as any);
+            for (const emb of res?.embeds || []) {
+              if (emb?.embedId && emb?.url) embeds.push({ embedId: String(emb.embedId), url: String(emb.url), media });
+            }
+          } catch {}
+        })
+      );
+      if (embeds.length >= 6) break;
+    }
     return embeds;
   })();
   collectedEmbedsCache.set(key, { at: Date.now(), promise: p });
@@ -273,11 +277,11 @@ function makeAllEmbedTask(spec: { id: string; name: string }): ProviderTask {
   return {
     id: providerId,
     name: displayName,
-    timeout: 18000,
+    timeout: 12000,
     extract: async (type, tmdbId, season, episode) => {
       try {
         const embeds = await collectEmbedsForMedia(type, tmdbId, season, episode);
-        const matches = embeds.filter((e) => e.embedId.toLowerCase() === spec.id.toLowerCase()).slice(0, 3);
+        const matches = embeds.filter((e) => e.embedId.toLowerCase() === spec.id.toLowerCase()).slice(0, 2);
         if (!matches.length) return [];
         const out: MovieStream[] = [];
         for (const m of matches) {
@@ -296,7 +300,7 @@ function makeAllEmbedTask(spec: { id: string; name: string }): ProviderTask {
 }
 
 const EXCLUDED_NON_ENGLISH_MW =
-  /\b(hdrezka|tugaflix|frembed|wiflix|coflix|filmo|french|francais|français|france|vf|vostfr|hindi|spanish|latino|castellano|arabic|german|italian|portuguese|russian|turkish|korean|japanese|chinese|wecima|kinokrad)\b/i;
+  /\b(hdrezka|tugaflix|frembed|wiflix|coflix|filmo|french|francais|français|france|vf|vostfr|hindi|spanish|latino|castellano|arabic|german|italian|portuguese|russian|turkish|korean|japanese|chinese|wecima|kinokrad|nsbx|redstar|whvx|tasf|m4ufree|goojara|nites|gomovies|kissasian|remotestream|smashystream|bombtheirish)\b/i;
 
 export const MOVIEWEB_ALL_TASKS: ProviderTask[] = [
   ...providers
@@ -308,3 +312,4 @@ export const MOVIEWEB_ALL_TASKS: ProviderTask[] = [
     .filter((e: any) => !EXCLUDED_NON_ENGLISH_MW.test(`${e.id || ''} ${e.name || ''}`))
     .map((e: any) => makeAllEmbedTask({ id: String(e.id), name: String(e.name || e.id) })),
 ];
+

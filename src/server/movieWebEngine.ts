@@ -1,5 +1,5 @@
 import { makeProviders, makeStandardFetcher, targets } from '@movie-web/providers';
-import type { MovieStream, MovieCaption } from './x8rrMoviesEngine';
+import type { MovieStream, MovieCaption } from './providers';
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';

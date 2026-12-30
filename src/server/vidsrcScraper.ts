@@ -7,13 +7,15 @@
 // data-api /vs_src.php -> CFG -> CONFIG -> WASM decrypt flows, and optional
 // VIDSRC_PROXY_URL / impit Chrome TLS fingerprinting).
 
-import type { MovieCaption, MovieStream, ProviderTask } from './x8rrMoviesEngine';
 import {
   apiBrowserHeaders,
   decryptWasmUrls,
   isValidMediaUrl,
   parseTokenResponse,
-} from './x8rrExtractors';
+  type MovieCaption,
+  type MovieStream,
+  type ProviderTask,
+} from './providers';
 
 export const VIDSRC_SCRAPER_PROVIDERS = [
   'https://vidsrc.sh',

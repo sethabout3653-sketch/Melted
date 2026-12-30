@@ -1,7 +1,6 @@
-import { listMovieProvidersAsync, toClientProviders } from '../../../src/server/x8rrMoviesEngine';
+import { listMovieProvidersAsync, toClientProviders } from '../../../src/server/providers';
 
-// Fresh x8rr/movies clone is self-contained (upstream providers + pstream
-// included internally).
+// Powered by custom p-stream-style scraper engine + sussy-code/providers.
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',

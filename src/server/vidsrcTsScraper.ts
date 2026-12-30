@@ -2,8 +2,7 @@
 // Implements the vidsrc.net embed -> serversList -> /rcp/ -> /prorcp/ -> decrypt flow
 // with zero external DOM dependencies (works in both Node/Express and edge runtimes).
 
-import type { MovieStream, ProviderTask } from './x8rrMoviesEngine';
-import { isValidMediaUrl } from './x8rrExtractors';
+import { isValidMediaUrl, type MovieStream, type ProviderTask } from './providers';
 
 export const VIDSRC_TS_MIRRORS = [
   'https://vidsrc.net',

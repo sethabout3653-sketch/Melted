@@ -1,4 +1,4 @@
-import { scrapeMovieStreams } from './src/server/x8rrMoviesEngine';
+import { scrapeMovieStreams } from './src/server/movieScraperEngine';
 
 (async () => {
   try {

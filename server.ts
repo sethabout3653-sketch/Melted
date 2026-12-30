@@ -21,7 +21,7 @@ import { scramjetPath } from '@mercuryworkshop/scramjet/path';
 import { controllerPath } from '@mercuryworkshop/scramjet-controller/path';
 import { patchScramjetRuntimeJs, patchScramjetControllerApiJs, patchScramjetControllerSwJs } from './src/server/scramjetRuntimePatch';
 import { omdbSearchTitles, omdbGetTitleDetails, omdbGetSeasonEpisodes } from './src/server/omdbService';
-import { resolveImdbIdFromTmdb } from './src/server/x8rrMoviesEngine';
+import { resolveImdbIdFromTmdb } from './src/server/providers';
 import {
   WatchmodeConfigError,
   WatchmodeUpstreamError,

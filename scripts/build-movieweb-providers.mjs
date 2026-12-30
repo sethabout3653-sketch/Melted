@@ -32,6 +32,11 @@ const common = {
 esbuild.buildSync({ ...common, format: 'esm', outfile: esmOut });
 esbuild.buildSync({ ...common, format: 'cjs', outfile: cjsOut });
 
+// Node.js strict ESM requires explicit .js extensions on crypto-js subpath imports.
+let esmCode = fs.readFileSync(esmOut, 'utf8');
+esmCode = esmCode.replace(/from\s+(['"])(crypto-js\/[^'"]+?)(?<!\.js)\1/g, 'from $1$2.js$1');
+fs.writeFileSync(esmOut, esmCode, 'utf8');
+
 const dtsContent = `export type MediaTypes = 'movie' | 'show';
 export interface MovieMedia {
   type: 'movie';

@@ -1,4 +1,4 @@
-import { listMovieProviders, listMovieSourcesAsync } from '../../src/server/x8rrMoviesEngine';
+import { listMovieProviders, listMovieSourcesAsync } from '../../src/server/providers';
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',

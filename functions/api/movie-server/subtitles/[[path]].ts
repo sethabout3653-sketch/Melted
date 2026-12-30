@@ -1,4 +1,4 @@
-import { scrapeMovieCaptions } from '../../../../src/server/x8rrMoviesEngine';
+import { scrapeMovieCaptions } from '../../../../src/server/providers';
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',

@@ -1,8 +1,6 @@
-import { scrapeMovieStreams, listMovieProviders, toClientStreams, toClientProviders } from '../../../../src/server/x8rrMoviesEngine';
+import { scrapeMovieStreams, listMovieProviders, toClientStreams, toClientProviders } from '../../../../src/server/providers';
 
-// Fresh x8rr/movies clone is self-contained (upstream providers + pstream
-// included internally); edge full scans are subsetted in the engine for
-// the Cloudflare subrequest budget.
+// Powered by custom p-stream-style scraper engine + sussy-code/providers.
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
