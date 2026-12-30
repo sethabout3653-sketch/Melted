@@ -78,7 +78,6 @@ const SITES: SiteDef[] = [
   { name: 'VidEasy', base: 'https://videasy.org', style: 'embed' },
   { name: 'VidEasy Player', base: 'https://player.videasy.net', style: 'path' },
   { name: 'VidEasy.xyz', base: 'https://videasy.xyz', style: 'embed' },
-  { name: 'VidFlix', base: 'https://vidflix.club', style: 'embed' },
   { name: 'VidGold', base: 'https://vidgold.net', style: 'embed' },
   { name: 'Vidly 4K', base: 'https://vidly.pro', style: 'embed' },
   { name: 'Vidy 4K', base: 'https://www.vidy.st', style: 'embed' },

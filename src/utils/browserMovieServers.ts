@@ -104,7 +104,6 @@ const RAW_SERVERS: RawDef[] = [
   ['vidcine', 'VidCine', 'VidCine', 'https://vidcine.net/embed/movie/{id}', 'https://vidcine.net/embed/tv/{id}/{season}/{episode}'],
   ['vidarium', 'Vidarium', 'Vidarium', 'https://vidarium.st/embed/movie/{id}', 'https://vidarium.st/embed/tv/{id}/{season}/{episode}'],
   ['videasy', 'VidEasy', 'VidEasy', 'https://videasy.org/embed/movie/{id}', 'https://videasy.org/embed/tv/{id}/{season}/{episode}'],
-  ['vidflix', 'VidFlix', 'VidFlix', 'https://vidflix.club/embed/movie/{id}', 'https://vidflix.club/embed/tv/{id}/{season}/{episode}'],
   ['vidgold', 'VidGold', 'VidGold', 'https://vidgold.net/embed/movie/{id}', 'https://vidgold.net/embed/tv/{id}/{season}/{episode}'],
   ['vidly', 'Vidly 4K', 'Vidly', 'https://vidly.pro/embed/movie/{id}', 'https://vidly.pro/embed/tv/{id}/{season}/{episode}'],
   ['vidy', 'Vidy 4K', 'Vidy', 'https://www.vidy.st/embed/movie/{id}', 'https://www.vidy.st/embed/tv/{id}/{season}/{episode}'],

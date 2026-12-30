@@ -5,21 +5,24 @@ import { HlsJsVideo } from '@videojs/react/media/hlsjs-video';
 import '@videojs/react/video/skin.css';
 import {
   BROWSER_MOVIE_SERVERS,
-  getBrowserServerUrl,
   type BrowserMovieServer,
 } from '../utils/browserMovieServers';
 import { EXPANDED_MOVIE_SERVERS } from '../utils/expandedServers';
 import { MORE_MOVIE_SERVERS } from '../utils/moreServers';
+import { EXTRACTED_LIVE_SERVERS } from '../utils/extractedServers';
 
 const PRIORITY_SERVER_IDS = [
-  'vidsrc-sh', 'vidsrc2-ru', 'vidsrc-ir', 'vidsrcnet', 'whisperingaurorascom', 'vidstuck-milkyway',
+  'extracted-vidsrcsh', 'extracted-vidsrc2ru', 'extracted-vidsrcir', 'extracted-vidsrcnet',
+  'extracted-vidstuckst-milkyway', 'extracted-cinesrc-nebula', 'extracted-vixsrc-cf1',
+  'extracted-vixsrc-cf0', 'extracted-vidfastvc', 'extracted-playercinezo',
+  'vidsrc-sh', 'vidsrc2-ru', 'vidsrc-ir', 'vidsrcnet', 'vidstuck-milkyway',
   'zxcstreamcc-milkyway', 'vidboltst', 'vidfastvc', 'stellarconductornexus', 'playercinezo',
   'vixsrc-server1', 'vixsrc-server2', 'cinesrc-main', 'vidfast-pro', 'vidlink',
 ];
 const ALL_BROWSER_SERVERS: BrowserMovieServer[] = (() => {
   const seen = new Set<string>();
   const all: BrowserMovieServer[] = [];
-  for (const s of [...BROWSER_MOVIE_SERVERS, ...MORE_MOVIE_SERVERS, ...EXPANDED_MOVIE_SERVERS]) {
+  for (const s of [...EXTRACTED_LIVE_SERVERS, ...BROWSER_MOVIE_SERVERS, ...MORE_MOVIE_SERVERS, ...EXPANDED_MOVIE_SERVERS]) {
     if (seen.has(s.id)) continue;
     seen.add(s.id);
     all.push(s);
@@ -1729,7 +1732,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const [previewSource, setPreviewSource] = useState<any>(null);
   const [browserOnlyMode, setBrowserOnlyMode] = useState(false);
   const [browserServerIndex, setBrowserServerIndex] = useState(0);
-  const [showBrowserServers, setShowBrowserServers] = useState(false);
   const [browserServerQuery, setBrowserServerQuery] = useState('');
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -5237,66 +5239,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         />
         </div>
 
-        {/* Browser-only 60+ server iframe player (Google AI Studio published previews) */}
-        {browserOnlyMode && (() => {
-          const srv: BrowserMovieServer = ALL_BROWSER_SERVERS[browserServerIndex] || ALL_BROWSER_SERVERS[0];
-          return (
-            <div className="absolute inset-0 z-20 bg-black pointer-events-none">
-              {/* No third-party embed iframe: only direct HLS playback in our Video.js 10 player */}
-              {showBrowserServers && (
-                <div className="absolute top-3 right-3 z-50 w-72 max-h-[75%] overflow-y-auto pointer-events-auto rounded-xl bg-black/95 border border-white/15 shadow-2xl p-2">
-                  <div className="flex items-center justify-between px-2 py-1.5 mb-1">
-                    <span className="text-xs font-semibold text-white">Servers ({ALL_BROWSER_SERVERS.length})</span>
-                    <button
-                      onClick={(e) => { e.stopPropagation(); setShowBrowserServers(false); }}
-                      className="text-white/60 hover:text-white text-sm px-1"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    value={browserServerQuery}
-                    onChange={(e) => setBrowserServerQuery(e.target.value)}
-                    onClick={(e) => e.stopPropagation()}
-                    placeholder={`Search ${ALL_BROWSER_SERVERS.length} servers...`}
-                    className="w-full mb-1.5 px-2.5 py-1.5 rounded-lg bg-white/10 border border-white/15 text-xs text-white placeholder-white/40 outline-none focus:border-sky-400"
-                  />
-                  {ALL_BROWSER_SERVERS.map((item, idx) => ({ item, idx }))
-                    .filter(({ item }) =>
-                      !browserServerQuery.trim() ||
-                      `${item.name} ${item.family}`.toLowerCase().includes(browserServerQuery.trim().toLowerCase())
-                    )
-                    .map(({ item, idx }) => (
-                    <button
-                      key={item.id}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setBrowserServerIndex(idx);
-                        setShowBrowserServers(false);
-                        setServerAttempts((prev) =>
-                          prev.map((a) => ({
-                            ...a,
-                            state: a.id === item.id ? 'connected' : a.id === srv.id ? 'idle' : a.state,
-                          }))
-                        );
-                      }}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
-                        idx === browserServerIndex
-                          ? 'bg-[var(--brand-blue)] text-white font-semibold'
-                          : 'text-white/80 hover:bg-white/10'
-                      }`}
-                    >
-                      <span className="block truncate">{item.name}</span>
-                      <span className="block text-[10px] text-white/40">{item.family}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })()}
-
         {/* Preroll Video Player Overlay */}
         {isPrerollActive && activePreroll && (
           <div
@@ -5813,23 +5755,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
           {/* Right: Server picker (once scan finishes), Quality, Subtitles, Settings, Fullscreen */}
           <div className="flex items-center gap-0.5 sm:gap-1.5 relative">
-            {/* Browser-only server picker (shows VidSrc + all 661 servers in AI Studio) */}
-            {browserOnlyMode && (
-              <button
-                type="button"
-                onClick={() => setShowBrowserServers((v) => !v)}
-                aria-label="Servers"
-                title="Switch server"
-                className="press h-9 px-3 rounded-full flex items-center gap-1.5 transition-colors cursor-pointer text-xs font-medium whitespace-nowrap shrink-0 bg-sky-500/20 hover:bg-sky-500/30 text-white"
-              >
-                <Server className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline max-w-[140px] truncate">
-                  {ALL_BROWSER_SERVERS[browserServerIndex]?.name || 'VidSrc'}
-                </span>
-              </button>
-            )}
-            {/* Show server picker immediately once any stream is available */}
-            {streams.length > 0 ? (
+            {/* Single unified server picker — no duplicate left button */}
+            {streams.length > 0 || browserOnlyMode ? (
               <div className="relative">
                 <button
                   type="button"
@@ -5846,7 +5773,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 >
                   <Server className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline max-w-[140px] truncate">
-                    {formatNormalSourceName(streams[currentStreamIndex])}
+                    {streams[currentStreamIndex]
+                      ? formatNormalSourceName(streams[currentStreamIndex])
+                      : ALL_BROWSER_SERVERS[browserServerIndex]?.name || 'VidSrc'}
                   </span>
                 </button>
 
@@ -5863,7 +5792,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                       <Card className="bg-neutral-950/94 backdrop-blur-2xl border-white/12 text-white shadow-2xl rounded-2xl hover:translate-y-0 overflow-hidden">
                         <CardHeader className="p-3 pb-2 space-y-0">
                           <CardTitle className="text-sm font-semibold text-white">
-                            Servers ({streams.length})
+                            Servers ({browserOnlyMode ? ALL_BROWSER_SERVERS.length : streams.length})
                           </CardTitle>
                         </CardHeader>
                         <Separator className="bg-white/10" />
@@ -5900,7 +5829,45 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                               </Button>
                             );
                           })}
-                          {DEFAULT_PRESET_SERVERS.slice(0, 18)
+                          {browserOnlyMode && (
+                            <div className="sticky top-0 z-10 bg-neutral-950/95 pb-1.5 pt-0.5">
+                              <input
+                                type="text"
+                                value={browserServerQuery}
+                                onChange={(e) => setBrowserServerQuery(e.target.value)}
+                                onClick={(e) => e.stopPropagation()}
+                                placeholder={`Search ${ALL_BROWSER_SERVERS.length} servers...`}
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-white/10 border border-white/15 text-xs text-white placeholder-white/40 outline-none focus:border-sky-400"
+                              />
+                            </div>
+                          )}
+                          {browserOnlyMode &&
+                            ALL_BROWSER_SERVERS.map((item, idx) => ({ item, idx }))
+                              .filter(({ item }) =>
+                                !browserServerQuery.trim() ||
+                                `${item.name} ${item.family}`.toLowerCase().includes(browserServerQuery.trim().toLowerCase())
+                              )
+                              .slice(0, 200)
+                              .map(({ item, idx }) => (
+                                <Button
+                                  key={item.id}
+                                  type="button"
+                                  variant="ghost"
+                                  onClick={() => {
+                                    setBrowserServerIndex(idx);
+                                    setShowServersMenu(false);
+                                  }}
+                                  className={`w-full h-auto justify-between px-3 py-2 rounded-xl text-xs font-normal ${
+                                    idx === browserServerIndex
+                                      ? 'bg-[var(--brand-blue)] text-white font-semibold'
+                                      : 'text-white/75 hover:bg-white/10 hover:text-white'
+                                  }`}
+                                >
+                                  <span className="truncate text-left">{item.name}</span>
+                                  <span className="text-[10px] text-white/40 shrink-0 ml-2">{item.family}</span>
+                                </Button>
+                              ))}
+                          {!browserOnlyMode && DEFAULT_PRESET_SERVERS.slice(0, 18)
                             .filter((preset) => !streams.some((s) => streamMatchesProvider(s, preset.id)))
                             .map((preset) => (
                               <Button
