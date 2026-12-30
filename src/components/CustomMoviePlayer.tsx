@@ -3726,10 +3726,15 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     const cleanups: Array<() => void> = [];
     // Proxy token URLs already point at our stream-through proxy
     // with upstream headers bound server-side — use them as-is.
+    // Play direct HLS URLs straight through Video.js 10 (no proxy delay).
+    // Only proxy when custom upstream headers are required or the URL is already a proxy link.
     const isFrostProxy = stream.url.startsWith('/api/movie-server/proxy?');
-    let proxied = isFrostProxy ? stream.url : `/api/movie-server/proxy?url=${encodeURIComponent(stream.url)}`;
-    if (!isFrostProxy && stream.headers && Object.keys(stream.headers).length > 0) {
-      proxied += `&headers=${encodeURIComponent(JSON.stringify(stream.headers))}`;
+    const needsHeaders = stream.headers && Object.keys(stream.headers).filter((k) => !k.startsWith('__')).length > 0;
+    let proxied = stream.url;
+    if (isFrostProxy || needsHeaders) {
+      proxied = isFrostProxy
+        ? stream.url
+        : `/api/movie-server/proxy?url=${encodeURIComponent(stream.url)}&headers=${encodeURIComponent(JSON.stringify(stream.headers || {}))}`;
     }
 
     if (hlsRef.current) {
@@ -4596,6 +4601,53 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const previewBackdropUrl = availablePreviewImages[previewImageIndex] || availablePreviewImages[0] || '';
   const panProgress = duration > 0 ? (hoverTime / duration) * 100 : 0;
 
+  // Resolve a DIRECT HLS stream for the selected server (no embed iframe ever)
+  useEffect(() => {
+    if (!browserOnlyMode) return;
+    const srv = ALL_BROWSER_SERVERS[browserServerIndex];
+    if (!srv) return;
+    let cancelled = false;
+    const ctrl = new AbortController();
+    (async () => {
+      const path = isTV
+        ? `/api/movie-server/stream/tv/${encodeURIComponent(media.id)}/${season}/${episode}`
+        : `/api/movie-server/stream/movie/${encodeURIComponent(media.id)}`;
+      try {
+        let list: ResolvedMovieStream[] = [];
+        for (const qs of [
+          `?provider=${encodeURIComponent(srv.family)}&server=${encodeURIComponent(srv.id)}`,
+          `?provider=${encodeURIComponent(srv.family)}`,
+          '',
+        ]) {
+          const r = await fetch(`${path}${qs}`, { signal: ctrl.signal, cache: 'no-store' });
+          if (!r.ok || !(r.headers.get('content-type') || '').includes('json')) continue;
+          const d = await r.json().catch(() => null);
+          if (cancelled) return;
+          list = (Array.isArray(d?.streams) ? d.streams : []) as ResolvedMovieStream[];
+          if (list.length) break;
+        }
+        if (!list.length) return;
+        const direct = list[0];
+        // Direct HLS URL straight into Video.js 10 — no proxy hop, no embed iframe
+        const url = direct.url;
+        streamsRef.current = list;
+        setStreams(list);
+        setCurrentStreamIndex(0);
+        activePlaybackUrlRef.current = direct.url;
+        setVideojsSource({
+          src: url,
+          type: direct.type === 'hls' ? 'application/vnd.apple.mpegurl' : 'video/mp4',
+          preferPlayback: 'mse',
+        });
+        setStatus('playing');
+      } catch {}
+    })();
+    return () => {
+      cancelled = true;
+      ctrl.abort();
+    };
+  }, [browserOnlyMode, browserServerIndex, media.id, isTV, season, episode]);
+
   // Keep hover refs synced so background warm-up & seeked paints always match exact user hover
   useEffect(() => {
     hoverPositionRef.current = hoverPosition;
@@ -4647,116 +4699,120 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       return;
     }
 
-    // Paint ONLY when the decoded preview frame matches the exact hovered timestamp.
-    // Never draw a stale frame from a previous seek (that's what caused wrong thumbnails).
-    const paintPreviewFrame = () => {
-      if (!pv.videoWidth || !pv.videoHeight) return;
-      const pending = previewPendingTargetRef.current;
-      const wanted = previewTargetTimeRef.current;
-      const t = pv.currentTime;
-      if (!isFinite(t)) return;
-      // Retry if the browser clamped our seek to a buffered edge
-      if (pending !== null && Math.abs(t - pending) > 0.6) {
-        if (previewSeekRetryRef.current === null) {
-          previewSeekRetryRef.current = window.setTimeout(() => {
-            previewSeekRetryRef.current = null;
-            const goal = previewTargetTimeRef.current ?? previewPendingTargetRef.current;
-            if (goal === null) return;
-            try { pv.currentTime = goal; } catch {}
-          }, 120);
-        }
-        return;
-      }
-      // Reject stale events whose frame doesn't match the current hover position
-      if (wanted !== null && Math.abs(t - wanted) > 0.6) return;
-      if (previewSeekRetryRef.current !== null) {
-        window.clearTimeout(previewSeekRetryRef.current);
-        previewSeekRetryRef.current = null;
-      }
-      previewPendingTargetRef.current = null;
+    // Store an exact decoded frame at tight 0.5s buckets with a matching timestamp.
+    const cacheFrame = (source: HTMLVideoElement, t: number) => {
+      if (!isFinite(t) || !source.videoWidth || !source.videoHeight) return;
       const canvas = previewCanvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      try {
-        ctx.drawImage(pv, 0, 0, canvas.width, canvas.height);
-        setHasPreviewFrame(true);
-        const bucket = Math.round(t / 2);
-        const cached = thumbnailCacheRef.current.get(bucket);
-        if (!cached || Math.abs(cached.time - t) > 0.6) {
-          const snap = document.createElement('canvas');
-          snap.width = canvas.width;
-          snap.height = canvas.height;
-          snap.getContext('2d')?.drawImage(pv, 0, 0, snap.width, snap.height);
-          thumbnailCacheRef.current.set(bucket, { time: t, canvas: snap });
-          // Cap memory usage with a simple FIFO eviction
-          if (thumbnailCacheRef.current.size > 90) {
-            const oldest = thumbnailCacheRef.current.keys().next().value;
-            if (oldest !== undefined) thumbnailCacheRef.current.delete(oldest);
-          }
-        }
-      } catch {}
-    };
-
-    pv.addEventListener('seeked', paintPreviewFrame);
-    pv.addEventListener('loadeddata', paintPreviewFrame);
-    pv.addEventListener('canplay', paintPreviewFrame);
-
-    // Video.js 10 HlsJsVideo drives the preview stream (lowest rendition for instant seeks)
-    previewHlsRef.current = makeVideojsHlsHandle(setPreviewSource, () => {});
-    if (stream.type === 'hls') {
-      const isFrostProxy = stream.url.startsWith('/api/movie-server/proxy?');
-      let proxied = isFrostProxy ? stream.url : `/api/movie-server/proxy?url=${encodeURIComponent(stream.url)}`;
-      if (!isFrostProxy && stream.headers && Object.keys(stream.headers).length > 0) {
-        proxied += `&headers=${encodeURIComponent(JSON.stringify(stream.headers))}`;
-      }
-      setPreviewSource({
-        src: proxied,
-        type: 'application/vnd.apple.mpegurl',
-        preferPlayback: 'mse',
-        engine: {
-          hlsJs: {
-            startLevel: 0,
-            capLevelToPlayerSize: true,
-            maxBufferLength: 8,
-            maxMaxBufferLength: 16,
-            backBufferLength: 4,
-            maxBufferSize: 16 * 1000 * 1000,
-            fragLoadingTimeOut: 8000,
-          },
-        },
-      });
-    } else {
-      setPreviewSource({ src: activeStreamUrl });
-    }
-
-    // Harvest exact frames from the main Video.js 10 player as it plays so every
-    // hovered timestamp already watched paints in 0ms (no extra network/seek at all).
-    const harvestMainFrame = () => {
-      const mv = videoRef.current;
-      if (!mv || mv.readyState < 2 || !mv.videoWidth || mv.seeking) return;
-      const t = mv.currentTime;
-      if (!isFinite(t)) return;
-      const bucket = Math.round(t / 2);
-      const existing = thumbnailCacheRef.current.get(bucket);
-      if (existing && Math.abs(existing.time - t) < 0.75) return;
+      if (!canvas || !canvas.getContext('2d')) return;
+      const wanted = previewTargetTimeRef.current;
+      if (wanted !== null && Math.abs(t - wanted) > 0.45) return;
+      const bucket = Math.round(t * 2);
       try {
         const snap = document.createElement('canvas');
-        snap.width = 256;
-        snap.height = 144;
-        snap.getContext('2d')?.drawImage(mv, 0, 0, snap.width, snap.height);
+        snap.width = canvas.width;
+        snap.height = canvas.height;
+        snap.getContext('2d')?.drawImage(source, 0, 0, snap.width, snap.height);
         thumbnailCacheRef.current.set(bucket, { time: t, canvas: snap });
-        if (thumbnailCacheRef.current.size > 180) {
+        canvas.getContext('2d')!.drawImage(snap, 0, 0);
+        setHasPreviewFrame(true);
+        if (thumbnailCacheRef.current.size > 400) {
           const oldest = thumbnailCacheRef.current.keys().next().value;
           if (oldest !== undefined) thumbnailCacheRef.current.delete(oldest);
         }
       } catch {}
     };
-    const harvestTimer = window.setInterval(harvestMainFrame, 750);
-    harvestMainFrame();
+
+    // Paint ONLY the exact decoded frame from the preview player — zero stale frames.
+    const paintPreviewFrame = () => {
+      const pending = previewPendingTargetRef.current;
+      const wanted = previewTargetTimeRef.current;
+      const t = pv.currentTime;
+      if (!isFinite(t)) return;
+      if (wanted !== null && Math.abs(t - wanted) > 0.45) {
+        // Seek was clamped to a buffer edge — immediately retry the exact target
+        if (pending !== null && previewSeekRetryRef.current === null) {
+          previewSeekRetryRef.current = window.setTimeout(() => {
+            previewSeekRetryRef.current = null;
+            const goal = previewTargetTimeRef.current;
+            if (goal !== null) { try { pv.currentTime = goal; } catch {} }
+          }, 60);
+        }
+        return;
+      }
+      if (previewSeekRetryRef.current !== null) {
+        window.clearTimeout(previewSeekRetryRef.current);
+        previewSeekRetryRef.current = null;
+      }
+      previewPendingTargetRef.current = null;
+      cacheFrame(pv, t);
+    };
+
+    const onPreviewFrame = () => {
+      const t = pv.currentTime;
+      const wanted = previewTargetTimeRef.current;
+      if (wanted !== null && Math.abs(t - wanted) <= 0.45) cacheFrame(pv, t);
+    };
+
+    pv.addEventListener('seeked', paintPreviewFrame);
+    pv.addEventListener('loadeddata', paintPreviewFrame);
+    pv.addEventListener('canplay', paintPreviewFrame);
+    let rVFCId = 0;
+    const useRVFC = typeof (pv as any).requestVideoFrameCallback === 'function';
+    const rvfcLoop = () => {
+      onPreviewFrame();
+      rVFCId = (pv as any).requestVideoFrameCallback(rvfcLoop);
+    };
+    if (useRVFC) rVFCId = (pv as any).requestVideoFrameCallback(rvfcLoop);
+
+    // Same direct HLS URL as main player, lowest rendition, small tight buffer = instant seeks
+    previewHlsRef.current = makeVideojsHlsHandle(setPreviewSource, () => {});
+    const useHeaders = stream.headers && Object.keys(stream.headers).filter((k) => !k.startsWith('__')).length > 0;
+    const previewUrl = stream.url.startsWith('/api/movie-server/proxy?') || useHeaders
+      ? (stream.url.startsWith('/api/movie-server/proxy?')
+          ? stream.url
+          : `/api/movie-server/proxy?url=${encodeURIComponent(stream.url)}&headers=${encodeURIComponent(JSON.stringify(stream.headers || {}))}`)
+      : stream.url;
+    setPreviewSource({
+      src: previewUrl,
+      type: stream.type === 'hls' ? 'application/vnd.apple.mpegurl' : 'video/mp4',
+      preferPlayback: 'mse',
+      engine: {
+        hlsJs: {
+          startLevel: 0,
+          capLevelToPlayerSize: true,
+          maxBufferLength: 6,
+          maxMaxBufferLength: 12,
+          backBufferLength: 2,
+          maxBufferSize: 12 * 1000 * 1000,
+          fragLoadingTimeOut: 6000,
+        },
+      },
+    });
+
+    // Capture exact frames from the main player on every rendered video frame (0ms cache hits)
+    let mainVfcId = 0;
+    const mv = videoRef.current;
+    const captureMain = (now: number, meta?: any) => {
+      if (mv && mv.readyState >= 2 && mv.videoWidth) cacheFrame(mv, mv.currentTime);
+      if (mv && typeof (mv as any).requestVideoFrameCallback === 'function') {
+        mainVfcId = (mv as any).requestVideoFrameCallback(captureMain);
+      }
+    };
+    if (mv && typeof (mv as any).requestVideoFrameCallback === 'function') {
+      mainVfcId = (mv as any).requestVideoFrameCallback(captureMain);
+    }
+    const harvestTimer = window.setInterval(() => {
+      if (mv && mv.readyState >= 2 && mv.videoWidth && !mv.seeking) cacheFrame(mv, mv.currentTime);
+    }, 400);
 
     return () => {
       window.clearInterval(harvestTimer);
+      if (useRVFC && rVFCId && typeof (pv as any).cancelVideoFrameCallback === 'function') {
+        (pv as any).cancelVideoFrameCallback(rVFCId);
+      }
+      if (mainVfcId && mv && typeof (mv as any).cancelVideoFrameCallback === 'function') {
+        (mv as any).cancelVideoFrameCallback(mainVfcId);
+      }
       pv.removeEventListener('seeked', paintPreviewFrame);
       pv.removeEventListener('loadeddata', paintPreviewFrame);
       pv.removeEventListener('canplay', paintPreviewFrame);
@@ -4781,7 +4837,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     }
     const clamped = Math.max(0.2, Math.min(activeDur - 0.2, hoverTime));
     previewTargetTimeRef.current = clamped;
-    const targetBucket = Math.round(clamped / 2);
+    const targetBucket = Math.round(clamped * 2);
     const canvas = previewCanvasRef.current;
     const mainVideo = videoRef.current;
     const pv = previewVideoRef.current;
@@ -4811,7 +4867,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               offset > 0 ? thumbnailCacheRef.current.get(targetBucket - offset) : undefined,
             ];
             const hit = candidates.find(
-              (c) => c && Math.abs(c.time - clamped) <= 0.6
+              (c) => c && Math.abs(c.time - clamped) <= 0.45
             );
             if (hit) {
               try {
@@ -4834,7 +4890,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     // If we already have a frame at this exact timestamp, nothing else to do
     if (hasTightHit) {
       const exact = thumbnailCacheRef.current.get(targetBucket);
-      if (exact && Math.abs(exact.time - clamped) <= 1.0) return;
+      if (exact && Math.abs(exact.time - clamped) <= 0.45) return;
     }
 
     previewTargetTimeRef.current = clamped;
@@ -4892,18 +4948,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       }
     } catch {}
 
-    if (isBufferedNow) {
-      triggerSeek(clamped);
-    } else {
-      // Short debounce while dragging rapidly; no long cooldowns blocking frames
-      const delay = isScrubbingRef.current ? 35 : isBufferedNow ? 20 : 60;
-      hoverSeekTimerRef.current = window.setTimeout(() => {
-        hoverSeekTimerRef.current = null;
-        if (hoverPositionRef.current !== null && previewTargetTimeRef.current !== null) {
-          triggerSeek(previewTargetTimeRef.current);
-        }
-      }, delay);
-    }
+    // Zero delay: seek immediately on every hover/scrub move
+    triggerSeek(clamped);
   }, [hoverTime, hoverPosition, duration]);
 
   const liveVideoDuration = videoRef.current?.duration;
@@ -5194,21 +5240,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         {/* Browser-only 60+ server iframe player (Google AI Studio published previews) */}
         {browserOnlyMode && (() => {
           const srv: BrowserMovieServer = ALL_BROWSER_SERVERS[browserServerIndex] || ALL_BROWSER_SERVERS[0];
-          const imdbId = typeof media.imdb_id === 'string' ? media.imdb_id : undefined;
-          const src = getBrowserServerUrl(srv, isTV, media.id, season, episode, imdbId);
           return (
-            <div className="absolute inset-0 z-20 bg-black">
-              <iframe
-                key={`${srv.id}:${media.id}:${isTV ? `${season}:${episode}` : 'movie'}`}
-                src={src}
-                title={srv.name}
-                allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-                allowFullScreen
-                referrerPolicy="no-referrer"
-                className="w-full h-full border-0"
-              />
+            <div className="absolute inset-0 z-20 bg-black pointer-events-none">
+              {/* No third-party embed iframe: only direct HLS playback in our Video.js 10 player */}
               {showBrowserServers && (
-                <div className="absolute top-3 right-3 z-50 w-72 max-h-[75%] overflow-y-auto rounded-xl bg-black/95 border border-white/15 shadow-2xl p-2">
+                <div className="absolute top-3 right-3 z-50 w-72 max-h-[75%] overflow-y-auto pointer-events-auto rounded-xl bg-black/95 border border-white/15 shadow-2xl p-2">
                   <div className="flex items-center justify-between px-2 py-1.5 mb-1">
                     <span className="text-xs font-semibold text-white">Servers ({ALL_BROWSER_SERVERS.length})</span>
                     <button
@@ -5257,16 +5293,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   ))}
                 </div>
               )}
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowBrowserServers((v) => !v);
-                }}
-                className="absolute top-3 left-3 z-50 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black/75 border border-white/20 text-white text-xs font-medium hover:bg-black/95"
-              >
-                <Server className="w-3.5 h-3.5" />
-                <span>{srv.name}</span>
-              </button>
             </div>
           );
         })()}
@@ -6374,8 +6400,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                           src={toImgUrl(ep.still_path)!}
                           alt=""
                           className="w-full h-full object-cover"
-                          loading="lazy"
-                          decoding="async"
+                          loading="eager"
+                          decoding="sync"
                           referrerPolicy="no-referrer"
                           onError={(e) => handleWatchmodeImgError(e, ep.still_path)}
                         />

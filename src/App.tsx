@@ -1919,8 +1919,8 @@ function MainPortalApp() {
                               <img
                                 src={thumb}
                                 alt={game.name}
-                                loading="lazy"
-                                decoding="async"
+                                loading="eager"
+                                decoding="sync"
                                 referrerPolicy="no-referrer"
                                 className="w-full h-full object-cover transition-transform duration-150 group-hover:scale-[1.04]"
                               />

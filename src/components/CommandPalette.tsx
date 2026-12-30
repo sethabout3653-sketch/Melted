@@ -343,8 +343,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                               <img
                                 src={item.thumb}
                                 alt=""
-                                loading="lazy"
-                                decoding="async"
+                                loading="eager"
+                                decoding="sync"
                                 className="w-8 h-8 rounded-lg object-cover shrink-0 bg-[var(--secondary)] border border-[var(--border)]"
                               />
                             ) : (

@@ -3387,7 +3387,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel, 
                             <img
                               src={gif.images.fixed_width.url}
                               alt={gif.title || 'GIF'}
-                              loading="lazy"
+                              loading="eager"
                               className="w-full h-full object-cover"
                             />
                           </button>

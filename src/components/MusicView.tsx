@@ -236,8 +236,8 @@ const CoverImage: React.FC<{
     <img
       src={src}
       alt={alt}
-      loading="lazy"
-      decoding="async"
+      loading="eager"
+      decoding="sync"
       onError={() => setFailed(true)}
       className={`${className} ${rounded} object-cover bg-slate-200 dark:bg-slate-800 shrink-0 select-none`}
     />

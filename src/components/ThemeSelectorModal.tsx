@@ -631,7 +631,7 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
                                 isSelected ? 'border-[var(--brand-blue)] ring-1 ring-[var(--brand-blue)]/40' : 'border-slate-200/80 dark:border-white/[0.08]'
                               }`}
                             >
-                              <img src={img.url} alt={img.name} loading="lazy" className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                              <img src={img.url} alt={img.name} loading="eager" className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform" />
                               <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
                               <span className="text-[11px] font-semibold text-white relative z-10 leading-tight">
                                 {img.name}

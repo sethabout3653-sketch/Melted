@@ -592,7 +592,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                             src={src.logo_100px}
                             alt={src.name}
                             className="w-6 h-6 rounded-md object-contain bg-white/10 shrink-0"
-                            loading="lazy"
+                            loading="eager"
                           />
                         )}
                         <div className="min-w-0">
@@ -691,8 +691,8 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                                 : getBackdropUrl(detailedMedia.backdrop_path || detailedMedia.poster_path, 'w780')
                             }
                             alt={ep.name}
-                            loading="lazy"
-                            decoding="async"
+                            loading="eager"
+                            decoding="sync"
                             referrerPolicy="no-referrer"
                             onError={(e) =>
                               handleWatchmodeImgError(
@@ -744,8 +744,8 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                           <img
                             src={getPosterUrl(actor.profile_path, 'w185')}
                             alt={actor.name}
-                            loading="lazy"
-                            decoding="async"
+                            loading="eager"
+                            decoding="sync"
                             referrerPolicy="no-referrer"
                             onError={(e) => handleWatchmodeImgError(e, actor.profile_path)}
                             className="w-full h-full object-cover"
@@ -780,8 +780,8 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                         <img
                           src={getBackdropUrl(rec.backdrop_path || rec.poster_path, 'w780')}
                           alt={rec.title || rec.name}
-                          loading="lazy"
-                          decoding="async"
+                          loading="eager"
+                          decoding="sync"
                           referrerPolicy="no-referrer"
                           onError={(e) => handleWatchmodeImgError(e, rec.backdrop_path || rec.poster_path)}
                           className="w-full h-full object-cover object-center"
@@ -797,8 +797,8 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                                   <img
                                     src={recLogo}
                                     alt={recTitle}
-                                    loading="lazy"
-                                    decoding="async"
+                                    loading="eager"
+                                    decoding="sync"
                                     referrerPolicy="no-referrer"
                                     onError={(e) => {
                                       e.currentTarget.style.display = 'none';

@@ -1172,7 +1172,7 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
                                               src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=32`}
                                               alt=""
                                               className="w-3.5 h-3.5 object-contain"
-                                              loading="lazy"
+                                              loading="eager"
                                             />
                                           ) : (
                                             <Globe className="w-3.5 h-3.5 text-slate-400" />

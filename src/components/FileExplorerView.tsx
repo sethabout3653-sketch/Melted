@@ -219,7 +219,7 @@ const ImageThumb: React.FC<{ blob?: Blob; alt: string; className?: string }> = (
     <img
       src={src}
       alt={alt}
-      loading="lazy"
+      loading="eager"
       draggable={false}
       className={cn('w-full h-full object-cover', className)}
     />

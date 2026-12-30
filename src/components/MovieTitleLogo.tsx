@@ -68,7 +68,7 @@ export const MovieTitleLogo: React.FC<MovieTitleLogoProps> = ({
   mediaType,
   size = 'card',
   className = '',
-  loading = 'lazy',
+  loading = 'eager',
   fetchPriority = 'auto',
 }) => {
   const [hasError, setHasError] = useState(false);
@@ -133,7 +133,7 @@ export const MovieTitleLogo: React.FC<MovieTitleLogoProps> = ({
         src={activeSrc}
         alt={title}
         loading={loading}
-        decoding="async"
+        decoding="sync"
         fetchPriority={fetchPriority}
         referrerPolicy="no-referrer"
         onError={handleImgError}

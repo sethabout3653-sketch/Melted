@@ -46,8 +46,8 @@ export const LayoutGrid: React.FC<LayoutGridProps> = ({ cards, className }) => {
             <img
               src={card.thumbnail}
               alt={card.title}
-              loading="lazy"
-              decoding="async"
+              loading="eager"
+              decoding="sync"
               className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]"
             />
             <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />

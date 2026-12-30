@@ -1146,7 +1146,7 @@ export const SystemSettingsModal: React.FC<SystemSettingsModalProps> = ({
                                   <img
                                     src={img.url}
                                     alt={img.name}
-                                    loading="lazy"
+                                    loading="eager"
                                     className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
                                   />
                                   <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />

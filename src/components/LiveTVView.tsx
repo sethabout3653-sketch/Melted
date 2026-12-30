@@ -142,7 +142,7 @@ const ChannelLogo: React.FC<{ logo?: string; name: string; forceDark?: boolean }
       src={imgSrc}
       alt={name}
       className="w-full h-full object-contain filter brightness-95 group-hover:brightness-105"
-      loading="lazy"
+      loading="eager"
       onError={handleError}
     />
   );
