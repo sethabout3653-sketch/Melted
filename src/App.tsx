@@ -41,6 +41,7 @@ import { Button } from './components/ui/button';
 import { AnimateUIProvider, ScrollToTopPill } from './components/animate-ui';
 import { EmptyStatePanel } from './components/cultui';
 import { useCloak } from './hooks/useCloak';
+import { useGenieViewAnimation } from './hooks/useGenieViewAnimation';
 
 import { useGlobalChat } from './hooks/useGlobalChat';
 import { useDeviceAdaptation } from './hooks/useDeviceAdaptation';
@@ -330,6 +331,8 @@ function MainPortalApp() {
   const nextZIndexRef = useRef(20);
   const nextIdRef = useRef(1);
   const gamesScrollRef = useRef<HTMLElement | null>(null);
+  // Genie funnel entrance for the Games library view from its dock icon.
+  const gamesGenieRef = useGenieViewAnimation<HTMLElement>('games');
   const categoryBarRef = useRef<HTMLDivElement | null>(null);
   const categoryAnchorRef = useRef<number | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
@@ -1981,7 +1984,10 @@ function MainPortalApp() {
   const gamesViewElement = useMemo(
     () => (
       <main
-        ref={gamesScrollRef}
+        ref={(node) => {
+          gamesScrollRef.current = node;
+          gamesGenieRef.current = node;
+        }}
         onScroll={(e) => {
           const top = (e.currentTarget as HTMLElement).scrollTop;
           setShowBackToTop((prev) => (top > 480 ? true : top < 360 ? false : prev));

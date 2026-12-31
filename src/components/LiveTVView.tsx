@@ -304,6 +304,8 @@ export const LiveTVView: React.FC<LiveTVViewProps> = React.memo(({
   onSearchChange: externalOnSearchChange,
 }) => {
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => getStoredChannelFavorites());
+  // Genie funnel entrance from the TV / Movies dock icon whenever Live TV is opened.
+  const genieContainerRef = useGenieViewAnimation<HTMLDivElement>('tv');
 
   const [selectedChannel, setSelectedChannel] = useState<TVChannel | null>(null);
 
@@ -1483,7 +1485,10 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
   const clockLabel = formatEpgTime(clockNow.getTime());
 
   return (
-    <div className="flex flex-col h-full min-h-0 flex-1 bg-transparent text-zinc-900 dark:text-white overflow-hidden transition-colors pb-[calc(56px+env(safe-area-inset-bottom))] lg:pb-0">
+    <div
+      ref={genieContainerRef}
+      className="flex flex-col h-full min-h-0 flex-1 bg-transparent text-zinc-900 dark:text-white overflow-hidden transition-colors pb-[calc(56px+env(safe-area-inset-bottom))] lg:pb-0 origin-bottom"
+    >
       {/* Frosted Guide Category Header */}
       <div className="flex items-stretch frost-bar shrink-0 transition-colors">
         {isGuideVisible ? (

@@ -44,9 +44,9 @@ export function cubicBezier(x1: number, y1: number, x2: number, y2: number): (t:
   };
 }
 
-// Authentic macOS Genie easing curves (buttery smooth, 60fps)
-export const GENIE_MINIMIZE_EASE = cubicBezier(0.25, 1, 0.5, 1);
-export const GENIE_RESTORE_EASE = cubicBezier(0.25, 1, 0.5, 1);
+// Authentic macOS Genie easing curves (smooth acceleration + smooth settle, no snap/lag)
+export const GENIE_MINIMIZE_EASE = cubicBezier(0.4, 0.0, 0.2, 1);
+export const GENIE_RESTORE_EASE = cubicBezier(0.4, 0.0, 0.2, 1);
 
 /** Finds the live visible dock icon element for an app ID. */
 export function getVisibleDockIconRect(appId?: string | null): DOMRect | null {
@@ -121,8 +121,9 @@ export function buildGenieClipPath(progress: number, metrics: GenieMetrics): str
   // Phase 2: Top narrows smoothly behind it as the window gets pulled down
   const topPinch = smoothstep(0.28, 1.0, p);
 
-  // Sample 6 smooth rows from top (0%) to bottom (100%)
-  const STEPS = 6;
+  // Sample 4 smooth rows from top (0%) to bottom (100%) — far fewer polygon points means
+  // much cheaper per-frame repaints on large view containers (no lag), still visibly curved.
+  const STEPS = 4;
   const leftPts: string[] = [];
   const rightPts: string[] = [];
 

@@ -1338,6 +1338,9 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
       const inner = innerWindowRef.current;
       if (!wrap || !inner) return;
       cancelGenie();
+      // Tell inner view hooks (MovieView / LiveTVView / GamesView) that the window
+      // itself is handling the Genie animation so they don't double-animate.
+      wrap.dataset.geniePending = 'true';
 
       // Measure un-transformed outer wrapper rect + live visible dock icon rect
       let winRect = wrap.getBoundingClientRect();
@@ -1381,6 +1384,7 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
           genieRafRef.current = window.requestAnimationFrame(tick);
         } else {
           genieRafRef.current = null;
+          delete wrap.dataset.geniePending;
           inner.style.willChange = 'auto';
           inner.style.transition = '';
           if (direction === 'restore') {
@@ -1455,6 +1459,7 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
 
       <motion.div
         ref={windowWrapRef}
+        data-genie-pending="true"
         onPointerDown={onFocus}
         style={{
           x: win.maximized ? 0 : x,

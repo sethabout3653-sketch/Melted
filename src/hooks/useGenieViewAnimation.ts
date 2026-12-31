@@ -6,10 +6,21 @@ import {
   getVisibleDockIconRect,
 } from '../utils/genieAnimation';
 
+const GENIE_VIEW_DURATION_MS = 520;
+const MAX_WAIT_FOR_VISIBILITY_MS = 1500;
+
 /**
  * Hook to apply the authentic macOS Genie funnel entrance animation
  * directly to a view container element (MovieView, LiveTVView, GamesView)
  * originating from its corresponding dock icon at 60 FPS.
+ *
+ * Key fixes vs. the old implementation:
+ * - Waits until the container is actually visible/laid out before animating,
+ *   so the animation never plays "unseen" on a hidden tab (which looked instant).
+ * - Skips the view-level animation when the parent MacWindow is already running
+ *   its own window Genie (avoids double-warping / frame drops).
+ * - Uses a smooth ease-in-out curve so it does not snap at the start and drag
+ *   at the end.
  */
 export function useGenieViewAnimation<T extends HTMLElement = HTMLDivElement>(
   appId: string,
@@ -17,71 +28,104 @@ export function useGenieViewAnimation<T extends HTMLElement = HTMLDivElement>(
 ) {
   const ref = useRef<T | null>(null);
   const rafRef = useRef<number | null>(null);
+  const waitRafRef = useRef<number | null>(null);
   const hasAnimatedRef = useRef(false);
 
   useLayoutEffect(() => {
-    if (!enabled) return;
-    if (hasAnimatedRef.current) return;
-    hasAnimatedRef.current = true;
-
+    if (!enabled || hasAnimatedRef.current) return;
     const el = ref.current;
     if (!el) return;
 
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
+    const isInsideActiveWindowGenie = () =>
+      Boolean(el.closest('[data-genie-pending="true"]'));
+
+    // The macOS window wrapper is already warping itself into the dock -> let it own the animation.
+    if (isInsideActiveWindowGenie()) {
+      hasAnimatedRef.current = true;
+      return;
     }
 
-    let rect = el.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) {
-      rect = new DOMRect(
-        0,
-        0,
-        typeof window !== 'undefined' ? window.innerWidth : 1200,
-        typeof window !== 'undefined' ? Math.max(400, window.innerHeight - 80) : 700
-      );
-    }
+    hasAnimatedRef.current = true;
+    const startedAt =
+      typeof performance !== 'undefined' ? performance.now() : Date.now();
 
-    const dockRect = getVisibleDockIconRect(appId);
-    const metrics = computeGenieMetrics(rect, dockRect);
-    const duration = 380;
-    const ease = GENIE_RESTORE_EASE;
-
-    // Apply start frame (funneled down into dock icon, 0 opacity) immediately before browser paint
-    const startFrame = computeGenieFrame(1, metrics);
-    el.style.transition = 'none';
-    el.style.willChange = 'transform, opacity, clip-path';
-    el.style.clipPath = startFrame.clipPath;
-    el.style.transform = startFrame.transform;
-    el.style.opacity = startFrame.opacity;
-
-    let t0: number | null = null;
-    const tick = (now: number) => {
-      if (t0 === null) t0 = now;
-      const rawT = Math.min(1, (now - t0) / duration);
-      const eased = ease(rawT);
-      const p = 1 - eased; // progress from 1 down to 0
-      const frame = computeGenieFrame(p, metrics);
-
-      el.style.clipPath = frame.clipPath;
-      el.style.transform = frame.transform;
-      el.style.opacity = frame.opacity;
-
-      if (rawT < 1) {
-        rafRef.current = requestAnimationFrame(tick);
-      } else {
-        rafRef.current = null;
-        el.style.willChange = 'auto';
-        el.style.transition = '';
-        el.style.clipPath = 'none';
-        el.style.transform = '';
-        el.style.opacity = '1';
-      }
+    const isVisible = () => {
+      if (!el.isConnected) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 1 && r.height > 1;
     };
 
-    rafRef.current = requestAnimationFrame(tick);
+    const start = () => {
+      waitRafRef.current = null;
+      if (!el.isConnected) return;
+      if (isInsideActiveWindowGenie()) return;
+
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+
+      const rect = el.getBoundingClientRect();
+      const dockRect = getVisibleDockIconRect(appId);
+      const metrics = computeGenieMetrics(rect, dockRect);
+
+      // Apply the fully-funneled start frame before the browser paints this frame.
+      const startFrame = computeGenieFrame(1, metrics);
+      el.style.transition = 'none';
+      el.style.willChange = 'transform, opacity, clip-path';
+      el.style.clipPath = startFrame.clipPath;
+      el.style.transform = startFrame.transform;
+      el.style.opacity = startFrame.opacity;
+
+      let t0: number | null = null;
+      const tick = (now: number) => {
+        if (t0 === null) t0 = now;
+        const rawT = Math.min(1, (now - t0) / GENIE_VIEW_DURATION_MS);
+        const eased = GENIE_RESTORE_EASE(rawT);
+        const p = 1 - eased; // progress from 1 (inside dock) down to 0 (full open)
+        const frame = computeGenieFrame(p, metrics);
+
+        el.style.clipPath = frame.clipPath;
+        el.style.transform = frame.transform;
+        el.style.opacity = frame.opacity;
+
+        if (rawT < 1) {
+          rafRef.current = requestAnimationFrame(tick);
+        } else {
+          rafRef.current = null;
+          el.style.willChange = 'auto';
+          el.style.transition = '';
+          el.style.clipPath = '';
+          el.style.transform = '';
+          el.style.opacity = '';
+        }
+      };
+
+      rafRef.current = requestAnimationFrame(tick);
+    };
+
+    const waitForVisibility = () => {
+      if (isVisible()) {
+        // One extra frame so the container has been painted before we warp it.
+        waitRafRef.current = requestAnimationFrame(start);
+        return;
+      }
+      const now =
+        typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (now - startedAt > MAX_WAIT_FOR_VISIBILITY_MS) {
+        waitRafRef.current = null;
+        return;
+      }
+      waitRafRef.current = requestAnimationFrame(waitForVisibility);
+    };
+
+    waitRafRef.current = requestAnimationFrame(waitForVisibility);
 
     return () => {
+      if (waitRafRef.current !== null) {
+        cancelAnimationFrame(waitRafRef.current);
+        waitRafRef.current = null;
+      }
       if (rafRef.current !== null) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
