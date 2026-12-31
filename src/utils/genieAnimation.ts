@@ -161,11 +161,13 @@ export function computeGenieGpuFrame(pRaw: number, metrics: GenieMetrics): { tra
 
   // Move the window center straight toward the dock icon center while shrinking
   // vertically faster than horizontally (the classic genie "neck" squash).
+  // Starts already partly open (0.34 / 0.16) so the content is readable on the very first
+  // frame — no "where did my click go" delay — while still clearly unfolding from the dock.
   const move = smoothstep(0.0, 1.0, p);
   const tx = lerp(0, metrics.dx, move);
   const ty = lerp(0, metrics.dy, move);
-  const sx = lerp(1, 0.14, smoothstep(0.2, 1.0, p));
-  const sy = lerp(1, 0.06, smoothstep(0.08, 1.0, p));
+  const sx = lerp(1, 0.34, smoothstep(0.25, 1.0, p));
+  const sy = lerp(1, 0.16, smoothstep(0.1, 1.0, p));
 
   // Stay fully visible for almost the whole travel; fade only at the very end as it tucks behind the dock icon.
   const opacity = p < 0.9 ? 1 : 1 - smoothstep(0.9, 1.0, p);

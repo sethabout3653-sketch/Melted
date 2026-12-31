@@ -1355,7 +1355,7 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
       const dockRect = getVisibleDockIconRect(activeTab?.app);
       const metrics = computeGenieMetrics(winRect, dockRect);
 
-      const duration = direction === 'minimize' ? 360 : 380;
+      const duration = direction === 'minimize' ? 240 : 280;
       const ease = direction === 'minimize' ? GENIE_MINIMIZE_EASE : GENIE_RESTORE_EASE;
       const startP = direction === 'minimize' ? 0 : 1;
       const endP = direction === 'minimize' ? 1 : 0;

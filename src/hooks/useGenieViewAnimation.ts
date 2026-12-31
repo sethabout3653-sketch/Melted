@@ -6,7 +6,7 @@ import {
   getVisibleDockIconRect,
 } from '../utils/genieAnimation';
 
-const GENIE_VIEW_DURATION_MS = 520;
+const GENIE_VIEW_DURATION_MS = 340;
 const MAX_WAIT_FOR_VISIBILITY_MS = 1500;
 
 /**
