@@ -1,12 +1,12 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
   GENIE_RESTORE_EASE,
-  computeGenieGpuFrame,
+  computeGenieFrame,
   computeGenieMetrics,
   getVisibleDockIconRect,
 } from '../utils/genieAnimation';
 
-const GENIE_VIEW_DURATION_MS = 340;
+const GENIE_VIEW_DURATION_MS = 420;
 
 /**
  * View-level GPU Genie entrance.
@@ -65,11 +65,13 @@ export function useGenieViewAnimation<T extends HTMLElement = HTMLDivElement>(
       const dockRect = getVisibleDockIconRect(appId);
       const metrics = computeGenieMetrics(rect, dockRect);
 
-      node.style.clipPath = 'none';
-      const startFrame = computeGenieGpuFrame(1, metrics);
+      // Authentic macOS genie funnel (curved sides pinched into the dock icon),
+      // same look as the Settings panel / reference clip.
+      const startFrame = computeGenieFrame(1, metrics);
       node.style.transition = 'none';
-      node.style.willChange = 'transform, opacity';
-      node.style.transformOrigin = 'center center';
+      node.style.willChange = 'transform, opacity, clip-path';
+      node.style.transformOrigin = 'center bottom';
+      node.style.clipPath = startFrame.clipPath;
       node.style.transform = startFrame.transform;
       node.style.opacity = '1';
 
@@ -80,10 +82,11 @@ export function useGenieViewAnimation<T extends HTMLElement = HTMLDivElement>(
         const rawT = Math.min(1, (now - t0) / GENIE_VIEW_DURATION_MS);
         const eased = GENIE_RESTORE_EASE(rawT);
         const p = 1 - eased;
-        const frame = computeGenieGpuFrame(p, metrics);
+        const frame = computeGenieFrame(p, metrics);
 
+        node.style.clipPath = frame.clipPath;
         node.style.transform = frame.transform;
-        node.style.opacity = p > 0.92 ? frame.opacity : '1';
+        node.style.opacity = p > 0.92 ? '1' : frame.opacity;
 
         if (rawT < 1) {
           rafRef.current = requestAnimationFrame(tick);
