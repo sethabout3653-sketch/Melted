@@ -1427,6 +1427,16 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
     runGenie(win.minimized ? 'minimize' : 'restore');
   }, [win.minimized, runGenie]);
 
+  // Replay the Genie every time this window's tab/app is (re)opened or brought forward
+  // (openAppWindow / focusWindow bump layoutNonce), not only on first mount.
+  const prevLayoutNonceRef = useRef<number | undefined>(win.layoutNonce);
+  useLayoutEffect(() => {
+    if (prevLayoutNonceRef.current === win.layoutNonce) return;
+    prevLayoutNonceRef.current = win.layoutNonce;
+    if (win.minimized) return;
+    runGenie('restore');
+  }, [win.layoutNonce, win.minimized, runGenie]);
+
   useEffect(() => {
     return () => {
       cancelGenie();

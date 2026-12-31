@@ -1988,7 +1988,7 @@ function MainPortalApp() {
       <main
         ref={(node) => {
           gamesScrollRef.current = node;
-          gamesGenieRef.current = node;
+          gamesGenieRef(node);
         }}
         onScroll={(e) => {
           const top = (e.currentTarget as HTMLElement).scrollTop;
