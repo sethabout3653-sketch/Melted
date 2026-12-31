@@ -52,14 +52,22 @@ export const GENIE_RESTORE_EASE = cubicBezier(0.25, 1, 0.5, 1);
 export function getVisibleDockIconRect(appId?: string | null): DOMRect | null {
   if (typeof document === 'undefined') return null;
   if (appId) {
-    const candidates = Array.from(document.querySelectorAll<HTMLElement>(`[data-dock-id="${appId}"]`));
-    const visible = candidates.find((el) => {
-      const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0;
-    });
-    if (visible) return visible.getBoundingClientRect();
+    const idsToTry = [appId];
+    if (appId === 'movies') idsToTry.push('tv');
+    if (appId === 'tv') idsToTry.push('movies');
+
+    for (const id of idsToTry) {
+      const candidates = Array.from(
+        document.querySelectorAll<HTMLElement>(`[data-dock-id="${id}"], [data-dock-slot-id="${id}"]`)
+      );
+      const visible = candidates.find((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+      if (visible) return visible.getBoundingClientRect();
+    }
   }
-  const fallback = document.querySelector<HTMLElement>('[data-dock-root="true"]');
+  const fallback = document.querySelector<HTMLElement>('[data-dock-root="true"], nav[aria-label="Dock"], nav[aria-label="Dock navigation"]');
   if (fallback) {
     const r = fallback.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) {
@@ -113,8 +121,8 @@ export function buildGenieClipPath(progress: number, metrics: GenieMetrics): str
   // Phase 2: Top narrows smoothly behind it as the window gets pulled down
   const topPinch = smoothstep(0.28, 1.0, p);
 
-  // Sample 8 smooth rows from top (0%) to bottom (100%)
-  const STEPS = 8;
+  // Sample 6 smooth rows from top (0%) to bottom (100%)
+  const STEPS = 6;
   const leftPts: string[] = [];
   const rightPts: string[] = [];
 

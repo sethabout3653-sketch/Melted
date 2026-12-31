@@ -137,7 +137,7 @@ export function RankPill({ rank }: { rank: UserRank }) {
   );
 }
 
-export const RankStudioView: React.FC<RankStudioViewProps> = ({
+export const RankStudioView: React.FC<RankStudioViewProps> = React.memo(({
   isHeadAdmin,
   isAdmin,
   currentUserId,
@@ -706,4 +706,4 @@ export const RankStudioView: React.FC<RankStudioViewProps> = ({
       </div>
     </div>
   );
-};
+});

@@ -35,7 +35,7 @@ interface GamePlayerProps {
   isFavorite: boolean;
 }
 
-export const GamePlayer: React.FC<GamePlayerProps> = ({
+export const GamePlayer: React.FC<GamePlayerProps> = React.memo(({
   game,
   onClose,
   onToggleFavorite,
@@ -659,4 +659,4 @@ export const GamePlayer: React.FC<GamePlayerProps> = ({
       </motion.div>
     </motion.div>
   );
-};
+});

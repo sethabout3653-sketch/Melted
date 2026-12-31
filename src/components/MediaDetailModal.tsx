@@ -9,15 +9,22 @@ import {
   WatchmodeSource,
   getBackdropUrl,
   getPosterUrl,
+  getTextlessArtworkUrl,
   getTitleLogoUrl,
   handleWatchmodeImgError,
   getTitleReleaseAvailability,
 } from '../services/watchmodeService';
 import { watchHistoryService } from '../services/watchHistoryService';
+import { detectPreroll, preloadPreroll } from '../services/prerollService';
 import { modalBackdropVariants, modalPanelVariants, smoothEase } from '../utils/animations';
 import { MovieTitleLogo } from './MovieTitleLogo';
 import { BorderBeam } from './magicui/border-beam';
 import { ShimmerButton } from './magicui/shimmer-button';
+import { SpotlightCard, BlurFade } from './aceternity';
+import { MotionHighlight, RippleButton, SlidingNumber } from './animate-ui';
+import { Button } from './ui/button';
+import { Card } from './ui/card';
+import { Separator } from './ui/separator';
 
 interface MediaDetailModalProps {
   media: WatchmodeMedia;
@@ -42,7 +49,6 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
     return saved?.episode || 1;
   });
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [modalLogoFailed, setModalLogoFailed] = useState<boolean>(false);
 
   const isTV =
     detailedMedia.media_type === 'tv' ||
@@ -75,7 +81,6 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
 
   useEffect(() => {
     setDetailedMedia(media);
-    setModalLogoFailed(false);
     setContentRating(media.content_rating || null);
     setCast([]);
     setRecommendations([]);
@@ -165,6 +170,12 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
     return () => { cancelled = true; };
   }, [media.id, media.watchmode_id, media.media_type, media.first_air_date, media.title, media.name, media.content_rating]);
 
+  // Preload matching studio preroll in background so pressing Play starts instantly
+  useEffect(() => {
+    const matched = detectPreroll(detailedMedia);
+    if (matched) preloadPreroll(matched);
+  }, [detailedMedia]);
+
   useEffect(() => {
     if (!isTV) return;
     let cancelled = false;
@@ -182,9 +193,12 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
     return () => { cancelled = true; };
   }, [selectedSeason, detailedMedia.id, isTV]);
 
-  const validSeasons = (detailedMedia.seasons || [])
-    .filter((s) => s.season_number > 0)
+  const nonEmptyRegularSeasons = (detailedMedia.seasons || [])
+    .filter((s) => s.season_number > 0 && s.episode_count > 0)
     .sort((a, b) => a.season_number - b.season_number);
+  const validSeasons = nonEmptyRegularSeasons.length > 0
+    ? nonEmptyRegularSeasons
+    : (detailedMedia.seasons || []).filter((s) => s.episode_count > 0).sort((a, b) => a.season_number - b.season_number);
   const runtimeMinutes = detailedMedia.runtime || detailedMedia.episode_run_time?.[0] || 0;
   const safeExternalUrl = (raw?: string | null): string | null => {
     if (!raw) return null;
@@ -221,7 +235,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
       aria-label={detailedMedia.title || detailedMedia.name || 'Media details'}
     >
       <div
-        className="min-h-full w-full flex items-start sm:items-center justify-center p-2 sm:p-6"
+        className="min-h-full w-full flex items-end sm:items-center justify-center p-0 sm:p-6"
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();
         }}
@@ -231,31 +245,36 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
           initial="hidden"
           animate="visible"
           exit="exit"
-          className="frost-modal-dark relative w-full max-w-5xl text-white rounded-3xl overflow-hidden my-2 sm:my-6"
+          className="frost-modal-dark relative w-full max-w-5xl text-white rounded-t-3xl sm:rounded-3xl overflow-hidden mt-8 sm:my-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-0"
         >
           <BorderBeam size={170} duration={14} borderWidth={1.2} />
           {/* Close Button */}
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={onClose}
             aria-label="Close modal"
-            className="press absolute top-4 right-4 z-30 w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md text-white/90 hover:text-white flex items-center justify-center transition-colors cursor-pointer border border-white/15"
+            className="absolute top-3 right-3 sm:top-4 sm:right-4 z-30 w-10 h-10 sm:w-9 sm:h-9 rounded-full bg-black/60 hover:bg-black/85 backdrop-blur-md text-white/90 hover:text-white border border-white/15 touch-manipulation"
           >
             <X className="w-4 h-4" />
-          </button>
+          </Button>
 
           {/* Hero Backdrop Preview Header */}
-          <div className="relative w-full bg-[#060914]">
-            <div className="relative w-full aspect-video overflow-hidden bg-[#060914] flex items-end">
+          <div className="relative w-full bg-[#0a0a0c]">
+            <div className="relative w-full aspect-video overflow-hidden bg-[#0a0a0c] flex items-end">
               <img
-                src={getBackdropUrl(detailedMedia.backdrop_path || detailedMedia.poster_path)}
+                src={
+                  getTextlessArtworkUrl(detailedMedia, 'backdrop', detailedMedia.backdrop_path || detailedMedia.poster_path) ||
+                  getBackdropUrl(detailedMedia.backdrop_path || detailedMedia.poster_path)
+                }
                 alt={detailedMedia.title || detailedMedia.name || 'Preview'}
                 referrerPolicy="no-referrer"
                 className="absolute inset-0 w-full h-full object-cover object-center"
                 onError={(e) => handleWatchmodeImgError(e, detailedMedia.backdrop_path || detailedMedia.poster_path)}
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#0b1020] via-[#0b1020]/20 to-transparent" />
-              <div className="absolute inset-0 bg-gradient-to-r from-[#0b1020]/55 via-transparent to-transparent" />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#111114] via-[#111114]/25 to-transparent" />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#111114]/65 via-transparent to-transparent" />
 
               {/* Mobile: keep only the clean title logo overlaid on top of the textless backdrop */}
               <div className="relative z-10 w-full p-4 sm:hidden">
@@ -263,7 +282,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                   title={detailedMedia.title || detailedMedia.name || 'Title'}
                   logoUrl={getTitleLogoUrl(detailedMedia)}
                   imdbId={detailedMedia.imdb_id}
-                  tmdbId={detailedMedia.tmdb_id}
+                  tmdbId={detailedMedia.tmdb_id ?? detailedMedia.id}
                   mediaType={isTV ? 'tv' : 'movie'}
                   size="modal"
                 />
@@ -302,7 +321,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                     title={detailedMedia.title || detailedMedia.name || 'Title'}
                     logoUrl={getTitleLogoUrl(detailedMedia)}
                     imdbId={detailedMedia.imdb_id}
-                    tmdbId={detailedMedia.tmdb_id}
+                    tmdbId={detailedMedia.tmdb_id ?? detailedMedia.id}
                     mediaType={isTV ? 'tv' : 'movie'}
                     size="hero"
                   />
@@ -402,7 +421,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
             )}
 
             {/* Mobile metadata & action buttons beneath the clean artwork */}
-            <div className="sm:hidden bg-[#0b1020] px-4 pt-3 pb-1 space-y-3">
+            <div className="sm:hidden bg-[#111114] px-4 pt-3 pb-1 space-y-3">
               <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-white/85 tabular-nums">
                 <span className="text-[var(--brand-accent-tint)] font-semibold">
                   {isTV ? 'Series' : 'Movie'}
@@ -537,7 +556,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
               </div>
 
               {/* Meta Details Card */}
-              <div className="bg-white/[0.05] rounded-2xl p-4 border border-white/[0.08] space-y-2.5 text-xs">
+              <SpotlightCard className="bg-white/[0.045] rounded-2xl p-4 border border-white/[0.09] space-y-2.5 text-xs">
                 <h3 className="text-xs font-medium text-white/60 mb-2">Details</h3>
                 {contentRating && (
                   <div className="flex items-center justify-between">
@@ -557,7 +576,9 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                 {typeof detailedMedia.critic_score === 'number' && detailedMedia.critic_score > 0 && (
                   <div className="flex items-center justify-between">
                     <span className="text-white/50">Critic Score</span>
-                    <span className="font-bold text-emerald-400 tabular-nums">{detailedMedia.critic_score}%</span>
+                    <span className="font-bold text-emerald-400 tabular-nums">
+                      <SlidingNumber number={detailedMedia.critic_score} />%
+                    </span>
                   </div>
                 )}
                 {detailedMedia.networks && detailedMedia.networks.length > 0 && (
@@ -569,14 +590,16 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                 {isTV && detailedMedia.number_of_seasons && (
                   <div className="flex items-center justify-between">
                     <span className="text-white/50">Seasons</span>
-                    <span className="font-semibold text-white">
+                    <span className="font-semibold text-white tabular-nums">
                       {detailedMedia.number_of_seasons}
-                      {detailedMedia.number_of_episodes ? ` (${detailedMedia.number_of_episodes} episodes)` : ''}
+                      {detailedMedia.number_of_episodes ? ` · ${detailedMedia.number_of_episodes} ep` : ''}
                     </span>
                   </div>
                 )}
-              </div>
+              </SpotlightCard>
             </div>
+
+            <Separator className="bg-white/[0.08]" />
 
             {/* Streaming Availability (TMDB) */}
             {watchSources.length > 0 && (
@@ -638,94 +661,110 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
               </div>
             )}
 
-            {/* Hulu / Disney+ Style Episodes Grid with Thumbnails */}
+            {/* Streaming-Style Episodes Grid with Magnetic Season Tabs */}
             {isTV && (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h3 className="text-sm font-semibold text-white flex items-center gap-2">
                     <span>Episodes</span>
-                    <span className="text-xs text-white/50 font-normal">{seasonEpisodes.length} episodes</span>
+                    <span className="text-xs text-white/50 font-normal tabular-nums inline-flex items-center gap-1">
+                      <SlidingNumber number={seasonEpisodes.length} /> in Season {selectedSeason}
+                    </span>
                   </h3>
-                  <select
-                    value={selectedSeason}
-                    onChange={(e) => {
-                      setSelectedSeason(Number(e.target.value));
-                      setSelectedEpisode(1);
-                    }}
-                    aria-label="Select season"
-                    className="bg-black/50 border border-white/20 rounded-lg px-3.5 py-2 text-xs font-semibold text-white focus:outline-none focus:border-[var(--brand-blue)] min-h-[40px]"
-                  >
-                    {(validSeasons.length > 0 ? validSeasons : [{ season_number: selectedSeason, episode_count: seasonEpisodes.length || 1 }]).map((s) => (
-                      <option key={s.season_number} value={s.season_number} className="bg-slate-900 text-white">
-                        Season {s.season_number} ({s.episode_count} episodes)
-                      </option>
-                    ))}
-                  </select>
+                  <div className="overflow-x-auto scrollbar-none max-w-full">
+                    <MotionHighlight
+                      activeId={String(selectedSeason)}
+                      onActiveChange={(v) => {
+                        setSelectedSeason(Number(v));
+                        setSelectedEpisode(1);
+                      }}
+                      className="flex items-center gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/[0.08]"
+                      itemClassName="px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap text-white/65 hover:text-white"
+                      highlightClassName="rounded-lg bg-[var(--brand-blue)] shadow-sm"
+                      items={(validSeasons.length > 0
+                        ? validSeasons
+                        : [{ season_number: selectedSeason, episode_count: seasonEpisodes.length || 1 }]
+                      ).map((s) => ({
+                        id: String(s.season_number),
+                        label: (
+                          <span className={selectedSeason === s.season_number ? 'text-white font-semibold' : ''}>
+                            S{s.season_number}
+                          </span>
+                        ),
+                      }))}
+                    />
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[380px] overflow-y-auto pr-1">
-                  {seasonEpisodes.map((ep) => {
+                  {seasonEpisodes.map((ep, epIdx) => {
                     const isSelected = selectedEpisode === ep.episode_number;
                     return (
-                      <button
-                        key={ep.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedEpisode(ep.episode_number);
-                          onPlay(selectedSeason, ep.episode_number, {
-                            ...detailedMedia,
-                            sources: watchSources.length > 0 ? watchSources : detailedMedia.sources,
-                          });
-                        }}
-                        className={`press group text-left rounded-xl overflow-hidden border transition-colors cursor-pointer flex flex-col ${
-                          isSelected
-                            ? 'bg-[var(--brand-blue)]/20 border-[var(--brand-blue)] shadow-lg'
-                            : 'bg-white/5 hover:bg-white/10 border-white/10'
-                        }`}
-                      >
-                        <div className="relative aspect-video bg-black/50 w-full overflow-hidden">
-                          <img
-                            src={
-                              ep.still_path
-                                ? getBackdropUrl(ep.still_path, 'w780')
-                                : getBackdropUrl(detailedMedia.backdrop_path || detailedMedia.poster_path, 'w780')
-                            }
-                            alt={ep.name}
-                            loading="eager"
-                            decoding="sync"
-                            referrerPolicy="no-referrer"
-                            onError={(e) =>
-                              handleWatchmodeImgError(
-                                e,
-                                ep.still_path || detailedMedia.backdrop_path || detailedMedia.poster_path
-                              )
-                            }
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          />
-                          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
-                          <span className="absolute bottom-2 left-2 bg-black/80 text-white text-[10px] font-bold px-2 py-0.5 rounded">
-                            E{ep.episode_number}
-                          </span>
-                          <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                            <div className="w-10 h-10 rounded-full bg-[var(--brand-blue)] text-white flex items-center justify-center shadow-lg">
-                              <Play className="w-4 h-4 fill-current translate-x-0.5" />
+                      <BlurFade key={ep.id} delay={Math.min(epIdx, 8) * 0.025} inView>
+                        <RippleButton
+                          type="button"
+                          bare
+                          rippleColor="rgba(56, 189, 248, 0.24)"
+                          contentClassName="flex flex-col w-full text-left"
+                          onClick={() => {
+                            setSelectedEpisode(ep.episode_number);
+                            onPlay(selectedSeason, ep.episode_number, {
+                              ...detailedMedia,
+                              sources: watchSources.length > 0 ? watchSources : detailedMedia.sources,
+                            });
+                          }}
+                          className={`group w-full text-left rounded-xl overflow-hidden border transition-[border-color,background-color,transform] duration-200 hover:-translate-y-0.5 cursor-pointer flex flex-col ${
+                            isSelected
+                              ? 'bg-[var(--brand-blue)]/18 border-[var(--brand-blue)]/70 shadow-lg'
+                              : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.09] hover:border-white/20'
+                          }`}
+                        >
+                          <div className="relative aspect-video bg-black/50 w-full overflow-hidden">
+                            <img
+                              src={
+                                ep.still_path
+                                  ? getBackdropUrl(ep.still_path, 'w780')
+                                  : getBackdropUrl(detailedMedia.backdrop_path || detailedMedia.poster_path, 'w780')
+                              }
+                              alt={ep.name}
+                              loading="eager"
+                              decoding="async"
+                              referrerPolicy="no-referrer"
+                              onError={(e) =>
+                                handleWatchmodeImgError(
+                                  e,
+                                  ep.still_path || detailedMedia.backdrop_path || detailedMedia.poster_path
+                                )
+                              }
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
+                            <span className="absolute bottom-2 left-2 bg-black/75 text-white text-[10px] font-semibold px-2 py-0.5 rounded-md tabular-nums">
+                              E{ep.episode_number}
+                            </span>
+                            <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                              <div className="w-10 h-10 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg">
+                                <Play className="w-4 h-4 fill-current translate-x-0.5" />
+                              </div>
                             </div>
                           </div>
-                        </div>
-                        <div className="p-3 space-y-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <h4 className="text-xs font-bold text-white truncate">
-                              {ep.episode_number}. {ep.name}
-                            </h4>
-                            {ep.runtime ? (
-                              <span className="text-[10px] text-white/45 shrink-0 tabular-nums">{ep.runtime}m</span>
-                            ) : null}
+                          <div className="p-3 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <h4 className="text-xs font-semibold text-white truncate">
+                                {ep.episode_number}. {ep.name}
+                              </h4>
+                              {ep.is_aired === false && ep.air_date ? (
+                                <span className="text-[10px] text-amber-300/85 shrink-0 tabular-nums">Airs {ep.air_date}</span>
+                              ) : ep.runtime ? (
+                                <span className="text-[10px] text-white/45 shrink-0 tabular-nums">{ep.runtime}m</span>
+                              ) : null}
+                            </div>
+                            <p className="text-[11px] text-white/60 line-clamp-2 leading-snug">
+                              {ep.overview || (ep.is_aired === false ? 'Not aired yet' : 'Tap to start watching')}
+                            </p>
                           </div>
-                          <p className="text-[11px] text-white/60 line-clamp-2 leading-snug">
-                            {ep.overview || 'Click to play episode'}
-                          </p>
-                        </div>
-                      </button>
+                        </RippleButton>
+                      </BlurFade>
                     );
                   })}
                 </div>
@@ -736,16 +775,16 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
             {cast.length > 0 && (
               <div>
                 <h3 className="text-xs font-medium text-white/60 mb-3">Top cast</h3>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
                   {cast.map((actor) => (
-                    <div key={actor.id} className="flex items-center gap-2.5 bg-white/5 rounded-xl p-2 border border-white/10">
+                    <Card key={actor.id} className="flex flex-row items-center gap-2.5 bg-white/[0.045] hover:bg-white/[0.08] rounded-xl p-2 border-white/[0.08] transition-colors">
                       <div className="w-12 h-12 rounded-lg overflow-hidden bg-white/10 shrink-0 flex items-center justify-center text-white/70 font-semibold text-sm">
                         {actor.profile_path ? (
                           <img
                             src={getPosterUrl(actor.profile_path, 'w185')}
                             alt={actor.name}
                             loading="eager"
-                            decoding="sync"
+                            decoding="async"
                             referrerPolicy="no-referrer"
                             onError={(e) => handleWatchmodeImgError(e, actor.profile_path)}
                             className="w-full h-full object-cover"
@@ -758,7 +797,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                         <h4 className="text-xs font-bold text-white truncate">{actor.name}</h4>
                         <p className="text-[10px] text-white/55 truncate">{actor.character}</p>
                       </div>
-                    </div>
+                    </Card>
                   ))}
                 </div>
               </div>
@@ -778,53 +817,28 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                     >
                       <div className="relative aspect-video bg-black/40">
                         <img
-                          src={getBackdropUrl(rec.backdrop_path || rec.poster_path, 'w780')}
+                          src={
+                            getTextlessArtworkUrl(rec, 'backdrop', rec.backdrop_path || rec.poster_path) ||
+                            getBackdropUrl(rec.backdrop_path || rec.poster_path, 'w780')
+                          }
                           alt={rec.title || rec.name}
                           loading="eager"
-                          decoding="sync"
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           onError={(e) => handleWatchmodeImgError(e, rec.backdrop_path || rec.poster_path)}
                           className="w-full h-full object-cover object-center"
                         />
                         <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black/80 via-black/25 to-transparent pointer-events-none" />
-                        {(() => {
-                          const recLogo = getTitleLogoUrl(rec);
-                          const recTitle = rec.title || rec.name || '';
-                          return (
-                            <div className="absolute inset-x-2 bottom-2 flex items-end justify-center pointer-events-none">
-                              {recLogo ? (
-                                <>
-                                  <img
-                                    src={recLogo}
-                                    alt={recTitle}
-                                    loading="eager"
-                                    decoding="sync"
-                                    referrerPolicy="no-referrer"
-                                    onError={(e) => {
-                                      e.currentTarget.style.display = 'none';
-                                      const fallback = e.currentTarget.nextElementSibling as HTMLElement | null;
-                                      if (fallback) fallback.style.display = 'block';
-                                    }}
-                                    className="max-h-8 max-w-[80%] w-auto object-contain drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]"
-                                  />
-                                  <span
-                                    style={{ display: 'none', textShadow: '0 2px 8px rgba(0,0,0,0.95)' }}
-                                    className="text-white text-[11px] font-bold text-center line-clamp-1"
-                                  >
-                                    {recTitle}
-                                  </span>
-                                </>
-                              ) : (
-                                <span
-                                  className="text-white text-[11px] font-bold text-center line-clamp-1"
-                                  style={{ textShadow: '0 2px 8px rgba(0,0,0,0.95)' }}
-                                >
-                                  {recTitle}
-                                </span>
-                              )}
-                            </div>
-                          );
-                        })()}
+                        <div className="absolute inset-x-2 bottom-2 flex items-end justify-center pointer-events-none">
+                          <MovieTitleLogo
+                            title={rec.title || rec.name || ''}
+                            logoUrl={getTitleLogoUrl(rec)}
+                            imdbId={rec.imdb_id}
+                            tmdbId={rec.tmdb_id ?? rec.id}
+                            mediaType={rec.media_type === 'tv' || (!rec.title && !!rec.first_air_date) ? 'tv' : 'movie'}
+                            size="compact"
+                          />
+                        </div>
                         {rec.content_rating && (
                           <span className="absolute top-1.5 left-1.5 bg-black/80 text-white text-[9px] font-bold px-1.5 py-0.5 rounded border border-white/20">
                             {rec.content_rating}

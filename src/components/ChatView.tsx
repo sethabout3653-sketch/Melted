@@ -57,6 +57,8 @@ import { snappySpring } from '../utils/animations';
 import FoldSend, { type FoldSendHandle } from './FoldSend';
 import { FilePickerModal } from './FilePickerModal';
 import { GooeyTabs } from './animata';
+import { Slider } from './animate-ui';
+import { Button } from './ui/button';
 import { WindowsContextMenu, type WindowsContextMenuState } from './WindowsContextMenu';
 import {
   subscribeFriendRequests,
@@ -154,11 +156,10 @@ const AudioAttachmentPlayer: React.FC<{
     }
   };
 
-  const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const time = parseFloat(e.target.value);
+  const handleSeek = (nextTime: number) => {
     if (audioRef.current) {
-      audioRef.current.currentTime = time;
-      setCurrentTime(time);
+      audioRef.current.currentTime = nextTime;
+      setCurrentTime(nextTime);
     }
   };
 
@@ -196,10 +197,12 @@ const AudioAttachmentPlayer: React.FC<{
       {/* Player Controls Bar */}
       <div className="flex items-center gap-3">
         {/* Play / Pause Button */}
-        <button
+        <Button
           type="button"
+          variant="accent"
+          size="icon"
           onClick={togglePlay}
-          className="press w-9 h-9 rounded-xl bg-[var(--brand-blue)] hover:bg-[var(--brand-blue-hover)] text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+          className="rounded-xl shrink-0"
           title={isPlaying ? 'Pause' : 'Play'}
         >
           {isPlaying ? (
@@ -207,20 +210,26 @@ const AudioAttachmentPlayer: React.FC<{
           ) : (
             <Play className="w-4 h-4 fill-current ml-0.5" />
           )}
-        </button>
+        </Button>
 
-        {/* Scrubber Range Bar */}
-        <div className="flex-1 min-w-0 space-y-1">
-          <input
-            type="range"
+        {/* Scrubber Bar (Animate UI Slider) */}
+        <div className="flex-1 min-w-0 space-y-0.5">
+          <Slider.Root
             min={0}
             max={duration || 100}
+            step={0.1}
             value={currentTime}
-            onChange={handleSeek}
             disabled={!duration}
-            className="w-full h-1.5 bg-slate-200 dark:bg-[#1f1f2e] rounded-lg appearance-none cursor-pointer accent-[var(--brand-blue)]"
-          />
-          <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-zinc-400 font-mono">
+            onValueChange={(v) => handleSeek(Number(v))}
+          >
+            <Slider.Control className="py-1.5">
+              <Slider.Track>
+                <Slider.Indicator />
+                <Slider.Thumb />
+              </Slider.Track>
+            </Slider.Control>
+          </Slider.Root>
+          <div className="flex items-center justify-between text-[10px] text-[var(--muted-foreground)] font-mono tabular-nums">
             <span>{formatTime(currentTime)}</span>
             <span>{formatTime(duration)}</span>
           </div>
@@ -1379,7 +1388,7 @@ const ChatInputForm: React.FC<ChatInputFormProps> = React.memo(({
   );
 });
 
-export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel, canModerate = false, modState }) => {
+export const ChatView: React.FC<ChatViewProps> = React.memo(({ globalChat, initialChannel, canModerate = false, modState }) => {
   const {
     currentUser,
     setCurrentUser,
@@ -5038,4 +5047,4 @@ export const ChatView: React.FC<ChatViewProps> = ({ globalChat, initialChannel, 
       <WindowsContextMenu menu={chatCtxMenu} onClose={() => setChatCtxMenu(null)} />
     </div>
   );
-};
+});

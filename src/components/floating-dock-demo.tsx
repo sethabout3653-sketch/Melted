@@ -1,13 +1,13 @@
 import React from "react";
 import { FloatingDock } from "@/src/components/ui/floating-dock";
 import {
-  IconBrandGithub,
-  IconBrandX,
-  IconExchange,
-  IconHome,
-  IconNewSection,
-  IconTerminal2,
-} from "@tabler/icons-react";
+  Github as IconBrandGithub,
+  Twitter as IconBrandX,
+  ArrowLeftRight as IconExchange,
+  Home as IconHome,
+  Sparkles as IconNewSection,
+  Terminal as IconTerminal2,
+} from "lucide-react";
 
 export default function FloatingDockDemo() {
   const links = [

@@ -41,7 +41,7 @@ export const MinimalCard: React.FC<MinimalCardProps> = ({
             src={image}
             alt={imageAlt || title}
             loading="eager"
-            decoding="sync"
+            decoding="async"
             className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03]"
           />
         </div>

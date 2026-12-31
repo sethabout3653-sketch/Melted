@@ -237,14 +237,14 @@ const CoverImage: React.FC<{
       src={src}
       alt={alt}
       loading="eager"
-      decoding="sync"
+      decoding="async"
       onError={() => setFailed(true)}
       className={`${className} ${rounded} object-cover bg-slate-200 dark:bg-slate-800 shrink-0 select-none`}
     />
   );
 };
 
-export const MusicView: React.FC<MusicViewProps> = ({
+export const MusicView: React.FC<MusicViewProps> = React.memo(({
   isActive,
   onReturnToMusic,
   onActiveTrackChange,
@@ -3317,4 +3317,4 @@ export const MusicView: React.FC<MusicViewProps> = ({
       </AnimatePresence>
     </>
   );
-};
+});

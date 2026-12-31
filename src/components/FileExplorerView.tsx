@@ -232,7 +232,7 @@ function hasVisualThumbnail(entry: OSFileEntry): boolean {
   return cat === 'image' || cat === 'video';
 }
 
-export const FileExplorerView: React.FC<FileExplorerViewProps> = ({
+export const FileExplorerView: React.FC<FileExplorerViewProps> = React.memo(({
   requestedLocation,
   onOpenInNotepad,
 }) => {
@@ -1986,4 +1986,4 @@ export const FileExplorerView: React.FC<FileExplorerViewProps> = ({
       <WindowsContextMenu menu={itemCtxMenu} onClose={() => setItemCtxMenu(null)} />
     </div>
   );
-};
+});

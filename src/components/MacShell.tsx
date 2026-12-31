@@ -142,11 +142,10 @@ interface NavEntry {
 
 export const APP_ENTRIES: NavEntry[] = [
   { id: 'games', label: 'Games', shortLabel: 'Games', icon: Gamepad2, accent: '#3b82f6', description: 'Arcade & web games' },
-  { id: 'movies', label: 'Movies & Shows', shortLabel: 'Movies', icon: Film, accent: '#8b5cf6', description: 'Watch movies & series' },
+  { id: 'movies', label: 'Movies & TV', shortLabel: 'Movies', icon: Film, accent: '#8b5cf6', description: 'Movies, shows & Live TV' },
   { id: 'music', label: 'Music', shortLabel: 'Music', icon: Music, accent: '#ec4899', description: 'Discover, library & lyrics' },
   { id: 'files', label: 'Files', shortLabel: 'Files', icon: FolderOpen, accent: '#0284c7', description: 'Uploads & downloaded files' },
   { id: 'notepad', label: 'Notepad', shortLabel: 'Notepad', icon: FileText, accent: '#3b82f6', description: 'Text editor & notes' },
-  { id: 'tv', label: 'Live TV', shortLabel: 'Live TV', icon: Tv, accent: '#0ea5e9', description: 'Live channels & guide' },
   { id: 'chat', label: 'Community', shortLabel: 'Chat', icon: MessageSquare, accent: '#10b981', description: 'Chat & voice rooms' },
   { id: 'assistant', label: 'Assistant', shortLabel: 'Assistant', icon: MessageCircle, accent: '#f59e0b', description: 'Quick answers & help' },
   { id: 'mod', label: 'Moderation', shortLabel: 'Mod', icon: Shield, accent: '#ef4444', description: 'Moderation tools', modOnly: true },
@@ -389,7 +388,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
     <header
       ref={barRef}
       aria-label="Desktop menu bar"
-      className="relative z-[450] h-7 shrink-0 px-2.5 sm:px-3 flex items-center justify-between gap-2 border-b border-black/[0.08] dark:border-white/[0.08] bg-white/82 dark:bg-[#0f1117]/84 backdrop-blur-xl text-zinc-900 dark:text-zinc-100 select-none text-[12px]"
+      className="relative z-[450] h-7 shrink-0 px-2.5 sm:px-3 flex items-center justify-between gap-2 border-b border-black/[0.08] dark:border-white/[0.08] bg-white/88 dark:bg-[#0f1117]/90 backdrop-blur-md text-zinc-900 dark:text-zinc-100 select-none text-[12px]"
     >
       {/* Left: Brand Menu + Active App + Classic Menus */}
       <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
@@ -418,7 +417,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
                 initial="hidden"
                 animate="visible"
                 exit="exit"
-                className="absolute left-0 top-full mt-1 w-52 p-1.5 rounded-xl border border-black/10 dark:border-white/[0.12] bg-white/95 dark:bg-[#171a23]/95 backdrop-blur-xl shadow-2xl z-[500]"
+                className="absolute left-0 top-full mt-1 w-52 p-1.5 rounded-xl border border-black/10 dark:border-white/[0.12] bg-white/95 dark:bg-[#171a23]/95 backdrop-blur-md shadow-xl z-[500]"
               >
                 <button
                   type="button"
@@ -500,7 +499,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
                   initial="hidden"
                   animate="visible"
                   exit="exit"
-                  className="absolute left-0 top-full mt-1 w-56 p-1.5 rounded-xl border border-black/10 dark:border-white/[0.12] bg-white/95 dark:bg-[#171a23]/95 backdrop-blur-xl shadow-2xl z-[500]"
+                  className="absolute left-0 top-full mt-1 w-56 p-1.5 rounded-xl border border-black/10 dark:border-white/[0.12] bg-white/95 dark:bg-[#171a23]/95 backdrop-blur-md shadow-xl z-[500]"
                 >
                   <div className="px-2.5 py-1 text-[10.5px] font-semibold text-zinc-400 dark:text-zinc-500">
                     Open Window
@@ -587,7 +586,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
                   initial="hidden"
                   animate="visible"
                   exit="exit"
-                  className="absolute left-0 top-full mt-1 w-52 p-1.5 rounded-xl border border-black/10 dark:border-white/[0.12] bg-white/95 dark:bg-[#171a23]/95 backdrop-blur-xl shadow-2xl z-[500]"
+                  className="absolute left-0 top-full mt-1 w-52 p-1.5 rounded-xl border border-black/10 dark:border-white/[0.12] bg-white/95 dark:bg-[#171a23]/95 backdrop-blur-md shadow-xl z-[500]"
                 >
                   <button
                     type="button"
@@ -658,7 +657,7 @@ export const MacMenuBar: React.FC<MacMenuBarProps> = React.memo((props) => {
                   initial="hidden"
                   animate="visible"
                   exit="exit"
-                  className="absolute left-0 top-full mt-1 w-60 p-1.5 rounded-xl border border-black/10 dark:border-white/[0.12] bg-white/95 dark:bg-[#171a23]/95 backdrop-blur-xl shadow-2xl z-[500]"
+                  className="absolute left-0 top-full mt-1 w-60 p-1.5 rounded-xl border border-black/10 dark:border-white/[0.12] bg-white/95 dark:bg-[#171a23]/95 backdrop-blur-md shadow-xl z-[500]"
                 >
                   {focusedWindow && (
                     <>
@@ -1006,7 +1005,7 @@ interface MacWindowProps {
 /**
  * Draggable, resizable OS window with Windows 11 caption controls, edge-snap zones, and context menus.
  */
-export const MacWindow: React.FC<MacWindowProps> = ({
+export const MacWindow: React.FC<MacWindowProps> = React.memo(({
   win,
   focused,
   isAdmin,
@@ -1076,13 +1075,23 @@ export const MacWindow: React.FC<MacWindowProps> = ({
   useEffect(() => {
     const applyLayout = () => {
       if (win.maximized) {
-        animate(x, 0, { type: 'spring', stiffness: 420, damping: 36 });
-        animate(y, 0, { type: 'spring', stiffness: 420, damping: 36 });
+        if (Math.abs(x.get()) > 0.5) animate(x, 0, { type: 'spring', stiffness: 420, damping: 36 });
+        else x.set(0);
+        if (Math.abs(y.get()) > 0.5) animate(y, 0, { type: 'spring', stiffness: 420, damping: 36 });
+        else y.set(0);
         return;
       }
       const target = clampWindowPosition(win.pos.x, win.pos.y, win.size.w, win.size.h);
-      animate(x, target.x, { type: 'spring', stiffness: 420, damping: 36 });
-      animate(y, target.y, { type: 'spring', stiffness: 420, damping: 36 });
+      if (Math.abs(x.get() - target.x) > 0.5) {
+        animate(x, target.x, { type: 'spring', stiffness: 420, damping: 36 });
+      } else {
+        x.set(target.x);
+      }
+      if (Math.abs(y.get() - target.y) > 0.5) {
+        animate(y, target.y, { type: 'spring', stiffness: 420, damping: 36 });
+      } else {
+        y.set(target.y);
+      }
     };
 
     applyLayout();
@@ -1304,7 +1313,6 @@ export const MacWindow: React.FC<MacWindowProps> = ({
         mediaEl.muted = true;
         mediaEl.pause();
         mediaEl.removeAttribute('src');
-        mediaEl.load();
       } catch {}
     });
     root.querySelectorAll<HTMLIFrameElement>('iframe').forEach((frame) => {
@@ -1319,6 +1327,9 @@ export const MacWindow: React.FC<MacWindowProps> = ({
       window.cancelAnimationFrame(genieRafRef.current);
       genieRafRef.current = null;
     }
+    if (innerWindowRef.current) {
+      innerWindowRef.current.style.transition = '';
+    }
   }, []);
 
   const runGenie = useCallback(
@@ -1329,23 +1340,35 @@ export const MacWindow: React.FC<MacWindowProps> = ({
       cancelGenie();
 
       // Measure un-transformed outer wrapper rect + live visible dock icon rect
-      const winRect = wrap.getBoundingClientRect();
+      let winRect = wrap.getBoundingClientRect();
+      if (winRect.width <= 0 || winRect.height <= 0) {
+        winRect = new DOMRect(
+          win.pos?.x ?? 0,
+          win.pos?.y ?? 0,
+          localSize.w || 800,
+          localSize.h || 520
+        );
+      }
       const dockRect = getVisibleDockIconRect(activeTab?.app);
       const metrics = computeGenieMetrics(winRect, dockRect);
 
-      const duration = direction === 'minimize' ? 460 : 480;
+      const duration = direction === 'minimize' ? 360 : 380;
       const ease = direction === 'minimize' ? GENIE_MINIMIZE_EASE : GENIE_RESTORE_EASE;
       const startP = direction === 'minimize' ? 0 : 1;
       const endP = direction === 'minimize' ? 1 : 0;
 
-      // Apply exact starting frame immediately so there is zero flash
+      // Apply exact starting frame immediately & disable CSS transitions while Genie drives transform/clip-path
       const initStyle = computeGenieFrame(startP, metrics);
+      inner.style.transition = 'none';
+      inner.style.willChange = 'transform, opacity, clip-path';
       inner.style.clipPath = initStyle.clipPath;
       inner.style.transform = initStyle.transform;
       inner.style.opacity = initStyle.opacity;
 
-      const t0 = performance.now();
+      // Capture t0 on the FIRST painted rAF tick so React/layout never steals frames from the animation
+      let t0: number | null = null;
       const tick = (now: number) => {
+        if (t0 === null) t0 = now;
         const rawT = Math.min(1, (now - t0) / duration);
         const eased = ease(rawT);
         const p = startP + (endP - startP) * eased;
@@ -1358,19 +1381,25 @@ export const MacWindow: React.FC<MacWindowProps> = ({
           genieRafRef.current = window.requestAnimationFrame(tick);
         } else {
           genieRafRef.current = null;
+          inner.style.willChange = 'auto';
+          inner.style.transition = '';
           if (direction === 'restore') {
             inner.style.clipPath = 'none';
             inner.style.transform = '';
             inner.style.opacity = '1';
+          } else {
+            inner.style.opacity = '0';
+            inner.style.transform = 'scale(0.001)';
+            inner.style.clipPath = 'none';
           }
         }
       };
       genieRafRef.current = window.requestAnimationFrame(tick);
     },
-    [activeTab?.app, cancelGenie]
+    [activeTab?.app, cancelGenie, localSize.h, localSize.w, win.pos?.x, win.pos?.y]
   );
 
-  // Trigger exact macOS Genie funnel on open (rising out of dock icon)
+  // Trigger authentic macOS Genie funnel on open with real content visible right away (no logo placeholder)
   useLayoutEffect(() => {
     if (hasPlayedInitialGenieRef.current) return;
     hasPlayedInitialGenieRef.current = true;
@@ -1378,11 +1407,13 @@ export const MacWindow: React.FC<MacWindowProps> = ({
       runGenie('restore');
     } else if (innerWindowRef.current) {
       innerWindowRef.current.style.opacity = '0';
-      innerWindowRef.current.style.transform = 'scale(0.05)';
+      innerWindowRef.current.style.transform = 'scale(0.001)';
+      innerWindowRef.current.style.clipPath = 'none';
     }
   }, [runGenie, win.minimized]);
 
-  // Trigger exact macOS Genie funnel on minimize / restore toggle
+
+  // Trigger authentic macOS Genie funnel on minimize / restore toggle
   useLayoutEffect(() => {
     if (prevMinimizedRef.current === win.minimized) return;
     prevMinimizedRef.current = win.minimized;
@@ -1397,7 +1428,7 @@ export const MacWindow: React.FC<MacWindowProps> = ({
   }, [cancelGenie, silenceWindowMedia]);
 
   const computeDockTarget = useCallback(() => {
-    // Kept as a lightweight hook point before minimize triggers useLayoutEffect
+    // Hook retained for minimize button triggers
   }, []);
 
   return (
@@ -1417,7 +1448,7 @@ export const MacWindow: React.FC<MacWindowProps> = ({
               right: snapPreview === 'left' ? 'calc(50% + 6px)' : 10,
               zIndex: win.zIndex + 2,
             }}
-            className="pointer-events-none rounded-xl border-2 border-[var(--brand-blue)]/75 bg-[var(--brand-blue)]/14 backdrop-blur-sm shadow-2xl"
+            className="pointer-events-none rounded-xl border-2 border-[var(--brand-blue)]/75 bg-[var(--brand-blue)]/14 shadow-xl"
           />
         )}
       </AnimatePresence>
@@ -1433,36 +1464,23 @@ export const MacWindow: React.FC<MacWindowProps> = ({
           height: win.maximized ? '100%' : `min(${localSize.h}px, calc(100dvh - 108px))`,
         }}
         initial={false}
-        exit={{ opacity: 0, transition: { duration: 0.15, ease: 'easeOut' } }}
+        exit={{ opacity: 0, scale: 0.94, y: 12, transition: { duration: 0.17, ease: [0.22, 1, 0.36, 1] } }}
         aria-hidden={win.minimized}
         inert={win.minimized}
         className={`absolute ${win.maximized ? 'inset-0' : ''} ${
-          win.minimized ? 'pointer-events-none' : 'pointer-events-auto'
-        } ${resizing ? 'select-none' : ''}`}
+          dragging || resizing ? '' : 'transition-[width,height] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]'
+        } ${win.minimized ? 'pointer-events-none' : 'pointer-events-auto'} ${resizing ? 'select-none' : ''}`}
       >
-        {/* Inner macOS True Genie Funnel Warp Layer (60fps clip-path + transform, keeps iframes mounted) */}
-        <motion.div
+        {/* GPU-composited window surface (no React style prop collision, zero layout thrashing, 60fps Genie funnel) */}
+        <div
           ref={innerWindowRef}
-          layout
-          style={{
-            transformOrigin: 'center center',
-            willChange: 'transform, opacity, clip-path',
-          }}
-          exit={{
-            opacity: 0,
-            scale: 0.92,
-            transition: { duration: 0.15, ease: 'easeOut' },
-          }}
-          transition={{
-            layout: { type: 'spring', stiffness: 350, damping: 32 },
-          }}
-          className={`relative flex flex-col w-full h-full overflow-hidden bg-[var(--background)] transition-[border-radius,box-shadow,border-color] duration-150 ${
+          className={`relative flex flex-col w-full h-full overflow-hidden bg-[var(--background)] origin-center [transform-style:preserve-3d] [backface-visibility:hidden] transition-[border-radius,border-color] duration-150 ${
             win.maximized
               ? 'rounded-none border-0'
               : `rounded-xl border ${
                   focused
-                    ? 'border-black/20 dark:border-white/[0.16] shadow-[0_32px_90px_-18px_rgba(0,0,0,0.45)] dark:shadow-[0_32px_90px_-18px_rgba(0,0,0,0.72)]'
-                    : 'border-black/10 dark:border-white/[0.08] shadow-[0_14px_40px_-16px_rgba(0,0,0,0.28)] dark:shadow-[0_14px_40px_-16px_rgba(0,0,0,0.45)]'
+                    ? 'border-black/20 dark:border-white/[0.16] shadow-[0_18px_46px_-14px_rgba(0,0,0,0.42)] dark:shadow-[0_20px_52px_-14px_rgba(0,0,0,0.68)]'
+                    : 'border-black/10 dark:border-white/[0.08] shadow-[0_10px_26px_-10px_rgba(0,0,0,0.24)] dark:shadow-[0_10px_28px_-10px_rgba(0,0,0,0.42)]'
                 }`
           }`}
         >
@@ -1618,11 +1636,11 @@ export const MacWindow: React.FC<MacWindowProps> = ({
           </div>
         </>
       )}
-      </motion.div>
+        </div>
       </motion.div>
     </>
   );
-};
+});
 
 interface MacAppDockProps extends NavigationProps {
   windows: OSWindow[];
@@ -2252,7 +2270,7 @@ export const MacAppDock: React.FC<MacAppDockProps> = React.memo((props) => {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.97 }}
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-            className="fixed left-1/2 -translate-x-1/2 bottom-[calc(4.9rem+env(safe-area-inset-bottom))] z-[460] w-[420px] max-w-[calc(100vw-1.5rem)] rounded-2xl border border-black/10 dark:border-white/[0.12] bg-white/94 dark:bg-[#171922]/94 backdrop-blur-2xl shadow-[0_28px_70px_-14px_rgba(0,0,0,0.58)] overflow-hidden select-none"
+            className="fixed left-1/2 -translate-x-1/2 bottom-[calc(4.9rem+env(safe-area-inset-bottom))] z-[460] w-[420px] max-w-[calc(100vw-1.5rem)] rounded-2xl border border-black/10 dark:border-white/[0.12] bg-white/95 dark:bg-[#171922]/95 backdrop-blur-md shadow-[0_20px_50px_-14px_rgba(0,0,0,0.5)] overflow-hidden select-none"
           >
             {startOpen ? (
               <div className="p-4 space-y-4">
@@ -2777,7 +2795,7 @@ const DesktopEntryThumb: React.FC<{ entry: OSFileEntry }> = ({ entry }) => {
  * Interactive Frosted desktop surface backed by the shared OS file system (Desktop folder),
  * with live drape wallpaper, custom desktop files/folders, thumbnails, and right-click menu.
  */
-export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
+export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = React.memo(({
   windows,
   onOpenApp,
   onOpenSettings,
@@ -2880,6 +2898,10 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
   const perfLite = useMemo(
     () => typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite'),
     []
+  );
+  const hasVisibleWindow = useMemo(
+    () => windows.some((w) => !w.minimized),
+    [windows]
   );
 
   const clampPos = useCallback((x: number, y: number): DesktopPos => {
@@ -3222,12 +3244,13 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
         }}
       />
 
-      {/* Drape wallpaper: a live curtain that can be pushed and grabbed */}
+      {/* Drape wallpaper: a live curtain that can be pushed and grabbed; pauses GPU loop behind open windows */}
       {drapeBackground && (
         <DrapeBackground
           aria-hidden="true"
           className="absolute inset-0 z-0 h-full w-full !min-h-0"
-          interactive={!perfLite}
+          interactive={!perfLite && !hasVisibleWindow}
+          paused={hasVisibleWindow}
           wind={perfLite ? 0 : 1}
           pleat={34}
         />
@@ -3349,7 +3372,7 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = ({
       <WindowsContextMenu menu={ctxMenu} onClose={() => setCtxMenu(null)} />
     </div>
   );
-};
+});
 
 interface MacMissionControlProps {
   open: boolean;
@@ -3416,7 +3439,7 @@ export const MacMissionControl: React.FC<MacMissionControlProps> = ({
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
-          className="fixed inset-0 z-[540] bg-black/58 backdrop-blur-xl flex flex-col justify-between p-5 sm:p-8 overflow-y-auto"
+          className="fixed inset-0 z-[540] bg-black/68 backdrop-blur-md flex flex-col justify-between p-5 sm:p-8 overflow-y-auto"
         >
           {/* Top Bar */}
           <div className="max-w-5xl w-full mx-auto flex items-center justify-between gap-3">

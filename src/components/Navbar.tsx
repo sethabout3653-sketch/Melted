@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import { Heart } from 'lucide-react';
 import { LibrarySelector } from './LibrarySelector';
 import { GameLibrarySelection } from '../types/game';
 import { GooeyInput } from './ui/gooey-input';
 import { AnimatedTooltip } from './aceternity';
 import { ToolbarDivider } from './originui';
+import { SlidingNumber } from './animate-ui';
 
 interface GamesToolbarProps {
   searchQuery: string;
@@ -116,24 +117,17 @@ export const GamesToolbar: React.FC<GamesToolbarProps> = React.memo(({
             />
           </motion.span>
           <span>Saved</span>
-          <AnimatePresence initial={false} mode="popLayout">
-            {savedCount > 0 && (
-              <motion.span
-                key={savedCount}
-                initial={{ scale: 0.4, opacity: 0, y: 4 }}
-                animate={{ scale: 1, opacity: 1, y: 0 }}
-                exit={{ scale: 0.4, opacity: 0 }}
-                transition={{ type: 'spring', stiffness: 560, damping: 26, mass: 0.4 }}
-                className={`text-[10.5px] tabular-nums px-1.5 py-0.2 rounded-full ${
-                  showFavoritesOnly
-                    ? 'bg-rose-500/20 text-rose-600 dark:text-rose-300'
-                    : 'bg-black/[0.06] dark:bg-white/[0.08] text-[var(--muted-foreground)]'
-                }`}
-              >
-                {savedCount}
-              </motion.span>
-            )}
-          </AnimatePresence>
+          {savedCount > 0 && (
+            <span
+              className={`text-[10.5px] tabular-nums px-1.5 py-0.2 rounded-full ${
+                showFavoritesOnly
+                  ? 'bg-rose-500/20 text-rose-600 dark:text-rose-300'
+                  : 'bg-black/[0.06] dark:bg-white/[0.08] text-[var(--muted-foreground)]'
+              }`}
+            >
+              <SlidingNumber number={savedCount} />
+            </span>
+          )}
         </motion.button>
         </AnimatedTooltip>
       )}

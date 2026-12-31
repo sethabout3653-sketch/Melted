@@ -58,7 +58,10 @@ export const GlareCard: React.FC<GlareCardProps> = ({
     (e: React.PointerEvent<HTMLDivElement>) => {
       onPointerEnter?.(e);
       if (document.documentElement.classList.contains('perf-lite')) return;
-      ref.current?.style.setProperty('--glare-op', String(glareOpacity));
+      const el = ref.current;
+      if (!el) return;
+      el.style.willChange = 'transform';
+      el.style.setProperty('--glare-op', String(glareOpacity));
     },
     [glareOpacity, onPointerEnter]
   );
@@ -75,6 +78,7 @@ export const GlareCard: React.FC<GlareCardProps> = ({
       el.style.setProperty('--rx', '0deg');
       el.style.setProperty('--ry', '0deg');
       el.style.setProperty('--glare-op', '0');
+      el.style.willChange = 'auto';
     },
     [onPointerLeave]
   );
@@ -94,7 +98,6 @@ export const GlareCard: React.FC<GlareCardProps> = ({
           '--glare-op': '0',
           transform: 'perspective(900px) rotateX(var(--rx)) rotateY(var(--ry))',
           transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
-          willChange: 'transform',
         } as React.CSSProperties
       }
       className={cn('relative overflow-hidden rounded-xl', className)}

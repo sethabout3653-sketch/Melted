@@ -64,10 +64,11 @@ const BUTTON_LOGO_SRC = '/assets/myinstants-button-logo.png';
 const FAVORITES_STORAGE_KEY = 'frosthub_soundboard_favorites_v1';
 const VOLUME_STORAGE_KEY = 'frosthub_soundboard_volume_v1';
 const OVERLAP_STORAGE_KEY = 'frosthub_soundboard_overlap_v1';
-const MAX_DECODED_BUFFERS = 60;
+const MAX_DECODED_BUFFERS = 250;
 
 let sharedSoundboardCtx: AudioContext | null = null;
 const soundBufferCache = new Map<string, AudioBuffer>();
+const soundBlobUrlCache = new Map<string, string>();
 const soundBufferInflight = new Map<string, Promise<AudioBuffer | null>>();
 
 function getSoundboardAudioCtx(): AudioContext | null {
@@ -83,6 +84,20 @@ function getSoundboardAudioCtx(): AudioContext | null {
     sharedSoundboardCtx.resume().catch(() => {});
   }
   return sharedSoundboardCtx;
+}
+
+function setCachedBlobUrl(audioPath: string, blobUrl: string): void {
+  if (soundBlobUrlCache.has(audioPath)) return;
+  soundBlobUrlCache.set(audioPath, blobUrl);
+  while (soundBlobUrlCache.size > MAX_DECODED_BUFFERS) {
+    const oldest = soundBlobUrlCache.keys().next().value;
+    if (oldest === undefined) break;
+    const oldUrl = soundBlobUrlCache.get(oldest);
+    soundBlobUrlCache.delete(oldest);
+    if (oldUrl) {
+      try { URL.revokeObjectURL(oldUrl); } catch {}
+    }
+  }
 }
 
 function setCachedSoundBuffer(audioPath: string, buffer: AudioBuffer): void {
@@ -103,11 +118,19 @@ function preloadSoundClip(audioPath: string, url: string): Promise<AudioBuffer |
 
   const task = (async (): Promise<AudioBuffer | null> => {
     try {
+      let res = await fetch(url);
+      if (!res.ok) {
+        res = await fetch(url);
+      }
+      if (!res.ok) return null;
+      const contentType = res.headers.get('content-type') || 'audio/mpeg';
+      const arr = await res.arrayBuffer();
+      if (!arr || arr.byteLength === 0) return null;
+      try {
+        setCachedBlobUrl(audioPath, URL.createObjectURL(new Blob([arr], { type: contentType })));
+      } catch {}
       const ctx = getSoundboardAudioCtx();
       if (!ctx) return null;
-      const res = await fetch(url);
-      if (!res.ok) return null;
-      const arr = await res.arrayBuffer();
       const decoded = await ctx.decodeAudioData(arr.slice(0));
       setCachedSoundBuffer(audioPath, decoded);
       return decoded;
@@ -297,7 +320,7 @@ function loadInitialOverlap(): boolean {
   }
 }
 
-export const SoundboardApp: React.FC<SoundboardAppProps> = ({ reloadNonce = 0 }) => {
+export const SoundboardApp: React.FC<SoundboardAppProps> = React.memo(({ reloadNonce = 0 }) => {
   const [activeCategory, setActiveCategory] = useState<string>('trending');
   const [searchInput, setSearchInput] = useState<string>('');
   const [debouncedQuery, setDebouncedQuery] = useState<string>('');
@@ -438,13 +461,55 @@ export const SoundboardApp: React.FC<SoundboardAppProps> = ({ reloadNonce = 0 })
     []
   );
 
-  // Pre-decode top visible clips so first clicks play instantaneously.
+  // Unlock shared Web Audio context on first interaction so clicks never wait for resume().
   useEffect(() => {
-    const top = items.slice(0, 12);
-    top.forEach((item) => {
-      void preloadSoundClip(item.audioPath, getSafePlayUrl(item.audioPath));
-    });
-  }, [items]);
+    const unlock = () => {
+      const ctx = getSoundboardAudioCtx();
+      if (ctx && ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('touchstart', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('touchstart', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  // Pre-decode all visible items & favorites in prioritized batches so every click is instant.
+  useEffect(() => {
+    let cancelled = false;
+    const allTargets = [...items, ...favorites];
+    const seen = new Set<string>();
+    const unique: SoundboardItem[] = [];
+    for (const item of allTargets) {
+      if (!item?.audioPath || seen.has(item.audioPath)) continue;
+      seen.add(item.audioPath);
+      unique.push(item);
+    }
+    if (unique.length === 0) return;
+
+    void (async () => {
+      const firstBatch = unique.slice(0, 24);
+      await Promise.all(
+        firstBatch.map((item) => preloadSoundClip(item.audioPath, getSafePlayUrl(item.audioPath)))
+      );
+      for (let i = 24; i < unique.length; i += 10) {
+        if (cancelled) return;
+        const batch = unique.slice(i, i + 10);
+        await Promise.all(
+          batch.map((item) => preloadSoundClip(item.audioPath, getSafePlayUrl(item.audioPath)))
+        );
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [items, favorites]);
 
   const playSound = useCallback(
     (item: SoundboardItem, visualHex: string) => {
@@ -466,13 +531,15 @@ export const SoundboardApp: React.FC<SoundboardAppProps> = ({ reloadNonce = 0 })
       setLastPlayedTitle(item.title);
       setLastPlayedColor(visualHex);
 
-      // Instant 0ms path: play directly from decoded Web Audio buffer when cached.
-      const cachedBuffer = soundBufferCache.get(item.audioPath);
-      const ctx = cachedBuffer ? getSoundboardAudioCtx() : null;
-      if (cachedBuffer && ctx) {
+      const playDecodedBuffer = (decoded: AudioBuffer): boolean => {
+        const ctx = getSoundboardAudioCtx();
+        if (!ctx) return false;
+        if (ctx.state === 'suspended') {
+          void ctx.resume().catch(() => {});
+        }
         const source = ctx.createBufferSource();
         const gain = ctx.createGain();
-        source.buffer = cachedBuffer;
+        source.buffer = decoded;
         gain.gain.value = effectiveVolume;
         source.connect(gain);
         gain.connect(ctx.destination);
@@ -497,47 +564,88 @@ export const SoundboardApp: React.FC<SoundboardAppProps> = ({ reloadNonce = 0 })
         source.onended = finish;
         try {
           source.start(0);
-          return;
+          return true;
         } catch {
           finish();
+          return false;
         }
+      };
+
+      // Instant 0ms path: play directly from decoded Web Audio buffer when cached.
+      const cachedBuffer = soundBufferCache.get(item.audioPath);
+      if (cachedBuffer && playDecodedBuffer(cachedBuffer)) {
+        return;
       }
 
-      // Warm decoded buffer for next click while playing immediately via HTMLAudioElement.
-      void preloadSoundClip(item.audioPath, url);
+      const playViaHtmlAudio = (srcUrl: string, canRetry: boolean) => {
+        const audio = new Audio(srcUrl);
+        audio.preload = 'auto';
+        audio.volume = effectiveVolume;
 
-      const audio = new Audio(url);
-      audio.preload = 'auto';
-      audio.volume = effectiveVolume;
-
-      activeAudioRef.current.set(playId, { audio, audioPath: item.audioPath });
-      bumpMapCount(setLoadingPaths, item.audioPath, 1);
-
-      let loadingCleared = false;
-      let cleanedUp = false;
-
-      const clearLoading = () => {
-        if (loadingCleared) return;
-        loadingCleared = true;
-        bumpMapCount(setLoadingPaths, item.audioPath, -1);
-      };
-
-      const finish = () => {
-        if (cleanedUp) return;
-        cleanedUp = true;
-        clearLoading();
-        if (activeAudioRef.current.has(playId)) {
-          activeAudioRef.current.delete(playId);
-          bumpMapCount(setPlayingCounts, item.audioPath, -1);
+        activeAudioRef.current.set(playId, { audio, audioPath: item.audioPath });
+        if (srcUrl === url) {
+          bumpMapCount(setLoadingPaths, item.audioPath, 1);
         }
+
+        let loadingCleared = false;
+        let cleanedUp = false;
+
+        const clearLoading = () => {
+          if (loadingCleared) return;
+          loadingCleared = true;
+          if (srcUrl === url) {
+            bumpMapCount(setLoadingPaths, item.audioPath, -1);
+          }
+        };
+
+        const finish = () => {
+          if (cleanedUp) return;
+          cleanedUp = true;
+          clearLoading();
+          if (activeAudioRef.current.has(playId)) {
+            activeAudioRef.current.delete(playId);
+            bumpMapCount(setPlayingCounts, item.audioPath, -1);
+          }
+        };
+
+        const handleError = () => {
+          finish();
+          if (canRetry) {
+            playViaHtmlAudio(url, false);
+          }
+        };
+
+        audio.addEventListener('playing', clearLoading, { once: true });
+        audio.addEventListener('ended', finish, { once: true });
+        audio.addEventListener('error', handleError, { once: true });
+
+        bumpMapCount(setPlayingCounts, item.audioPath, 1);
+        audio.play().catch(handleError);
       };
 
-      audio.addEventListener('playing', clearLoading, { once: true });
-      audio.addEventListener('ended', finish, { once: true });
-      audio.addEventListener('error', finish, { once: true });
+      // Fast 0ms local blob URL fallback if bytes already downloaded before decode finished.
+      const cachedBlobUrl = soundBlobUrlCache.get(item.audioPath);
+      if (cachedBlobUrl) {
+        void preloadSoundClip(item.audioPath, url);
+        playViaHtmlAudio(cachedBlobUrl, true);
+        return;
+      }
 
-      bumpMapCount(setPlayingCounts, item.audioPath, 1);
-      audio.play().catch(finish);
+      // Warm decoded buffer & play cleanly without duplicate HTTP requests if already inflight.
+      const existingInflight = soundBufferInflight.get(item.audioPath);
+      if (existingInflight) {
+        bumpMapCount(setLoadingPaths, item.audioPath, 1);
+        void existingInflight.then((decoded) => {
+          bumpMapCount(setLoadingPaths, item.audioPath, -1);
+          if (decoded && playDecodedBuffer(decoded)) return;
+          const blob = soundBlobUrlCache.get(item.audioPath);
+          playViaHtmlAudio(blob || url, true);
+        });
+        return;
+      }
+
+      void preloadSoundClip(item.audioPath, url);
+      playViaHtmlAudio(url, true);
     },
     [bumpMapCount, effectiveVolume, overlap, playingCounts, stopAll]
   );
@@ -581,21 +689,28 @@ export const SoundboardApp: React.FC<SoundboardAppProps> = ({ reloadNonce = 0 })
     setPage(1);
     setHasMore(false);
 
-    if (scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTop = 0;
-    }
-
     const params = new URLSearchParams({
       category: activeCategory === 'favorites' ? 'trending' : activeCategory,
       page: '1',
     });
     if (debouncedQuery) params.set('q', debouncedQuery);
 
-    fetch(`/api/soundboard/browse?${params.toString()}`, { signal: controller.signal })
-      .then(async (res) => {
+    const fetchBrowseWithRetry = async (): Promise<BrowsePayload> => {
+      const target = `/api/soundboard/browse?${params.toString()}`;
+      try {
+        const res = await fetch(target, { signal: controller.signal });
         if (!res.ok) throw new Error('Request failed');
         return (await res.json()) as BrowsePayload;
-      })
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError' || controller.signal.aborted) throw err;
+        await new Promise((r) => setTimeout(r, 250));
+        const res2 = await fetch(target, { signal: controller.signal });
+        if (!res2.ok) throw new Error('Request failed');
+        return (await res2.json()) as BrowsePayload;
+      }
+    };
+
+    fetchBrowseWithRetry()
       .then((data) => {
         if (controller.signal.aborted) return;
         setItems(Array.isArray(data.items) ? data.items : []);
@@ -1190,4 +1305,4 @@ export const SoundboardApp: React.FC<SoundboardAppProps> = ({ reloadNonce = 0 })
       </div>
     </div>
   );
-};
+});

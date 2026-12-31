@@ -520,6 +520,7 @@ const FloatingDockMobile = ({
 
       <nav
         ref={navRef}
+        data-dock-root="true"
         aria-label="Dock navigation"
         onContextMenu={(e) => {
           if (e.defaultPrevented) return;
@@ -529,7 +530,7 @@ const FloatingDockMobile = ({
           }
         }}
         className={cn(
-          "flex items-center justify-center gap-1 max-w-[calc(100vw-1rem)] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden px-3 py-1.5 rounded-[9999px] bg-neutral-100/94 dark:bg-[#171718]/94 border border-black/[0.08] dark:border-white/[0.11] ring-1 ring-inset ring-white/55 dark:ring-white/[0.06] shadow-[0_14px_34px_rgba(0,0,0,0.34)] backdrop-blur-xl select-none",
+          "flex items-center justify-center gap-1 max-w-[calc(100vw-1rem)] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden px-3 py-1.5 rounded-[9999px] bg-neutral-100/94 dark:bg-[#171718]/94 border border-black/[0.08] dark:border-white/[0.11] ring-1 ring-inset ring-white/55 dark:ring-white/[0.06] shadow-[0_14px_34px_rgba(0,0,0,0.34)] backdrop-blur-md select-none",
           draggingId && "overflow-visible",
           className
         )}
@@ -719,6 +720,7 @@ const FloatingDockDesktop = ({
 
       <motion.nav
         ref={navRef}
+        data-dock-root="true"
         aria-label="Dock"
         onMouseMove={(e) => {
           if (!draggingId && !settlingId && !editMode) {
@@ -734,7 +736,7 @@ const FloatingDockDesktop = ({
           }
         }}
         className={cn(
-          "mx-auto flex items-center gap-1 rounded-[9999px] bg-neutral-100/94 dark:bg-[#171718]/94 border border-black/[0.08] dark:border-white/[0.11] ring-1 ring-inset ring-white/60 dark:ring-white/[0.06] px-3 py-1.5 shadow-[0_16px_40px_-10px_rgba(0,0,0,0.42)] backdrop-blur-xl select-none",
+          "mx-auto flex items-center gap-1 rounded-[9999px] bg-neutral-100/94 dark:bg-[#171718]/94 border border-black/[0.08] dark:border-white/[0.11] ring-1 ring-inset ring-white/60 dark:ring-white/[0.06] px-3 py-1.5 shadow-[0_16px_40px_-10px_rgba(0,0,0,0.42)] backdrop-blur-md select-none",
           draggingId && "cursor-grabbing",
           className
         )}

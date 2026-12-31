@@ -421,10 +421,15 @@
 
   /* Render containment for smooth mobile & desktop scrolling */
   .custom-scrollbar,
-  .overflow-y-auto,
+  .overflow-y-auto {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: auto;
+  }
+
   .overflow-x-auto {
     -webkit-overflow-scrolling: touch;
-    overscroll-behavior: contain;
+    overscroll-behavior-x: contain;
+    overscroll-behavior-y: auto;
   }
 
   .scrollbar-none,
@@ -1160,14 +1165,7 @@ html.monochrome {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-}
+/* Keep decorative loops muted when OS prefers reduced motion, while keeping window/UI transitions smooth */
 
 .full-screen-container {
   width: 100%;
@@ -1451,12 +1449,6 @@ html.perf-lite .card-smooth-hover:hover {
   transform: none !important;
 }
 
-html.perf-lite .card-smooth-in {
-  animation: none !important;
-  opacity: 1 !important;
-  transform: none !important;
-}
-
 html.perf-lite .frost-ambient-snow,
 html.perf-lite .frost-sheen::after {
   display: none !important;
@@ -1465,11 +1457,7 @@ html.perf-lite .frost-sheen::after {
 html.perf-lite .frost-ken-burns,
 html.perf-lite .frost-snowflake,
 html.perf-lite .frost-snowflake.sparkling,
-html.perf-lite .frost-background,
-html.perf-lite .frost-timer-pulse,
-html.perf-lite .frost-heart-pop,
-html.perf-lite .frost-spin-once,
-html.perf-lite .frost-float-in {
+html.perf-lite .frost-background {
   animation: none !important;
 }
 
@@ -1682,10 +1670,16 @@ html.mobile-mode [contenteditable="true"] {
   touch-action: manipulation;
 }
 
-html.mobile-mode .overflow-y-auto,
+html.mobile-mode .overflow-y-auto {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: auto;
+  touch-action: pan-y;
+}
+
 html.mobile-mode .overflow-x-auto {
   -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
   touch-action: pan-x pan-y;
 }
 
@@ -1693,3 +1687,45 @@ html.mobile-mode button,
 html.mobile-mode a {
   touch-action: manipulation;
 }
+
+html.mobile-mode .overflow-x-auto button,
+html.mobile-mode .overflow-x-auto a {
+  touch-action: pan-x pan-y;
+}
+
+/* Cinema TOP 10 oversized hollow rank numerals */
+.cinema-rank-stroke {
+  font-family: "Google Sans Variable", "Google Sans", system-ui, sans-serif;
+  font-weight: 700;
+  color: #0a0a0c;
+  -webkit-text-stroke: 1.75px rgba(212, 212, 216, 0.62);
+  paint-order: stroke fill;
+  line-height: 0.72;
+  letter-spacing: -0.07em;
+  user-select: none;
+  pointer-events: none;
+}
+
+.cinema-rank-stroke-sm {
+  font-family: "Google Sans Variable", "Google Sans", system-ui, sans-serif;
+  font-weight: 800;
+  color: rgba(10, 10, 12, 0.88);
+  -webkit-text-stroke: 1.5px rgba(212, 212, 216, 0.48);
+  paint-order: stroke fill;
+  line-height: 0.8;
+  letter-spacing: -0.05em;
+  user-select: none;
+  pointer-events: none;
+}
+
+.cinema-rail-scroll::-webkit-scrollbar {
+  width: 0px;
+  height: 0px;
+}
+.cinema-rail-scroll {
+  scrollbar-width: none;
+  scroll-behavior: smooth;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+

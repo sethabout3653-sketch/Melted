@@ -166,9 +166,21 @@ export function GooeyInput({
     [isOpenControlled, onOpenChange],
   );
 
+  const [filterActive, setFilterActive] = useState(isExpanded);
+
+  useEffect(() => {
+    if (isExpanded) {
+      setFilterActive(true);
+    } else if (prevExpandedRef.current) {
+      const timer = window.setTimeout(() => setFilterActive(false), 520);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [isExpanded]);
+
   useEffect(() => {
     if (isExpanded && (prevExpandedRef.current === false || autoFocus)) {
-      inputRef.current?.focus();
+      inputRef.current?.focus({ preventScroll: true });
     } else if (!isExpanded && prevExpandedRef.current && !isControlled) {
       setSearchText("");
     }
@@ -188,7 +200,7 @@ export function GooeyInput({
     if (!isExpanded) {
       setExpanded(true);
     } else {
-      inputRef.current?.focus();
+      inputRef.current?.focus({ preventScroll: true });
     }
   }, [disabled, isExpanded, inputRef, setExpanded]);
 
@@ -220,14 +232,14 @@ export function GooeyInput({
         classNames?.root,
       )}
     >
-      <GooeyFilter filterId={filterId} blur={gooeyBlur} />
+      {filterActive && <GooeyFilter filterId={filterId} blur={gooeyBlur} />}
 
       <div
         className={cn(
           "relative flex h-10 items-center justify-center",
           classNames?.filterWrap,
         )}
-        style={{ filter: `url(#${filterId})` }}
+        style={filterActive ? { filter: `url(#${filterId})` } : undefined}
       >
         <motion.div
           className={cn("flex h-10 items-center justify-center", classNames?.buttonRow)}
@@ -251,7 +263,8 @@ export function GooeyInput({
                 : undefined
             }
             className={cn(
-              "flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full px-3.5 text-sm font-medium outline-none transition-[border-color,box-shadow,background-color] hover:border-[var(--brand-blue)] focus-within:border-[var(--brand-blue)] focus-within:ring-2 focus-within:ring-[var(--brand-blue)]/30 focus-visible:ring-2 focus-visible:ring-[var(--brand-blue)]/40",
+              "flex h-10 w-full cursor-pointer items-center justify-center rounded-full text-sm font-medium outline-none touch-manipulation transition-[border-color,box-shadow,background-color] hover:border-[var(--brand-blue)] focus-within:border-[var(--brand-blue)] focus-within:ring-2 focus-within:ring-[var(--brand-blue)]/30 focus-visible:ring-2 focus-visible:ring-[var(--brand-blue)]/40",
+              !isExpanded && collapsedWidth <= 48 ? "gap-0 px-0" : "gap-2 px-3.5",
               disabled && "pointer-events-none opacity-50",
               surfaceClass,
               classNames?.trigger,
@@ -280,7 +293,10 @@ export function GooeyInput({
               placeholder={placeholder}
               aria-label={placeholder}
               className={cn(
-                "h-full min-w-0 flex-1 bg-transparent text-sm text-zinc-900 dark:text-zinc-100 outline-none caret-[var(--brand-blue)] [&::-webkit-search-cancel-button]:hidden",
+                "h-full bg-transparent text-sm text-zinc-900 dark:text-zinc-100 outline-none caret-[var(--brand-blue)] [&::-webkit-search-cancel-button]:hidden",
+                !isExpanded && collapsedWidth <= 48
+                  ? "pointer-events-none w-0 min-w-0 flex-none p-0 opacity-0"
+                  : "min-w-0 flex-1",
                 isExpanded
                   ? "placeholder:text-zinc-500 dark:placeholder:text-zinc-400"
                   : "pointer-events-none placeholder:text-zinc-600 dark:placeholder:text-zinc-300",
@@ -295,9 +311,9 @@ export function GooeyInput({
                 onClick={(e) => {
                   e.stopPropagation();
                   setSearchText("");
-                  inputRef.current?.focus();
+                  inputRef.current?.focus({ preventScroll: true });
                 }}
-                className="shrink-0 p-0.5 text-zinc-400 hover:text-zinc-800 dark:hover:text-white cursor-pointer"
+                className="shrink-0 p-1 text-zinc-400 hover:text-zinc-800 dark:hover:text-white cursor-pointer touch-manipulation"
               >
                 <X className="size-3.5" />
               </button>
@@ -310,7 +326,7 @@ export function GooeyInput({
           tabIndex={-1}
           aria-label="Focus search"
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => inputRef.current?.focus()}
+          onClick={() => inputRef.current?.focus({ preventScroll: true })}
           className={cn(
             "absolute top-1/2 left-0 flex size-10 -translate-y-1/2 items-center justify-center cursor-pointer",
             !isExpanded && "pointer-events-none",

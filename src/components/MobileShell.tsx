@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ChevronRight,
   LayoutGrid,
   Monitor,
   Moon,
@@ -44,7 +45,6 @@ const PREFERRED_BOTTOM_ORDER: AppTab[] = [
   'games',
   'movies',
   'music',
-  'tv',
   'chat',
   'assistant',
   'files',
@@ -107,12 +107,12 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   return (
     <div className="relative flex flex-col h-full h-[100dvh] max-h-[100dvh] w-full overflow-hidden bg-[var(--background)] text-[var(--foreground)]">
       {/* Slim Native Mobile Top Bar */}
-      <header className="shrink-0 relative z-40 flex items-center justify-between gap-2 px-3.5 pt-[max(0.4rem,env(safe-area-inset-top))] pb-2 min-h-[52px] border-b border-[var(--border)] bg-[var(--background)]/95 backdrop-blur-xl select-none">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="w-8 h-8 rounded-full bg-[var(--brand-blue)]/14 text-[var(--brand-blue)] flex items-center justify-center shrink-0">
-            <currentMeta.icon className="w-4 h-4" />
+      <header className="shrink-0 relative z-40 flex items-center justify-between gap-2 pl-[max(0.875rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] pt-[max(0.35rem,env(safe-area-inset-top))] pb-1.5 min-h-[48px] border-b border-[var(--border)] bg-[var(--background)]/95 backdrop-blur-xl select-none">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="w-7 h-7 rounded-full bg-[var(--brand-blue)]/14 text-[var(--brand-blue)] flex items-center justify-center shrink-0">
+            <currentMeta.icon className="w-3.5 h-3.5" />
           </span>
-          <span className="text-[16px] font-bold tracking-tight truncate">
+          <span className="text-[15px] font-bold tracking-tight truncate">
             {currentMeta.shortLabel}
           </span>
         </div>
@@ -194,7 +194,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                 {activeMusicTrack.artist || 'Tap to open Music'}
               </p>
             </div>
-            <span className="w-2 h-2 rounded-full bg-[var(--brand-blue)] animate-pulse shrink-0 mr-1" />
+            <ChevronRight className="w-4 h-4 text-[var(--muted-foreground)] shrink-0 mr-0.5" />
           </motion.button>
         )}
       </AnimatePresence>
@@ -202,7 +202,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
       {/* Native Floating Circular Mobile Bottom Dock */}
       <nav
         aria-label="Mobile app dock"
-        className="shrink-0 relative z-50 mx-3 mb-[max(0.6rem,env(safe-area-inset-bottom))] mt-1 rounded-[9999px] border border-black/[0.08] dark:border-white/[0.11] ring-1 ring-inset ring-white/55 dark:ring-white/[0.06] bg-neutral-100/95 dark:bg-[#171718]/95 backdrop-blur-2xl shadow-[0_14px_34px_-6px_rgba(0,0,0,0.34)] px-2.5 py-1.5 select-none pointer-events-auto"
+        className="shrink-0 relative z-50 ml-[max(0.75rem,env(safe-area-inset-left))] mr-[max(0.75rem,env(safe-area-inset-right))] mb-[max(0.5rem,env(safe-area-inset-bottom))] mt-0.5 rounded-[9999px] border border-black/[0.08] dark:border-white/[0.11] ring-1 ring-inset ring-white/55 dark:ring-white/[0.06] bg-neutral-100/95 dark:bg-[#171718]/95 backdrop-blur-2xl shadow-[0_14px_34px_-6px_rgba(0,0,0,0.34)] px-2 py-1 select-none pointer-events-auto"
       >
         <div
           className="grid items-center gap-1"
@@ -310,7 +310,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                 </button>
               </div>
 
-              <div className="grid grid-cols-4 gap-3 mb-5">
+              <div className="grid grid-cols-4 gap-2 sm:gap-3 mb-5">
                 {visibleApps.map((app) => {
                   const Icon = app.icon;
                   const active = currentTab === app.id;
@@ -319,16 +319,16 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                       key={`sheet-${app.id}`}
                       type="button"
                       onClick={() => handleSelect(app.id)}
-                      className="flex flex-col items-center gap-2 py-2.5 px-1 rounded-2xl active:scale-95 transition-transform cursor-pointer touch-manipulation"
+                      className="flex flex-col items-center gap-1.5 py-2 px-1 rounded-2xl active:scale-95 transition-transform cursor-pointer touch-manipulation"
                     >
                       <span
-                        className={`w-13 h-13 rounded-full flex items-center justify-center border shadow-sm transition-colors ${
+                        className={`w-12 h-12 rounded-full flex items-center justify-center border shadow-sm transition-colors ${
                           active
                             ? 'bg-[var(--brand-blue)] text-white border-transparent'
                             : 'bg-[var(--card)] text-[var(--foreground)] border-[var(--border)]'
                         }`}
                       >
-                        <Icon className="w-6 h-6" />
+                        <Icon className="w-5 h-5" />
                       </span>
                       <span className={`text-[11.5px] leading-tight text-center truncate w-full ${active ? 'font-bold text-[var(--brand-blue)]' : 'font-medium text-[var(--foreground)]'}`}>
                         {app.shortLabel}

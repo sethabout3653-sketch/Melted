@@ -4,7 +4,6 @@ export const CORE_APP_TABS: readonly AppTab[] = [
   'games',
   'movies',
   'music',
-  'tv',
   'chat',
   'assistant',
   'files',
@@ -19,6 +18,7 @@ export function isAlwaysEnabledTab(tab: AppTab): boolean {
 }
 
 export function isTabVisible(tab: AppTab, disabledTabs: readonly AppTab[] = []): boolean {
+  if (tab === 'tv') return false;
   if (isAlwaysEnabledTab(tab)) return true;
   return !disabledTabs.includes(tab);
 }
@@ -27,8 +27,9 @@ export function getFirstVisibleTab(
   disabledTabs: readonly AppTab[] = [],
   preferred?: AppTab
 ): AppTab {
-  if (preferred && isTabVisible(preferred, disabledTabs)) {
-    return preferred;
+  const mappedPreferred = preferred === 'tv' ? 'movies' : preferred;
+  if (mappedPreferred && isTabVisible(mappedPreferred, disabledTabs)) {
+    return mappedPreferred;
   }
   return CORE_APP_TABS.find((t) => isTabVisible(t, disabledTabs)) || 'games';
 }

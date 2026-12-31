@@ -124,9 +124,8 @@ const PRIVILEGE_META: Array<{ key: keyof ModPrivileges; label: string }> = [
 
 const REDIRECT_TABS: Array<{ id: ModRedirectTab; label: string }> = [
   { id: 'games', label: 'Games' },
-  { id: 'movies', label: 'Movies' },
+  { id: 'movies', label: 'Movies & TV' },
   { id: 'music', label: 'Music' },
-  { id: 'tv', label: 'Live TV' },
   { id: 'chat', label: 'Community' },
   { id: 'assistant', label: 'Assistant' },
 ];
@@ -157,7 +156,7 @@ function formatAgo(ts: number): string {
   return `${Math.floor(hr / 24)}d ago`;
 }
 
-export const ModPanelView: React.FC<ModPanelViewProps> = ({
+export const ModPanelView: React.FC<ModPanelViewProps> = React.memo(({
   isHeadAdmin,
   isAdmin,
   currentUserId,
@@ -1511,7 +1510,7 @@ export const ModPanelView: React.FC<ModPanelViewProps> = ({
                       void run(
                         () =>
                           onUpdateTabFilters({
-                            lockedTabs: ['games', 'movies', 'music', 'tv'],
+                            lockedTabs: ['games', 'movies', 'music'],
                             tabFilterNote: 'Focus mode enabled by staff.',
                           }),
                         'Focus mode enabled.'
@@ -1528,7 +1527,7 @@ export const ModPanelView: React.FC<ModPanelViewProps> = ({
                       void run(
                         () =>
                           onUpdateTabFilters({
-                            lockedTabs: ['games', 'music', 'tv', 'assistant'],
+                            lockedTabs: ['games', 'music', 'assistant'],
                             tabFilterNote: 'Movie night mode — Movies & Community open.',
                           }),
                         'Movies Only enabled.'
@@ -1986,4 +1985,4 @@ export const ModPanelView: React.FC<ModPanelViewProps> = ({
       </div>
     </div>
   );
-};
+});

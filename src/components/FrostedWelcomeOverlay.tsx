@@ -62,9 +62,8 @@ const AVATAR_COLOR_OPTIONS = [
 
 const ALL_TABS: { id: AppTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'games', label: 'Games', icon: Gamepad2 },
-  { id: 'movies', label: 'Movies', icon: Film },
+  { id: 'movies', label: 'Movies & TV', icon: Film },
   { id: 'music', label: 'Music', icon: Music },
-  { id: 'tv', label: 'Live TV', icon: Tv },
   { id: 'chat', label: 'Community', icon: MessageSquare },
   { id: 'assistant', label: 'Assistant', icon: MessageCircle },
 ];

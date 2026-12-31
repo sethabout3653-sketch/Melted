@@ -1,5 +1,4 @@
 import React from 'react';
-import { motion, useReducedMotion } from 'motion/react';
 import { ThemeConfig, BG_GRADIENT_PRESETS } from '../hooks/useThemeConfig';
 
 interface AppCanvasBackgroundProps {
@@ -9,21 +8,17 @@ interface AppCanvasBackgroundProps {
 
 /**
  * Default serene Frosted ambient backdrop: soft glacial aurora glows + delicate
- * translucent frost panes (zero dotted grid noise behind macOS windows).
+ * translucent frost panes (zero continuous JS animation loops behind windows).
  */
 const FrostedAmbientBackdrop: React.FC<{ isDark: boolean }> = ({ isDark }) => {
   const isPerfLite =
     typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite');
-  const prefersReduced = useReducedMotion();
-  const motionOn = !isPerfLite && !prefersReduced;
 
   return (
     <div aria-hidden="true" className="absolute inset-0 pointer-events-none overflow-hidden [contain:strict]">
       {/* Soft zero-blur multi-stop aurora wash following active accent color */}
-      <motion.div
-        className="absolute inset-0 pointer-events-none will-change-[opacity,transform]"
-        animate={motionOn ? { opacity: [0.86, 1, 0.86], scale: [1, 1.025, 1] } : undefined}
-        transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
+      <div
+        className="absolute inset-0 pointer-events-none"
         style={{
           background: isDark
             ? `radial-gradient(ellipse 62% 48% at 14% -4%, color-mix(in srgb, var(--brand-blue) 22%, transparent) 0%, color-mix(in srgb, var(--brand-blue) 6%, transparent) 44%, transparent 74%),
@@ -35,15 +30,13 @@ const FrostedAmbientBackdrop: React.FC<{ isDark: boolean }> = ({ isDark }) => {
         }}
       />
 
-      {/* Delicate Frosted layered glass silhouettes — slow glacial drift */}
+      {/* Crisp static Frosted glass silhouettes — zero per-frame JS/GPU overhead */}
       {!isPerfLite && (
         <>
-          <motion.div
-            className="absolute -top-24 -left-16 w-[440px] h-[440px] rounded-[68px] border will-change-transform"
-            animate={motionOn ? { y: [0, -16, 0], x: [0, 12, 0], rotate: [18, 22, 18] } : undefined}
-            initial={{ rotate: 18 }}
-            transition={{ duration: 18, repeat: Infinity, ease: 'easeInOut' }}
+          <div
+            className="absolute -top-24 -left-16 w-[440px] h-[440px] rounded-[68px] border"
             style={{
+              transform: 'rotate(18deg)',
               background: isDark
                 ? 'linear-gradient(135deg, rgba(255,255,255,0.032) 0%, color-mix(in srgb, var(--brand-blue) 8%, transparent) 45%, transparent 100%)'
                 : 'linear-gradient(135deg, rgba(255,255,255,0.58) 0%, color-mix(in srgb, var(--brand-blue) 7%, transparent) 50%, transparent 100%)',
@@ -51,12 +44,10 @@ const FrostedAmbientBackdrop: React.FC<{ isDark: boolean }> = ({ isDark }) => {
             }}
           />
 
-          <motion.div
-            className="absolute top-[10%] -right-24 w-[400px] h-[400px] rounded-[72px] border will-change-transform"
-            animate={motionOn ? { y: [0, 14, 0], x: [0, -10, 0], rotate: [-14, -10, -14] } : undefined}
-            initial={{ rotate: -14 }}
-            transition={{ duration: 22, repeat: Infinity, ease: 'easeInOut' }}
+          <div
+            className="absolute top-[10%] -right-24 w-[400px] h-[400px] rounded-[72px] border"
             style={{
+              transform: 'rotate(-14deg)',
               background: isDark
                 ? 'linear-gradient(225deg, color-mix(in srgb, var(--brand-blue) 10%, transparent) 0%, rgba(255,255,255,0.02) 48%, transparent 100%)'
                 : 'linear-gradient(225deg, color-mix(in srgb, var(--brand-blue) 9%, transparent) 0%, rgba(255,255,255,0.48) 52%, transparent 100%)',
@@ -64,12 +55,10 @@ const FrostedAmbientBackdrop: React.FC<{ isDark: boolean }> = ({ isDark }) => {
             }}
           />
 
-          <motion.div
-            className="absolute -bottom-28 left-[14%] w-[360px] h-[360px] rounded-[58px] border will-change-transform"
-            animate={motionOn ? { y: [0, 12, 0], x: [0, 8, 0], rotate: [30, 34, 30] } : undefined}
-            initial={{ rotate: 30 }}
-            transition={{ duration: 20, repeat: Infinity, ease: 'easeInOut' }}
+          <div
+            className="absolute -bottom-28 left-[14%] w-[360px] h-[360px] rounded-[58px] border"
             style={{
+              transform: 'rotate(30deg)',
               background: isDark
                 ? 'linear-gradient(45deg, rgba(255,255,255,0.024) 0%, transparent 72%)'
                 : 'linear-gradient(45deg, rgba(255,255,255,0.42) 0%, transparent 72%)',
@@ -77,11 +66,8 @@ const FrostedAmbientBackdrop: React.FC<{ isDark: boolean }> = ({ isDark }) => {
             }}
           />
 
-          {/* Subtle crystalline frost halo */}
-          <motion.div
+          <div
             className="absolute top-[24%] left-[50%] -translate-x-1/2 w-[780px] h-[780px] rounded-full border"
-            animate={motionOn ? { opacity: [0.7, 1, 0.7] } : undefined}
-            transition={{ duration: 9, repeat: Infinity, ease: 'easeInOut' }}
             style={{
               borderColor: isDark ? 'rgba(255, 255, 255, 0.028)' : 'rgba(14, 165, 233, 0.055)',
               maskImage: 'radial-gradient(circle, transparent 42%, #000 68%, transparent 96%)',
@@ -89,24 +75,9 @@ const FrostedAmbientBackdrop: React.FC<{ isDark: boolean }> = ({ isDark }) => {
             }}
           />
 
-          {/* Delicate snowflake wireframe marks — slow crystalline rotation */}
-          <motion.svg
+          <svg
             viewBox="0 0 120 120"
-            className="absolute top-[16%] right-[11%] w-36 h-36 select-none will-change-transform"
-            initial={{ opacity: 0 }}
-            animate={
-              motionOn
-                ? { opacity: 1, rotate: [0, 360] }
-                : { opacity: 1 }
-            }
-            transition={
-              motionOn
-                ? {
-                    opacity: { duration: 1.2, ease: 'easeOut' },
-                    rotate: { duration: 120, repeat: Infinity, ease: 'linear' },
-                  }
-                : undefined
-            }
+            className="absolute top-[16%] right-[11%] w-36 h-36 select-none"
             style={{
               color: isDark ? 'rgba(224, 242, 254, 0.05)' : 'rgba(14, 165, 233, 0.08)',
             }}
@@ -122,7 +93,7 @@ const FrostedAmbientBackdrop: React.FC<{ isDark: boolean }> = ({ isDark }) => {
             <path d="M22 46 L33 45 L30 34 M98 74 L87 75 L90 86" />
             <path d="M90 34 L87 45 L98 46 M30 86 L33 75 L22 74" />
             <polygon points="60,44 74,52 74,68 60,76 46,68 46,52" />
-          </motion.svg>
+          </svg>
         </>
       )}
     </div>

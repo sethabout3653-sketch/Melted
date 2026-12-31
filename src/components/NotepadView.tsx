@@ -39,7 +39,7 @@ type OpenMenu = 'file' | 'edit' | 'view' | null;
 
 const TEXT_EXT_RE = /\.(txt|md|json|js|jsx|ts|tsx|css|html|csv|log|ini|xml|yml|yaml|sql|py|c|cpp|rs|go|sh)$/i;
 
-export const NotepadView: React.FC<NotepadViewProps> = ({ requestedFile }) => {
+export const NotepadView: React.FC<NotepadViewProps> = React.memo(({ requestedFile }) => {
   const [fileId, setFileId] = useState<string | null>(null);
   const [fileName, setFileName] = useState('Untitled.txt');
   const [content, setContent] = useState('');
@@ -824,4 +824,4 @@ export const NotepadView: React.FC<NotepadViewProps> = ({ requestedFile }) => {
       </AnimatePresence>
     </div>
   );
-};
+});

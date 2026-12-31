@@ -197,23 +197,6 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
       }
     }
 
-    const handleKeyDown = (event: KeyboardEvent) => {
-      const target = (event.target || document.activeElement) as HTMLElement | null;
-      const tag = (target?.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
-        return;
-      }
-      if (
-        event.key === 'Escape' ||
-        event.key === 'Enter' ||
-        event.key === ' ' ||
-        event.key === 'ArrowDown'
-      ) {
-        event.preventDefault();
-        triggerExit();
-      }
-    };
-
     const handleBeforeUnload = () => {
       stopStartupAudio();
       if (activeStartupAudio) {
@@ -222,12 +205,10 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
       }
     };
 
-    window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
       cancelled = true;
-      window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('beforeunload', handleBeforeUnload);
       if (audio) {
         audio.removeEventListener('ended', onEnded);
@@ -287,10 +268,6 @@ export const FrostHubLoadingScreen: React.FC<FrostHubLoadingScreenProps> = ({
       role="status"
       aria-live="polite"
       aria-label="Loading Frosted"
-      onClick={(e) => {
-        e.stopPropagation();
-        triggerExit();
-      }}
       initial={false}
       animate={{ opacity: isFading && !holdBlackOnComplete ? 0 : 1 }}
       transition={{ duration: IS_BOOT_PERF_LITE ? 0.15 : 0.45, ease: [0.16, 1, 0.3, 1] }}

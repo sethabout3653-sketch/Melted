@@ -209,7 +209,7 @@ const ThinkingDisclosure: React.FC<{
   );
 };
 
-export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) => {
+export const AssistantView: React.FC<AssistantViewProps> = React.memo(({ onNavigateTab }) => {
   const [threads, setThreads] = useState<AssistantThread[]>(() => loadAssistantThreads());
   const [activeThreadId, setActiveThreadId] = useState<string | null>(() => {
     const saved = loadAssistantThreads();
@@ -1505,4 +1505,4 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ onNavigateTab }) =
       </AnimatePresence>
     </div>
   );
-};
+});

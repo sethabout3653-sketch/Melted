@@ -135,7 +135,7 @@ export const GameCard: React.FC<GameCardProps> = React.memo(({
               alt={game.name}
               referrerPolicy="no-referrer"
               loading={isEagerImg ? 'eager' : 'lazy'}
-              decoding="sync"
+              decoding="async"
               onError={handleImageError}
               className="max-w-[58%] max-h-[58%] w-auto h-auto object-contain transition-transform duration-200 ease-out group-hover:scale-[1.06]"
             />
@@ -146,9 +146,9 @@ export const GameCard: React.FC<GameCardProps> = React.memo(({
             alt={game.name}
             referrerPolicy="no-referrer"
             loading={isEagerImg ? 'eager' : 'lazy'}
-            decoding="sync"
+            decoding="async"
             onError={handleImageError}
-            className="w-full h-full object-cover transition-transform duration-250 ease-out will-change-transform group-hover:scale-[1.045]"
+            className="w-full h-full object-cover transition-transform duration-250 ease-out group-hover:scale-[1.045]"
           />
         )}
 

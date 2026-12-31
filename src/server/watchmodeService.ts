@@ -1,5 +1,5 @@
 // Server-side catalog, search, and metadata powered exclusively by TMDB API v3
-// while preserving Watchmode CDN pictures (cdn.watchmode.com) and Metahub artwork.
+// with direct TMDB images (image.tmdb.org) and Metahub artwork fallbacks.
 
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -79,6 +79,13 @@ const WATCHMODE_SOURCE_TO_TMDB_PROVIDER: Record<string, string> = {
   '79': '283',               // Crunchyroll
   '80': '283',
   '79,80': '283',
+  '148': '73',               // Tubi
+  '232': '43',               // Starz
+  '492': '526',              // AMC+
+  '248': '34',               // MGM+
+  '390': '300',              // Pluto TV
+  '453': '207',              // The Roku Channel
+  '181': '11',               // MUBI
 };
 
 // Reverse map TMDB Watch Provider ID -> Watchmode Source ID & friendly name
@@ -97,6 +104,13 @@ const TMDB_PROVIDER_TO_WATCHMODE: Record<number, { sourceId: number; name: strin
   386: { sourceId: 388, name: 'Peacock' },
   387: { sourceId: 388, name: 'Peacock' },
   283: { sourceId: 79, name: 'Crunchyroll' },
+  73: { sourceId: 148, name: 'Tubi' },
+  43: { sourceId: 232, name: 'Starz' },
+  526: { sourceId: 492, name: 'AMC+' },
+  34: { sourceId: 248, name: 'MGM+' },
+  300: { sourceId: 390, name: 'Pluto TV' },
+  207: { sourceId: 453, name: 'The Roku Channel' },
+  11: { sourceId: 181, name: 'MUBI' },
   7: { sourceId: 398, name: 'Fandango at Home' },
   3: { sourceId: 140, name: 'Google Play Movies' },
   192: { sourceId: 168, name: 'YouTube' },
@@ -112,7 +126,7 @@ export class WatchmodeConfigError extends Error {
 
 export class WatchmodeUpstreamError extends Error {
   statusCode: number;
-  constructor(message: string, statusCode = 502) {
+  constructor(message: string, statusCode = 503) {
     super(message);
     this.name = 'WatchmodeUpstreamError';
     this.statusCode = statusCode;
@@ -150,32 +164,26 @@ function safeWatchmodeImageUrl(raw: unknown): string | null {
   return safeHttpUrl(raw);
 }
 
-function buildWatchmodeCdnPoster(wmId: number): string | null {
-  return Number.isFinite(wmId) && wmId > 0 ? `https://cdn.watchmode.com/posters/0${wmId}_poster_w342.jpg` : null;
-}
-
-function buildWatchmodeCdnBackdrop(wmId: number): string | null {
-  return Number.isFinite(wmId) && wmId > 0 ? `https://cdn.watchmode.com/backdrops/0${wmId}_bd_w780.jpg` : null;
-}
-
-function isTmdbImageUrl(u: string | null | undefined): boolean {
-  return Boolean(u && /image\.tmdb\.org/i.test(u));
+// Direct TMDB artwork proxy — zero Watchmode CDN calls.
+function buildTmdbImageUrl(rawPath: string | null | undefined, size: 'w342' | 'w500' | 'w780' | 'w1280' | 'original' = 'w780'): string | null {
+  if (!rawPath || typeof rawPath !== 'string') return null;
+  const trimmed = rawPath.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return safeHttpUrl(trimmed);
+  const cleanPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return `https://image.tmdb.org/t/p/${size}${cleanPath}`;
 }
 
 function buildWatchmodeArtworkProxy(
   primary: string | null,
-  wmId?: number,
-  kind: 'poster' | 'backdrop' = 'poster',
+  _wmId?: number,
+  _kind: 'poster' | 'backdrop' = 'poster',
   fallback?: string | null
 ): string | null {
   if (!primary) return null;
   if (primary.startsWith('/api/watchmode/artwork')) return primary;
   const qs = new URLSearchParams({ u: primary });
-  if (wmId && Number.isFinite(wmId) && wmId > 0) {
-    qs.set('wm', String(wmId));
-    qs.set('kind', kind);
-  }
-  if (fallback && fallback !== primary && !isTmdbImageUrl(fallback) && /^https?:\/\//i.test(fallback)) {
+  if (fallback && fallback !== primary && /^https?:\/\//i.test(fallback)) {
     qs.set('fb', fallback);
   }
   return `/api/watchmode/artwork?${qs.toString()}`;
@@ -186,22 +194,11 @@ function buildTitleLogoProxy(imdbId?: string, tmdbId?: number | string): string 
   const tmdbNum = tmdbId ? Number(tmdbId) : null;
   const hasTmdb = tmdbNum && Number.isFinite(tmdbNum) && tmdbNum > 0;
 
-  if (cleanImdb) {
-    const qs = new URLSearchParams({
-      u: `https://live.metahub.space/logo/medium/${cleanImdb}/img`,
-      fb: hasTmdb
-        ? `https://images.metahub.space/logo/medium/tmdb:${tmdbNum}/img`
-        : `https://images.metahub.space/logo/medium/${cleanImdb}/img`,
-    });
-    return `/api/watchmode/artwork?${qs.toString()}`;
-  }
-
-  if (hasTmdb) {
-    const qs = new URLSearchParams({
-      u: `https://images.metahub.space/logo/medium/tmdb:${tmdbNum}/img`,
-      fb: `https://live.metahub.space/logo/medium/tmdb:${tmdbNum}/img`,
-    });
-    return `/api/watchmode/artwork?${qs.toString()}`;
+  if (hasTmdb || cleanImdb) {
+    const qs = new URLSearchParams();
+    if (cleanImdb) qs.set('imdb', cleanImdb);
+    if (hasTmdb) qs.set('tmdb', String(tmdbNum));
+    return `/api/watchmode/logo?${qs.toString()}`;
   }
 
   return null;
@@ -212,35 +209,33 @@ function buildCatalogArtworkUrl(opts: {
   wmId?: number | null;
   tmdbId?: number | null;
   rawBackdrop?: string | null;
+  rawPoster?: string | null;
+  preferKind?: 'backdrop' | 'poster';
 }): string | null {
-  const wmId = opts.wmId && Number.isFinite(Number(opts.wmId)) && Number(opts.wmId) > 0 ? Number(opts.wmId) : 0;
-  const imdbId = opts.imdbId && /^tt\d{4,12}$/i.test(opts.imdbId) ? opts.imdbId.toLowerCase() : null;
   const tmdbId = opts.tmdbId && Number.isFinite(Number(opts.tmdbId)) && Number(opts.tmdbId) > 0 ? Number(opts.tmdbId) : 0;
+  const imdbId = opts.imdbId && /^tt\d{4,12}$/i.test(opts.imdbId) ? opts.imdbId.toLowerCase() : null;
 
-  if (wmId === 1168153 || imdbId === 'tt0099785') {
-    return '/assets/aistudio/bCFhGBYSLFSVdZmBZ6sENhMmi2Z_5a92530f.jpg';
-  }
+  const tmdbBackdrop = buildTmdbImageUrl(opts.rawBackdrop, 'w1280');
+  const tmdbPoster = buildTmdbImageUrl(opts.rawPoster, 'w780');
+  const metahubBg = tmdbId
+    ? `https://images.metahub.space/background/medium/tmdb:${tmdbId}/img`
+    : imdbId
+      ? `https://live.metahub.space/background/medium/${imdbId}/img`
+      : null;
 
-  const wmCdnPoster = wmId ? buildWatchmodeCdnPoster(wmId) : null;
-  const wmCdnBackdrop = wmId ? buildWatchmodeCdnBackdrop(wmId) : null;
-  const metahubBg = imdbId ? `https://live.metahub.space/background/medium/${imdbId}/img` : null;
-  const metahubBgAlt = imdbId ? `https://images.metahub.space/background/medium/${imdbId}/img` : null;
-  const safeRaw = opts.rawBackdrop && !isTmdbImageUrl(opts.rawBackdrop) ? safeHttpUrl(opts.rawBackdrop) : null;
-  const tmdbMetahub = tmdbId ? `https://images.metahub.space/background/medium/tmdb:${tmdbId}/img` : null;
-
-  const primary = metahubBg || wmCdnBackdrop || safeRaw || wmCdnPoster || tmdbMetahub;
+  const primary = opts.preferKind === 'poster'
+    ? tmdbPoster || tmdbBackdrop || metahubBg
+    : tmdbBackdrop || tmdbPoster || metahubBg;
   const fallback =
-    wmCdnBackdrop && wmCdnBackdrop !== primary
-      ? wmCdnBackdrop
-      : metahubBgAlt && metahubBgAlt !== primary
-        ? metahubBgAlt
-        : wmCdnPoster && wmCdnPoster !== primary
-          ? wmCdnPoster
-          : tmdbMetahub && tmdbMetahub !== primary
-            ? tmdbMetahub
-            : null;
+    tmdbPoster && tmdbPoster !== primary
+      ? tmdbPoster
+      : tmdbBackdrop && tmdbBackdrop !== primary
+        ? tmdbBackdrop
+        : metahubBg && metahubBg !== primary
+          ? metahubBg
+          : null;
 
-  return buildWatchmodeArtworkProxy(primary, wmId || undefined, 'backdrop', fallback);
+  return buildWatchmodeArtworkProxy(primary, undefined, opts.preferKind || 'backdrop', fallback);
 }
 
 export type StreamingArtProvider = 'disney+' | 'hulu' | 'max' | 'netflix' | 'paramount+' | 'appletv';
@@ -261,15 +256,33 @@ export async function resolveStreamingArtworkBatch(
   return {};
 }
 
-export function getCachedWatchmodeArtworkUrl(wmId: number, _kind: 'poster' | 'backdrop' = 'poster'): string | null {
+export function getCachedWatchmodeArtworkUrl(wmId: number, kind: 'poster' | 'backdrop' = 'poster'): string | null {
   if (!Number.isFinite(wmId) || wmId <= 0) return null;
   const cachedRaw = getCachedWatchmodeDetailRaw(wmId, false);
+  if (kind === 'poster') {
+    const tmdbPoster = buildTmdbImageUrl(cachedRaw?.poster_path, 'w500');
+    if (tmdbPoster) return tmdbPoster;
+  } else {
+    const tmdbBackdrop = buildTmdbImageUrl(cachedRaw?.backdrop_path, 'w780');
+    if (tmdbBackdrop) return tmdbBackdrop;
+  }
+  const linked = idLookupCache.get(`wm:${wmId}`);
   const imdbId =
     (cachedRaw?.imdb_id && /^tt\d{4,12}$/i.test(cachedRaw.imdb_id) ? String(cachedRaw.imdb_id).toLowerCase() : null) ||
-    idLookupCache.get(`wm:${wmId}`)?.imdbId ||
+    linked?.imdbId ||
     null;
-  if (imdbId) return `https://live.metahub.space/background/medium/${imdbId}/img`;
-  return buildWatchmodeCdnBackdrop(wmId) || buildWatchmodeCdnPoster(wmId);
+  if (imdbId) {
+    return kind === 'poster'
+      ? `https://live.metahub.space/poster/medium/${imdbId}/img`
+      : `https://live.metahub.space/background/medium/${imdbId}/img`;
+  }
+  const tmdbId = linked?.tmdbId || 0;
+  if (tmdbId > 0) {
+    return kind === 'poster'
+      ? `https://images.metahub.space/poster/medium/tmdb:${tmdbId}/img`
+      : `https://images.metahub.space/background/medium/tmdb:${tmdbId}/img`;
+  }
+  return null;
 }
 
 function normalizeDateIso(raw: unknown): string | null {
@@ -299,15 +312,31 @@ const TTL = {
   GENRES: 30 * 24 * 60 * 60 * 1000,
   SOURCES_LIST: 30 * 24 * 60 * 60 * 1000,
   ID_MAP: 30 * 24 * 60 * 60 * 1000,
-  DETAILS: 7 * 24 * 60 * 60 * 1000,
-  TITLE_SOURCES: 7 * 24 * 60 * 60 * 1000,
-  SEASONS: 3 * 24 * 60 * 60 * 1000,
-  EPISODES: 3 * 24 * 60 * 60 * 1000,
+  DETAILS: 24 * 60 * 60 * 1000,
+  TV_DETAILS: 2 * 60 * 60 * 1000,
+  TITLE_SOURCES: 12 * 60 * 60 * 1000,
+  SEASONS: 2 * 60 * 60 * 1000,
+  EPISODES: 12 * 60 * 60 * 1000,
+  EPISODES_AIRING: 10 * 60 * 1000,
   CAST: 7 * 24 * 60 * 60 * 1000,
   LIST: 6 * 60 * 60 * 1000,
-  RELEASES: 6 * 60 * 60 * 1000,
-  SEARCH: 2 * 60 * 60 * 1000,
+  RELEASES: 2 * 60 * 60 * 1000,
+  SEARCH: 60 * 60 * 1000,
 };
+
+function cleanDisplayTitle(raw: unknown, fallback?: unknown): string {
+  const normalize = (v: unknown) =>
+    String(v ?? '')
+      .replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '')
+      .replace(/\u00a0/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  return normalize(raw) || normalize(fallback) || 'Untitled';
+}
+
+function getTodayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
 
 const STALE_MAX_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_MEM_CACHE = 8000;
@@ -443,7 +472,8 @@ function rememberIdLinks(item: {
 async function tmdbFetch<T>(
   pathStr: string,
   params: Record<string, string | number | undefined> = {},
-  ttl = TTL.LIST
+  ttl = TTL.LIST,
+  bypassCache = false
 ): Promise<T> {
   const apiKey = getTmdbApiKey();
   const url = new URL(`${TMDB_BASE}${pathStr}`);
@@ -459,35 +489,69 @@ async function tmdbFetch<T>(
   cleanUrlForKey.searchParams.delete('api_key');
   const cacheKey = `/tmdb_v3${cleanUrlForKey.pathname}${cleanUrlForKey.search}`;
 
-  const cached = getCacheEntry<T>(cacheKey);
-  if (cached) {
-    if (!cached.fresh && !inflight.has(cacheKey)) {
-      void fetch(url.toString(), { signal: AbortSignal.timeout(6000) })
-        .then(async (r) => {
-          if (r.ok) {
-            const json = (await r.json()) as T;
-            setCached(cacheKey, json, ttl);
-          }
-        })
-        .catch(() => {});
+  if (!bypassCache) {
+    const cached = getCacheEntry<T>(cacheKey);
+    if (cached) {
+      if (!cached.fresh && !inflight.has(cacheKey)) {
+        void fetch(url.toString(), { signal: AbortSignal.timeout(6000) })
+          .then(async (r) => {
+            if (r.ok) {
+              const json = (await r.json()) as T;
+              setCached(cacheKey, json, ttl);
+            }
+          })
+          .catch(() => {});
+      }
+      return cached.value;
     }
-    return cached.value;
   }
 
   const existing = inflight.get(cacheKey);
   if (existing) return existing as Promise<T>;
 
   const p = (async (): Promise<T> => {
-    const resp = await fetch(url.toString(), {
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(7000),
-    });
-    if (!resp.ok) {
-      throw new WatchmodeUpstreamError(`TMDB request failed (${resp.status})`, resp.status === 404 ? 404 : 502);
+    const staleHit = apiCache.get(cacheKey);
+    let lastStatus = 503;
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const resp = await fetch(url.toString(), {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(attempt === 0 ? 5500 : 7500),
+        });
+        if (resp.ok) {
+          const data = (await resp.json()) as T;
+          setCached(cacheKey, data, ttl);
+          return data;
+        }
+        lastStatus = resp.status;
+        if (resp.status === 404) {
+          throw new WatchmodeUpstreamError('TMDB resource not found', 404);
+        }
+        if (resp.status === 429 || resp.status >= 500) {
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 250));
+            continue;
+          }
+        } else {
+          break;
+        }
+      } catch (err) {
+        if (err instanceof WatchmodeUpstreamError && err.statusCode === 404) {
+          throw err;
+        }
+        lastErr = err;
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 200));
+        }
+      }
     }
-    const data = (await resp.json()) as T;
-    setCached(cacheKey, data, ttl);
-    return data;
+    // Never emit 502 when ANY cached copy exists — serve stale data immediately.
+    if (staleHit) {
+      return staleHit.value as T;
+    }
+    const msg = lastErr instanceof Error ? lastErr.message : `TMDB request failed (${lastStatus})`;
+    throw new WatchmodeUpstreamError(msg, lastStatus === 404 ? 404 : 503);
   })().finally(() => {
     inflight.delete(cacheKey);
   });
@@ -557,6 +621,12 @@ export interface WatchmodeTitleSummary {
   runtime?: number;
   number_of_seasons?: number;
   number_of_episodes?: number;
+  status?: string;
+  in_production?: boolean;
+  last_air_date?: string | null;
+  tvdb_id?: number | null;
+  last_episode_to_air?: { season_number: number; episode_number: number; name?: string; air_date?: string } | null;
+  next_episode_to_air?: { season_number: number; episode_number: number; name?: string; air_date?: string } | null;
   networks?: string[];
   trailer?: string | null;
   trailer_thumbnail?: string | null;
@@ -569,9 +639,11 @@ export interface WatchmodeTitleSummary {
     name: string;
     season_number: number;
     episode_count: number;
+    aired_episode_count?: number;
     poster_path: string | null;
     overview?: string;
     air_date?: string;
+    is_special?: boolean;
   }[];
 }
 
@@ -585,6 +657,8 @@ export interface WatchmodeEpisode {
   air_date: string;
   runtime?: number;
   vote_average?: number;
+  episode_type?: string;
+  is_aired?: boolean;
   imdb_id?: string | null;
   sources?: WatchmodeSourceItem[];
 }
@@ -723,13 +797,16 @@ async function enrichTmdbCards(
     .map((r) => {
       const mt: 'movie' | 'tv' = forcedType || (r?.media_type === 'tv' || (!r?.title && r?.first_air_date) ? 'tv' : 'movie');
       const tmdbId = Number(r?.id ?? r?.tmdbId);
-      const title = String(r?.title || r?.name || '').replace(/[\u200e\u200f\ufeff]/g, '').trim();
+      const rawTitle = mt === 'tv' ? (r?.name || r?.title) : (r?.title || r?.name);
+      const rawOrig = mt === 'tv' ? (r?.original_name || r?.original_title || r?.originalTitle) : (r?.original_title || r?.original_name || r?.originalTitle);
+      const title = cleanDisplayTitle(rawTitle, rawOrig);
+      const originalTitle = cleanDisplayTitle(rawOrig, '') !== 'Untitled' ? cleanDisplayTitle(rawOrig, '') : undefined;
       const releaseDate = normalizeDateIso(mt === 'tv' ? (r?.first_air_date ?? r?.releaseDate) : (r?.release_date ?? r?.releaseDate)) || undefined;
       return {
         tmdbId,
         mediaType: mt,
         title,
-        originalTitle: String(r?.original_title || r?.original_name || r?.originalTitle || '').trim() || undefined,
+        originalTitle,
         overview: String(r?.overview || ''),
         releaseDate,
         voteAverage: typeof r?.vote_average === 'number' ? r.vote_average : typeof r?.voteAverage === 'number' ? r.voteAverage : 0,
@@ -737,6 +814,8 @@ async function enrichTmdbCards(
         popularity: typeof r?.popularity === 'number' ? r.popularity : 0,
         hasPoster: r?.hasPoster !== undefined ? Boolean(r.hasPoster) : Boolean(r?.poster_path),
         hasBackdrop: r?.hasBackdrop !== undefined ? Boolean(r.hasBackdrop) : Boolean(r?.backdrop_path),
+        rawPoster: typeof r?.poster_path === 'string' ? r.poster_path : null,
+        rawBackdrop: typeof r?.backdrop_path === 'string' ? r.backdrop_path : null,
       };
     })
     .filter((item) => item.tmdbId > 0 && isAuthenticCinemaEntry(item, allowSearchRelaxed));
@@ -749,31 +828,29 @@ async function enrichTmdbCards(
   }
   const unique = Array.from(uniqueMap.values());
 
-  // Resolve IMDb IDs in parallel for items missing from idLookupCache so Watchmode CDN + Metahub art work for every card
-  const missingImdb = unique.filter((it) => !lookupCachedIdsForTmdb(it.tmdbId, it.mediaType).imdbId).slice(0, resolveMissingImdbLimit);
+  // Warm IMDb IDs purely in the background (non-blocking) so catalog/search responses are instant.
+  const missingImdb = unique.filter((it) => !lookupCachedIdsForTmdb(it.tmdbId, it.mediaType).imdbId).slice(0, Math.min(8, resolveMissingImdbLimit));
   if (missingImdb.length > 0) {
-    await Promise.race([
-      Promise.allSettled(
-        missingImdb.map(async (it) => {
-          const imdb = await fetchTmdbImdbId(it.tmdbId, it.mediaType).catch(() => undefined);
-          if (imdb) {
-            const existing = lookupCachedIdsForTmdb(it.tmdbId, it.mediaType);
-            if (existing.wmId) {
-              rememberIdLinks({ id: existing.wmId, watchmode_id: existing.wmId, imdb_id: imdb, tmdb_id: it.tmdbId, type: it.mediaType });
-            }
-          }
-        })
-      ),
-      new Promise<void>((r) => setTimeout(r, 1400)),
-    ]);
+    for (const it of missingImdb) {
+      void fetchTmdbImdbId(it.tmdbId, it.mediaType).catch(() => undefined);
+    }
   }
 
   return unique.map((item) => {
     const { wmId, imdbId } = lookupCachedIdsForTmdb(item.tmdbId, item.mediaType);
-    const art = buildCatalogArtworkUrl({
+    const posterArt = buildCatalogArtworkUrl({
       imdbId,
-      wmId,
       tmdbId: item.tmdbId,
+      rawPoster: item.rawPoster,
+      rawBackdrop: item.rawBackdrop,
+      preferKind: 'poster',
+    });
+    const backdropArt = buildCatalogArtworkUrl({
+      imdbId,
+      tmdbId: item.tmdbId,
+      rawBackdrop: item.rawBackdrop,
+      rawPoster: item.rawPoster,
+      preferKind: 'backdrop',
     });
 
     return {
@@ -786,8 +863,8 @@ async function enrichTmdbCards(
       original_title: item.originalTitle,
       original_name: item.originalTitle,
       overview: item.overview,
-      poster_path: art,
-      backdrop_path: art,
+      poster_path: posterArt,
+      backdrop_path: backdropArt,
       logo_path: buildTitleLogoProxy(imdbId, item.tmdbId),
       provider_artwork_url: null,
       provider_artwork_source: null,
@@ -1456,9 +1533,21 @@ export async function searchWatchmodeTitles(params: {
     }
   };
 
-  for (const res of responses) {
-    collectRows(res?.results);
-  }
+  responses.forEach((res, idx) => {
+    const forcedMt: 'movie' | 'tv' | undefined =
+      page === 1 && targetYear && typeKind === 'all'
+        ? idx === 2
+          ? 'movie'
+          : idx === 3
+            ? 'tv'
+            : undefined
+        : typeKind === 'movie'
+          ? 'movie'
+          : typeKind === 'tv'
+            ? 'tv'
+            : undefined;
+    collectRows(res?.results, forcedMt);
+  });
 
   // Check if query matches a person (actor/director) strongly or if title results are sparse on page 1
   const personCreditScoreByKey = new Map<string, number>();
@@ -1747,9 +1836,15 @@ async function resolveTmdbTarget(
   const num = Number(raw);
 
   // If this numeric ID is explicitly a known Watchmode-only ID (e.g. from older saved bookmark)
+  // Never let a mismatched Watchmode entry override an explicit movie/tv hintType (TMDB IDs collide across movie & TV).
   const wmHit = idLookupCache.get(`wm:${num}`);
-  if (wmHit?.tmdbId && !idLookupCache.has(`tmdb:movie:${num}`) && !idLookupCache.has(`tmdb:tv:${num}`)) {
-    const mt = wmHit.mediaType || hintType || 'movie';
+  if (
+    wmHit?.tmdbId &&
+    (!hintType || !wmHit.mediaType || wmHit.mediaType === hintType) &&
+    !idLookupCache.has(`tmdb:${hintType || 'movie'}:${num}`) &&
+    !idLookupCache.has(`tmdb:${hintType || 'tv'}:${num}`)
+  ) {
+    const mt = hintType || wmHit.mediaType || 'movie';
     return { tmdbId: wmHit.tmdbId, mediaType: mt, wmId: num, imdbId: wmHit.imdbId || undefined };
   }
 
@@ -1806,7 +1901,8 @@ export async function getWatchmodeTitleDetails(
   hintType?: 'movie' | 'tv',
   includeSources = true,
   regions = 'US',
-  directWmId?: string | number | null
+  directWmId?: string | number | null,
+  bypassCache = false
 ): Promise<WatchmodeTitleSummary | null> {
   const resolved = await resolveTmdbTarget(idOrExternal, hintType);
   if (!resolved) return null;
@@ -1818,10 +1914,11 @@ export async function getWatchmodeTitleDetails(
     mediaType === 'movie'
       ? 'external_ids,release_dates,videos,watch/providers'
       : 'external_ids,content_ratings,videos,watch/providers';
+  const detailTtl = mediaType === 'tv' ? TTL.TV_DETAILS : TTL.DETAILS;
 
   let d: any = null;
   try {
-    d = await tmdbFetch<any>(`/${mediaType}/${tmdbId}`, { append_to_response: append }, TTL.DETAILS);
+    d = await tmdbFetch<any>(`/${mediaType}/${tmdbId}`, { append_to_response: append }, detailTtl, bypassCache);
   } catch (err: any) {
     // If hintType defaulted to movie for a TV ID, try the opposite type
     if (!hintType && err instanceof WatchmodeUpstreamError && err.statusCode === 404) {
@@ -1831,7 +1928,7 @@ export async function getWatchmodeTitleDetails(
           ? 'external_ids,release_dates,videos,watch/providers'
           : 'external_ids,content_ratings,videos,watch/providers';
       try {
-        d = await tmdbFetch<any>(`/${altType}/${tmdbId}`, { append_to_response: altAppend }, TTL.DETAILS);
+        d = await tmdbFetch<any>(`/${altType}/${tmdbId}`, { append_to_response: altAppend }, altType === 'tv' ? TTL.TV_DETAILS : TTL.DETAILS, bypassCache);
         mediaType = altType;
       } catch {
         return null;
@@ -1847,8 +1944,11 @@ export async function getWatchmodeTitleDetails(
 
   const rawImdb = d?.imdb_id || d?.external_ids?.imdb_id;
   const imdbId = rawImdb && /^tt\d{4,12}$/i.test(String(rawImdb)) ? String(rawImdb).toLowerCase() : resolved.imdbId;
+  const tvdbId = Number.isFinite(Number(d?.external_ids?.tvdb_id)) && Number(d?.external_ids?.tvdb_id) > 0
+    ? Number(d.external_ids.tvdb_id)
+    : null;
 
-  // Keep locally cached Watchmode ID solely for cdn.watchmode.com image fallbacks
+  // Keep legacy ID mapping solely for internal route compatibility (all data & art come from TMDB)
   const wmId = Number(directWmId) || resolved.wmId || lookupCachedIdsForTmdb(tmdbId, mediaType).wmId || 0;
   if (wmId) {
     rememberIdLinks({ id: wmId, watchmode_id: wmId, imdb_id: imdbId, tmdb_id: tmdbId, type: mediaType });
@@ -1859,10 +1959,19 @@ export async function getWatchmodeTitleDetails(
     ? formatTmdbWatchProvidersToSources(d?.['watch/providers'], cleanRegion, sourceLogoMap)
     : [];
 
+  const posterArt = buildCatalogArtworkUrl({
+    imdbId,
+    tmdbId,
+    rawPoster: d.poster_path,
+    rawBackdrop: d.backdrop_path,
+    preferKind: 'poster',
+  });
   const art = buildCatalogArtworkUrl({
     imdbId,
-    wmId,
     tmdbId,
+    rawBackdrop: d.backdrop_path,
+    rawPoster: d.poster_path,
+    preferKind: 'backdrop',
   });
 
   const relDates = mediaType === 'movie' ? extractTmdbReleaseTimeline(d) : { theatrical: null, digital: null };
@@ -1873,22 +1982,76 @@ export async function getWatchmodeTitleDetails(
     : null;
   const trailerUrl = trailerObj?.key ? `https://www.youtube.com/watch?v=${trailerObj.key}` : null;
 
+  const todayIso = getTodayIso();
+  const lastEp = d?.last_episode_to_air && typeof d.last_episode_to_air.season_number === 'number'
+    ? {
+        season_number: Number(d.last_episode_to_air.season_number),
+        episode_number: Number(d.last_episode_to_air.episode_number || 0),
+        name: d.last_episode_to_air.name ? cleanDisplayTitle(d.last_episode_to_air.name) : undefined,
+        air_date: normalizeDateIso(d.last_episode_to_air.air_date) || undefined,
+      }
+    : null;
+  const nextEp = d?.next_episode_to_air && typeof d.next_episode_to_air.season_number === 'number'
+    ? {
+        season_number: Number(d.next_episode_to_air.season_number),
+        episode_number: Number(d.next_episode_to_air.episode_number || 0),
+        name: d.next_episode_to_air.name ? cleanDisplayTitle(d.next_episode_to_air.name) : undefined,
+        air_date: normalizeDateIso(d.next_episode_to_air.air_date) || undefined,
+      }
+    : null;
+
   const seasons =
     mediaType === 'tv' && Array.isArray(d?.seasons)
       ? d.seasons
-          .filter((s: any) => typeof s?.season_number === 'number' && s.season_number >= 0)
-          .map((s: any) => ({
-            id: Number(s.id || s.season_number),
-            name: String(s.name || `Season ${s.season_number}`),
-            season_number: Number(s.season_number),
-            episode_count: Number(s.episode_count || 0),
-            poster_path: s.poster_path
-              ? buildWatchmodeArtworkProxy(`https://image.tmdb.org/t/p/w342${s.poster_path}`)
-              : art,
-            overview: String(s.overview || ''),
-            air_date: normalizeDateIso(s.air_date) || '',
-          }))
+          .filter((s: any) => typeof s?.season_number === 'number' && s.season_number >= 0 && Number(s?.episode_count || 0) > 0)
+          .map((s: any) => {
+            const sNum = Number(s.season_number);
+            const epCount = Number(s.episode_count || 0);
+            const airIso = normalizeDateIso(s.air_date) || '';
+            // Estimate aired count accurately for the currently airing season using last_episode_to_air
+            let airedCount: number | undefined;
+            if (lastEp && sNum === lastEp.season_number && lastEp.episode_number > 0) {
+              airedCount = Math.min(epCount, lastEp.episode_number);
+            } else if (lastEp && sNum > 0 && sNum < lastEp.season_number) {
+              airedCount = epCount;
+            } else if (airIso && airIso > todayIso) {
+              airedCount = 0;
+            } else if (airIso && airIso <= todayIso) {
+              airedCount = epCount;
+            }
+            return {
+              id: Number(s.id || sNum),
+              name: cleanDisplayTitle(s.name, sNum === 0 ? 'Specials' : `Season ${sNum}`),
+              season_number: sNum,
+              episode_count: epCount,
+              aired_episode_count: airedCount,
+              poster_path: s.poster_path
+                ? buildWatchmodeArtworkProxy(`https://image.tmdb.org/t/p/w342${s.poster_path}`)
+                : art,
+              overview: String(s.overview || ''),
+              air_date: airIso,
+              is_special: sNum === 0,
+            };
+          })
           .sort((a: any, b: any) => a.season_number - b.season_number)
+      : undefined;
+
+  const regularSeasons = seasons ? seasons.filter((s: any) => !s.is_special) : [];
+  const accurateSeasonCount =
+    mediaType === 'tv'
+      ? regularSeasons.length > 0
+        ? regularSeasons.length
+        : typeof d.number_of_seasons === 'number'
+          ? d.number_of_seasons
+          : undefined
+      : undefined;
+  const accurateEpisodeCount =
+    mediaType === 'tv'
+      ? regularSeasons.length > 0
+        ? regularSeasons.reduce((sum: number, s: any) => sum + (s.episode_count || 0), 0)
+        : typeof d.number_of_episodes === 'number'
+          ? d.number_of_episodes
+          : undefined
       : undefined;
 
   const runtimeVal =
@@ -1896,24 +2059,30 @@ export async function getWatchmodeTitleDetails(
       ? typeof d.runtime === 'number' && d.runtime > 0
         ? d.runtime
         : undefined
-      : Array.isArray(d.episode_run_time) && typeof d.episode_run_time[0] === 'number'
+      : Array.isArray(d.episode_run_time) && typeof d.episode_run_time[0] === 'number' && d.episode_run_time[0] > 0
         ? d.episode_run_time[0]
         : undefined;
 
-  const titleStr = String(d.title || d.name || d.original_title || d.original_name || 'Untitled').replace(/[\u200e\u200f\ufeff]/g, '').trim();
+  const titleStr = mediaType === 'tv'
+    ? cleanDisplayTitle(d.name || d.title, d.original_name || d.original_title)
+    : cleanDisplayTitle(d.title || d.name, d.original_title || d.original_name);
+  const origStr = mediaType === 'tv'
+    ? cleanDisplayTitle(d.original_name || d.original_title, '')
+    : cleanDisplayTitle(d.original_title || d.original_name, '');
 
   return {
     id: String(tmdbId),
     watchmode_id: wmId,
     imdb_id: imdbId,
     tmdb_id: tmdbId,
+    tvdb_id: tvdbId,
     title: titleStr,
     name: titleStr,
-    original_title: d.original_title || d.original_name || undefined,
-    original_name: d.original_name || d.original_title || undefined,
-    tagline: d.tagline ? String(d.tagline) : undefined,
+    original_title: origStr !== 'Untitled' ? origStr : undefined,
+    original_name: origStr !== 'Untitled' ? origStr : undefined,
+    tagline: d.tagline ? String(d.tagline).trim() : undefined,
     overview: String(d.overview || ''),
-    poster_path: art,
+    poster_path: posterArt,
     backdrop_path: art,
     logo_path: buildTitleLogoProxy(imdbId, tmdbId),
     provider_artwork_url: null,
@@ -1921,6 +2090,7 @@ export async function getWatchmodeTitleDetails(
     media_type: mediaType,
     release_date: mediaType === 'movie' ? releaseIso : undefined,
     first_air_date: mediaType === 'tv' ? releaseIso : undefined,
+    last_air_date: mediaType === 'tv' ? normalizeDateIso(d.last_air_date) || null : null,
     digital_release_date: relDates.digital,
     theatrical_release_date: relDates.theatrical,
     end_year: mediaType === 'tv' && d.last_air_date ? Number(String(d.last_air_date).slice(0, 4)) || null : null,
@@ -1931,8 +2101,12 @@ export async function getWatchmodeTitleDetails(
     content_rating: extractUsContentRating(d, mediaType),
     genres: Array.isArray(d.genres) ? d.genres.map((g: any) => ({ id: Number(g.id), name: String(g.name) })) : [],
     runtime: runtimeVal,
-    number_of_seasons: mediaType === 'tv' ? (typeof d.number_of_seasons === 'number' ? d.number_of_seasons : seasons?.filter((s: any) => s.season_number > 0).length) : undefined,
-    number_of_episodes: mediaType === 'tv' ? (typeof d.number_of_episodes === 'number' ? d.number_of_episodes : undefined) : undefined,
+    status: d.status ? String(d.status) : undefined,
+    in_production: mediaType === 'tv' ? Boolean(d.in_production) : undefined,
+    last_episode_to_air: lastEp,
+    next_episode_to_air: nextEp,
+    number_of_seasons: accurateSeasonCount,
+    number_of_episodes: accurateEpisodeCount,
     networks: Array.isArray(d.networks) ? d.networks.map((n: any) => String(n.name)) : undefined,
     trailer: trailerUrl,
     trailer_thumbnail: null,
@@ -1955,9 +2129,10 @@ export async function getWatchmodeTitleSources(
 export async function getWatchmodeTitleSeasons(
   idOrExternal: string | number,
   _hintType: 'movie' | 'tv' = 'tv',
-  directWmId?: string | number | null
+  directWmId?: string | number | null,
+  bypassCache = false
 ): Promise<NonNullable<WatchmodeTitleSummary['seasons']>> {
-  const details = await getWatchmodeTitleDetails(idOrExternal, 'tv', false, 'US', directWmId);
+  const details = await getWatchmodeTitleDetails(idOrExternal, 'tv', false, 'US', directWmId, bypassCache);
   return details?.seasons || [];
 }
 
@@ -1965,35 +2140,96 @@ export async function getWatchmodeTitleEpisodes(
   idOrExternal: string | number,
   seasonNumber?: number,
   _hintType: 'movie' | 'tv' = 'tv',
-  directWmId?: string | number | null
+  directWmId?: string | number | null,
+  bypassCache = false
 ): Promise<WatchmodeEpisode[]> {
   const resolved = await resolveTmdbTarget(idOrExternal, 'tv');
   if (!resolved) return [];
-  const sNum = typeof seasonNumber === 'number' && Number.isFinite(seasonNumber) ? seasonNumber : 1;
+
+  // Determine accurate show metadata (imdb_id, in_production/airing status, first valid regular season)
+  const details = await getWatchmodeTitleDetails(resolved.tmdbId, 'tv', false, 'US', directWmId, false).catch(() => null);
+  const regularSeasons = (details?.seasons || []).filter((s) => !s.is_special && s.episode_count > 0);
+  const sNum =
+    typeof seasonNumber === 'number' && Number.isFinite(seasonNumber) && seasonNumber >= 0
+      ? seasonNumber
+      : regularSeasons[0]?.season_number ?? 1;
+
+  const todayIso = getTodayIso();
+  const isActivelyAiring = Boolean(
+    details?.in_production ||
+      details?.next_episode_to_air ||
+      details?.last_episode_to_air?.season_number === sNum
+  );
+  const epTtl = isActivelyAiring ? TTL.EPISODES_AIRING : TTL.EPISODES;
+  const fallbackImdb = details?.imdb_id || resolved.imdbId || null;
 
   try {
-    const raw = await tmdbFetch<{ episodes?: any[] }>(`/tv/${resolved.tmdbId}/season/${sNum}`, {}, TTL.EPISODES);
-    const episodes = Array.isArray(raw?.episodes) ? raw.episodes : [];
+    let raw: { episodes?: any[]; external_ids?: { imdb_id?: string | null } };
+    try {
+      raw = await tmdbFetch<{ episodes?: any[]; external_ids?: { imdb_id?: string | null } }>(
+        `/tv/${resolved.tmdbId}/season/${sNum}`,
+        { append_to_response: 'external_ids' },
+        epTtl,
+        bypassCache
+      );
+    } catch {
+      raw = await tmdbFetch<{ episodes?: any[] }>(
+        `/tv/${resolved.tmdbId}/season/${sNum}`,
+        {},
+        epTtl,
+        bypassCache
+      );
+    }
+
+    const seasonImdb =
+      raw?.external_ids?.imdb_id && /^tt\d{4,12}$/i.test(String(raw.external_ids.imdb_id))
+        ? String(raw.external_ids.imdb_id).toLowerCase()
+        : fallbackImdb;
+    const rawEpisodes = Array.isArray(raw?.episodes) ? raw.episodes : [];
     const wmId = Number(directWmId) || resolved.wmId || 0;
-    return episodes
-      .map((ep) => {
-        const stillProxy = ep?.still_path
-          ? buildWatchmodeArtworkProxy(`https://image.tmdb.org/t/p/w500${ep.still_path}`)
-          : buildCatalogArtworkUrl({ imdbId: resolved.imdbId, wmId, tmdbId: resolved.tmdbId });
-        return {
-          id: ep?.id || `${resolved.tmdbId}-s${ep?.season_number}e${ep?.episode_number}`,
-          name: String(ep?.name || `Episode ${ep?.episode_number || 1}`),
-          overview: String(ep?.overview || ''),
-          episode_number: Number(ep?.episode_number || 1),
-          season_number: Number(ep?.season_number ?? sNum),
-          still_path: stillProxy,
-          air_date: normalizeDateIso(ep?.air_date) || '',
-          runtime: typeof ep?.runtime === 'number' && ep.runtime > 0 ? ep.runtime : undefined,
-          vote_average: typeof ep?.vote_average === 'number' ? ep.vote_average : undefined,
-          imdb_id: null,
-        };
-      })
-      .sort((a, b) => a.season_number - b.season_number || a.episode_number - b.episode_number);
+
+    // Validate strictly against target season_number & deduplicate by season:episode, preferring richer record
+    const byKey = new Map<string, WatchmodeEpisode>();
+    for (const ep of rawEpisodes) {
+      const epNum = Number(ep?.episode_number);
+      const epSeason = Number(ep?.season_number ?? sNum);
+      if (!Number.isInteger(epNum) || epNum < 1) continue;
+      if (epSeason !== sNum) continue;
+
+      const airIso = normalizeDateIso(ep?.air_date) || '';
+      const isAired = airIso ? airIso <= todayIso : false;
+      const stillProxy = ep?.still_path
+        ? buildWatchmodeArtworkProxy(`https://image.tmdb.org/t/p/w500${ep.still_path}`)
+        : buildCatalogArtworkUrl({ imdbId: seasonImdb, wmId, tmdbId: resolved.tmdbId });
+      const epTitle = cleanDisplayTitle(ep?.name, `Episode ${epNum}`);
+      const candidate: WatchmodeEpisode = {
+        id: ep?.id || `${resolved.tmdbId}-s${epSeason}e${epNum}`,
+        name: epTitle,
+        overview: String(ep?.overview || '').trim(),
+        episode_number: epNum,
+        season_number: epSeason,
+        still_path: stillProxy,
+        air_date: airIso,
+        runtime: typeof ep?.runtime === 'number' && ep.runtime > 0 ? ep.runtime : undefined,
+        vote_average: typeof ep?.vote_average === 'number' ? ep.vote_average : undefined,
+        episode_type: ep?.episode_type ? String(ep.episode_type) : undefined,
+        is_aired: isAired,
+        imdb_id: seasonImdb,
+      };
+      const key = `${epSeason}:${epNum}`;
+      const existing = byKey.get(key);
+      if (!existing) {
+        byKey.set(key, candidate);
+      } else {
+        const existingScore = (existing.overview ? 2 : 0) + (existing.runtime ? 1 : 0) + (existing.air_date ? 1 : 0);
+        const candScore = (candidate.overview ? 2 : 0) + (candidate.runtime ? 1 : 0) + (candidate.air_date ? 1 : 0);
+        if (candScore > existingScore) byKey.set(key, candidate);
+      }
+    }
+
+    return Array.from(byKey.values()).sort(
+      (a, b) => a.season_number - b.season_number || a.episode_number - b.episode_number
+    );
   } catch {
     return [];
   }

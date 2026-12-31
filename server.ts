@@ -3431,7 +3431,8 @@ const handleCatalogError = (res: express.Response, err: any) => {
     return;
   }
   if (err instanceof WatchmodeUpstreamError) {
-    res.status(err.statusCode).json({ error: err.message, code: 'TMDB_UPSTREAM_ERROR' });
+    const code = err.statusCode === 404 ? 404 : 503;
+    res.status(code).json({ error: err.message, code: 'TMDB_UPSTREAM_ERROR' });
     return;
   }
   res.status(500).json({ error: err?.message || 'TMDB request failed' });
@@ -3538,7 +3539,8 @@ app.get(['/api/tmdb/details/:id', '/api/watchmode/details/:id'], async (req, res
     const includeSources = queryStr(req.query.include_sources) !== '0';
     const regions = queryStr(req.query.regions) || 'US';
     const wmId = parseWmId(queryStr(req.query.wm_id));
-    const data = await getWatchmodeTitleDetails(id, hintType, includeSources, regions, wmId);
+    const bypassCache = queryStr(req.query.refresh) === '1';
+    const data = await getWatchmodeTitleDetails(id, hintType, includeSources, regions, wmId, bypassCache);
     if (!data) {
       res.status(404).json({ error: 'Title not found' });
       return;
@@ -3576,8 +3578,9 @@ app.get(['/api/tmdb/title/:id/seasons', '/api/watchmode/title/:id/seasons'], asy
       return;
     }
     const wmId = parseWmId(queryStr(req.query.wm_id));
-    const seasons = await getWatchmodeTitleSeasons(id, parseHintType(queryStr(req.query.type)) || 'tv', wmId);
-    res.setHeader('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
+    const bypassCache = queryStr(req.query.refresh) === '1';
+    const seasons = await getWatchmodeTitleSeasons(id, parseHintType(queryStr(req.query.type)) || 'tv', wmId, bypassCache);
+    res.setHeader('Cache-Control', bypassCache ? 'no-store' : 'public, max-age=120, stale-while-revalidate=300');
     res.json({ seasons });
   } catch (err: any) {
     handleCatalogError(res, err);
@@ -3594,8 +3597,9 @@ app.get(['/api/tmdb/title/:id/episodes', '/api/watchmode/title/:id/episodes'], a
     const seasonRaw = queryStr(req.query.season) || queryStr(req.query.s);
     const seasonNum = seasonRaw && /^\d{1,4}$/.test(seasonRaw) ? Number(seasonRaw) : undefined;
     const wmId = parseWmId(queryStr(req.query.wm_id));
-    const episodes = await getWatchmodeTitleEpisodes(id, seasonNum, parseHintType(queryStr(req.query.type)) || 'tv', wmId);
-    res.setHeader('Cache-Control', 'public, max-age=600, stale-while-revalidate=3600');
+    const bypassCache = queryStr(req.query.refresh) === '1';
+    const episodes = await getWatchmodeTitleEpisodes(id, seasonNum, parseHintType(queryStr(req.query.type)) || 'tv', wmId, bypassCache);
+    res.setHeader('Cache-Control', bypassCache ? 'no-store' : 'public, max-age=120, stale-while-revalidate=300');
     res.json({ episodes });
   } catch (err: any) {
     handleCatalogError(res, err);
@@ -3714,7 +3718,7 @@ const fetchSafeArtworkBuffer = async (
     });
 
     if (!upstream.ok) {
-      return { ok: false, status: upstream.status === 404 || upstream.status === 403 ? 404 : 502 };
+      return { ok: false, status: upstream.status === 404 || upstream.status === 403 ? 404 : 503 };
     }
 
     try {
@@ -3731,7 +3735,7 @@ const fetchSafeArtworkBuffer = async (
 
     const buf = Buffer.from(await upstream.arrayBuffer());
     if (buf.byteLength === 0 || buf.byteLength > 10 * 1024 * 1024) {
-      return { ok: false, status: 502 };
+      return { ok: false, status: 503 };
     }
 
     const mime = detectImageMime(buf, upstream.headers.get('content-type') || '');
@@ -3741,7 +3745,7 @@ const fetchSafeArtworkBuffer = async (
 
     return { ok: true, mime, buf };
   } catch {
-    return { ok: false, status: 502 };
+    return { ok: false, status: 503 };
   }
 };
 
@@ -3804,17 +3808,8 @@ app.get('/api/watchmode/artwork', async (req, res) => {
     res.sendFile(localHaBackdrop);
     return;
   }
-  const isLegacyBakedOrTmdb = /(?:image\.tmdb\.org|disney\.images\.edge\.bamgrid\.com|prod-ripcut-delivery\.disney-plus\.net)/i.test(rawUrl);
-
-  let effectivePrimary = rawUrl;
-  if (isLegacyBakedOrTmdb && Number.isFinite(wmParam) && wmParam > 0) {
-    const cleanReplacement = getCachedWatchmodeArtworkUrl(wmParam, kindParam);
-    if (cleanReplacement) {
-      effectivePrimary = cleanReplacement;
-    } else if (fallbackUrl) {
-      effectivePrimary = fallbackUrl;
-    }
-  }
+  // Serve TMDB images directly through the artwork proxy without Watchmode rewriting.
+  const effectivePrimary = rawUrl;
 
   const artCacheKey = `${effectivePrimary}|${fallbackUrl}|${wmParam || ''}|${kindParam}`;
   const memHit = getCachedArtworkBuf(artCacheKey);
@@ -3899,6 +3894,225 @@ app.get('/api/watchmode/artwork', async (req, res) => {
   res.send(result.buf);
 });
 
+type TmdbImageEntry = {
+  file_path?: string;
+  iso_639_1?: string | null;
+  vote_average?: number;
+  vote_count?: number;
+  width?: number;
+};
+type TmdbImagesPayload = {
+  posters?: TmdbImageEntry[];
+  backdrops?: TmdbImageEntry[];
+  logos?: TmdbImageEntry[];
+};
+
+const TMDB_IMAGES_META_CACHE = new Map<string, { data: TmdbImagesPayload | null; at: number }>();
+const TMDB_IMAGES_META_TTL_MS = 6 * 60 * 60 * 1000;
+const TMDB_IMAGES_MISS_TTL_MS = 10 * 60 * 1000;
+const TMDB_IMAGES_INFLIGHT = new Map<string, Promise<TmdbImagesPayload | null>>();
+
+async function getTmdbImagesMeta(mediaType: 'movie' | 'tv', tmdbId: string): Promise<TmdbImagesPayload | null> {
+  if (!/^\d+$/.test(tmdbId)) return null;
+  const cacheKey = `${mediaType}:${tmdbId}`;
+  const cached = TMDB_IMAGES_META_CACHE.get(cacheKey);
+  if (cached) {
+    const ttl = cached.data ? TMDB_IMAGES_META_TTL_MS : TMDB_IMAGES_MISS_TTL_MS;
+    if (Date.now() - cached.at < ttl) return cached.data;
+  }
+  const existing = TMDB_IMAGES_INFLIGHT.get(cacheKey);
+  if (existing) return existing;
+
+  const tmdbKey = (process.env.TMDB_API_KEY || 'e378bd904d6b4952f9261f8f27882a9c').trim();
+  if (!tmdbKey) return null;
+
+  const task = (async () => {
+    try {
+      const imgRes = await fetch(
+        `https://api.themoviedb.org/3/${mediaType}/${tmdbId}/images?api_key=${encodeURIComponent(tmdbKey)}`,
+        { signal: AbortSignal.timeout(4500) }
+      );
+      if (!imgRes.ok) {
+        TMDB_IMAGES_META_CACHE.set(cacheKey, { data: null, at: Date.now() });
+        return null;
+      }
+      const data = (await imgRes.json()) as TmdbImagesPayload;
+      if (TMDB_IMAGES_META_CACHE.size > 1500) {
+        const oldestKey = TMDB_IMAGES_META_CACHE.keys().next().value;
+        if (oldestKey) TMDB_IMAGES_META_CACHE.delete(oldestKey);
+      }
+      TMDB_IMAGES_META_CACHE.set(cacheKey, { data, at: Date.now() });
+      return data;
+    } catch {
+      return null;
+    }
+  })().finally(() => {
+    TMDB_IMAGES_INFLIGHT.delete(cacheKey);
+  });
+
+  TMDB_IMAGES_INFLIGHT.set(cacheKey, task);
+  return task;
+}
+
+function unwrapArtworkFallbackUrl(rawFb: string): string {
+  const s = rawFb.trim();
+  if (!s) return '';
+  if (s.startsWith('/api/watchmode/artwork')) {
+    try {
+      const parsed = new URL(s, 'http://localhost');
+      const inner = parsed.searchParams.get('u');
+      if (inner && /^https?:\/\//i.test(inner)) return inner;
+    } catch {}
+    return '';
+  }
+  return /^https?:\/\//i.test(s) ? s : '';
+}
+
+app.get('/api/tmdb/textless', async (req, res) => {
+  const rawTmdb = queryStr(req.query.tmdb).trim();
+  const rawType: 'tv' | 'movie' = queryStr(req.query.type).trim().toLowerCase() === 'tv' ? 'tv' : 'movie';
+  const rawKind: 'backdrop' | 'poster' = queryStr(req.query.kind).trim().toLowerCase() === 'backdrop' ? 'backdrop' : 'poster';
+  const fallbackUrl = unwrapArtworkFallbackUrl(queryStr(req.query.fb));
+  const rawFallbackParam = queryStr(req.query.fb).trim();
+
+  if (!/^\d+$/.test(rawTmdb)) {
+    if (fallbackUrl) {
+      res.redirect(302, `/api/watchmode/artwork?u=${encodeURIComponent(fallbackUrl)}`);
+      return;
+    }
+    res.status(400).end();
+    return;
+  }
+
+  const cacheKey = `textless:v2:${rawType}:${rawTmdb}:${rawKind}`;
+  const memHit = getCachedArtworkBuf(cacheKey);
+  if (memHit) {
+    res.setHeader('Content-Type', memHit.mime);
+    res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.send(memHit.buf);
+    return;
+  }
+
+  let task = ARTWORK_INFLIGHT.get(cacheKey);
+  if (!task) {
+    task = (async () => {
+      const tryOrder: Array<'tv' | 'movie'> = rawType === 'tv' ? ['tv', 'movie'] : ['movie', 'tv'];
+      let chosenPath: string | null = null;
+      let chosenFromNull = false;
+      let chosenIsBackdrop = rawKind === 'backdrop';
+      let firstNonNullPath: string | null = null;
+
+      const rankImages = (imgs: TmdbImageEntry[], preferRating: boolean) =>
+        [...imgs].sort((a, b) => {
+          if (preferRating) {
+            const vAvg = (b.vote_average || 0) - (a.vote_average || 0);
+            if (Math.abs(vAvg) >= 0.5 && ((b.vote_count || 0) > 0 || (a.vote_count || 0) > 0)) {
+              return vAvg;
+            }
+          }
+          const vCount = (b.vote_count || 0) - (a.vote_count || 0);
+          if (vCount !== 0) return vCount;
+          const vAvg = (b.vote_average || 0) - (a.vote_average || 0);
+          if (vAvg !== 0) return vAvg;
+          return (b.width || 0) - (a.width || 0);
+        });
+
+      for (const mType of tryOrder) {
+        const meta = await getTmdbImagesMeta(mType, rawTmdb);
+        if (!meta) continue;
+        const primaryList = (rawKind === 'backdrop' ? meta.backdrops : meta.posters) || [];
+        const validPrimary = primaryList.filter((img) => typeof img?.file_path === 'string' && img.file_path.startsWith('/'));
+
+        // Priority 1: strictly textless (iso_639_1 === null) image of the requested kind
+        const textlessPrimary = validPrimary.filter((img) => !img.iso_639_1);
+        if (textlessPrimary.length > 0) {
+          const best = rankImages(textlessPrimary, rawKind === 'backdrop')[0]?.file_path;
+          if (best) {
+            chosenPath = best;
+            chosenFromNull = true;
+            chosenIsBackdrop = rawKind === 'backdrop';
+            break;
+          }
+        }
+
+        // Priority 2: when requesting a poster and TMDB has ZERO textless posters,
+        // use a clean textless TMDB backdrop so the poster image NEVER has a duplicate baked-in title!
+        if (rawKind === 'poster') {
+          const backdropList = meta.backdrops || [];
+          const textlessBackdrops = backdropList.filter(
+            (img) => typeof img?.file_path === 'string' && img.file_path.startsWith('/') && !img.iso_639_1
+          );
+          if (textlessBackdrops.length > 0) {
+            const bestBg = rankImages(textlessBackdrops, true)[0]?.file_path;
+            if (bestBg) {
+              chosenPath = bestBg;
+              chosenFromNull = true;
+              chosenIsBackdrop = true;
+              break;
+            }
+          }
+        }
+
+        if (!firstNonNullPath && validPrimary.length > 0) {
+          firstNonNullPath = rankImages(validPrimary, false)[0]?.file_path || null;
+        }
+      }
+
+      if (!chosenPath && firstNonNullPath) {
+        chosenPath = firstNonNullPath;
+        chosenFromNull = false;
+        chosenIsBackdrop = rawKind === 'backdrop';
+      }
+
+      if (chosenPath && (chosenFromNull || !fallbackUrl)) {
+        const size = chosenIsBackdrop ? 'w1280' : 'w780';
+        const tmdbUrl = `https://image.tmdb.org/t/p/${size}${chosenPath}`;
+        const hit = await fetchSafeArtworkBuffer(tmdbUrl);
+        if (hit.ok) {
+          setCachedArtworkBuf(cacheKey, hit.mime, hit.buf);
+          return hit;
+        }
+      }
+
+      if (fallbackUrl) {
+        const fbHit = await fetchSafeArtworkBuffer(fallbackUrl);
+        if (fbHit.ok) {
+          setCachedArtworkBuf(cacheKey, fbHit.mime, fbHit.buf);
+          return fbHit;
+        }
+      }
+
+      // Secondary fallback: if primary was non-null TMDB path and fb wasn't available/failed
+      if (chosenPath && !chosenFromNull) {
+        const size = chosenIsBackdrop ? 'w1280' : 'w780';
+        const tmdbUrl = `https://image.tmdb.org/t/p/${size}${chosenPath}`;
+        const hit = await fetchSafeArtworkBuffer(tmdbUrl);
+        if (hit.ok) {
+          setCachedArtworkBuf(cacheKey, hit.mime, hit.buf);
+          return hit;
+        }
+      }
+
+      return { ok: false as const, status: rawFallbackParam ? 503 : 404 };
+    })().finally(() => {
+      ARTWORK_INFLIGHT.delete(cacheKey);
+    });
+    ARTWORK_INFLIGHT.set(cacheKey, task);
+  }
+
+  const result = await task;
+  if (!result.ok) {
+    res.status(result.status).end();
+    return;
+  }
+
+  res.setHeader('Content-Type', result.mime);
+  res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  res.send(result.buf);
+});
+
 app.get('/api/watchmode/logo', async (req, res) => {
   const rawImdb = queryStr(req.query.imdb).trim().toLowerCase();
   const rawTmdb = queryStr(req.query.tmdb).trim();
@@ -3920,6 +4134,89 @@ app.get('/api/watchmode/logo', async (req, res) => {
     task = (async () => {
       let imdbId: string | null = /^tt\d{4,12}$/i.test(rawImdb) ? rawImdb : null;
       const cmOrder: Array<'series' | 'movie'> = rawType === 'tv' ? ['series', 'movie'] : ['movie', 'series'];
+
+      // 0. Official TMDB transparent title logo (shared metadata cache with /api/tmdb/textless)
+      if (/^\d+$/.test(rawTmdb)) {
+        for (const t of cmOrder) {
+          const mediaType: 'tv' | 'movie' = t === 'series' ? 'tv' : 'movie';
+          const imgData = await getTmdbImagesMeta(mediaType, rawTmdb);
+          if (!imgData) continue;
+          const logos = Array.isArray(imgData?.logos)
+            ? imgData.logos.filter((l) => typeof l?.file_path === 'string' && l.file_path.startsWith('/'))
+            : [];
+          if (logos.length === 0) continue;
+          // Prefer English PNG logos, then language-neutral, ranked by vote count & width
+          logos.sort((a, b) => {
+            const aEn = a.iso_639_1 === 'en' ? 2 : a.iso_639_1 === null ? 1 : 0;
+            const bEn = b.iso_639_1 === 'en' ? 2 : b.iso_639_1 === null ? 1 : 0;
+            if (aEn !== bEn) return bEn - aEn;
+            const aPng = a.file_path?.endsWith('.png') ? 1 : 0;
+            const bPng = b.file_path?.endsWith('.png') ? 1 : 0;
+            if (aPng !== bPng) return bPng - aPng;
+            const vDiff = (b.vote_count || 0) - (a.vote_count || 0);
+            if (vDiff !== 0) return vDiff;
+            return (b.width || 0) - (a.width || 0);
+          });
+          const bestPath = logos[0]?.file_path;
+          if (bestPath) {
+            const tmdbLogoUrl = `https://image.tmdb.org/t/p/w500${bestPath}`;
+            const hit = await fetchSafeArtworkBuffer(tmdbLogoUrl);
+            if (hit.ok) {
+              setCachedArtworkBuf(logoKey, hit.mime, hit.buf);
+              return hit;
+            }
+          }
+        }
+      }
+
+      // 0b. If rawTmdb had no logo or was missing, look up the exact TMDB title via /search to grab its official logo
+      const tmdbKey = (process.env.TMDB_API_KEY || 'e378bd904d6b4952f9261f8f27882a9c').trim();
+      if (rawTitle.length >= 2 && tmdbKey) {
+        const cleanQuery = rawTitle.replace(/\s*\(\d{4}\)\s*$/, '').trim();
+        const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+        const qNorm = norm(cleanQuery);
+        for (const t of cmOrder) {
+          const mediaType: 'tv' | 'movie' = t === 'series' ? 'tv' : 'movie';
+          try {
+            const sRes = await fetch(
+              `https://api.themoviedb.org/3/search/${mediaType}?api_key=${encodeURIComponent(tmdbKey)}&query=${encodeURIComponent(cleanQuery)}&page=1`,
+              { signal: AbortSignal.timeout(3500) }
+            );
+            if (!sRes.ok) continue;
+            const sData = (await sRes.json()) as { results?: Array<{ id?: number; title?: string; name?: string }> };
+            const rows = Array.isArray(sData?.results) ? sData.results : [];
+            const match = rows.find((r) => {
+              const cand = norm(String(r?.title || r?.name || ''));
+              return cand.length > 0 && cand === qNorm;
+            });
+            if (!match?.id || String(match.id) === rawTmdb) continue;
+            const imgData = await getTmdbImagesMeta(mediaType, String(match.id));
+            const logos = Array.isArray(imgData?.logos)
+              ? imgData.logos.filter((l) => typeof l?.file_path === 'string' && l.file_path.startsWith('/'))
+              : [];
+            if (logos.length === 0) continue;
+            logos.sort((a, b) => {
+              const aEn = a.iso_639_1 === 'en' ? 2 : a.iso_639_1 === null ? 1 : 0;
+              const bEn = b.iso_639_1 === 'en' ? 2 : b.iso_639_1 === null ? 1 : 0;
+              if (aEn !== bEn) return bEn - aEn;
+              const aPng = a.file_path?.endsWith('.png') ? 1 : 0;
+              const bPng = b.file_path?.endsWith('.png') ? 1 : 0;
+              if (aPng !== bPng) return bPng - aPng;
+              const vDiff = (b.vote_count || 0) - (a.vote_count || 0);
+              if (vDiff !== 0) return vDiff;
+              return (b.width || 0) - (a.width || 0);
+            });
+            const bestPath = logos[0]?.file_path;
+            if (bestPath) {
+              const hit = await fetchSafeArtworkBuffer(`https://image.tmdb.org/t/p/w500${bestPath}`);
+              if (hit.ok) {
+                setCachedArtworkBuf(logoKey, hit.mime, hit.buf);
+                return hit;
+              }
+            }
+          } catch {}
+        }
+      }
 
       // 1. Resolve IMDb ID from TMDB ID if missing
       if (!imdbId && /^\d+$/.test(rawTmdb)) {

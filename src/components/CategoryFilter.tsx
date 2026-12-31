@@ -19,6 +19,7 @@ import { GameCategory } from '../types/game';
 import { GooeyTabs } from './animata';
 import { AnimatedTooltip } from './aceternity';
 import { ActionIconButton, ViewModeToggle } from './originui';
+import { MotionHighlight } from './animate-ui';
 
 export type GridDensity = 'comfortable' | 'compact';
 
@@ -111,7 +112,20 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = React.memo(({
 
       {/* Sort, Shuffle & Grid Density controls */}
       <div className="flex items-center justify-end gap-1.5 shrink-0">
-        <div className="relative">
+        <MotionHighlight
+          activeId={sortBy}
+          onActiveChange={(v) => onSortChange(v as 'popular' | 'alpha-asc' | 'alpha-desc' | 'random')}
+          className="hidden sm:flex items-center gap-0.5 p-0.5 rounded-lg border border-[var(--border)] bg-[var(--secondary)]/65"
+          itemClassName="h-8 px-2.5 rounded-md text-xs font-medium whitespace-nowrap"
+          highlightClassName="rounded-md bg-[var(--background)] shadow-xs"
+          items={[
+            { id: 'random', label: 'Shuffle' },
+            { id: 'popular', label: 'Popular' },
+            { id: 'alpha-asc', label: 'A–Z' },
+            { id: 'alpha-desc', label: 'Z–A' },
+          ]}
+        />
+        <div className="relative sm:hidden">
           <select
             value={sortBy}
             onChange={(e) => onSortChange(e.target.value as any)}

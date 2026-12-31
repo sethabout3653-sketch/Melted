@@ -30,6 +30,8 @@ export interface DrapeBackgroundProps
   pleat?: number;
   /** Push the fabric with the cursor and grab it to drag it around. */
   interactive?: boolean;
+  /** Pause animation & color polling when obscured by open windows. */
+  paused?: boolean;
 }
 
 /** What on the content keeps its own clicks. */
@@ -424,6 +426,7 @@ export default function DrapeBackground({
   wind = 1,
   pleat = 34,
   interactive = true,
+  paused = false,
   ref,
   ...props
 }: DrapeBackgroundProps) {
@@ -432,6 +435,15 @@ export default function DrapeBackground({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const litRef = useRef<HTMLSpanElement>(null);
   const shadeRef = useRef<HTMLSpanElement>(null);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const startRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (!paused) {
+      startRef.current?.();
+    }
+  }, [paused]);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -521,7 +533,7 @@ export default function DrapeBackground({
 
     const frame = (now: number) => {
       raf = 0;
-      if (!(visible && cloth)) {
+      if (!(visible && cloth && !pausedRef.current)) {
         return;
       }
       carry += last ? Math.min((now - last) / 1000, 0.1) : STEP;
@@ -541,19 +553,21 @@ export default function DrapeBackground({
       draw();
       quiet = moved < REST ? quiet + 1 : 0;
       const awake =
-        forces.wind > 0 || forces.hand.on || forces.grab || quiet < 30;
+        !pausedRef.current &&
+        (forces.wind > 0 || forces.hand.on || forces.grab || quiet < 30);
       if (awake) {
         raf = requestAnimationFrame(frame);
       }
     };
 
     const start = () => {
-      if (!raf && visible && !reduceMotion) {
+      if (!raf && visible && !reduceMotion && !pausedRef.current) {
         last = 0;
         quiet = 0;
         raf = requestAnimationFrame(frame);
       }
     };
+    startRef.current = start;
 
     readColors();
     gl.clearColor(0, 0, 0, 0);
@@ -586,9 +600,9 @@ export default function DrapeBackground({
     document.addEventListener("visibilitychange", onVisibility);
 
     // Follow light and dark mode without asking the app for a theme. Only
-    // checked while the background is on screen.
+    // checked while the background is on screen and unpaused.
     const colorTimer = window.setInterval(() => {
-      if (!visible) {
+      if (!visible || pausedRef.current) {
         return;
       }
       if (readColors() && !raf) {
@@ -686,6 +700,7 @@ export default function DrapeBackground({
       root.removeEventListener("pointerdown", onDown);
       root.removeEventListener("pointerup", onUp);
       root.removeEventListener("pointercancel", onUp);
+      startRef.current = null;
       renderer.destroy();
     };
   }, [wind, pleat, interactive]);

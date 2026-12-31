@@ -11,3 +11,7 @@ bun.lockb
 keyforopenrouter.txt
 .env
 .dyad/
+.cache/
+_probe_*
+temp.txt
+h3.txt

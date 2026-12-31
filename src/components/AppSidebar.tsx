@@ -75,17 +75,16 @@ interface NavItemConfig {
 
 const ALL_NAV_ITEMS: NavItemConfig[] = [
   { id: 'games', label: 'Games', shortLabel: 'Games', icon: Gamepad2 },
-  { id: 'movies', label: 'Movies & Shows', shortLabel: 'Movies', icon: Film },
+  { id: 'movies', label: 'Movies & TV', shortLabel: 'Movies', icon: Film },
   { id: 'music', label: 'Music', shortLabel: 'Music', icon: Music },
   { id: 'files', label: 'Files', shortLabel: 'Files', icon: FolderOpen },
   { id: 'notepad', label: 'Notepad', shortLabel: 'Notepad', icon: FileText },
-  { id: 'tv', label: 'Live TV', shortLabel: 'TV', icon: Tv },
   { id: 'chat', label: 'Community', shortLabel: 'Chat', icon: MessageSquare },
   { id: 'assistant', label: 'Assistant', shortLabel: 'Assistant', icon: MessageCircle },
   { id: 'mod', label: 'Moderation', shortLabel: 'Mod', icon: Shield, modOnly: true },
 ];
 
-const MOBILE_PRIMARY_IDS: AppTab[] = ['games', 'movies', 'music', 'tv', 'chat'];
+const MOBILE_PRIMARY_IDS: AppTab[] = ['games', 'movies', 'music', 'chat'];
 
 function getVisibleNavItems(
   disabledTabs: AppTab[] = [],

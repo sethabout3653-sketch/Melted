@@ -49,10 +49,10 @@ const ALLOWED_AUDIO_PATH_RE = /^\/media\/sounds\/[^/?#\\\x00-\x1f\x7f]+\.(?:mp3|
 const SAFE_HEX_COLOR_RE = /^#?[0-9a-fA-F]{6}$/;
 const BAD_VARIANT_RE = /\b(distort(?:ed)?|earrape|bass|boost(?:ed)?|remix|loud|scream|parody|meme|slowed|reverb|reversed|8bit|short|glitch|corrupt|server|media\s*center|xp|vista|98|95)\b/i;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-const BROWSE_CACHE_TTL_MS = 5 * 60 * 1000;
-const MAX_BROWSE_CACHE_ENTRIES = 200;
-const MAX_AUDIO_CACHE_ENTRIES = 60;
-const MAX_AUDIO_CACHE_BYTES = 48 * 1024 * 1024; // 48 MB total LRU budget
+const BROWSE_CACHE_TTL_MS = 10 * 60 * 1000;
+const MAX_BROWSE_CACHE_ENTRIES = 300;
+const MAX_AUDIO_CACHE_ENTRIES = 320;
+const MAX_AUDIO_CACHE_BYTES = 192 * 1024 * 1024; // 192 MB total LRU budget
 const MAX_SYSTEM_AUDIO_BYTES = 2 * 1024 * 1024; // 2 MB cap for startup/notification
 const MAX_SOUNDBOARD_AUDIO_BYTES = 8 * 1024 * 1024; // 8 MB cap per soundboard clip
 const MAX_SOUNDBOARD_PAGE = 500;
@@ -97,6 +97,7 @@ const soundCache = new Map<SoundKey, CachedSound>();
 const inflightMap = new Map<SoundKey, Promise<CachedSound>>();
 
 const browseCache = new Map<string, CachedBrowseEntry>();
+const staleBrowseCache = new Map<string, SoundboardBrowseResponse>();
 const browseInflight = new Map<string, Promise<SoundboardBrowseResponse>>();
 
 const clipCache = new Map<string, CachedClipEntry>();
@@ -239,27 +240,46 @@ function pickBestInstant(
   return candidates[0] ? { title: candidates[0].title, audioUrl: candidates[0].audioUrl } : null;
 }
 
-async function fetchValidatedAudio(
+async function fetchValidatedAudioOnce(
   url: string,
   maxBytes: number,
   timeoutMs = 10000
 ): Promise<{ buffer: Buffer; contentType: string }> {
-  const safeInitial = validateMyinstantsAudioUrl(url);
-  if (!safeInitial) {
+  let currentUrl = validateMyinstantsAudioUrl(url);
+  if (!currentUrl) {
     throw new Error('Blocked non-allowlisted audio URL');
   }
 
-  const response = await fetch(safeInitial, {
-    redirect: 'manual',
-    headers: {
-      'User-Agent': 'FrostedSoundboard/1.0',
-      Accept: 'audio/mpeg, audio/*;q=0.9',
-    },
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+  let response: globalThis.Response | null = null;
+  for (let hop = 0; hop < 3; hop++) {
+    response = await fetch(currentUrl, {
+      redirect: 'manual',
+      headers: {
+        'User-Agent': 'FrostedSoundboard/1.0',
+        Accept: 'audio/mpeg, audio/*;q=0.9',
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
 
-  if (response.status >= 300 && response.status < 400) {
-    throw new Error('Unexpected redirect while fetching audio');
+    if (response.status >= 300 && response.status < 400) {
+      const loc = response.headers.get('location');
+      if (!loc) throw new Error('Unexpected redirect without location');
+      let resolved: string;
+      try {
+        resolved = new URL(loc, currentUrl).toString();
+      } catch {
+        throw new Error('Invalid redirect location');
+      }
+      const nextSafe = validateMyinstantsAudioUrl(resolved);
+      if (!nextSafe) throw new Error('Blocked non-allowlisted audio redirect');
+      currentUrl = nextSafe;
+      continue;
+    }
+    break;
+  }
+
+  if (!response) {
+    throw new Error('No upstream response');
   }
   if (!response.ok) {
     const err = new Error(`Audio download failed with status ${response.status}`) as Error & { status?: number };
@@ -267,7 +287,7 @@ async function fetchValidatedAudio(
     throw err;
   }
 
-  const contentType = inferAudioMime(new URL(safeInitial).pathname, response.headers.get('content-type'));
+  const contentType = inferAudioMime(new URL(currentUrl).pathname, response.headers.get('content-type'));
   if (!contentType) {
     throw new Error('Upstream response is not audio');
   }
@@ -286,6 +306,20 @@ async function fetchValidatedAudio(
     buffer: Buffer.from(arrayBuffer),
     contentType,
   };
+}
+
+async function fetchValidatedAudio(
+  url: string,
+  maxBytes: number,
+  timeoutMs = 10000
+): Promise<{ buffer: Buffer; contentType: string }> {
+  try {
+    return await fetchValidatedAudioOnce(url, maxBytes, timeoutMs);
+  } catch (err: unknown) {
+    const status = (err as { status?: number })?.status;
+    if (status === 404 || status === 400 || status === 403) throw err;
+    return await fetchValidatedAudioOnce(url, maxBytes, timeoutMs);
+  }
 }
 
 async function resolveAndCacheSound(key: SoundKey): Promise<CachedSound> {
@@ -353,6 +387,14 @@ function setBrowseCache(key: string, data: SoundboardBrowseResponse): void {
     browseCache.delete(key);
   }
   browseCache.set(key, { data, fetchedAt: Date.now() });
+  if (data.items.length > 0) {
+    staleBrowseCache.set(key, data);
+    while (staleBrowseCache.size > MAX_BROWSE_CACHE_ENTRIES) {
+      const oldestKey = staleBrowseCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      staleBrowseCache.delete(oldestKey);
+    }
+  }
   while (browseCache.size > MAX_BROWSE_CACHE_ENTRIES) {
     const oldestKey = browseCache.keys().next().value;
     if (oldestKey === undefined) break;
@@ -408,6 +450,39 @@ async function resolveAndCacheClip(safeAudioPath: string): Promise<CachedClipEnt
   return task;
 }
 
+const warmingClipsQueue = new Set<string>();
+
+function warmBrowseClips(items: SoundboardItem[], maxCount = 36): void {
+  const targets = items
+    .slice(0, maxCount)
+    .map((item) => item.audioPath)
+    .filter((p) => {
+      if (!p || warmingClipsQueue.has(p)) return false;
+      const existing = clipCache.get(p);
+      return !(existing && Date.now() - existing.fetchedAt < CACHE_TTL_MS);
+    });
+  if (targets.length === 0) return;
+
+  targets.forEach((p) => warmingClipsQueue.add(p));
+  let cursor = 0;
+  const workerCount = Math.min(8, targets.length);
+  for (let i = 0; i < workerCount; i++) {
+    void (async () => {
+      while (cursor < targets.length) {
+        const idx = cursor++;
+        const audioPath = targets[idx];
+        try {
+          await resolveAndCacheClip(audioPath);
+        } catch {
+          // Non-fatal background pre-warm failure
+        } finally {
+          warmingClipsQueue.delete(audioPath);
+        }
+      }
+    })();
+  }
+}
+
 async function fetchSoundboardPage(
   category: string,
   query: string,
@@ -418,6 +493,7 @@ async function fetchSoundboardPage(
   if (cached && Date.now() - cached.fetchedAt < BROWSE_CACHE_TTL_MS) {
     browseCache.delete(cacheKey);
     browseCache.set(cacheKey, cached);
+    warmBrowseClips(cached.data.items);
     return cached.data;
   }
 
@@ -430,23 +506,39 @@ async function fetchSoundboardPage(
       : SOUNDBOARD_CATEGORIES[category] || SOUNDBOARD_CATEGORIES.trending;
 
     let html = '';
-    try {
-      html = await soundboardScraper.fetchPage(baseUrl, page);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : '';
-      // Treat 404 past the last page as a graceful end of results
-      if (/\b404\b/.test(msg)) {
-        const emptyResult: SoundboardBrowseResponse = {
-          items: [],
-          page,
-          hasMore: false,
-          category,
-          query,
-        };
-        setBrowseCache(cacheKey, emptyResult);
-        return emptyResult;
+    let fetchError: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        html = await soundboardScraper.fetchPage(baseUrl, page);
+        fetchError = null;
+        break;
+      } catch (err: unknown) {
+        fetchError = err;
+        const msg = err instanceof Error ? err.message : '';
+        if (/\b404\b/.test(msg)) {
+          const emptyResult: SoundboardBrowseResponse = {
+            items: [],
+            page,
+            hasMore: false,
+            category,
+            query,
+          };
+          setBrowseCache(cacheKey, emptyResult);
+          return emptyResult;
+        }
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 150));
+        }
       }
-      throw err;
+    }
+
+    if (fetchError) {
+      const stale = staleBrowseCache.get(cacheKey);
+      if (stale) {
+        warmBrowseClips(stale.items);
+        return stale;
+      }
+      throw fetchError;
     }
 
     const parsed = parseListingHtml(html, baseUrl);
@@ -482,6 +574,7 @@ async function fetchSoundboardPage(
       query,
     };
     setBrowseCache(cacheKey, payload);
+    warmBrowseClips(items);
     return payload;
   })().finally(() => {
     browseInflight.delete(cacheKey);
@@ -492,9 +585,15 @@ async function fetchSoundboardPage(
 }
 
 export function registerMyinstantsSoundRoutes(app: Express): void {
-  // Pre-warm system sounds at boot so the first play has zero external scrape/fetch delay.
+  // Pre-warm system sounds and top soundboard feeds/clips at boot so scraping and audio play instantaneously.
   void resolveAndCacheSound('startup').catch(() => {});
   void resolveAndCacheSound('notification').catch(() => {});
+  void (async () => {
+    const bootCategories = ['trending', 'memes', 'sound-effects', 'best', 'recent'];
+    for (const cat of bootCategories) {
+      await fetchSoundboardPage(cat, '', 1).catch(() => {});
+    }
+  })();
 
   app.get('/api/sounds/myinstants/:soundKey', async (req: Request, res: Response) => {
     const rawKey = String(req.params.soundKey || '').trim().toLowerCase();
@@ -577,7 +676,8 @@ export function registerMyinstantsSoundRoutes(app: Express): void {
 
       res.setHeader('Content-Type', clip.contentType);
       res.setHeader('Accept-Ranges', 'bytes');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
+      const isDownload = String(req.query.download || '') === '1';
+      res.setHeader('Cache-Control', isDownload ? 'no-cache' : 'public, max-age=86400, immutable');
       res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
       res.setHeader('X-Content-Type-Options', 'nosniff');
 

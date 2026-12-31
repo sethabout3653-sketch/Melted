@@ -48,6 +48,11 @@ export interface WatchmodeMedia {
   number_of_seasons?: number;
   number_of_episodes?: number;
   status?: string;
+  in_production?: boolean;
+  last_air_date?: string | null;
+  tvdb_id?: number | null;
+  last_episode_to_air?: { season_number: number; episode_number: number; name?: string; air_date?: string } | null;
+  next_episode_to_air?: { season_number: number; episode_number: number; name?: string; air_date?: string } | null;
   networks?: string[];
   trailer?: string | null;
   trailer_thumbnail?: string | null;
@@ -60,9 +65,11 @@ export interface WatchmodeMedia {
     name: string;
     season_number: number;
     episode_count: number;
+    aired_episode_count?: number;
     poster_path: string | null;
     overview?: string;
     air_date?: string;
+    is_special?: boolean;
   }[];
 }
 
@@ -76,6 +83,8 @@ export interface WatchmodeEpisode {
   air_date: string;
   runtime?: number;
   vote_average?: number;
+  episode_type?: string;
+  is_aired?: boolean;
   imdb_id?: string | null;
   sources?: WatchmodeSource[];
 }
@@ -113,6 +122,40 @@ export const getPosterUrl = (path: string | null | undefined, _size?: string) =>
 export const getBackdropUrl = (path: string | null | undefined, _size?: string) =>
   normalizeWatchmodeImageUrl(path, FALLBACK_POSTER_URL);
 
+/**
+ * Returns the clean, textless (no baked-in title logo) TMDB artwork URL via /api/tmdb/textless,
+ * falling back seamlessly to the provided poster/backdrop URL when unavailable.
+ */
+export const getTextlessArtworkUrl = (
+  item: {
+    id?: number | string | null;
+    tmdb_id?: number | string | null;
+    media_type?: 'movie' | 'tv' | string;
+    title?: string | null;
+    first_air_date?: string | null;
+  } | null | undefined,
+  kind: 'poster' | 'backdrop',
+  fallbackPath: string | null | undefined
+): string | null => {
+  const fbUrl = normalizeWatchmodeImageUrl(fallbackPath, '');
+  const rawTmdb = item?.tmdb_id ?? item?.id;
+  const tmdbStr = rawTmdb != null ? String(rawTmdb).trim() : '';
+  if (!/^\d+$/.test(tmdbStr) || Number(tmdbStr) <= 0) {
+    return fbUrl || null;
+  }
+  const isTV =
+    item?.media_type === 'tv' ||
+    (item?.media_type !== 'movie' && !item?.title && Boolean(item?.first_air_date));
+  const qs = new URLSearchParams({
+    tmdb: tmdbStr,
+    type: isTV ? 'tv' : 'movie',
+    kind,
+    v: '2',
+  });
+  if (fbUrl) qs.set('fb', fbUrl);
+  return `/api/tmdb/textless?${qs.toString()}`;
+};
+
 export const getTitleLogoUrl = (
   item: {
     logo_path?: string | null;
@@ -137,17 +180,11 @@ export const getTitleLogoUrl = (
   const rawImdb = typeof item.imdb_id === 'string' ? item.imdb_id.trim().toLowerCase() : '';
   const artImdb = (`${item.backdrop_path || ''} ${item.poster_path || ''}`.match(/\b(tt\d{5,12})\b/i) || [])[1]?.toLowerCase() || '';
   const imdb = /^tt\d{4,12}$/.test(rawImdb) ? rawImdb : artImdb;
-  if (imdb) {
-    const qs = new URLSearchParams({
-      u: `https://live.metahub.space/logo/medium/${imdb}/img`,
-      fb: `https://images.metahub.space/logo/medium/${imdb}/img`,
-    });
-    return `/api/watchmode/artwork?${qs.toString()}`;
-  }
   const tmdbNum = Number(item.tmdb_id ?? item.id);
   const type = item.media_type === 'tv' ? 'tv' : item.media_type === 'movie' ? 'movie' : '';
   const title = (item.title || item.name || '').trim();
   const params = new URLSearchParams();
+  if (imdb) params.set('imdb', imdb);
   if (Number.isFinite(tmdbNum) && tmdbNum > 0) params.set('tmdb', String(tmdbNum));
   if (type) params.set('type', type);
   if (title) params.set('title', title);
@@ -1133,7 +1170,8 @@ export const watchmodeService = {
     const hit = detailMemCache.get(cacheKey) || readDetailFromStorage(cacheKey);
     const reqUrl = `/api/tmdb/details/${encodeURIComponent(cleanId)}?type=tv&include_sources=1${getWmIdQuery(cleanId)}`;
     if (hit) {
-      if (Date.now() - hit.at > DETAIL_TTL_MS) {
+      // Refresh TV details in the background much sooner so airing seasons/episodes stay in sync with servers
+      if (Date.now() - hit.at > 15 * 60 * 1000) {
         void apiGet<WatchmodeMedia>(reqUrl).then((data) => { if (data) saveDetailEntry(cacheKey, data); }).catch(() => {});
       }
       return hit.item;
@@ -1171,21 +1209,24 @@ export const watchmodeService = {
     return Array.isArray(data.sources) ? data.sources : [];
   },
 
-  getTVSeason: async (tvId: string | number, seasonNumber: number): Promise<{ episodes: WatchmodeEpisode[] }> => {
+  getTVSeason: async (tvId: string | number, seasonNumber: number, bypassCache = false): Promise<{ episodes: WatchmodeEpisode[] }> => {
     const cleanId = String(tvId || '').trim();
     if (!cleanId) return { episodes: [] };
-    const cacheKey = `${cleanId}:s${seasonNumber}`;
+    const cacheKey = `tv:${cleanId}:s${seasonNumber}`;
     const hit = seasonMemCache.get(cacheKey);
-    if (hit && Date.now() - hit.at < DETAIL_TTL_MS) {
+    const SEASON_TTL_MS = 10 * 60 * 1000;
+    if (!bypassCache && hit && hit.episodes.length > 0 && Date.now() - hit.at < SEASON_TTL_MS) {
       return { episodes: hit.episodes };
     }
 
     try {
       const data = await apiGet<{ episodes: WatchmodeEpisode[] }>(
-        `/api/tmdb/title/${encodeURIComponent(cleanId)}/episodes?type=tv&season=${encodeURIComponent(String(seasonNumber))}${getWmIdQuery(cleanId)}`
+        `/api/tmdb/title/${encodeURIComponent(cleanId)}/episodes?type=tv&season=${encodeURIComponent(String(seasonNumber))}${bypassCache ? '&refresh=1' : ''}${getWmIdQuery(cleanId)}`
       );
       const episodes = Array.isArray(data.episodes) ? data.episodes : [];
-      seasonMemCache.set(cacheKey, { at: Date.now(), episodes });
+      if (episodes.length > 0) {
+        seasonMemCache.set(cacheKey, { at: Date.now(), episodes });
+      }
       return { episodes };
     } catch (err) {
       if (err instanceof WatchmodeNotConfiguredError) throw err;

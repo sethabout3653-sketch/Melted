@@ -32,6 +32,7 @@ import {
   toggleChannelFavorite,
 } from '../services/favoritesService';
 import { SubtitleAudioSyncEngine, type AudioSceneMode } from '../services/subtitleAudioSync';
+import { useGenieViewAnimation } from '../hooks/useGenieViewAnimation';
 
 const LIVE_MUSIC_CUE_RE = /[♪♫♬]|\b(?:music|singing|instrumental|song|score)\b/i;
 
@@ -298,7 +299,7 @@ export interface LiveTVViewProps {
   onSearchChange?: (q: string) => void;
 }
 
-export const LiveTVView: React.FC<LiveTVViewProps> = ({
+export const LiveTVView: React.FC<LiveTVViewProps> = React.memo(({
   searchQuery: externalSearchQuery,
   onSearchChange: externalOnSearchChange,
 }) => {
@@ -2114,6 +2115,6 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
       </div>
     </div>
   );
-};
+});
 
 export default LiveTVView;

@@ -298,9 +298,9 @@ export const MorphingDockWidget: React.FC<MorphingDockWidgetProps> = ({
           {[
             { id: 'assistant', label: 'Assistant', icon: MessageCircle, color: 'text-amber-500' },
             { id: 'games', label: 'Games', icon: Gamepad2, color: 'text-sky-500' },
-            { id: 'movies', label: 'Movies', icon: Film, color: 'text-purple-500' },
+            { id: 'movies', label: 'Movies & TV', icon: Film, color: 'text-purple-500' },
             { id: 'files', label: 'Files', icon: FileText, color: 'text-blue-500' },
-            { id: 'tv', label: 'Live TV', icon: Tv, color: 'text-cyan-500' },
+            { id: 'music', label: 'Music', icon: Music, color: 'text-pink-500' },
             { id: 'chat', label: 'Community', icon: MessageSquare, color: 'text-emerald-500' },
           ].map((app) => {
             const AppIcon = app.icon;

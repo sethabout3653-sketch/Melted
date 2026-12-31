@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Search,
   Play,
@@ -10,16 +10,16 @@ import {
   ChevronLeft,
   ChevronRight,
   ArrowUp,
-  Compass,
-  Film,
+  Home,
+  Clapperboard,
+  Monitor,
+  Library,
   Tv,
-  Flame,
-  Bookmark,
-  Shuffle,
-  Clock,
   Loader2,
   Star,
-  Calendar,
+  FolderPlus,
+  FolderCheck,
+  Bookmark,
 } from 'lucide-react';
 import {
   watchmodeService,
@@ -28,6 +28,7 @@ import {
   StreamingArtworkOverride,
   getPosterUrl,
   getBackdropUrl,
+  getTextlessArtworkUrl,
   getTitleLogoUrl,
   preloadImages,
   handleWatchmodeImgError,
@@ -35,16 +36,15 @@ import {
   parseClientSearchQuery,
 } from '../services/watchmodeService';
 import { watchHistoryService, WatchProgressItem } from '../services/watchHistoryService';
-import { snappySpring, smoothEase } from '../utils/animations';
+import { smoothEase } from '../utils/animations';
 import { MovieTitleLogo } from './MovieTitleLogo';
-import { BorderBeam } from './magicui/border-beam';
-import { ShimmerButton } from './magicui/shimmer-button';
-import { AnimatedShinyText } from './magicui/animated-shiny-text';
 import { GooeyInput } from './ui/gooey-input';
-import { GooeyTabs } from './animata';
-
 import { CustomMoviePlayer } from './CustomMoviePlayer';
 import { MediaDetailModal } from './MediaDetailModal';
+import { LiveTVView } from './LiveTVView';
+import { BlurFade } from './magicui';
+import { useGenieViewAnimation } from '../hooks/useGenieViewAnimation';
+import { MotionHighlight, RippleButton } from './animate-ui';
 
 const IS_MOVIE_PERF_LITE =
   typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite');
@@ -55,117 +55,228 @@ interface MovieViewProps {
   searchQuery?: string;
   onSearchChange?: (query: string) => void;
   prerollsEnabled?: boolean;
+  initialSection?: 'browse' | 'livetv';
 }
 
 type CatalogTab = 'all' | 'movies' | 'tv' | 'top_rated';
+type TopTenFilter = 'all' | 'movies' | 'tv';
 
-const CATALOG_VIEWS: { id: CatalogTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'all', label: 'For you', icon: Compass },
-  { id: 'movies', label: 'Movies', icon: Film },
-  { id: 'tv', label: 'TV shows', icon: Tv },
-  { id: 'top_rated', label: 'Top rated', icon: Flame },
-];
-
-// Catalog Genre IDs (mapped to TMDB genres on server)
 const GENRES = [
+  { id: 11, name: 'Horror' },
   { id: 1, name: 'Action' },
+  { id: 15, name: 'Sci-Fi' },
+  { id: 17, name: 'Thriller' },
   { id: 4, name: 'Comedy' },
   { id: 7, name: 'Drama' },
-  { id: 15, name: 'Sci-Fi' },
-  { id: 11, name: 'Horror' },
   { id: 3, name: 'Animation' },
-  { id: 17, name: 'Thriller' },
   { id: 2, name: 'Adventure' },
+];
+
+const CURATED_GENRE_ROWS: { id: number; name: string }[] = [
+  { id: 11, name: 'Horror' },
+  { id: 1, name: 'Action' },
+  { id: 15, name: 'Sci-Fi' },
+  { id: 17, name: 'Thriller' },
+  { id: 4, name: 'Comedy' },
 ];
 
 interface StreamingProviderSpec {
   id: string;
   name: string;
-  lightLogo: string;
+  subtitle: string;
   darkLogo: string;
   invertOnDark?: boolean;
-  darkSurfaceOnly?: boolean;
   logoClass: string;
   accentColor: string;
 }
 
-// Watchmode Source IDs — flagship 5 ordered first for the 5-across studio showcase strip
+// Ordered with flagship services leading the Streaming Providers row
 const STREAMING_PROVIDERS: StreamingProviderSpec[] = [
-  {
-    id: '372',
-    name: 'Disney+',
-    lightLogo: '/providers/disney-plus.svg',
-    darkLogo: '/providers/disney-plus-dark.svg',
-    logoClass: 'h-9 sm:h-10 w-auto max-w-[78%]',
-    accentColor: '#1cc8ff',
-  },
-  {
-    id: '157',
-    name: 'Hulu',
-    lightLogo: '/providers/hulu.svg',
-    darkLogo: '/providers/hulu.svg',
-    logoClass: 'h-6 sm:h-7 w-auto max-w-[74%]',
-    accentColor: '#1ce783',
-  },
-  {
-    id: '387',
-    name: 'Max',
-    lightLogo: '/providers/max.svg',
-    darkLogo: '/providers/max-dark.svg',
-    logoClass: 'h-6 sm:h-7 w-auto max-w-[72%]',
-    accentColor: '#3b82f6',
-  },
   {
     id: '203',
     name: 'Netflix',
-    lightLogo: '/providers/netflix.svg',
+    subtitle: '',
     darkLogo: '/providers/netflix.svg',
-    logoClass: 'h-6 sm:h-7 w-auto max-w-[76%]',
+    logoClass: 'h-9 sm:h-11 lg:h-12 w-auto max-w-[78%]',
     accentColor: '#e50914',
   },
   {
     id: '26',
     name: 'Prime Video',
-    lightLogo: '/providers/prime-video.svg',
+    subtitle: '',
     darkLogo: '/providers/prime-video-dark.svg',
-    logoClass: 'h-8 sm:h-9 w-auto max-w-[82%]',
+    logoClass: 'h-12 sm:h-14 lg:h-16 w-auto max-w-[82%]',
     accentColor: '#00a8e1',
+  },
+  {
+    id: '372',
+    name: 'Disney+',
+    subtitle: '',
+    darkLogo: '/providers/disney-plus-dark.svg',
+    logoClass: 'h-12 sm:h-16 lg:h-[72px] w-auto max-w-[80%]',
+    accentColor: '#1cc8ff',
+  },
+  {
+    id: '387',
+    name: 'Max',
+    subtitle: '',
+    darkLogo: '/providers/max-dark.svg',
+    logoClass: 'h-9 sm:h-11 lg:h-12 w-auto max-w-[76%]',
+    accentColor: '#3b82f6',
+  },
+  {
+    id: '157',
+    name: 'Hulu',
+    subtitle: '',
+    darkLogo: '/providers/hulu.svg',
+    logoClass: 'h-9 sm:h-11 lg:h-12 w-auto max-w-[76%]',
+    accentColor: '#1ce783',
   },
   {
     id: '371',
     name: 'Apple TV+',
-    lightLogo: '/providers/apple-tv.svg',
-    darkLogo: '/providers/apple-tv.svg',
-    invertOnDark: true,
-    logoClass: 'h-6 sm:h-7 w-auto max-w-[74%]',
-    accentColor: '#cbd5e1',
+    subtitle: '',
+    darkLogo: '/providers/apple-tv.svg?v=2',
+    logoClass: 'h-9 sm:h-11 lg:h-12 w-auto max-w-[76%]',
+    accentColor: '#e4e4e7',
   },
   {
     id: '444,455',
     name: 'Paramount+',
-    lightLogo: '/providers/paramount-plus.svg',
+    subtitle: '',
     darkLogo: '/providers/paramount-plus.svg',
-    logoClass: 'h-9 sm:h-10 w-auto max-w-[80%]',
+    logoClass: 'h-12 sm:h-16 lg:h-[72px] w-auto max-w-[82%]',
     accentColor: '#0064ff',
   },
   {
     id: '388,389',
     name: 'Peacock',
-    lightLogo: '/assets/aistudio/image_838f3588.png',
-    darkLogo: '/assets/aistudio/image_838f3588.png',
-    darkSurfaceOnly: true,
-    logoClass: 'h-12 sm:h-14 w-auto max-w-[84%] scale-[1.15]',
+    subtitle: '',
+    darkLogo: '/providers/peacock.svg?v=2',
+    logoClass: 'h-9 sm:h-11 lg:h-12 w-auto max-w-[82%]',
     accentColor: '#ffdc23',
   },
   {
     id: '79,80',
     name: 'Crunchyroll',
-    lightLogo: '/providers/crunchyroll.svg',
+    subtitle: '',
     darkLogo: '/providers/crunchyroll.svg',
-    logoClass: 'h-7 sm:h-8 w-auto max-w-[80%]',
+    logoClass: 'h-9 sm:h-11 lg:h-12 w-auto max-w-[82%]',
     accentColor: '#ff5e00',
   },
+  {
+    id: '148',
+    name: 'Tubi',
+    subtitle: '',
+    darkLogo: '/providers/tubi.svg',
+    logoClass: 'h-10 sm:h-12 lg:h-14 w-auto max-w-[74%]',
+    accentColor: '#faff00',
+  },
+  {
+    id: '232',
+    name: 'Starz',
+    subtitle: '',
+    darkLogo: '/providers/starz.svg',
+    logoClass: 'h-7 sm:h-9 lg:h-10 w-auto max-w-[76%]',
+    accentColor: '#ffffff',
+  },
+  {
+    id: '492',
+    name: 'AMC+',
+    subtitle: '',
+    darkLogo: '/providers/amc-plus.png',
+    logoClass: 'h-10 sm:h-12 lg:h-14 w-auto max-w-[78%]',
+    accentColor: '#00d4c8',
+  },
+  {
+    id: '248',
+    name: 'MGM+',
+    subtitle: '',
+    darkLogo: '/providers/mgm-plus.svg',
+    logoClass: 'h-9 sm:h-11 lg:h-12 w-auto max-w-[76%]',
+    accentColor: '#f5c451',
+  },
+  {
+    id: '390',
+    name: 'Pluto TV',
+    subtitle: '',
+    darkLogo: '/providers/pluto-tv.svg',
+    logoClass: 'h-10 sm:h-12 lg:h-14 w-auto max-w-[80%]',
+    accentColor: '#fff200',
+  },
+  {
+    id: '453',
+    name: 'The Roku Channel',
+    subtitle: '',
+    darkLogo: '/providers/roku-channel.svg',
+    logoClass: 'h-9 sm:h-11 lg:h-12 w-auto max-w-[82%]',
+    accentColor: '#a855f7',
+  },
+  {
+    id: '181',
+    name: 'MUBI',
+    subtitle: '',
+    darkLogo: '/providers/mubi.svg',
+    logoClass: 'h-8 sm:h-10 lg:h-11 w-auto max-w-[78%]',
+    accentColor: '#ffffff',
+  },
 ];
+
+function getItemYear(item: WatchmodeMedia): string | null {
+  const raw = item.release_date || item.first_air_date || item.digital_release_date || item.theatrical_release_date || '';
+  const match = String(raw).match(/^(\d{4})/);
+  return match ? match[1] : null;
+}
+
+function parseItemReleaseMs(item: WatchmodeMedia): number | null {
+  const raw = item.digital_release_date || item.release_date || item.first_air_date || '';
+  const match = String(raw).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const ts = Date.UTC(year, month, day);
+  return Number.isNaN(ts) ? null : ts;
+}
+
+/**
+ * Strictly true ONLY when TMDB reports a real release date that is
+ * already out (<= today) and within the last 90 days — never random or future titles.
+ */
+function isItemRecentlyAdded(item: WatchmodeMedia): boolean {
+  const ts = parseItemReleaseMs(item);
+  if (ts === null) return false;
+  const now = new Date();
+  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const diffDays = (todayUtc - ts) / (1000 * 60 * 60 * 24);
+  return diffDays >= 0 && diffDays <= 90;
+}
+
+function hashSeed(str: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function seededShuffle<T>(list: T[], seedStr: string): T[] {
+  if (list.length <= 1) return list;
+  const out = [...list];
+  let s = hashSeed(seedStr) || 1;
+  const nextRand = () => {
+    s ^= s << 13;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    return ((s >>> 0) % 1000000) / 1000000;
+  };
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(nextRand() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
 
 function formatRemainingTime(currentTime: number, duration: number): string {
   if (!duration || duration <= 0) return '';
@@ -191,40 +302,51 @@ function formatDurationTime(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-const HeroShowcase = React.memo(function HeroShowcase({
+function renderHighlightedTitle(text: string, tokens: string[]): React.ReactNode {
+  const usable = tokens.filter((t) => t.length >= 2);
+  if (!usable.length) return text;
+  const escaped = usable.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (!escaped.length) return text;
+  const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
+  const parts = text.split(regex);
+  return parts.map((part, idx) =>
+    usable.some((tok) => part.toLowerCase() === tok) ? (
+      <span key={idx} className="text-red-400 font-semibold">
+        {part}
+      </span>
+    ) : (
+      part
+    )
+  );
+}
+
+/**
+ * Full-bleed edge-to-edge dark cinema Hero Spotlight banner
+ */
+const CinemaHero = React.memo(function CinemaHero({
   featuredItem,
   spotlightCandidates,
+  isSaved,
+  onToggleSave,
   onSelectSpotlight,
   onWatchNow,
   onOpenDetails,
 }: {
   featuredItem: WatchmodeMedia | null;
   spotlightCandidates: WatchmodeMedia[];
+  isSaved: boolean;
+  onToggleSave: (media: WatchmodeMedia) => void;
   onSelectSpotlight: (media: WatchmodeMedia) => void;
   onWatchNow: (media: WatchmodeMedia) => void;
   onOpenDetails: (media: WatchmodeMedia) => void;
 }) {
-  if (!featuredItem) return null;
-
-  const isTV = featuredItem.media_type === 'tv' || !!featuredItem.first_air_date;
-  const title = featuredItem.title || featuredItem.name || 'Untitled';
-  const rawHeroArt = featuredItem.backdrop_path || featuredItem.poster_path;
-  const backdropUrl = rawHeroArt ? getBackdropUrl(rawHeroArt, 'w1280') : null;
-  const heroLogoUrl = getTitleLogoUrl(featuredItem);
-  const [heroLogoFailed, setHeroLogoFailed] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
 
-  useEffect(() => {
-    setHeroLogoFailed(false);
-  }, [heroLogoUrl]);
+  const slides = spotlightCandidates.slice(0, 6);
+  const activeIdx = featuredItem
+    ? Math.max(0, slides.findIndex((c) => String(c.id) === String(featuredItem.id)))
+    : 0;
 
-  const slides = spotlightCandidates.slice(0, 5);
-  const activeIdx = Math.max(
-    0,
-    slides.findIndex((c) => String(c.id) === String(featuredItem.id))
-  );
-
-  // Smooth hero carousel rotation unless hovering, reduced motion, or perf-lite
   useEffect(() => {
     if (IS_MOVIE_PERF_LITE || isPaused || slides.length <= 1) return;
     if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
@@ -233,9 +355,25 @@ const HeroShowcase = React.memo(function HeroShowcase({
     const timer = window.setInterval(() => {
       const next = slides[(activeIdx + 1) % slides.length];
       if (next) onSelectSpotlight(next);
-    }, 8000);
+    }, 8500);
     return () => window.clearInterval(timer);
   }, [activeIdx, isPaused, slides, onSelectSpotlight]);
+
+  if (!featuredItem) return null;
+
+  const isTV = featuredItem.media_type === 'tv' || (!featuredItem.title && !!featuredItem.first_air_date);
+  const title = isTV ? (featuredItem.name || featuredItem.title || 'Untitled') : (featuredItem.title || featuredItem.name || 'Untitled');
+  const rawHeroArt = featuredItem.backdrop_path || featuredItem.poster_path;
+  const backdropUrl = getTextlessArtworkUrl(featuredItem, 'backdrop', rawHeroArt) || (rawHeroArt ? getBackdropUrl(rawHeroArt, 'w1280') : null);
+  const heroLogoUrl = getTitleLogoUrl(featuredItem);
+  const year = getItemYear(featuredItem);
+  const rating = Number(featuredItem.vote_average) > 0 ? Number(featuredItem.vote_average).toFixed(1) : null;
+  const firstGenre = (() => {
+    const g = (featuredItem as any).genres?.[0];
+    if (typeof g === 'string') return g;
+    if (g?.name) return String(g.name);
+    return isTV ? 'Series' : 'Movie';
+  })();
 
   const stepSlide = (delta: number, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -247,26 +385,25 @@ const HeroShowcase = React.memo(function HeroShowcase({
   return (
     <section
       aria-label="Featured showcase"
-      className="relative w-full min-h-[340px] sm:min-h-[410px] lg:min-h-[450px] xl:min-h-[490px] rounded-2xl overflow-hidden bg-[#060914] border border-black/10 dark:border-white/[0.12] shadow-2xl cursor-pointer group"
+      className="relative w-full min-h-[360px] sm:min-h-[450px] lg:min-h-[530px] xl:min-h-[580px] overflow-hidden bg-[#0a0a0c] cursor-pointer group"
       onClick={() => onOpenDetails(featuredItem)}
       onMouseEnter={() => {
         setIsPaused(true);
         watchmodeService.prefetchDetails(featuredItem.id, isTV ? 'tv' : 'movie');
       }}
       onMouseLeave={() => setIsPaused(false)}
-      onFocus={() => watchmodeService.prefetchDetails(featuredItem.id, isTV ? 'tv' : 'movie')}
     >
-      <BorderBeam size={220} duration={14} borderWidth={1.3} />
+      {/* Full-bleed background photography */}
       {IS_MOVIE_PERF_LITE ? (
         backdropUrl && (
           <img
             src={backdropUrl}
             alt={title}
             loading="eager"
-            decoding="sync"
+            decoding="async"
             fetchPriority="high"
             referrerPolicy="no-referrer"
-            className="absolute inset-0 w-full h-full object-cover object-center"
+            className="absolute inset-0 w-full h-full object-cover object-[center_22%]"
             onError={(e) => handleWatchmodeImgError(e, rawHeroArt)}
           />
         )
@@ -278,305 +415,448 @@ const HeroShowcase = React.memo(function HeroShowcase({
               src={backdropUrl}
               alt={title}
               loading="eager"
-              decoding="sync"
+              decoding="async"
               fetchPriority="high"
               referrerPolicy="no-referrer"
-              initial={{ opacity: 0.35, scale: 1.015 }}
+              initial={{ opacity: 0.25, scale: 1.02 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.38, ease: smoothEase }}
-              className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-700 ease-out group-hover:scale-[1.025]"
+              transition={{ duration: 0.42, ease: smoothEase }}
+              className="absolute inset-0 w-full h-full object-cover object-[center_22%] transition-transform duration-700 ease-out group-hover:scale-[1.02]"
               onError={(e) => handleWatchmodeImgError(e, rawHeroArt)}
             />
           )}
         </AnimatePresence>
       )}
 
-      {/* Midnight sapphire vignette scrims */}
-      <div className="absolute inset-0 bg-gradient-to-t from-[#040714] via-[#040714]/40 to-transparent" />
-      <div className="absolute inset-0 bg-gradient-to-r from-[#040714]/90 via-[#040714]/45 to-transparent" />
+      {/* Measured matte-obsidian contrast scrims merging straight into #0a0a0c */}
+      <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0c] via-[#0a0a0c]/35 to-black/25 pointer-events-none" />
+      <div className="absolute inset-0 bg-gradient-to-r from-[#0a0a0c]/92 via-[#0a0a0c]/55 to-transparent pointer-events-none" />
+      <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#0a0a0c] to-transparent pointer-events-none" />
 
-      {/* Prev/Next slide chevrons on hover */}
+      {/* Outer prev/next chevrons */}
       {slides.length > 1 && (
         <>
           <button
             type="button"
             aria-label="Previous featured title"
             onClick={(e) => stepSlide(-1, e)}
-            className="hidden sm:flex items-center justify-center absolute left-3 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-black/55 hover:bg-black/80 text-white border border-white/15 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
+            className="hidden sm:flex items-center justify-center absolute left-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full text-white/65 hover:text-white hover:bg-black/45 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all cursor-pointer"
           >
-            <ChevronLeft className="w-5 h-5" />
+            <ChevronLeft className="w-6 h-6" />
           </button>
           <button
             type="button"
             aria-label="Next featured title"
             onClick={(e) => stepSlide(1, e)}
-            className="hidden sm:flex items-center justify-center absolute right-3 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-black/55 hover:bg-black/80 text-white border border-white/15 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
+            className="flex items-center justify-center absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full text-white/75 hover:text-white hover:bg-black/45 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-all cursor-pointer"
           >
-            <ChevronRight className="w-5 h-5" />
+            <ChevronRight className="w-6 h-6" />
           </button>
         </>
       )}
 
-      <div className="relative z-10 h-full min-h-[340px] sm:min-h-[410px] lg:min-h-[450px] xl:min-h-[490px] flex flex-col justify-end p-6 sm:p-8 lg:p-11">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-          <div className="max-w-xl space-y-3">
-            <MovieTitleLogo
-              title={title}
-              logoUrl={heroLogoUrl}
-              imdbId={featuredItem.imdb_id}
-              tmdbId={featuredItem.tmdb_id}
-              mediaType={isTV ? 'tv' : 'movie'}
-              size="hero"
-            />
+      {/* Foreground Focal Stack (extra right padding on mobile so text never hits the next chevron) */}
+      <div className="relative z-10 h-full min-h-[360px] sm:min-h-[450px] lg:min-h-[530px] xl:min-h-[580px] flex flex-col justify-end pl-4 pr-12 sm:px-9 lg:px-14 pb-7 sm:pb-12 pt-14">
+        <div className="max-w-md sm:max-w-lg space-y-2.5 sm:space-y-3">
+          <MovieTitleLogo
+            title={title}
+            logoUrl={heroLogoUrl}
+            imdbId={featuredItem.imdb_id}
+            tmdbId={featuredItem.tmdb_id ?? featuredItem.id}
+            mediaType={isTV ? 'tv' : 'movie'}
+            size="hero"
+          />
 
-            <div className="flex flex-wrap items-center gap-2 text-xs sm:text-[13px] font-medium text-white/80 tabular-nums">
-              <AnimatedShinyText className="font-semibold tracking-tight from-sky-200/80 via-white to-sky-200/80 dark:from-sky-300/80 dark:via-white dark:to-sky-300/80">
-                Featured
-              </AnimatedShinyText>
-              {featuredItem.vote_average ? (
-                <>
-                  <span aria-hidden="true" className="text-white/40">·</span>
-                  <span className="text-amber-300 font-semibold">★ {featuredItem.vote_average.toFixed(1)}</span>
-                </>
-              ) : null}
-              <span aria-hidden="true" className="text-white/40">·</span>
-              <span>{isTV ? 'Series' : 'Movie'}</span>
-            </div>
-
-            {featuredItem.overview && (
-              <p className="text-sm sm:text-[15px] text-white/80 leading-relaxed line-clamp-2 sm:line-clamp-3">
-                {featuredItem.overview}
-              </p>
+          {/* Unboxed typographic metadata strip matching clean cinema rhythm */}
+          <div className="flex flex-wrap items-center gap-2.5 text-xs sm:text-[13px] text-zinc-300 tabular-nums">
+            {rating && (
+              <span className="inline-flex items-center gap-1">
+                <span className="text-sm sm:text-[15px] font-bold text-white">{rating}</span>
+                <span className="text-zinc-400 text-[11px]">/ 10</span>
+                <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400 ml-0.5" />
+              </span>
             )}
-
-            <div className="pt-2 flex flex-wrap items-center gap-3">
-              <ShimmerButton
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onWatchNow(featuredItem);
-                }}
-                className="inline-flex items-center gap-2.5 bg-white hover:bg-slate-100 px-6 py-3 rounded-full text-sm font-semibold text-slate-950 shadow-xl cursor-pointer whitespace-nowrap min-h-[44px]"
-              >
-                <Play className="w-4 h-4 fill-current" />
-                <span>Watch now</span>
-              </ShimmerButton>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenDetails(featuredItem);
-                }}
-                className="press inline-flex items-center gap-2 bg-white/15 hover:bg-white/25 border border-white/20 rounded-lg px-5 py-3 text-sm font-semibold text-white transition-colors cursor-pointer whitespace-nowrap min-h-[44px]"
-              >
-                <Info className="w-4 h-4" />
-                <span>Details</span>
-              </button>
-            </div>
+            {rating && year && <span aria-hidden="true" className="text-white/20">|</span>}
+            {year && <span className="text-zinc-300 font-medium">{year}</span>}
+            {(rating || year) && <span aria-hidden="true" className="text-white/20">|</span>}
+            <span className="text-zinc-300 font-medium">{firstGenre}</span>
           </div>
 
-          {slides.length > 1 && (
-            <div
-              className="flex items-center gap-2 shrink-0 self-start lg:self-end"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {slides.map((candidate, idx) => {
-                const isActive = idx === activeIdx;
-                const cTitle = candidate.title || candidate.name || 'Untitled';
-                return (
-                  <button
-                    key={`hero-dot-${candidate.id}`}
-                    type="button"
-                    aria-label={`Show ${cTitle}`}
-                    title={cTitle}
-                    onClick={() => onSelectSpotlight(candidate)}
-                    className={`h-1.5 rounded-full transition-[width,background-color] duration-200 cursor-pointer ${
-                      isActive ? 'w-7 bg-white' : 'w-2 bg-white/35 hover:bg-white/70'
-                    }`}
-                  />
-                );
-              })}
-            </div>
+          {featuredItem.overview && (
+            <p className="text-[13px] sm:text-sm text-zinc-300/85 leading-relaxed line-clamp-2 sm:line-clamp-3 max-w-md">
+              {featuredItem.overview}
+            </p>
           )}
+
+          {/* Sharp compact cinema actions */}
+          <div className="pt-1.5 flex flex-wrap items-center gap-2 sm:gap-2.5">
+            <RippleButton
+              type="button"
+              rippleColor="rgba(0, 0, 0, 0.16)"
+              onClick={(e) => {
+                e.stopPropagation();
+                onWatchNow(featuredItem);
+              }}
+              className="inline-flex items-center justify-center gap-2 h-10 px-4 sm:px-5 rounded-md bg-white hover:bg-zinc-200 text-zinc-950 text-xs sm:text-[13px] font-semibold transition-colors cursor-pointer whitespace-nowrap touch-manipulation"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>Play Now</span>
+            </RippleButton>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleSave(featuredItem);
+              }}
+              className={`inline-flex items-center justify-center gap-2 h-10 px-3.5 sm:px-4 rounded-md border text-xs sm:text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap active:scale-[0.98] touch-manipulation ${
+                isSaved
+                  ? 'bg-red-600/20 border-red-500/45 text-red-100 hover:bg-red-600/30'
+                  : 'bg-white/[0.08] hover:bg-white/[0.14] border-white/[0.16] text-white backdrop-blur-sm'
+              }`}
+            >
+              {isSaved ? <FolderCheck className="w-3.5 h-3.5 text-red-400" /> : <FolderPlus className="w-3.5 h-3.5" />}
+              <span>{isSaved ? 'In List' : 'Add to List'}</span>
+            </button>
+
+            <button
+              type="button"
+              aria-label={`More info about ${title}`}
+              title="Details & episodes"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenDetails(featuredItem);
+              }}
+              className="inline-flex items-center justify-center w-10 h-10 rounded-md bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.12] text-zinc-200 hover:text-white transition-colors cursor-pointer touch-manipulation"
+            >
+              <Info className="w-4 h-4" />
+            </button>
+          </div>
         </div>
+
+        {/* Subtle progress dashes */}
+        {slides.length > 1 && (
+          <div
+            className="hidden sm:flex items-center gap-1.5 mt-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {slides.map((c, idx) => (
+              <button
+                key={`hero-dot-${c.id}`}
+                type="button"
+                aria-label={`Show ${c.title || c.name || 'featured title'}`}
+                onClick={() => onSelectSpotlight(c)}
+                className={`h-1 rounded-full transition-all duration-200 cursor-pointer ${
+                  idx === activeIdx ? 'w-6 bg-white' : 'w-2 bg-white/30 hover:bg-white/60'
+                }`}
+              />
+            ))}
+          </div>
+        )}
       </div>
     </section>
   );
 });
 
-function renderHighlightedTitle(text: string, tokens: string[]): React.ReactNode {
-  const usable = tokens.filter((t) => t.length >= 2);
-  if (!usable.length) return text;
-  const escaped = usable.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  if (!escaped.length) return text;
-  const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
-  const parts = text.split(regex);
-  return parts.map((part, idx) =>
-    usable.some((tok) => part.toLowerCase() === tok) ? (
-      <span key={idx} className="text-[var(--brand-blue)] dark:text-sky-300 font-semibold">
-        {part}
-      </span>
-    ) : (
-      part
-    )
-  );
-}
-
-const MovieCard = React.memo(function MovieCard({
+/**
+ * Vertical 2:3 Cinema Poster Card (used for TOP 10, Genre rows, My List, Search & Explore grid)
+ */
+const PosterCard = React.memo(function PosterCard({
   item,
   index = 0,
   rank,
+  compact = false,
   isSaved = false,
   highlightTokens = [],
+  showMeta = true,
   onToggleSave,
   onSelect,
 }: {
   item: WatchmodeMedia;
   index?: number;
   rank?: number;
+  compact?: boolean;
   isSaved?: boolean;
   highlightTokens?: string[];
+  showMeta?: boolean;
   onToggleSave?: (media: WatchmodeMedia) => void;
   onSelect: (media: WatchmodeMedia) => void;
 }) {
   const isTV = item.media_type === 'tv' || (!item.title && !!item.first_air_date);
-  const rawCardArt = item.backdrop_path || item.poster_path;
-  const cardImageUrl = rawCardArt ? getBackdropUrl(rawCardArt, 'w780') : null;
+  const rawPosterArt = item.poster_path || item.backdrop_path;
+  const posterUrl = getTextlessArtworkUrl(item, 'poster', rawPosterArt) || (rawPosterArt ? getPosterUrl(rawPosterArt, 'w500') : null);
   const logoUrl = getTitleLogoUrl(item);
-
   const name = isTV ? (item.name || item.title || 'Untitled') : (item.title || item.name || 'Untitled');
+  const year = getItemYear(item);
+  const rating = Number(item.vote_average) > 0 ? Number(item.vote_average).toFixed(1) : null;
+  const showRecentBadge = isItemRecentlyAdded(item);
 
   return (
-    <motion.article
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      whileHover={{ y: -4 }}
-      whileTap={{ scale: 0.985 }}
-      transition={{ type: 'spring', stiffness: 380, damping: 30, mass: 0.6 }}
-      className="group cursor-pointer flex flex-col perf-card-cv"
+    <article
       onClick={() => onSelect(item)}
       onMouseEnter={() => watchmodeService.prefetchDetails(item.id, isTV ? 'tv' : 'movie')}
+      className={`group relative cursor-pointer select-none flex flex-col touch-pan-x touch-pan-y ${
+        typeof rank === 'number' ? (rank >= 10 ? 'pl-9 sm:pl-11 lg:pl-12' : 'pl-7 sm:pl-9 lg:pl-10') : ''
+      }`}
     >
-      <div className="frost-sheen relative aspect-video w-full rounded-xl overflow-hidden bg-slate-200 dark:bg-[#0c1222] border border-black/[0.08] dark:border-white/[0.1] group-hover:border-zinc-900/25 dark:group-hover:border-white/35 transition-[border-color] duration-150">
-        {cardImageUrl ? (
-          <img
-            src={cardImageUrl}
-            alt={name}
-            loading={index < (IS_MOVIE_PERF_LITE ? 3 : 6) ? 'eager' : 'lazy'}
-            decoding="sync"
-            fetchPriority={index < (IS_MOVIE_PERF_LITE ? 3 : 6) ? 'high' : 'low'}
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover object-center transition-transform duration-400 ease-out group-hover:scale-[1.04]"
-            onError={(e) => handleWatchmodeImgError(e, rawCardArt)}
-          />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center text-slate-400 text-xs font-medium px-2 text-center">
-            {name}
-          </div>
-        )}
-
-        <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-[#040714]/85 via-[#040714]/30 to-transparent pointer-events-none" />
-        <div className="absolute inset-x-3 bottom-2.5 flex items-end justify-center pointer-events-none">
-          <MovieTitleLogo
-            title={name}
-            logoUrl={logoUrl}
-            imdbId={item.imdb_id}
-            tmdbId={item.tmdb_id}
-            mediaType={isTV ? 'tv' : 'movie'}
-            size="card"
-            loading={index < (IS_MOVIE_PERF_LITE ? 3 : 8) ? 'eager' : 'lazy'}
-            fetchPriority={index < 4 ? 'high' : 'auto'}
-          />
-        </div>
-
-        {onToggleSave && (
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.82 }}
-            transition={{ type: 'spring', stiffness: 520, damping: 24, mass: 0.4 }}
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleSave(item);
-            }}
-            aria-label={isSaved ? `Remove ${name} from watchlist` : `Add ${name} to watchlist`}
-            title={isSaved ? 'Saved in Watchlist' : 'Save to Watchlist'}
-            className={`absolute top-2 right-2 z-20 w-8 h-8 rounded-full flex items-center justify-center transition-[opacity,transform,background-color] duration-150 cursor-pointer ${
-              isSaved
-                ? 'bg-[var(--brand-blue)] text-white opacity-100'
-                : 'bg-black/58 border border-white/15 text-white/90 hover:bg-black/80 opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100'
-            }`}
-          >
-            <Bookmark className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} />
-          </motion.button>
-        )}
-
-        <div className="absolute inset-0 bg-[#040714]/24 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center pointer-events-none">
-          <div className="w-10 h-10 rounded-full bg-white text-slate-950 flex items-center justify-center shadow-md scale-90 group-hover:scale-100 transition-transform duration-200 ease-[cubic-bezier(0.22,1.3,0.36,1)]">
-            <Play className="w-4 h-4 fill-current translate-x-0.5" />
-          </div>
-        </div>
-
+      {/* Wrapper binds rank numeral bottom-0 strictly flush to the poster bottom edge */}
+      <div className="relative w-full">
+        {/* Oversized outlined rank numeral flush with poster bottom-left */}
         {typeof rank === 'number' && (
           <span
-            className="absolute top-2 left-2.5 text-lg sm:text-xl font-bold tracking-tight text-white tabular-nums select-none"
-            style={{ textShadow: '0 2px 8px rgba(0,0,0,0.9)' }}
+            aria-hidden="true"
+            className={`absolute bottom-0 z-0 tabular-nums cinema-rank-stroke ${
+              rank >= 10
+                ? 'text-[48px] sm:text-[62px] lg:text-[74px] -left-9 sm:-left-11 lg:-left-12'
+                : 'text-[64px] sm:text-[82px] lg:text-[96px] -left-7 sm:-left-9 lg:-left-10'
+            }`}
           >
             {rank}
           </span>
         )}
-      </div>
 
-      <div className="pt-2 px-0.5 space-y-0.5">
-        <h4 className="text-[13px] font-medium text-slate-900 dark:text-slate-100 line-clamp-1 group-hover:text-[var(--brand-blue)] dark:group-hover:text-sky-300 transition-colors leading-snug">
-          {highlightTokens.length > 0 ? renderHighlightedTitle(name, highlightTokens) : name}
-        </h4>
-        <div className="flex items-center gap-1.5 text-[11.5px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
-          {item.vote_average ? (
-            <span className="text-amber-600 dark:text-amber-400 font-medium">★ {item.vote_average.toFixed(1)}</span>
-          ) : null}
-          {item.vote_average ? <span aria-hidden="true">·</span> : null}
-          <span>{isTV ? 'Series' : 'Movie'}</span>
+        {/* Portrait 2:3 Poster Frame */}
+        <div className="relative z-10 aspect-[2/3] w-full rounded-lg overflow-hidden bg-[#16161a] border border-white/[0.06] group-hover:border-white/25 transition-[border-color,transform] duration-200">
+          {posterUrl ? (
+            <img
+              src={posterUrl}
+              alt={name}
+              loading={index < (IS_MOVIE_PERF_LITE ? 4 : 8) ? 'eager' : 'lazy'}
+              decoding="async"
+              fetchPriority={index < 4 ? 'high' : 'auto'}
+              referrerPolicy="no-referrer"
+              onError={(e) => handleWatchmodeImgError(e, rawPosterArt)}
+              className="w-full h-full object-cover object-center transition-transform duration-300 ease-out group-hover:scale-[1.04]"
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-zinc-800 to-zinc-950 text-zinc-400 text-xs font-medium px-2 text-center">
+              {name}
+            </div>
+          )}
+
+          {/* Measured bottom scrim so title logo & Recently Added badge read crisply */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[55%] bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
+
+          {/* Movie / TV title logo overlay — elevated cleanly above the Recently Added badge */}
+          <div
+            className={`pointer-events-none absolute inset-x-2 z-10 flex items-end justify-center ${
+              showRecentBadge ? 'bottom-7 sm:bottom-8' : 'bottom-2.5'
+            }`}
+          >
+            <MovieTitleLogo
+              title={name}
+              logoUrl={logoUrl}
+              imdbId={item.imdb_id}
+              tmdbId={item.tmdb_id ?? item.id}
+              mediaType={isTV ? 'tv' : 'movie'}
+              size="compact"
+              loading={index < (IS_MOVIE_PERF_LITE ? 4 : 10) ? 'eager' : 'lazy'}
+              fetchPriority={index < 4 ? 'high' : 'auto'}
+            />
+          </div>
+
+          {/* Slim red Recently Added micro-strip (strictly real past-90-day releases only) */}
+          {showRecentBadge && (
+            <span className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-1.5 z-10 whitespace-nowrap bg-[#dc2626] text-white text-[8.5px] sm:text-[9px] font-semibold leading-none px-1.5 py-[3px] rounded-[3px] shadow-sm tracking-tight">
+              Recently Added
+            </span>
+          )}
+
+        {/* Quick watchlist toggle on hover */}
+        {onToggleSave && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSave(item);
+            }}
+            aria-label={isSaved ? `Remove ${name} from list` : `Add ${name} to list`}
+            title={isSaved ? 'In your list' : 'Add to list'}
+            className={`absolute top-1.5 right-1.5 z-20 w-7 h-7 rounded-md flex items-center justify-center transition-opacity duration-150 cursor-pointer ${
+              isSaved
+                ? 'bg-red-600 text-white opacity-100'
+                : 'bg-black/65 hover:bg-black/85 border border-white/15 text-white opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100'
+            }`}
+          >
+            <Bookmark className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} />
+          </button>
+        )}
+
+        {/* Centered Play affordance on hover */}
+        <div className="pointer-events-none absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center justify-center">
+          <div className="w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg scale-90 group-hover:scale-100 transition-transform duration-200">
+            <Play className="w-4 h-4 fill-current translate-x-[1px]" />
+          </div>
         </div>
       </div>
-    </motion.article>
+      </div>
+
+      {/* Clean unboxed title & metadata below poster */}
+      <div className={`relative z-10 pt-2 space-y-0.5 ${compact ? 'px-0' : 'px-0.5'}`}>
+        <h4 className="text-[12.5px] sm:text-[13px] font-medium text-zinc-100 group-hover:text-white truncate leading-snug">
+          {highlightTokens.length > 0 ? renderHighlightedTitle(name, highlightTokens) : name}
+        </h4>
+        {showMeta && (
+          <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 tabular-nums truncate">
+            {rating && (
+              <span className="inline-flex items-center gap-0.5 text-zinc-200 font-medium">
+                <Star className="w-2.5 h-2.5 text-amber-400 fill-amber-400" />
+                {rating}
+              </span>
+            )}
+            {rating && year && <span aria-hidden="true" className="text-zinc-600">·</span>}
+            {year && <span>{year}</span>}
+            <span aria-hidden="true" className="text-zinc-600">·</span>
+            <span>{isTV ? 'TV' : 'Movie'}</span>
+          </div>
+        )}
+      </div>
+    </article>
+  );
+});
+
+/**
+ * Reusable horizontal poster shelf with clean header chevrons
+ */
+const GenrePosterRow = React.memo(function GenrePosterRow({
+  title,
+  items,
+  watchlistIds,
+  onToggleSave,
+  onSelect,
+  onSeeAll,
+}: {
+  title: string;
+  items: WatchmodeMedia[];
+  watchlistIds: Set<string>;
+  onToggleSave: (media: WatchmodeMedia) => void;
+  onSelect: (media: WatchmodeMedia) => void;
+  onSeeAll?: () => void;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  if (!items.length) return null;
+
+  return (
+    <section aria-label={title} className="space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <h2 className="text-sm sm:text-[15px] font-semibold tracking-tight text-white">
+            {title}
+          </h2>
+          {onSeeAll && (
+            <button
+              type="button"
+              onClick={onSeeAll}
+              className="text-[11.5px] font-medium text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
+            >
+              See all
+            </button>
+          )}
+        </div>
+        <div className="hidden sm:flex items-center gap-1">
+          <button
+            type="button"
+            aria-label={`Scroll ${title} left`}
+            onClick={() => scrollRef.current?.scrollBy({ left: -520, behavior: 'smooth' })}
+            className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            aria-label={`Scroll ${title} right`}
+            onClick={() => scrollRef.current?.scrollBy({ left: 520, behavior: 'smooth' })}
+            className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      <div
+        ref={scrollRef}
+        className="flex items-start gap-2.5 sm:gap-3.5 overflow-x-auto pb-1 pr-2 cinema-rail-scroll"
+      >
+        {items.slice(0, 18).map((item, idx) => {
+          const mType = item.media_type || (item.first_air_date && !item.title ? 'tv' : 'movie');
+          return (
+            <div key={`${title}-${mType}-${item.id}`} className="shrink-0 snap-start w-[128px] sm:w-[162px] lg:w-[184px]">
+              <PosterCard
+                item={item}
+                index={idx + 12}
+                compact
+                showMeta={false}
+                isSaved={watchlistIds.has(String(item.id))}
+                onToggleSave={onToggleSave}
+                onSelect={onSelect}
+              />
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 });
 
 function getAdaptiveSearchDelayMs(raw: string): number {
   const clean = raw.trim();
   if (!clean) return 0;
-  if (/^tt\d{4,12}$/i.test(clean)) return 1200;
+  if (/^tt\d{4,12}$/i.test(clean)) return 1000;
   const words = clean.split(/\s+/).filter(Boolean);
   const hasYear = words.length >= 2 && words.some((w) => /^(19\d{2}|20[0-3]\d)$/.test(w));
   if (hasYear || words.length >= 3 || (words.length >= 2 && clean.length >= 12)) {
-    return 1200;
+    return 900;
   }
-  if (clean.length >= 7 || words.length >= 2) {
-    return 1500;
+  if (clean.length >= 6 || words.length >= 2) {
+    return 1100;
   }
-  if (clean.length >= 4) {
-    return 2000;
-  }
-  return 3000;
+  return 1350;
 }
 
-export const MovieView: React.FC<MovieViewProps> = ({
+export const MovieView: React.FC<MovieViewProps> = React.memo(({
   onActiveMediaChange,
   searchQuery,
   onSearchChange,
   prerollsEnabled = true,
+  initialSection = 'browse',
 }) => {
   const [activeTab, setActiveTab] = useState<CatalogTab>('all');
+  const [topTenFilter, setTopTenFilter] = useState<TopTenFilter>('all');
+  const [showMyListView, setShowMyListView] = useState(false);
+  const [showLiveTVView, setShowLiveTVView] = useState<boolean>(initialSection === 'livetv');
+  const [showSearchBar, setShowSearchBar] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1024));
+  const genieContainerRef = useGenieViewAnimation<HTMLDivElement>('movies');
+
+  useEffect(() => {
+    if (initialSection === 'livetv') {
+      setShowLiveTVView(true);
+      setShowMyListView(false);
+    }
+  }, [initialSection]);
+
+  const effectiveTopTenFilter: TopTenFilter =
+    activeTab === 'movies' ? 'movies' : activeTab === 'tv' ? 'tv' : topTenFilter;
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const isCompactMobile = viewportWidth < 640;
+  const gooeyExpandedWidth = isCompactMobile
+    ? Math.max(176, Math.min(244, viewportWidth - 116))
+    : 272;
+  const gooeyExpandedOffset = isCompactMobile ? 42 : 48;
+
   const [selectedGenreId, setSelectedGenreId] = useState<number | null>(null);
   const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null);
   const [internalQuery, setInternalQuery] = useState('');
   const query = searchQuery ?? internalQuery;
   const setQuery = onSearchChange ?? setInternalQuery;
   const [committedQuery, setCommittedQuery] = useState(() => (searchQuery ?? '').trim());
-  // The query that the items currently rendered in the catalog belong to. While this differs
-  // from the committed query (between debounce commit and fetch resolution) we must never show
-  // the previous query's titles, even for a single frame.
   const [resultsQuery, setResultsQuery] = useState('');
 
   useEffect(() => {
@@ -593,16 +873,49 @@ export const MovieView: React.FC<MovieViewProps> = ({
     return () => window.clearTimeout(timer);
   }, [query, committedQuery]);
 
+  const [tabSeed, setTabSeed] = useState<number>(() => Math.floor(Math.random() * 100000) + 1);
+  const lastFeaturedIdRef = useRef<string | null>(null);
+
   const initialSnap = watchmodeService.getInstantFeedSnapshot('all', null, '');
-  const pickFeatured = (list: WatchmodeMedia[] | null | undefined) =>
-    list?.find((x) => x.backdrop_path && x.backdrop_path !== x.poster_path) || list?.[0] || null;
+  const pickFeatured = (list: WatchmodeMedia[] | null | undefined, seedKey = '') => {
+    if (!list?.length) return null;
+    const withBackdrop = list.filter((x) => x.backdrop_path && x.backdrop_path !== x.poster_path);
+    const pool = withBackdrop.length > 0 ? withBackdrop : list;
+    const candidates =
+      pool.length > 1 && lastFeaturedIdRef.current
+        ? pool.filter((x) => String(x.id) !== lastFeaturedIdRef.current)
+        : pool;
+    const ordered = seededShuffle(candidates.length > 0 ? candidates : pool, `hero-${seedKey || Date.now()}`);
+    const picked = ordered[0] || pool[0] || null;
+    if (picked) lastFeaturedIdRef.current = String(picked.id);
+    return picked;
+  };
+
   const [items, setItems] = useState<WatchmodeMedia[]>(() => initialSnap || []);
-  const [featuredItem, setFeaturedItem] = useState<WatchmodeMedia | null>(() => pickFeatured(initialSnap));
+  const [featuredItem, setFeaturedItem] = useState<WatchmodeMedia | null>(() => pickFeatured(initialSnap, `init-${tabSeed}`));
   const [isLoading, setIsLoading] = useState(() => !initialSnap);
   const [isMoreLoading, setIsMoreLoading] = useState(false);
   const [selectedMedia, setSelectedMedia] = useState<WatchmodeMedia | null>(null);
   const [playingInfo, setPlayingInfo] = useState<{ media: WatchmodeMedia; season?: number; episode?: number } | null>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
+
+  // Separate Top 10 cache state for instant All / Movies / TV switching
+  const [topTenPool, setTopTenPool] = useState<{ all: WatchmodeMedia[]; movies: WatchmodeMedia[]; tv: WatchmodeMedia[] }>({
+    all: initialSnap?.slice(0, 10) || [],
+    movies: [],
+    tv: [],
+  });
+  const [topTenLoading, setTopTenLoading] = useState(false);
+
+  // Curated genre poster rows stored SEPARATELY per tab ('all' | 'movie' | 'tv') so tabs never mirror the same titles
+  const [genreRowsByType, setGenreRowsByType] = useState<Record<'all' | 'movie' | 'tv', Record<number, WatchmodeMedia[]>>>({
+    all: {},
+    movie: {},
+    tv: {},
+  });
+  const activeGenreMediaType: 'all' | 'movie' | 'tv' = activeTab === 'tv' ? 'tv' : activeTab === 'movies' ? 'movie' : 'all';
+  const genreRows = genreRowsByType[activeGenreMediaType];
+
   const [watchlist, setWatchlist] = useState<WatchmodeMedia[]>(() => {
     try {
       const raw = localStorage.getItem('frosthub_movie_watchlist');
@@ -615,14 +928,15 @@ export const MovieView: React.FC<MovieViewProps> = ({
   const toggleWatchlist = (media: WatchmodeMedia) => {
     setWatchlist((prev) => {
       const exists = prev.some((x) => String(x.id) === String(media.id));
-      const next = exists ? prev.filter((x) => String(x.id) !== String(media.id)) : [media, ...prev].slice(0, 40);
+      const next = exists ? prev.filter((x) => String(x.id) !== String(media.id)) : [media, ...prev].slice(0, 60);
       try {
         localStorage.setItem('frosthub_movie_watchlist', JSON.stringify(next));
       } catch {}
       return next;
     });
   };
-  const watchlistIds = new Set(watchlist.map((x) => String(x.id)));
+  const watchlistIds = useMemo(() => new Set(watchlist.map((x) => String(x.id))), [watchlist]);
+
   const filterKey = `${activeTab}|${selectedGenreId ?? 'all'}|${selectedProviderId ?? 'all'}|${committedQuery}`;
   const [currentPage, setCurrentPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
@@ -651,7 +965,6 @@ export const MovieView: React.FC<MovieViewProps> = ({
     };
   };
 
-  const [isSearchFocused, setIsSearchFocused] = useState(false);
   const [searchSort, setSearchSort] = useState<'match' | 'newest' | 'rating'>('match');
   const [recentSearches, setRecentSearches] = useState<string[]>(() => watchmodeService.getRecentSearches());
   const stageSearchInputRef = useRef<HTMLInputElement>(null);
@@ -659,27 +972,28 @@ export const MovieView: React.FC<MovieViewProps> = ({
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
   const providerScrollRef = useRef<HTMLDivElement>(null);
   const trendingScrollRef = useRef<HTMLDivElement>(null);
-  const freshScrollRef = useRef<HTMLDivElement>(null);
-  const providerDragRef = useRef({ active: false, startX: 0, startScrollLeft: 0, dragged: false });
-  const [providerScrollBounds, setProviderScrollBounds] = useState({ left: false, right: false });
+  const providerSectionRef = useRef<HTMLElement>(null);
+  const providerAnchorRef = useRef<number | null>(null);
   const prevTabRef = useRef<CatalogTab>(activeTab);
   const prevQueryRef = useRef<string>(committedQuery);
   const requestSeqRef = useRef(0);
 
-  const handleClearAllRecentSearches = () => {
-    recentSearches.forEach((q) => watchmodeService.removeRecentSearch(q));
-    setRecentSearches([]);
-  };
+  // Keep viewport locked on Streaming Providers row when toggling a provider filter so hiding Hero/Top 10 above never yanks scroll upward
+  useLayoutEffect(() => {
+    const anchor = providerAnchorRef.current;
+    if (anchor === null) return;
+    providerAnchorRef.current = null;
+    const scroller = scrollContainerRef.current;
+    const section = providerSectionRef.current;
+    if (!scroller || !section) return;
+    const current = section.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    const delta = current - anchor;
+    if (Math.abs(delta) > 1) {
+      scroller.scrollTop += delta;
+    }
+  }, [selectedProviderId]);
 
-  const applyYearChip = (yearChip: string) => {
-    const cleaned = query.replace(/\b(?:19|20)\d{2}s?\b/g, '').replace(/\s+/g, ' ').trim();
-    const next = cleaned ? `${cleaned} ${yearChip}` : yearChip;
-    setQuery(next);
-    setCommittedQuery(next);
-    setIsSearchFocused(false);
-  };
-
-  // Press "/" to jump straight to the Cinema Search bar (Netflix/YouTube speed)
+  // Press "/" to open and focus search bar without jumping scroll
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -687,47 +1001,16 @@ export const MovieView: React.FC<MovieViewProps> = ({
       if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement)?.isContentEditable) return;
       if (playingInfo || selectedMedia) return;
       e.preventDefault();
-      setIsSearchFocused(true);
-      window.setTimeout(() => stageSearchInputRef.current?.focus(), 40);
+      setShowSearchBar(true);
+      window.setTimeout(() => stageSearchInputRef.current?.focus({ preventScroll: true }), 40);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [playingInfo, selectedMedia]);
 
-  const updateProviderScrollBounds = () => {
-    const el = providerScrollRef.current;
-    if (!el) return;
-    setProviderScrollBounds({
-      left: el.scrollLeft > 4,
-      right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4,
-    });
-  };
-
   useEffect(() => {
-    const el = providerScrollRef.current;
-    if (!el) return;
-    updateProviderScrollBounds();
-    const handleWheel = (e: WheelEvent) => {
-      if (el.scrollWidth <= el.clientWidth + 2) return;
-      const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
-      if (delta === 0) return;
-      const maxScrollLeft = el.scrollWidth - el.clientWidth;
-      const canScrollRight = delta > 0 && el.scrollLeft < maxScrollLeft - 1;
-      const canScrollLeft = delta < 0 && el.scrollLeft > 1;
-      if (canScrollRight || canScrollLeft) {
-        e.preventDefault();
-        el.scrollLeft += delta;
-        updateProviderScrollBounds();
-      }
-    };
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateProviderScrollBounds) : null;
-    ro?.observe(el);
-    el.addEventListener('wheel', handleWheel, { passive: false });
-    return () => {
-      ro?.disconnect();
-      el.removeEventListener('wheel', handleWheel);
-    };
-  }, [committedQuery]);
+    if (query.trim()) setShowSearchBar(true);
+  }, [query]);
 
   useEffect(() => {
     if (!onActiveMediaChange) return;
@@ -750,6 +1033,77 @@ export const MovieView: React.FC<MovieViewProps> = ({
       setContinueWatchingList(nextItems);
     });
   }, []);
+
+  // Load Top 10 slice lazily when user switches All / Movies / TV tabs or toggle
+  useEffect(() => {
+    if (effectiveTopTenFilter === 'all') {
+      if (topTenPool.all.length === 0 && activeTab === 'all' && items.length > 0 && !committedQuery && !selectedGenreId && !selectedProviderId) {
+        setTopTenPool((prev) => ({ ...prev, all: items.slice(0, 10) }));
+      }
+      return;
+    }
+    if (topTenPool[effectiveTopTenFilter].length > 0) return;
+    let cancelled = false;
+    setTopTenLoading(true);
+    const promise =
+      effectiveTopTenFilter === 'movies' ? watchmodeService.getPopularMovies(1) : watchmodeService.getPopularTV(1);
+    promise
+      .then((res) => {
+        if (cancelled || !Array.isArray(res)) return;
+        setTopTenPool((prev) => ({
+          ...prev,
+          [effectiveTopTenFilter]: res.filter((x) => Boolean(x.title || x.name)).slice(0, 10),
+        }));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setTopTenLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveTopTenFilter, topTenPool.movies.length, topTenPool.tv.length, activeTab, items, committedQuery, selectedGenreId, selectedProviderId]);
+
+  // Populate curated Genre rows per tab ('all' | 'movie' | 'tv') so Home, Movies, and TV each show different titles
+  useEffect(() => {
+    if (committedQuery.trim() || selectedGenreId !== null || selectedProviderId !== null || showMyListView) return;
+    let cancelled = false;
+    const mediaType: 'all' | 'movie' | 'tv' = activeTab === 'tv' ? 'tv' : activeTab === 'movies' ? 'movie' : 'all';
+    const currentBucket = genreRowsByType[mediaType] || {};
+    const missing = CURATED_GENRE_ROWS.filter((g) => !currentBucket[g.id]?.length);
+    if (!missing.length) return;
+
+    Promise.allSettled(
+      missing.map(async (g) => {
+        const data = await watchmodeService.discoverByGenre(g.id, mediaType, 1);
+        return { id: g.id, data: data.filter((x) => Boolean(x.title || x.name)) };
+      })
+    ).then((results) => {
+      if (cancelled) return;
+      const updates: Record<number, WatchmodeMedia[]> = {};
+      for (const r of results) {
+        if (r.status === 'fulfilled' && r.value.data.length > 0) {
+          updates[r.value.id] = r.value.data;
+        }
+      }
+      if (Object.keys(updates).length > 0) {
+        setGenreRowsByType((prev) => ({
+          ...prev,
+          [mediaType]: { ...prev[mediaType], ...updates },
+        }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, committedQuery, selectedGenreId, selectedProviderId, showMyListView, genreRowsByType]);
+
+  // Keep Top 10 "All" synced with default trending feed
+  useEffect(() => {
+    if (activeTab === 'all' && !committedQuery && selectedGenreId === null && selectedProviderId === null && items.length > 0) {
+      setTopTenPool((prev) => (prev.all.length > 0 ? prev : { ...prev, all: items.slice(0, 10) }));
+    }
+  }, [items, activeTab, committedQuery, selectedGenreId, selectedProviderId]);
 
   const fetchCatalogForPage = async (targetPage: number, reset: boolean, hasInstantSnap = false) => {
     const seq = ++requestSeqRef.current;
@@ -822,11 +1176,9 @@ export const MovieView: React.FC<MovieViewProps> = ({
         if (!IS_MOVIE_PERF_LITE) preloadImages(results, 8);
         setItems(results);
         setResultsQuery(trimmedQuery);
-        setFeaturedItem(trimmedQuery ? null : pickFeatured(results));
+        setFeaturedItem(trimmedQuery ? null : pickFeatured(results, `${activeTab}-${tabSeed}-${results.length}`));
         setCurrentPage(1);
-        if (!IS_MOVIE_PERF_LITE) {
-          watchmodeService.warmTabsInBackground();
-        }
+        if (!IS_MOVIE_PERF_LITE) watchmodeService.warmTabsInBackground();
       } else {
         if (!IS_MOVIE_PERF_LITE) preloadImages(results, 6);
         setItems((previous) => {
@@ -850,19 +1202,15 @@ export const MovieView: React.FC<MovieViewProps> = ({
         setCurrentPage(targetPage);
       }
 
-      if (!moreAvailable || results.length === 0) {
-        setHasMore(false);
-      } else {
-        setHasMore(true);
-      }
+      setHasMore(Boolean(moreAvailable && results.length > 0));
       setCatalogError(null);
     } catch (error: any) {
       if (seq !== requestSeqRef.current) return;
       console.error('Failed to load catalog:', error);
       const message =
         error instanceof WatchmodeNotConfiguredError
-          ? 'TMDB catalog service is unavailable right now.'
-          : error?.message || 'Unable to load titles from TMDB right now.';
+          ? 'Catalog service is unavailable right now.'
+          : error?.message || 'Unable to load titles right now.';
       setCatalogError(message);
       if (reset) {
         setItems([]);
@@ -881,52 +1229,37 @@ export const MovieView: React.FC<MovieViewProps> = ({
   useEffect(() => {
     setHasMore(true);
     const trimmed = committedQuery.trim();
-    const snap = watchmodeService.getInstantFeedSnapshot(
-      activeTab,
-      selectedGenreId,
-      trimmed,
-      selectedProviderId
-    );
+    const snap = watchmodeService.getInstantFeedSnapshot(activeTab, selectedGenreId, trimmed, selectedProviderId);
     const hasSnap = Boolean(snap && snap.length > 0);
     if (hasSnap && snap) {
       if (!IS_MOVIE_PERF_LITE) preloadImages(snap, 6);
       setItems(snap);
-      setFeaturedItem(trimmed ? null : pickFeatured(snap));
+      setFeaturedItem(trimmed ? null : pickFeatured(snap, `${activeTab}-${tabSeed}-snap`));
       setCurrentPage(1);
       setIsLoading(false);
     } else if (trimmed) {
-      setItems((prev) =>
-        prev.filter((it) => scorePartialTitleMatch(it.title || it.name, trimmed) > 0)
-      );
+      setItems((prev) => prev.filter((it) => scorePartialTitleMatch(it.title || it.name, trimmed) > 0));
       setFeaturedItem(null);
       setIsLoading(true);
     } else {
-      // Clear prior items immediately so unrelated titles never stay visible while switching provider/genre filters
       setItems([]);
       setFeaturedItem(null);
       setIsLoading(true);
     }
 
-    const tabChanged = prevTabRef.current !== activeTab;
-    const queryStarted = !prevQueryRef.current && Boolean(trimmed);
     prevTabRef.current = activeTab;
     prevQueryRef.current = trimmed;
-    if ((tabChanged || queryStarted) && scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTop = 0;
-    }
 
     void fetchCatalogForPage(1, true, hasSnap);
     return undefined;
   }, [filterKey]);
 
-  // Quietly enrich only the active Hero item if summary lacks synopsis/rating
+  // Quietly enrich active hero item if summary lacks synopsis or genres
   useEffect(() => {
     if (!featuredItem || featuredItem.overview) return;
     let cancelled = false;
     const isTV = featuredItem.media_type === 'tv' || (!featuredItem.title && !!featuredItem.first_air_date);
-    const req = isTV
-      ? watchmodeService.getTVDetails(featuredItem.id)
-      : watchmodeService.getMovieDetails(featuredItem.id);
+    const req = isTV ? watchmodeService.getTVDetails(featuredItem.id) : watchmodeService.getMovieDetails(featuredItem.id);
     req
       .then((det) => {
         if (cancelled || !det) return;
@@ -961,7 +1294,7 @@ export const MovieView: React.FC<MovieViewProps> = ({
   useEffect(() => {
     const root = scrollContainerRef.current;
     const sentinel = loadMoreSentinelRef.current;
-    if (!hasMore || isLoading || isMoreLoading || items.length === 0 || items.length >= MAX_AUTO_SCROLL_ITEMS || !sentinel) return;
+    if (!hasMore || isLoading || isMoreLoading || items.length === 0 || items.length >= MAX_AUTO_SCROLL_ITEMS || !sentinel || showMyListView) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -973,7 +1306,7 @@ export const MovieView: React.FC<MovieViewProps> = ({
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [hasMore, isLoading, isMoreLoading, items.length, currentPage, filterKey]);
+  }, [hasMore, isLoading, isMoreLoading, items.length, currentPage, filterKey, showMyListView]);
 
   const activeProvider = STREAMING_PROVIDERS.find((p) => p.id === selectedProviderId) || null;
   const activeGenre = GENRES.find((g) => g.id === selectedGenreId) || null;
@@ -984,11 +1317,8 @@ export const MovieView: React.FC<MovieViewProps> = ({
   const isSearchActive = Boolean(liveQuery);
   const isSearching = Boolean(trimmedQuery);
   const isPendingSearchDelay = Boolean(liveQuery && liveQuery !== trimmedQuery);
-  // Stay in the loading state until the fetched items actually belong to the committed query.
   const isQueryResultsStale = Boolean(liveQuery && resultsQuery !== trimmedQuery);
-  const isFindingSearchResults = Boolean(
-    liveQuery && (isPendingSearchDelay || isQueryResultsStale || isLoading)
-  );
+  const isFindingSearchResults = Boolean(liveQuery && (isPendingSearchDelay || isQueryResultsStale || isLoading));
   const parsedQuery = isSearching ? parseClientSearchQuery(trimmedQuery) : null;
   const queryTokens = parsedQuery ? parsedQuery.qTokens.filter((t) => t.length >= 2) : [];
 
@@ -999,767 +1329,534 @@ export const MovieView: React.FC<MovieViewProps> = ({
     setSelectedMedia(media);
   };
 
-  // Curated horizontal shelves + main catalog structure on unfiltered default browse
-  const isDefaultUnfilteredView =
-    !isSearchActive && selectedProviderId === null && selectedGenreId === null && enhancedItems.length >= 16;
-  const trendingShelfItems = isDefaultUnfilteredView ? enhancedItems.slice(0, 10) : [];
-  const freshShelfItems = isDefaultUnfilteredView ? enhancedItems.slice(10, 18) : [];
-  const topSearchResult = null;
-  const sortedSearchItems = isSearchActive && !isFindingSearchResults && searchSort !== 'match'
-    ? [...enhancedItems].sort((a, b) => {
-        if (searchSort === 'newest') {
-          const ya = parseInt(String(a.release_date || a.first_air_date || '0').slice(0, 4), 10) || 0;
-          const yb = parseInt(String(b.release_date || b.first_air_date || '0').slice(0, 4), 10) || 0;
-          return yb - ya;
-        }
-        return (Number(b.vote_average) || 0) - (Number(a.vote_average) || 0);
-      })
-    : enhancedItems;
+  const resetToHome = () => {
+    setShowLiveTVView(false);
+    setShowMyListView(false);
+    setActiveTab('all');
+    setTopTenFilter('all');
+    setTabSeed((s) => s + 1);
+    setQuery('');
+    setCommittedQuery('');
+    setSelectedGenreId(null);
+    setSelectedProviderId(null);
+    setSearchSort('match');
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
-  const gridItems = isSearchActive
-    ? isFindingSearchResults
-      ? []
-      : sortedSearchItems
-    : isDefaultUnfilteredView
-      ? enhancedItems.slice(18)
+  const isDefaultUnfilteredView =
+    !showLiveTVView && !showMyListView && !isSearchActive && selectedProviderId === null && selectedGenreId === null && enhancedItems.length >= 10;
+
+  // Diversify Top 10 order per tab so Home / Movies / TV strictly display titles matching that tab
+  const displayedTopTen = useMemo(() => {
+    const raw =
+      effectiveTopTenFilter === 'all'
+        ? topTenPool.all.length > 0
+          ? topTenPool.all
+          : enhancedItems.slice(0, 10)
+        : topTenPool[effectiveTopTenFilter];
+    const mapped = raw.slice(0, 10).map(applyArtOverride);
+    return seededShuffle(mapped, `top10-${activeTab}-${effectiveTopTenFilter}-${tabSeed}`);
+  }, [effectiveTopTenFilter, topTenPool, enhancedItems, streamingArtOverrides, activeTab, tabSeed]);
+
+  // Distinct genre shelf order per tab + shuffled titles inside each shelf
+  const orderedGenreRows = useMemo(() => {
+    const ordered = seededShuffle(CURATED_GENRE_ROWS, `genre-order-${activeTab}-${tabSeed}`);
+    return ordered.map((g) => ({
+      ...g,
+      items: seededShuffle((genreRows[g.id] || []).map(applyArtOverride), `genre-${activeTab}-${g.id}-${tabSeed}`),
+    }));
+  }, [activeTab, tabSeed, genreRows, streamingArtOverrides]);
+
+  const sortedSearchItems =
+    isSearchActive && !isFindingSearchResults && searchSort !== 'match'
+      ? [...enhancedItems].sort((a, b) => {
+          if (searchSort === 'newest') {
+            const ya = parseInt(String(a.release_date || a.first_air_date || '0').slice(0, 4), 10) || 0;
+            const yb = parseInt(String(b.release_date || b.first_air_date || '0').slice(0, 4), 10) || 0;
+            return yb - ya;
+          }
+          return (Number(b.vote_average) || 0) - (Number(a.vote_average) || 0);
+        })
       : enhancedItems;
 
-  const popularSearchSuggestions =
-    !liveQuery && isSearchFocused
-      ? watchmodeService.getPopularSearchCandidates(activeTab).slice(0, 6)
-      : [];
+  const gridItems = useMemo(() => {
+    if (isSearchActive) return isFindingSearchResults ? [] : sortedSearchItems;
+    const base = isDefaultUnfilteredView ? enhancedItems.slice(10) : enhancedItems;
+    if (activeTab === 'top_rated') return base;
+    return seededShuffle(base, `grid-${activeTab}-${selectedGenreId ?? 'all'}-${selectedProviderId ?? 'all'}-${tabSeed}`);
+  }, [isSearchActive, isFindingSearchResults, sortedSearchItems, isDefaultUnfilteredView, enhancedItems, activeTab, selectedGenreId, selectedProviderId, tabSeed]);
 
-  const spotlightCandidates = enhancedItems
-    .filter((x) => x.backdrop_path || x.poster_path)
-    .slice(0, 5);
+  // Strictly real recently released titles (<= today and within 90 days), scoped to active tab & sorted newest-first
+  const recentlyAddedItems = useMemo(() => {
+    const sourceBucket =
+      activeTab === 'movies'
+        ? [...enhancedItems, ...topTenPool.movies, ...Object.values(genreRowsByType.movie).flat()]
+        : activeTab === 'tv'
+          ? [...enhancedItems, ...topTenPool.tv, ...Object.values(genreRowsByType.tv).flat()]
+          : [
+              ...enhancedItems,
+              ...topTenPool.all,
+              ...topTenPool.movies,
+              ...topTenPool.tv,
+              ...Object.values(genreRowsByType.all).flat(),
+              ...Object.values(genreRowsByType.movie).flat(),
+              ...Object.values(genreRowsByType.tv).flat(),
+            ];
+    const seen = new Set<string>();
+    return sourceBucket
+      .map(applyArtOverride)
+      .filter((it) => {
+        if (!isItemRecentlyAdded(it)) return false;
+        const mType = it.media_type || (it.first_air_date && !it.title ? 'tv' : 'movie');
+        if (activeTab === 'movies' && mType !== 'movie') return false;
+        if (activeTab === 'tv' && mType !== 'tv') return false;
+        const key = `${mType}-${it.id}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .sort((a, b) => (parseItemReleaseMs(b) || 0) - (parseItemReleaseMs(a) || 0))
+      .slice(0, 18);
+  }, [activeTab, enhancedItems, topTenPool, genreRowsByType, streamingArtOverrides]);
 
-  const sectionHeading = isSearchActive
-    ? isFindingSearchResults
-      ? ''
-      : enhancedItems.length > 0
-        ? `Results for "${trimmedQuery}"`
-        : `No matches for "${trimmedQuery}"`
-    : [
-        activeProvider?.name,
-        activeGenre?.name,
-        activeTab === 'movies'
-          ? 'Movies'
-          : activeTab === 'tv'
-            ? 'TV shows'
-            : activeTab === 'top_rated'
-              ? 'Top rated'
-              : !activeProvider && !activeGenre
-                ? 'Explore the catalog'
-                : null,
-      ]
-        .filter(Boolean)
-        .join(' · ');
+  const spotlightCandidates = useMemo(() => {
+    const withArt = enhancedItems.filter((x) => x.backdrop_path || x.poster_path);
+    const shuffled = seededShuffle(withArt, `slides-${activeTab}-${tabSeed}`);
+    if (enhancedFeaturedItem && !shuffled.slice(0, 6).some((x) => String(x.id) === String(enhancedFeaturedItem.id))) {
+      return [enhancedFeaturedItem, ...shuffled.slice(0, 5)];
+    }
+    return shuffled.slice(0, 6);
+  }, [enhancedItems, enhancedFeaturedItem, activeTab, tabSeed]);
+
+  const sectionHeading = showMyListView
+    ? 'My List'
+    : isSearchActive
+      ? isFindingSearchResults
+        ? ''
+        : enhancedItems.length > 0
+          ? `Results for "${trimmedQuery}"`
+          : `No matches for "${trimmedQuery}"`
+      : [
+          activeProvider?.name,
+          activeGenre?.name,
+          activeTab === 'movies'
+            ? 'Movies'
+            : activeTab === 'tv'
+              ? 'TV Shows'
+              : activeTab === 'top_rated'
+                ? 'Top Rated'
+                : !activeProvider && !activeGenre
+                  ? 'Explore More'
+                  : null,
+        ]
+          .filter(Boolean)
+          .join(' · ');
 
   const hasActiveFilters = Boolean(selectedProviderId !== null || selectedGenreId !== null || isSearchActive);
 
   return (
     <div
-      ref={scrollContainerRef}
-      onScroll={() => {
-        const el = scrollContainerRef.current;
-        if (!el) return;
-        const nextTop = el.scrollTop > 400;
-        setShowScrollTop((prev) => (prev === nextTop ? prev : nextTop));
-      }}
-      className="flex-1 min-h-0 w-full overflow-y-auto [overflow-anchor:none] bg-transparent text-slate-900 dark:text-white font-sans pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-20 relative selection:bg-[var(--brand-blue)]/25"
+      ref={genieContainerRef}
+      className="flex h-full w-full min-h-0 bg-[#0a0a0c] text-zinc-100 font-sans overflow-hidden relative selection:bg-white/20 origin-bottom"
     >
-      {/* Mobile / Tablet Compact Frosted Top Bar */}
-      <header className="lg:hidden sticky top-0 z-30 frost-bar px-4 py-2.5 space-y-2 relative">
-        <motion.div
-          layout
-          transition={{ type: 'spring', stiffness: 340, damping: 32, mass: 0.8 }}
-          className="flex items-center justify-center gap-2.5"
-        >
-          <GooeyInput
-            placeholder="Search movies, shows, years..."
-            value={query}
-            open={isSearchFocused || Boolean(query)}
-            onOpenChange={(nextOpen) => {
-              if (nextOpen) setIsSearchFocused(true);
-              else if (!query.trim()) setIsSearchFocused(false);
-            }}
-            onFocus={() => setIsSearchFocused(true)}
-            onBlur={() => window.setTimeout(() => setIsSearchFocused(false), 180)}
-            onValueChange={(next) => {
-              setQuery(next);
-              if (!next) setCommittedQuery('');
-            }}
-            collapsedWidth={172}
-            expandedWidth={276}
-            expandedOffset={46}
-            gooeyBlur={5}
-            classNames={{
-              buttonRow: 'h-9',
-              filterWrap: 'h-9',
-              trigger: 'h-9 text-sm px-3.5',
-              bubble: 'size-9',
-              bubbleSurface: 'size-9',
-            }}
-          />
-          <AnimatePresence initial={false}>
-            {isFindingSearchResults && (
-              <motion.span
-                key="mobile-search-spinner"
-                initial={{ opacity: 0, scale: 0.6, width: 0 }}
-                animate={{ opacity: 1, scale: 1, width: 16 }}
-                exit={{ opacity: 0, scale: 0.6, width: 0 }}
-                transition={{ duration: 0.2, ease: smoothEase }}
-                className="w-4 h-4 rounded-full border-2 border-[var(--brand-blue)] border-t-transparent animate-spin shrink-0 overflow-hidden"
-              />
-            )}
-          </AnimatePresence>
-        </motion.div>
+      {/* Full-Height Simplified Left Navigation Rail */}
+      <aside
+        aria-label="Movies, Shows and Live TV navigation"
+        className="shrink-0 w-[60px] sm:w-[68px] h-full flex flex-col items-center gap-1.5 pt-3.5 pb-4 border-r border-white/[0.06] bg-[#0b0b0e] z-40"
+      >
+        {/* Inline GooeyInput pinned at the top of the rail */}
+        <div className="relative w-9 h-9 mb-2 shrink-0 z-50">
+          <div className="absolute left-0 top-0 h-9 flex items-center">
+            <GooeyInput
+              inputRef={stageSearchInputRef}
+              placeholder="Search movies & shows..."
+              value={query}
+              open={showSearchBar || Boolean(query)}
+              onOpenChange={(nextOpen) => {
+                setShowSearchBar(nextOpen);
+                if (nextOpen && showLiveTVView) {
+                  setShowLiveTVView(false);
+                }
+                if (!nextOpen && !query.trim()) {
+                  setCommittedQuery('');
+                }
+              }}
+              onValueChange={(next) => {
+                if (next && showLiveTVView) {
+                  setShowLiveTVView(false);
+                  setShowMyListView(false);
+                }
+                setQuery(next);
+                if (!next) setCommittedQuery('');
+              }}
+              collapsedWidth={36}
+              expandedWidth={gooeyExpandedWidth}
+              expandedOffset={gooeyExpandedOffset}
+              gooeyBlur={4}
+              className="justify-start"
+              classNames={{
+                filterWrap: 'h-9',
+                buttonRow: 'h-9',
+                trigger:
+                  'h-9 !bg-[#16161c] !text-white !border-white/[0.16] hover:!border-white/35 !shadow-[0_10px_28px_-6px_rgba(0,0,0,0.85)]',
+                input: '!text-white placeholder:!text-zinc-400 caret-white text-[13px]',
+                bubble: 'size-9',
+                bubbleSurface:
+                  'size-9 !bg-[#16161c] !text-white !border-white/[0.16] !shadow-[0_8px_22px_-6px_rgba(0,0,0,0.85)]',
+              }}
+            />
+          </div>
+        </div>
 
-        {/* Mobile Quick Search Suggestions Drawer */}
-        {!query.trim() && isSearchFocused && (
-          <div className="frost-popover rounded-2xl p-3 space-y-3 shadow-xl border border-black/[0.08] dark:border-white/[0.1]">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {GENRES.slice(0, 6).map((g) => (
-                <button
-                  key={`mob-srch-genre-${g.id}`}
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    setSelectedGenreId((prev) => (prev === g.id ? null : g.id));
-                    setIsSearchFocused(false);
-                  }}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors ${
-                    selectedGenreId === g.id
-                      ? 'bg-[var(--brand-blue)] text-white'
-                      : 'bg-black/[0.05] dark:bg-white/[0.08] text-slate-700 dark:text-slate-200'
-                  }`}
-                >
-                  {g.name}
-                </button>
-              ))}
-            </div>
-            {recentSearches.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {recentSearches.slice(0, 5).map((recentQ) => (
-                  <button
-                    key={`mob-rec-${recentQ}`}
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => {
-                      setQuery(recentQ);
-                      setCommittedQuery(recentQ.trim());
-                      setIsSearchFocused(false);
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-black/[0.04] dark:bg-white/[0.07] text-slate-700 dark:text-slate-200 cursor-pointer"
-                  >
-                    <Clock className="w-3 h-3 text-slate-400" />
-                    <span>{recentQ}</span>
-                  </button>
-                ))}
-              </div>
+        {/* Home */}
+        <button
+          type="button"
+          onClick={resetToHome}
+          aria-label="Home"
+          title="Home"
+          className={`w-12 sm:w-14 py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors duration-150 cursor-pointer touch-manipulation ${
+            !showLiveTVView && !showMyListView && activeTab === 'all' && !isSearchActive && !selectedGenreId && !selectedProviderId
+              ? 'bg-white/[0.13] text-white'
+              : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+          }`}
+        >
+          <Home className="w-[17px] h-[17px]" />
+          <span className="text-[10px] font-medium leading-none tracking-tight">Home</span>
+        </button>
+
+        {/* Movies */}
+        <button
+          type="button"
+          onClick={() => {
+            setShowLiveTVView(false);
+            setShowMyListView(false);
+            setActiveTab('movies');
+            setTopTenFilter('movies');
+            setTabSeed((s) => s + 1);
+            setQuery('');
+            setCommittedQuery('');
+            setSelectedGenreId(null);
+            scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          aria-label="Movies"
+          title="Movies"
+          className={`w-12 sm:w-14 py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors duration-150 cursor-pointer touch-manipulation ${
+            !showLiveTVView && !showMyListView && activeTab === 'movies'
+              ? 'bg-white/[0.13] text-white'
+              : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+          }`}
+        >
+          <Clapperboard className="w-[17px] h-[17px]" />
+          <span className="text-[10px] font-medium leading-none tracking-tight">Movies</span>
+        </button>
+
+        {/* TV Shows */}
+        <button
+          type="button"
+          onClick={() => {
+            setShowLiveTVView(false);
+            setShowMyListView(false);
+            setActiveTab('tv');
+            setTopTenFilter('tv');
+            setTabSeed((s) => s + 1);
+            setQuery('');
+            setCommittedQuery('');
+            setSelectedGenreId(null);
+            scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          aria-label="TV Shows"
+          title="TV Shows"
+          className={`w-12 sm:w-14 py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors duration-150 cursor-pointer touch-manipulation ${
+            !showLiveTVView && !showMyListView && activeTab === 'tv'
+              ? 'bg-white/[0.13] text-white'
+              : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+          }`}
+        >
+          <Monitor className="w-[17px] h-[17px]" />
+          <span className="text-[10px] font-medium leading-none tracking-tight">TV</span>
+        </button>
+
+        {/* Integrated Live TV */}
+        <button
+          type="button"
+          onClick={() => {
+            setShowMyListView(false);
+            setShowLiveTVView(true);
+            setShowSearchBar(false);
+          }}
+          aria-label="Live TV"
+          title="Live TV Channels & Guide"
+          className={`w-12 sm:w-14 py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors duration-150 cursor-pointer touch-manipulation ${
+            showLiveTVView
+              ? 'bg-white/[0.13] text-white'
+              : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+          }`}
+        >
+          <Tv className={`w-[17px] h-[17px] ${showLiveTVView ? 'text-red-400' : ''}`} />
+          <span className="text-[10px] font-medium leading-none tracking-tight">Live TV</span>
+        </button>
+
+        {/* My List / Library */}
+        <button
+          type="button"
+          onClick={() => {
+            setShowLiveTVView(false);
+            setShowMyListView((prev) => !prev);
+            scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          aria-label="My List"
+          title={`My List (${watchlist.length})`}
+          className={`relative w-12 sm:w-14 py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors duration-150 cursor-pointer touch-manipulation ${
+            !showLiveTVView && showMyListView
+              ? 'bg-white/[0.13] text-white'
+              : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+          }`}
+        >
+          <div className="relative">
+            <Library className="w-[17px] h-[17px]" />
+            {watchlist.length > 0 && (
+              <span className="absolute -top-1 -right-2 min-w-[14px] h-[14px] px-1 rounded-full bg-white text-black text-[9px] font-bold flex items-center justify-center tabular-nums">
+                {watchlist.length > 99 ? '99+' : watchlist.length}
+              </span>
             )}
           </div>
+          <span className="text-[10px] font-medium leading-none tracking-tight">My List</span>
+        </button>
+      </aside>
+
+      {/* Main Content Stage: either Integrated Live TV OR Scrollable Cinema Stage */}
+      {showLiveTVView ? (
+        <div className="flex-1 min-w-0 min-h-0 h-full overflow-hidden flex flex-col bg-[#0a0a0c]">
+          <LiveTVView />
+        </div>
+      ) : (
+      <div
+        ref={scrollContainerRef}
+        onScroll={() => {
+          const el = scrollContainerRef.current;
+          if (!el) return;
+          const nextTop = el.scrollTop > 420;
+          setShowScrollTop((prev) => (prev === nextTop ? prev : nextTop));
+        }}
+        className="flex-1 min-w-0 min-h-0 h-full overflow-y-auto overflow-x-hidden [overflow-anchor:none] bg-[#0a0a0c] pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:pb-14 relative"
+      >
+        {/* Full-Bleed Hero Spotlight (only on browse home/tabs, hidden in search or My List) */}
+        {enhancedFeaturedItem && !isSearchActive && !showMyListView && !selectedProviderId && !selectedGenreId && (
+          <CinemaHero
+            featuredItem={enhancedFeaturedItem}
+            spotlightCandidates={spotlightCandidates}
+            isSaved={watchlistIds.has(String(enhancedFeaturedItem.id))}
+            onToggleSave={toggleWatchlist}
+            onSelectSpotlight={(media) => setFeaturedItem(media)}
+            onWatchNow={(media) => {
+              const isTV = media.media_type === 'tv' || (!media.title && !!media.first_air_date);
+              setPlayingInfo({
+                media,
+                season: isTV ? 1 : undefined,
+                episode: isTV ? 1 : undefined,
+              });
+            }}
+            onOpenDetails={(media) => openTitleDetails(media)}
+          />
         )}
 
-        <div className="flex items-center gap-2 overflow-x-auto scrollbar-none text-xs pb-0.5">
-          <GooeyTabs
-            activeIndex={Math.max(0, CATALOG_VIEWS.findIndex((view) => view.id === activeTab))}
-            onActiveIndexChange={(idx) => {
-              const view = CATALOG_VIEWS[idx];
-              if (!view) return;
-              setActiveTab(view.id);
-              setQuery('');
-              setSelectedGenreId(null);
-              setSelectedProviderId(null);
-            }}
-            className="shrink-0"
-          >
-            <GooeyTabs.List aria-label="Catalog views">
-              {CATALOG_VIEWS.map(({ id, label, icon: Icon }, idx) => (
-                <GooeyTabs.Tab
-                  key={`mob-tab-${id}`}
-                  color={
-                    [
-                      'bg-blue-600',
-                      'bg-purple-600',
-                      'bg-pink-600',
-                      'bg-sky-600',
-                    ][idx % 4]
-                  }
-                >
-                  <GooeyTabs.Icon>
-                    <Icon />
-                  </GooeyTabs.Icon>
-                  <GooeyTabs.Label>{label}</GooeyTabs.Label>
-                </GooeyTabs.Tab>
-              ))}
-            </GooeyTabs.List>
-          </GooeyTabs>
-          <span aria-hidden="true" className="text-slate-300 dark:text-white/20 px-0.5">|</span>
-          {GENRES.map((g) => {
-            const active = selectedGenreId === g.id;
-            return (
-              <button
-                key={`mob-genre-${g.id}`}
-                type="button"
-                onClick={() => setSelectedGenreId((prev) => (prev === g.id ? null : g.id))}
-                className={`px-2.5 py-1 rounded-full whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[var(--brand-blue)]/15 text-[var(--brand-blue)] font-semibold'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {g.name}
-              </button>
-            );
-          })}
-        </div>
-      </header>
-
-      {/* Main Two-Column Cinema Architecture */}
-      <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-10 pt-4 lg:pt-6 flex items-start gap-8">
-        {/* Desktop Floating Frosted Cinema Rail */}
-        <aside
-          aria-label="Catalog navigation"
-          className="hidden lg:flex flex-col w-60 shrink-0 sticky top-6 self-start gap-5 frost-popover rounded-3xl p-4"
+        {/* Vertical Poster Shelves Column */}
+        <div
+          className={`px-4 sm:px-7 lg:px-10 space-y-8 sm:space-y-10 ${
+            enhancedFeaturedItem && !isSearchActive && !showMyListView && !selectedProviderId && !selectedGenreId
+              ? 'pt-4 sm:pt-6'
+              : showSearchBar && !isSearchActive
+                ? 'pt-14 sm:pt-16'
+                : 'pt-4 sm:pt-5'
+          }`}
         >
-
-          {/* Primary Views with sliding pill indicator */}
-          <LayoutGroup id="movie-rail-tabs">
-            <nav aria-label="Catalog views" className="space-y-1">
-              {CATALOG_VIEWS.map(({ id, label, icon: Icon }) => {
-                const active = activeTab === id && !query.trim();
-                return (
+          {/* Dedicated My List View */}
+          {showMyListView && (
+            <section aria-label="My List" className="space-y-5">
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-baseline gap-2.5">
+                  <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white">My List</h1>
+                  <span className="text-xs text-zinc-500 tabular-nums">{watchlist.length}</span>
+                </div>
+                {watchlist.length > 0 && (
                   <button
-                    key={id}
                     type="button"
                     onClick={() => {
-                      setActiveTab(id);
-                      setQuery('');
-                      setSelectedGenreId(null);
-                      setSelectedProviderId(null);
+                      setWatchlist([]);
+                      try {
+                        localStorage.removeItem('frosthub_movie_watchlist');
+                      } catch {}
                     }}
-                    className={`relative w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm whitespace-nowrap transition-colors cursor-pointer ${
-                      active
-                        ? 'text-white dark:text-zinc-950 font-semibold'
-                        : 'text-slate-600 hover:text-slate-950 hover:bg-black/[0.04] dark:text-slate-300 dark:hover:text-white dark:hover:bg-white/[0.06] font-medium'
-                    }`}
+                    className="text-xs font-medium text-zinc-400 hover:text-red-400 transition-colors cursor-pointer"
                   >
-                    {active && (
-                      <motion.span
-                        layoutId="movie-rail-pill"
-                        transition={snappySpring}
-                        className="pointer-events-none absolute inset-0 rounded-2xl bg-zinc-900 dark:bg-white shadow-sm"
-                      />
-                    )}
-                    <Icon className="relative z-10 w-4 h-4 shrink-0" />
-                    <span className="relative z-10">{label}</span>
+                    Clear list
                   </button>
-                );
-              })}
-            </nav>
-          </LayoutGroup>
+                )}
+              </div>
 
-          {items.length > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                const pick = items[Math.floor(Math.random() * items.length)];
-                if (pick) setSelectedMedia(pick);
-              }}
-              className="frost-control press w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-2xl text-[13px] font-medium text-zinc-800 dark:text-white cursor-pointer"
-            >
-              <Shuffle className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
-              <span>Pick for me</span>
-            </button>
-          )}
-
-          <div className="border-t border-black/[0.07] dark:border-white/[0.08]" />
-
-          {/* Genre Vertical List */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between px-3">
-              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Genres</span>
-              {selectedGenreId !== null && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedGenreId(null)}
-                  className="text-xs font-medium text-[var(--brand-blue)] hover:underline cursor-pointer"
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-            <div className="space-y-0.5">
-              <button
-                type="button"
-                onClick={() => setSelectedGenreId(null)}
-                className={`w-full text-left px-3 py-2 rounded-xl text-[13.5px] whitespace-nowrap transition-colors cursor-pointer ${
-                  selectedGenreId === null
-                    ? 'text-[var(--brand-blue)] font-semibold bg-[var(--brand-blue)]/10 dark:bg-[var(--brand-blue)]/15'
-                    : 'text-slate-600 hover:text-slate-950 hover:bg-black/[0.03] dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.05]'
-                }`}
-              >
-                All genres
-              </button>
-              {GENRES.map((g) => {
-                const active = selectedGenreId === g.id;
-                return (
+              {watchlist.length === 0 ? (
+                <div className="py-16 px-6 text-center rounded-lg border border-dashed border-white/[0.1] bg-[#121215]">
+                  <p className="text-sm font-semibold text-zinc-200">Your list is empty</p>
+                  <p className="text-xs text-zinc-500 mt-1">
+                    Save any movie or show using Add to List to find it right here.
+                  </p>
                   <button
-                    key={g.id}
                     type="button"
-                    onClick={() => setSelectedGenreId((prev) => (prev === g.id ? null : g.id))}
-                    className={`w-full text-left px-3 py-2 rounded-xl text-[13.5px] whitespace-nowrap transition-colors cursor-pointer ${
-                      active
-                        ? 'text-[var(--brand-blue)] font-semibold bg-[var(--brand-blue)]/10 dark:bg-[var(--brand-blue)]/15'
-                        : 'text-slate-600 hover:text-slate-950 hover:bg-black/[0.03] dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/[0.05]'
-                    }`}
+                    onClick={() => setShowMyListView(false)}
+                    className="mt-4 px-4 py-2 rounded-md bg-white text-zinc-950 text-xs font-semibold hover:bg-zinc-200 transition-colors cursor-pointer"
                   >
-                    {g.name}
+                    Browse titles
                   </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={() => {
-                setQuery('');
-                setSelectedProviderId(null);
-                setSelectedGenreId(null);
-              }}
-              className="frost-control w-full py-2 px-3 rounded-2xl text-xs font-semibold text-slate-700 dark:text-white/90 hover:border-[var(--brand-blue)]/45 transition-colors cursor-pointer"
-            >
-              Reset all filters
-            </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-3.5 sm:gap-4">
+                  {watchlist.map((item, idx) => (
+                    <PosterCard
+                      key={`wl-full-${item.id}`}
+                      item={applyArtOverride(item)}
+                      index={idx}
+                      isSaved={true}
+                      onToggleSave={toggleWatchlist}
+                      onSelect={openTitleDetails}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
           )}
-        </aside>
 
-        {/* Right Cinema Stage */}
-        <main className="flex-1 min-w-0 space-y-7 sm:space-y-9">
-          {/* Desktop Gooey Cinema Search Bar */}
-          <div className="hidden lg:block relative z-30">
-            <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-3">
-              <motion.div
-                layout
-                transition={{ type: 'spring', stiffness: 320, damping: 34, mass: 0.75 }}
-                className="flex items-center gap-3 min-w-0"
-              >
-                <GooeyInput
-                  inputRef={stageSearchInputRef}
-                  placeholder="Search movies, shows, actors, or years..."
-                  value={query}
-                  open={isSearchFocused || Boolean(query)}
-                  onOpenChange={(nextOpen) => {
-                    if (nextOpen) setIsSearchFocused(true);
-                    else if (!query.trim()) setIsSearchFocused(false);
-                  }}
-                  onFocus={() => setIsSearchFocused(true)}
-                  onBlur={() => window.setTimeout(() => setIsSearchFocused(false), 200)}
-                  onValueChange={(next) => {
-                    setQuery(next);
-                    if (!next) setCommittedQuery('');
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
-                      if (query) {
-                        setQuery('');
-                        setCommittedQuery('');
-                      } else {
-                        setIsSearchFocused(false);
-                        stageSearchInputRef.current?.blur();
-                      }
-                    }
-                  }}
-                  collapsedWidth={200}
-                  expandedWidth={360}
-                  expandedOffset={48}
-                  gooeyBlur={6}
-                  className="justify-start"
-                  classNames={{
-                    buttonRow: 'h-11',
-                    filterWrap: 'h-11',
-                    trigger: 'h-11 text-[14.5px] px-4',
-                    bubble: 'size-11',
-                    bubbleSurface: 'size-11',
-                  }}
-                />
-                <AnimatePresence initial={false}>
-                  {isFindingSearchResults && (
-                    <motion.span
-                      key="desktop-search-spinner"
-                      initial={{ opacity: 0, scale: 0.6, width: 0 }}
-                      animate={{ opacity: 1, scale: 1, width: 16 }}
-                      exit={{ opacity: 0, scale: 0.6, width: 0 }}
-                      transition={{ duration: 0.2, ease: smoothEase }}
-                      className="inline-flex items-center justify-center shrink-0 overflow-hidden"
-                    >
-                      <Loader2 className="w-4 h-4 text-[var(--brand-blue)] animate-spin shrink-0" />
-                    </motion.span>
+          {/* TOP 10 Numbered Poster Shelf */}
+          {!showMyListView && !isSearchActive && !selectedProviderId && !selectedGenreId && (displayedTopTen.length > 0 || topTenLoading) && (
+            <section aria-label="Top 10" className="space-y-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                  <h2 className="text-[15px] sm:text-base font-extrabold tracking-tight text-white uppercase shrink-0">
+                    {activeTab === 'movies'
+                      ? 'Top 10 Movies'
+                      : activeTab === 'tv'
+                        ? 'Top 10 TV Shows'
+                        : 'Top 10'}
+                  </h2>
+                  {activeTab === 'all' && (
+                    <MotionHighlight
+                      activeId={topTenFilter}
+                      onActiveChange={(id) => setTopTenFilter(id as TopTenFilter)}
+                      className="flex items-center gap-0.5 p-0.5 rounded-md bg-white/[0.05] border border-white/[0.06]"
+                      itemClassName="px-2.5 py-1 sm:py-0.5 rounded-[4px] text-[11px] font-medium text-zinc-400 hover:text-white touch-manipulation whitespace-nowrap"
+                      highlightClassName="rounded-[4px] bg-white/[0.16]"
+                      items={[
+                        { id: 'all', label: 'All' },
+                        { id: 'movies', label: 'Movies' },
+                        { id: 'tv', label: 'TV' },
+                      ]}
+                    />
                   )}
-                </AnimatePresence>
-              </motion.div>
+                </div>
 
-              <motion.div
-                layout
-                transition={{ type: 'spring', stiffness: 320, damping: 34, mass: 0.75 }}
-                className="flex items-center gap-2 shrink-0"
-              >
-                <div className="frost-popover rounded-full p-1 inline-flex items-center gap-0.5">
-                  {([
-                    { id: 'all', label: 'All' },
-                    { id: 'movies', label: 'Movies' },
-                    { id: 'tv', label: 'TV shows' },
-                  ] as const).map((tabOpt) => {
-                    const isTypeActive =
-                      tabOpt.id === 'all'
-                        ? activeTab === 'all' || activeTab === 'top_rated'
-                        : activeTab === tabOpt.id;
+                <div className="hidden sm:flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label="Scroll Top 10 left"
+                    onClick={() => trendingScrollRef.current?.scrollBy({ left: -540, behavior: 'smooth' })}
+                    className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Scroll Top 10 right"
+                    onClick={() => trendingScrollRef.current?.scrollBy({ left: 540, behavior: 'smooth' })}
+                    className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {topTenLoading && displayedTopTen.length === 0 ? (
+                <div className="flex gap-4 overflow-hidden pl-2 sm:pl-3">
+                  {Array.from({ length: 6 }).map((_, i) => (
+                    <div key={i} className="shrink-0 w-[148px] sm:w-[174px] space-y-2 animate-pulse">
+                      <div className="aspect-[2/3] w-full rounded-md bg-white/[0.05]" />
+                      <div className="h-3 w-3/4 rounded bg-white/[0.05]" />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div
+                  ref={trendingScrollRef}
+                  className="flex items-start gap-4 sm:gap-5 overflow-x-auto pb-2 pl-2 sm:pl-3 pr-2 cinema-rail-scroll"
+                >
+                  {displayedTopTen.map((item, idx) => {
+                    const mType = item.media_type || (item.first_air_date && !item.title ? 'tv' : 'movie');
                     return (
-                      <button
-                        key={`srch-scope-${tabOpt.id}`}
-                        type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => setActiveTab(tabOpt.id)}
-                        className={`px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                          isTypeActive
-                            ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm'
-                            : 'text-slate-600 dark:text-slate-300 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
-                        }`}
+                      <div
+                        key={`top10-${topTenFilter}-${mType}-${item.id}`}
+                        className="shrink-0 snap-start w-[154px] sm:w-[194px] lg:w-[222px]"
                       >
-                        {tabOpt.label}
-                      </button>
+                        <PosterCard
+                          item={item}
+                          index={idx}
+                          rank={idx + 1}
+                          isSaved={watchlistIds.has(String(item.id))}
+                          onToggleSave={toggleWatchlist}
+                          onSelect={openTitleDetails}
+                        />
+                      </div>
                     );
                   })}
                 </div>
+              )}
+            </section>
+          )}
 
-                {!query.trim() && items.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const pick = items[Math.floor(Math.random() * items.length)];
-                      if (pick) setSelectedMedia(pick);
-                    }}
-                    className="frost-control h-9 px-3.5 rounded-full text-xs font-semibold text-slate-800 dark:text-white inline-flex items-center gap-1.5 cursor-pointer hover:border-[var(--brand-blue)]/45 transition-colors"
-                  >
-                    <Shuffle className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
-                    <span>Surprise me</span>
-                  </button>
-                )}
-
-                {!query.trim() && !isSearchFocused && (
-                  <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500 select-none pl-1">
-                    Press / to search
-                  </span>
-                )}
-              </motion.div>
-            </div>
-
-            {/* Anchored Floating Search Discovery Panel */}
-            <AnimatePresence>
-            {!query.trim() && isSearchFocused && (
-              <motion.div
-                key="desktop-search-discovery"
-                initial={{ opacity: 0, y: -6, scale: 0.985 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -6, scale: 0.985 }}
-                transition={{ duration: 0.2, ease: smoothEase }}
-                className="absolute left-0 right-0 top-[calc(100%+10px)] z-40 frost-popover rounded-3xl p-5 shadow-2xl space-y-5 border border-black/[0.08] dark:border-white/[0.1]">
-                {/* Quick Genre & Year Shortcuts */}
-                <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                      Quick genres
-                    </span>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {GENRES.map((g) => {
-                        const active = selectedGenreId === g.id;
-                        return (
-                          <button
-                            key={`srch-genre-${g.id}`}
-                            type="button"
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => {
-                              setSelectedGenreId((prev) => (prev === g.id ? null : g.id));
-                              setIsSearchFocused(false);
-                            }}
-                            className={`px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-[var(--brand-blue)] text-white font-semibold'
-                                : 'bg-black/[0.04] dark:bg-white/[0.07] text-slate-700 dark:text-slate-200 hover:bg-[var(--brand-blue)]/14 hover:text-[var(--brand-blue)]'
-                            }`}
-                          >
-                            {g.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
-                      <Calendar className="w-3.5 h-3.5" />
-                      <span>By release year</span>
-                    </span>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {['2025', '2024', '2023', '2020s', '2010s', '2000s', '1990s'].map((yr) => (
-                        <button
-                          key={`srch-yr-${yr}`}
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => applyYearChip(yr)}
-                          className="px-3 py-1 rounded-full text-xs font-medium bg-black/[0.04] dark:bg-white/[0.07] text-slate-700 dark:text-slate-200 hover:bg-[var(--brand-blue)]/14 hover:text-[var(--brand-blue)] transition-colors cursor-pointer"
-                        >
-                          {yr}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                {recentSearches.length > 0 && (
-                  <div className="space-y-2 pt-3 border-t border-black/[0.06] dark:border-white/[0.08]">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                        Recent searches
-                      </span>
-                      <button
-                        type="button"
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          handleClearAllRecentSearches();
-                        }}
-                        className="text-[11px] font-medium text-slate-400 hover:text-rose-500 cursor-pointer transition-colors"
-                      >
-                        Clear all
-                      </button>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {recentSearches.map((recentQ) => (
-                        <div
-                          key={`rec-q-${recentQ}`}
-                          className="frost-control inline-flex items-center gap-1 rounded-full pl-3 pr-1.5 py-1 text-xs font-medium text-slate-800 dark:text-white/90"
-                        >
-                          <button
-                            type="button"
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              setQuery(recentQ);
-                              setCommittedQuery(recentQ.trim());
-                              setIsSearchFocused(false);
-                            }}
-                            className="inline-flex items-center gap-1.5 hover:text-[var(--brand-blue)] dark:hover:text-sky-300 cursor-pointer"
-                          >
-                            <Clock className="w-3 h-3 text-slate-400" />
-                            <span>{recentQ}</span>
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Remove ${recentQ}`}
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              setRecentSearches(watchmodeService.removeRecentSearch(recentQ));
-                            }}
-                            className="p-0.5 rounded-full text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {popularSearchSuggestions.length > 0 && (
-                  <div className="space-y-2.5 pt-3 border-t border-black/[0.06] dark:border-white/[0.08]">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
-                        <Flame className="w-3.5 h-3.5 text-amber-500" />
-                        <span>Popular right now</span>
-                      </span>
-                      <span className="text-[11px] text-slate-400 dark:text-slate-500">
-                        Try partial titles, years, or actor names
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 xl:grid-cols-3 gap-2.5">
-                      {popularSearchSuggestions.map((popItem) => {
-                        const pIsTV = popItem.media_type === 'tv' || (!popItem.title && !!popItem.first_air_date);
-                        const pTitle = pIsTV ? popItem.name || popItem.title || 'Untitled' : popItem.title || popItem.name || 'Untitled';
-                        const pRating = Number(popItem.vote_average) > 0 ? Number(popItem.vote_average).toFixed(1) : null;
-                        const rawArt = popItem.backdrop_path || popItem.poster_path;
-                        const thumb = rawArt ? getBackdropUrl(rawArt, 'w780') : null;
-                        return (
-                          <button
-                            key={`pop-sug-${popItem.id}`}
-                            type="button"
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              setSelectedMedia(applyArtOverride(popItem));
-                              setIsSearchFocused(false);
-                            }}
-                            className="group flex items-center gap-3 p-1.5 rounded-2xl text-left hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
-                          >
-                            <div className="w-20 aspect-video rounded-xl overflow-hidden bg-slate-200 dark:bg-slate-900 shrink-0 border border-black/[0.08] dark:border-white/10">
-                              {thumb && (
-                                <img
-                                  src={thumb}
-                                  alt={pTitle}
-                                  referrerPolicy="no-referrer"
-                                  onError={(e) => handleWatchmodeImgError(e, rawArt)}
-                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                                />
-                              )}
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <p className="text-xs font-semibold text-slate-900 dark:text-white truncate group-hover:text-[var(--brand-blue)] dark:group-hover:text-sky-300">
-                                {pTitle}
-                              </p>
-                              <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                                <span>{pIsTV ? 'TV' : 'Movie'}</span>
-                                {pRating && (
-                                  <span className="inline-flex items-center gap-0.5 text-amber-500 font-medium">
-                                    <Star className="w-2.5 h-2.5 fill-current" />
-                                    {pRating}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </motion.div>
-            )}
-            </AnimatePresence>
-          </div>
-
-          {/* Finding Search Results Loading Stage */}
-          {isFindingSearchResults && (
-            <motion.div
-              key="movie-search-loading"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.2, ease: smoothEase }}
-              className="space-y-6"
+          {/* Streaming Providers Row — Logos & Outline ONLY (no heading/network/provider text) */}
+          {!showMyListView && !isSearchActive && (
+            <section
+              ref={providerSectionRef}
+              aria-label="Providers"
+              className="space-y-2.5"
             >
-              <div className="frost-popover rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <Loader2 className="w-4 h-4 text-[var(--brand-blue)] animate-spin shrink-0" />
-                  <p className="text-sm font-medium text-slate-800 dark:text-slate-100 truncate">
-                    Finding search results for &ldquo;{liveQuery}&rdquo;...
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuery('');
-                    setCommittedQuery('');
-                  }}
-                  className="text-xs font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white cursor-pointer shrink-0"
-                >
-                  Cancel
-                </button>
-              </div>
-
-              <div className="frost-popover rounded-2xl p-6 space-y-3.5 border border-black/[0.08] dark:border-white/[0.12] animate-pulse">
-                <div className="h-3 w-28 rounded-md bg-slate-200/80 dark:bg-white/[0.07]" />
-                <div className="h-7 w-3/4 rounded-md bg-slate-200/80 dark:bg-white/[0.08]" />
-                <div className="space-y-2 pt-1">
-                  <div className="h-3 w-full rounded-md bg-slate-200/70 dark:bg-white/[0.05]" />
-                  <div className="h-3 w-5/6 rounded-md bg-slate-200/70 dark:bg-white/[0.05]" />
-                </div>
-                <div className="flex items-center gap-2.5 pt-2">
-                  <div className="h-10 w-28 rounded-full bg-slate-200/80 dark:bg-white/[0.08]" />
-                  <div className="h-10 w-24 rounded-full bg-slate-200/70 dark:bg-white/[0.06]" />
-                </div>
-              </div>
-            </motion.div>
-          )}
-
-
-
-          {featuredItem && !isSearchActive && (
-            <HeroShowcase
-              featuredItem={enhancedFeaturedItem}
-              spotlightCandidates={spotlightCandidates}
-              onSelectSpotlight={(media) => setFeaturedItem(media)}
-              onWatchNow={(media) => {
-                const isTV = media.media_type === 'tv' || (!media.title && !!media.first_air_date);
-                setPlayingInfo({
-                  media,
-                  season: isTV ? 1 : undefined,
-                  episode: isTV ? 1 : undefined,
-                });
-              }}
-              onOpenDetails={(media) => setSelectedMedia(media)}
-            />
-          )}
-
-          {/* Brand & Studio Hub Row (Disney+-inspired metallic 16:9 brand tiles) */}
-          {!isSearchActive && (
-            <section aria-label="Studios and streaming services" className="relative w-full min-w-0">
-              <div className="flex items-center justify-between mb-3">
-                <h2 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white tracking-tight">
-                  Studios & services
-                </h2>
+              <div className="flex items-center justify-end gap-2">
                 {selectedProviderId && (
                   <button
                     type="button"
-                    onClick={() => setSelectedProviderId(null)}
-                    className="text-xs font-semibold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer"
+                    onClick={() => {
+                      const scroller = scrollContainerRef.current;
+                      const section = providerSectionRef.current;
+                      if (scroller && section) {
+                        providerAnchorRef.current = section.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+                      }
+                      setSelectedProviderId(null);
+                    }}
+                    className="text-xs font-medium text-red-400 hover:text-red-300 cursor-pointer touch-manipulation mr-auto"
                   >
-                    Clear selection
+                    Clear filter
                   </button>
                 )}
+                <div className="hidden sm:flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label="Scroll providers left"
+                    onClick={() => providerScrollRef.current?.scrollBy({ left: -560, behavior: 'smooth' })}
+                    className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Scroll providers right"
+                    onClick={() => providerScrollRef.current?.scrollBy({ left: 560, behavior: 'smooth' })}
+                    className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
-
-              {providerScrollBounds.left && (
-                <button
-                  type="button"
-                  aria-label="Scroll services left"
-                  onClick={() => providerScrollRef.current?.scrollBy({ left: -360, behavior: 'smooth' })}
-                  className="hidden sm:flex items-center justify-center absolute left-2 top-[58%] -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-white/95 dark:bg-[#0d1426]/95 text-slate-900 dark:text-white border border-slate-200 dark:border-white/25 shadow-lg hover:scale-105 transition-transform cursor-pointer"
-                >
-                  <ChevronLeft className="w-5 h-5" />
-                </button>
-              )}
 
               <div
                 ref={providerScrollRef}
-                onScroll={updateProviderScrollBounds}
-                onMouseDown={(e) => {
-                  if (e.button !== 0 || !providerScrollRef.current) return;
-                  providerDragRef.current = {
-                    active: true,
-                    startX: e.clientX,
-                    startScrollLeft: providerScrollRef.current.scrollLeft,
-                    dragged: false,
-                  };
-                }}
-                onMouseMove={(e) => {
-                  const drag = providerDragRef.current;
-                  if (!drag.active || !providerScrollRef.current) return;
-                  const dx = e.clientX - drag.startX;
-                  if (Math.abs(dx) > 6) drag.dragged = true;
-                  if (drag.dragged) providerScrollRef.current.scrollLeft = drag.startScrollLeft - dx;
-                }}
-                onMouseUp={() => {
-                  providerDragRef.current.active = false;
-                  window.setTimeout(() => {
-                    providerDragRef.current.dragged = false;
-                  }, 0);
-                }}
-                onMouseLeave={() => {
-                  providerDragRef.current.active = false;
-                  providerDragRef.current.dragged = false;
-                }}
-                className={`flex items-stretch gap-3 sm:gap-4 overflow-x-auto pb-2 select-none scrollbar-thin scrollbar-thumb-slate-300 dark:scrollbar-thumb-slate-700 scrollbar-track-transparent ${
-                  providerScrollBounds.left || providerScrollBounds.right ? 'cursor-grab active:cursor-grabbing' : ''
-                }`}
+                className="flex items-center gap-3 sm:gap-4 overflow-x-auto pb-1.5 pr-2 cinema-rail-scroll"
               >
                 {STREAMING_PROVIDERS.map((prov) => {
                   const isSelected = selectedProviderId === prov.id;
@@ -1768,137 +1865,91 @@ export const MovieView: React.FC<MovieViewProps> = ({
                       key={prov.id}
                       type="button"
                       aria-label={prov.name}
-                      aria-pressed={isSelected}
                       title={prov.name}
                       onMouseEnter={() => watchmodeService.prefetchProvider(prov.id, activeTab, selectedGenreId)}
-                      onClick={(e) => {
-                        if (providerDragRef.current.dragged) {
-                          e.preventDefault();
-                          return;
+                      onClick={() => {
+                        const scroller = scrollContainerRef.current;
+                        const section = providerSectionRef.current;
+                        if (scroller && section) {
+                          providerAnchorRef.current = section.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
                         }
                         setSelectedProviderId((prev) => (prev === prov.id ? null : prov.id));
                       }}
-                      style={{
-                        borderColor: isSelected ? prov.accentColor : undefined,
-                        boxShadow: isSelected ? `0 8px 26px -10px ${prov.accentColor}` : undefined,
-                      }}
-                      className={`group relative shrink-0 w-[144px] sm:w-[172px] lg:w-[calc((100%-64px)/5)] aspect-[16/10] flex items-center justify-center px-5 py-3 rounded-xl overflow-hidden border transition-[transform,border-color,background-color] duration-180 cursor-pointer ${
-                        isSelected
-                          ? prov.darkSurfaceOnly
-                            ? 'bg-gradient-to-b from-[#1e263a] to-[#111625] text-white scale-[1.02]'
-                            : 'bg-white dark:bg-gradient-to-b dark:from-[#1f2944] dark:to-[#11182c] scale-[1.02]'
-                          : prov.darkSurfaceOnly
-                            ? 'bg-gradient-to-b from-[#171b27] to-[#0f131d] border-white/[0.12] hover:border-white/45 text-white hover:scale-[1.025]'
-                            : 'bg-white hover:bg-slate-50 border-black/[0.08] hover:border-slate-300 dark:bg-gradient-to-b dark:from-[#1b233a] dark:to-[#0f1424] dark:border-white/[0.12] dark:hover:border-white/50 text-slate-700 dark:text-white/90 hover:scale-[1.025]'
-                      }`}
+                      className="group shrink-0 w-[180px] sm:w-[232px] lg:w-[264px] cursor-pointer focus-visible:outline-none touch-pan-x touch-pan-y"
                     >
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300"
-                        style={{
-                          background: `radial-gradient(circle at 50% 60%, ${prov.accentColor}26 0%, transparent 72%)`,
-                        }}
-                      />
-                      <img
-                        src={prov.lightLogo}
-                        alt={prov.name}
-                        draggable={false}
-                        loading="eager"
-                        decoding="sync"
-                        className={`relative z-10 ${prov.logoClass} object-contain select-none pointer-events-none dark:hidden transition-transform duration-200 group-hover:scale-105`}
-                      />
-                      <img
-                        src={prov.darkLogo}
-                        alt={prov.name}
-                        draggable={false}
-                        loading="eager"
-                        decoding="sync"
-                        className={`relative z-10 ${prov.logoClass} object-contain select-none pointer-events-none hidden dark:block transition-transform duration-200 group-hover:scale-105 ${prov.invertOnDark ? 'invert' : ''}`}
-                      />
-                      {isSelected && (
-                        <span
-                          className="absolute inset-x-4 bottom-0 h-[3px] rounded-t-full"
-                          style={{ backgroundColor: prov.accentColor }}
+                      <div
+                        className={`relative h-[94px] sm:h-[120px] lg:h-[138px] w-full rounded-xl flex items-center justify-center px-6 overflow-hidden border transition-[transform,border-color,background-color] duration-150 ease-out group-hover:-translate-y-0.5 ${
+                          isSelected
+                            ? 'bg-[#1a1a22] border-white/80'
+                            : 'bg-[#121216] border-white/[0.12] group-hover:bg-[#17171d] group-hover:border-white/35'
+                        }`}
+                      >
+                        <img
+                          src={prov.darkLogo}
+                          alt={prov.name}
+                          draggable={false}
+                          loading="eager"
+                          className={`${prov.logoClass} object-contain select-none pointer-events-none transition-transform duration-150 ease-out group-hover:scale-[1.04] ${
+                            prov.invertOnDark ? 'invert' : ''
+                          }`}
                         />
-                      )}
+                        {isSelected && (
+                          <span
+                            className="absolute inset-x-0 bottom-0 h-[3px]"
+                            style={{ backgroundColor: prov.accentColor }}
+                          />
+                        )}
+                      </div>
                     </button>
                   );
                 })}
               </div>
-
-              {providerScrollBounds.right && (
-                <button
-                  type="button"
-                  aria-label="Scroll services right"
-                  onClick={() => providerScrollRef.current?.scrollBy({ left: 360, behavior: 'smooth' })}
-                  className="hidden sm:flex items-center justify-center absolute right-2 top-[58%] -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-white/95 dark:bg-[#0d1426]/95 text-slate-900 dark:text-white border border-slate-200 dark:border-white/25 shadow-lg hover:scale-105 transition-transform cursor-pointer"
-                >
-                  <ChevronRight className="w-5 h-5" />
-                </button>
-              )}
             </section>
           )}
 
-          {/* Continue watching shelf — hidden when searching or filtering by provider/genre */}
-          {continueWatchingList.length > 0 && !isSearchActive && selectedProviderId === null && selectedGenreId === null && (
-            <section aria-label="Continue watching" className="space-y-3">
-              <div className="flex items-end justify-between gap-4">
-                <h2 className="text-base sm:text-lg font-semibold tracking-tight text-slate-900 dark:text-white">
-                  Continue watching
+          {/* Continue Watching shelf */}
+          {!showMyListView && continueWatchingList.length > 0 && !isSearchActive && !selectedProviderId && !selectedGenreId && (
+            <section aria-label="Continue Watching" className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm sm:text-[15px] font-semibold tracking-tight text-white">
+                  Continue Watching
                 </h2>
                 {continueWatchingList.length > 1 && (
                   <button
                     type="button"
                     onClick={() => watchHistoryService.clear()}
-                    className="text-xs font-medium text-slate-500 hover:text-rose-500 dark:text-white/55 dark:hover:text-rose-400 transition-colors cursor-pointer"
+                    className="text-xs text-zinc-500 hover:text-red-400 transition-colors cursor-pointer"
                   >
-                    Clear history
+                    Clear
                   </button>
                 )}
               </div>
 
-              <div className="flex items-start gap-4 overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-slate-300 dark:scrollbar-thumb-slate-700 scrollbar-track-transparent">
+              <div className="flex items-start gap-3 overflow-x-auto pb-1 cinema-rail-scroll">
                 {continueWatchingList.slice(0, IS_MOVIE_PERF_LITE ? 6 : 12).map((item) => {
                   const catalogMatch = enhancedItems.find(
                     (m) =>
                       String(m.id).toLowerCase() === String(item.tmdbId).toLowerCase() ||
                       (m.tmdb_id != null && String(m.tmdb_id) === String(item.tmdbId))
                   );
-                  const cwOverride =
-                    streamingArtOverrides[String(item.tmdbId)] ||
-                    (catalogMatch?.watchmode_id ? streamingArtOverrides[String(catalogMatch.watchmode_id)] : undefined);
-                  const isWatchmodeUrl = (u?: string | null) =>
-                    Boolean(u && (/^https?:\/\//i.test(u) || u.startsWith('/api/watchmode/artwork') || u.startsWith('/assets/')));
-                  const effectivePoster = isWatchmodeUrl(catalogMatch?.poster_path)
-                    ? catalogMatch!.poster_path
-                    : isWatchmodeUrl(item.posterPath)
-                      ? item.posterPath
+                  const effectiveBackdrop = catalogMatch?.backdrop_path || item.backdropPath || item.posterPath || null;
+                  const effectivePoster = catalogMatch?.poster_path || item.posterPath || null;
+                  const fallbackLandscape = effectiveBackdrop
+                    ? getBackdropUrl(effectiveBackdrop, 'w780')
+                    : effectivePoster
+                      ? getPosterUrl(effectivePoster, 'w342')
                       : null;
-                  const effectiveBackdrop =
-                    cwOverride?.provider_artwork_url ||
-                    (isWatchmodeUrl(catalogMatch?.provider_artwork_url) ? catalogMatch!.provider_artwork_url : null) ||
-                    (isWatchmodeUrl(catalogMatch?.backdrop_path)
-                      ? catalogMatch!.backdrop_path
-                      : isWatchmodeUrl(item.backdropPath)
-                        ? item.backdropPath
-                        : effectivePoster);
-                  const extractedImdb =
-                    catalogMatch?.imdb_id ||
-                    item.imdbId ||
-                    (`${effectiveBackdrop || ''} ${effectivePoster || ''}`.match(/\b(tt\d{5,12})\b/i) || [])[1]?.toLowerCase() ||
-                    null;
-                  const effectiveTmdbId = catalogMatch?.tmdb_id || item.tmdbId;
-                  const effectiveLogoPath = catalogMatch?.logo_path || item.logoPath || null;
-                  const cwLogoUrl = getTitleLogoUrl({
-                    logo_path: effectiveLogoPath,
-                    imdb_id: extractedImdb,
-                    tmdb_id: effectiveTmdbId,
-                    id: item.tmdbId,
-                    media_type: item.mediaType,
-                    title: item.title,
-                    poster_path: effectivePoster,
-                    backdrop_path: effectiveBackdrop,
-                  });
+                  const landscapeUrl =
+                    getTextlessArtworkUrl(
+                      {
+                        id: item.tmdbId,
+                        tmdb_id: catalogMatch?.tmdb_id || (typeof item.tmdbId === 'number' ? item.tmdbId : undefined),
+                        media_type: item.mediaType,
+                        title: item.mediaType === 'movie' ? item.title : undefined,
+                      },
+                      'backdrop',
+                      effectiveBackdrop || effectivePoster
+                    ) || fallbackLandscape;
                   const mediaObj: WatchmodeMedia = {
                     id: String(item.tmdbId),
                     media_type: item.mediaType,
@@ -1906,18 +1957,12 @@ export const MovieView: React.FC<MovieViewProps> = ({
                     name: item.mediaType === 'tv' ? item.title : undefined,
                     poster_path: effectivePoster,
                     backdrop_path: effectiveBackdrop,
-                    imdb_id: extractedImdb || undefined,
-                    tmdb_id: typeof effectiveTmdbId === 'number' ? effectiveTmdbId : undefined,
-                    logo_path: effectiveLogoPath || undefined,
+                    imdb_id: catalogMatch?.imdb_id || item.imdbId || undefined,
+                    tmdb_id: catalogMatch?.tmdb_id || (typeof item.tmdbId === 'number' ? item.tmdbId : undefined),
                     overview: '',
                     vote_average: 0,
                     vote_count: 0,
                   };
-                  const landscapeUrl = effectiveBackdrop
-                    ? getBackdropUrl(effectiveBackdrop, 'w780')
-                    : effectivePoster
-                      ? getPosterUrl(effectivePoster, 'w342')
-                      : null;
                   const remaining = formatRemainingTime(item.currentTime, item.duration);
                   const pct = Math.min(100, Math.max(2, item.progress || 2));
 
@@ -1931,92 +1976,71 @@ export const MovieView: React.FC<MovieViewProps> = ({
                           episode: item.mediaType === 'tv' ? item.episode || 1 : undefined,
                         })
                       }
-                      className="group shrink-0 w-[235px] sm:w-[275px] cursor-pointer card-smooth-hover"
+                      className="group shrink-0 w-[216px] sm:w-[248px] cursor-pointer"
                     >
-                      <div className="frost-sheen relative aspect-video w-full rounded-xl overflow-hidden bg-[#0c1222] border border-black/[0.08] dark:border-white/[0.1] group-hover:border-sky-500/70 dark:group-hover:border-white/55 transition-colors">
+                      <div className="relative aspect-video w-full rounded-md overflow-hidden bg-[#16161a] border border-white/[0.06] group-hover:border-white/25 transition-colors">
                         {landscapeUrl ? (
                           <>
                             <img
                               src={landscapeUrl}
                               alt={item.title}
                               loading="eager"
-                              decoding="sync"
                               referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-[1.03]"
                               onError={(e) => handleWatchmodeImgError(e, effectiveBackdrop || effectivePoster)}
+                              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                             />
-                            <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-[#040714]/85 via-[#040714]/30 to-transparent pointer-events-none" />
-                            <div className="absolute inset-x-3 bottom-3 flex items-end justify-center pointer-events-none z-[1]">
+                            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black/85 via-black/30 to-transparent" />
+                            <div className="pointer-events-none absolute inset-x-3 bottom-2.5 flex items-end justify-center z-[1]">
                               <MovieTitleLogo
                                 title={item.title}
-                                logoUrl={cwLogoUrl}
-                                imdbId={extractedImdb}
-                                tmdbId={effectiveTmdbId}
+                                logoUrl={getTitleLogoUrl({
+                                  logo_path: catalogMatch?.logo_path || item.logoPath || null,
+                                  imdb_id: catalogMatch?.imdb_id || item.imdbId || null,
+                                  tmdb_id: catalogMatch?.tmdb_id || item.tmdbId,
+                                  id: item.tmdbId,
+                                  media_type: item.mediaType,
+                                  title: item.title,
+                                  poster_path: effectivePoster,
+                                  backdrop_path: effectiveBackdrop,
+                                })}
+                                imdbId={catalogMatch?.imdb_id || item.imdbId || null}
+                                tmdbId={catalogMatch?.tmdb_id || item.tmdbId}
                                 mediaType={item.mediaType}
                                 size="compact"
                               />
                             </div>
                           </>
                         ) : (
-                          <div className="w-full h-full bg-slate-800 flex items-center justify-center text-slate-400 text-xs">
+                          <div className="w-full h-full flex items-center justify-center text-zinc-500 text-xs px-2 text-center">
                             {item.title}
                           </div>
                         )}
-
-                        <div className="absolute top-2 right-2 flex items-center gap-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity z-10">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedMedia(mediaObj);
-                            }}
-                            aria-label={`Details for ${item.title}`}
-                            title="Details and episodes"
-                            className="press w-8 h-8 rounded-full bg-black/75 hover:bg-black text-white flex items-center justify-center cursor-pointer"
-                          >
-                            <Info className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              watchHistoryService.remove(item.id);
-                            }}
-                            aria-label={`Remove ${item.title} from Continue Watching`}
-                            title="Remove from this list"
-                            className="press w-8 h-8 rounded-full bg-black/75 hover:bg-rose-600 text-white flex items-center justify-center cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-
-                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                          <div className="w-10 h-10 rounded-full bg-white/95 text-slate-950 flex items-center justify-center shadow-md opacity-0 group-hover:opacity-100 transition-[opacity,transform] duration-150 scale-95 group-hover:scale-100">
-                            <Play className="w-4 h-4 fill-current translate-x-0.5" />
+                        <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none z-[2]">
+                          <div className="w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center">
+                            <Play className="w-4 h-4 fill-current translate-x-[1px]" />
                           </div>
                         </div>
-
-                        <div className="absolute inset-x-0 bottom-0 h-1 bg-white/25 overflow-hidden">
-                          <div
-                            className="h-full w-full bg-sky-400 origin-left transition-transform duration-200"
-                            style={{ transform: `scaleX(${pct / 100})` }}
-                          />
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            watchHistoryService.remove(item.id);
+                          }}
+                          aria-label={`Remove ${item.title}`}
+                          className="absolute top-1.5 right-1.5 w-7 h-7 sm:w-6 sm:h-6 rounded bg-black/75 hover:bg-red-600 text-white flex items-center justify-center opacity-85 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer touch-manipulation"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                        <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/20">
+                          <div className="h-full bg-red-600" style={{ width: `${pct}%` }} />
                         </div>
                       </div>
-
-                      <div className="pt-2 px-0.5 space-y-0.5">
-                        <h4 className="text-xs sm:text-[13px] font-semibold text-slate-900 dark:text-white line-clamp-1 group-hover:text-[var(--brand-blue)] transition-colors">
-                          {item.title}
-                        </h4>
-                        <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-white/55 tabular-nums">
-                          {item.mediaType === 'tv' && (
-                            <>
-                              <span>Season {item.season || 1}, episode {item.episode || 1}</span>
-                              <span aria-hidden="true">·</span>
-                            </>
-                          )}
-                          <span>{remaining || formatDurationTime(item.currentTime)}</span>
-                        </div>
+                      <div className="pt-1.5 space-y-0.5 px-0.5">
+                        <p className="text-[12.5px] font-medium text-zinc-100 truncate">{item.title}</p>
+                        <p className="text-[11px] text-zinc-500 tabular-nums truncate">
+                          {item.mediaType === 'tv' ? `S${item.season || 1} E${item.episode || 1} · ` : ''}
+                          {remaining || formatDurationTime(item.currentTime)}
+                        </p>
                       </div>
                     </div>
                   );
@@ -2025,191 +2049,115 @@ export const MovieView: React.FC<MovieViewProps> = ({
             </section>
           )}
 
-          {/* My Watchlist shelf */}
-          {watchlist.length > 0 && !isSearchActive && selectedProviderId === null && selectedGenreId === null && (
-            <section aria-label="Your watchlist" className="space-y-3">
-              <div className="flex items-end justify-between gap-4">
-                <h2 className="text-base sm:text-lg font-semibold tracking-tight text-slate-900 dark:text-white">
-                  Your watchlist
-                  <span className="ml-2 text-xs font-normal text-slate-400 dark:text-white/45 tabular-nums">
-                    {watchlist.length}
-                  </span>
-                </h2>
-                {watchlist.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setWatchlist([]);
-                      try {
-                        localStorage.removeItem('frosthub_movie_watchlist');
-                      } catch {}
-                    }}
-                    className="text-xs font-medium text-slate-500 hover:text-rose-500 dark:text-white/55 dark:hover:text-rose-400 transition-colors cursor-pointer"
-                  >
-                    Clear list
-                  </button>
-                )}
-              </div>
-              <div className="flex items-start gap-4 overflow-x-auto pb-2 scrollbar-none">
-                {watchlist.map((item, idx) => {
-                  const mType = item.media_type || (item.first_air_date && !item.title ? 'tv' : 'movie');
-                  return (
-                    <div key={`wl-${mType}-${item.id}`} className="shrink-0 w-[235px] sm:w-[270px]">
-                      <MovieCard
-                        item={item}
-                        index={idx}
-                        isSaved={true}
-                        onToggleSave={toggleWatchlist}
-                        onSelect={(media) => setSelectedMedia(media)}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
+          {/* Real Recently Added Shelf (only titles actually released within the last 90 days) */}
+          {!showMyListView && !isSearchActive && !selectedProviderId && !selectedGenreId && recentlyAddedItems.length > 0 && (
+            <GenrePosterRow
+              title="Recently Added"
+              items={recentlyAddedItems}
+              watchlistIds={watchlistIds}
+              onToggleSave={toggleWatchlist}
+              onSelect={openTitleDetails}
+            />
           )}
 
-          {/* Row 1: Top 10 Trending Tonight */}
-          {isDefaultUnfilteredView && trendingShelfItems.length > 0 && (
-            <section aria-label="Popular right now" className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base sm:text-lg font-semibold tracking-tight text-slate-900 dark:text-white">
-                  Popular right now
-                </h2>
-                <div className="hidden sm:flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    aria-label="Scroll popular left"
-                    onClick={() => trendingScrollRef.current?.scrollBy({ left: -540, behavior: 'smooth' })}
-                    className="p-2 rounded-full text-slate-500 hover:text-slate-900 dark:text-white/60 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/10 transition-colors cursor-pointer"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Scroll popular right"
-                    onClick={() => trendingScrollRef.current?.scrollBy({ left: 540, behavior: 'smooth' })}
-                    className="p-2 rounded-full text-slate-500 hover:text-slate-900 dark:text-white/60 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/10 transition-colors cursor-pointer"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div
-                ref={trendingScrollRef}
-                className="flex items-start gap-4 overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-slate-300 dark:scrollbar-thumb-slate-700 scrollbar-track-transparent"
-              >
-                {trendingShelfItems.map((item, idx) => {
-                  const mType = item.media_type || (item.first_air_date && !item.title ? 'tv' : 'movie');
-                  return (
-                    <div key={`trend-${mType}-${item.id}`} className="shrink-0 w-[235px] sm:w-[270px]">
-                      <MovieCard
-                        item={item}
-                        index={idx}
-                        rank={idx + 1}
-                        isSaved={watchlistIds.has(String(item.id))}
-                        onToggleSave={toggleWatchlist}
-                        onSelect={(media) => setSelectedMedia(media)}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
+          {/* Curated Genre Horizontal Poster Shelves (Horror, Action, Sci-Fi, Thriller, Comedy) */}
+          {!showMyListView && !isSearchActive && !selectedProviderId && !selectedGenreId && (
+            <div className="space-y-8 sm:space-y-10">
+              {orderedGenreRows.map((g) => (
+                <GenrePosterRow
+                  key={`g-row-${activeTab}-${g.id}`}
+                  title={g.name}
+                  items={g.items}
+                  watchlistIds={watchlistIds}
+                  onToggleSave={toggleWatchlist}
+                  onSelect={openTitleDetails}
+                  onSeeAll={() => {
+                    setSelectedGenreId(g.id);
+                  }}
+                />
+              ))}
+            </div>
           )}
 
-          {/* Row 2: Worth Watching This Week */}
-          {isDefaultUnfilteredView && freshShelfItems.length > 0 && (
-            <section aria-label="New and noteworthy" className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base sm:text-lg font-semibold tracking-tight text-slate-900 dark:text-white">
-                  New & noteworthy
-                </h2>
-                <div className="hidden sm:flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    aria-label="Scroll noteworthy left"
-                    onClick={() => freshScrollRef.current?.scrollBy({ left: -540, behavior: 'smooth' })}
-                    className="p-2 rounded-full text-slate-500 hover:text-slate-900 dark:text-white/60 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/10 transition-colors cursor-pointer"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Scroll noteworthy right"
-                    onClick={() => freshScrollRef.current?.scrollBy({ left: 540, behavior: 'smooth' })}
-                    className="p-2 rounded-full text-slate-500 hover:text-slate-900 dark:text-white/60 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/10 transition-colors cursor-pointer"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div
-                ref={freshScrollRef}
-                className="flex items-start gap-4 overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-slate-300 dark:scrollbar-thumb-slate-700 scrollbar-track-transparent"
-              >
-                {freshShelfItems.map((item, idx) => {
-                  const mType = item.media_type || (item.first_air_date && !item.title ? 'tv' : 'movie');
-                  return (
-                    <div key={`fresh-${mType}-${item.id}`} className="shrink-0 w-[235px] sm:w-[270px]">
-                      <MovieCard
-                        item={item}
-                        index={idx + 10}
-                        isSaved={watchlistIds.has(String(item.id))}
-                        onToggleSave={toggleWatchlist}
-                        onSelect={(media) => setSelectedMedia(media)}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* Structured 4-Column Catalog Grid */}
-          {(sectionHeading || isFindingSearchResults || (isLoading && !isSearchActive) || gridItems.length > 0 || (!isFindingSearchResults && !topSearchResult)) && (
-            <section aria-label={sectionHeading || 'Catalog results'} className="space-y-4">
-              {sectionHeading && (
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white inline-flex items-center gap-2">
-                      <span>{sectionHeading}</span>
-                      {isSearchActive && !isFindingSearchResults && enhancedItems.length > 0 && (
-                        <span className="text-xs font-medium text-slate-400 dark:text-slate-500 tabular-nums">
-                          {enhancedItems.length}
-                        </span>
-                      )}
-                    </h2>
-                    {activeProvider && !isSearchActive && (
-                      <p className="text-xs text-slate-500 dark:text-white/50 mt-0.5">
-                        Showing titles available through {activeProvider.name}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    {isSearchActive && !isFindingSearchResults && enhancedItems.length > 1 && (
-                      <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.07]">
-                        {([
-                          { id: 'match', label: 'Best match' },
-                          { id: 'newest', label: 'Newest' },
-                          { id: 'rating', label: 'Top rated' },
-                        ] as const).map((opt) => (
+          {/* Search Results / Filtered Catalog / Explore Grid */}
+          {!showMyListView && (
+            <section
+              aria-label={sectionHeading || 'Catalog results'}
+              className="space-y-4"
+            >
+              {/* Clean single-source scope bar offset past the expanded top GooeyInput */}
+              {isSearchActive && (
+                <div className="relative mt-12 md:mt-0 md:ml-[276px] min-h-[36px] rounded-xl bg-[#121216] border border-white/[0.08] px-2.5 py-1 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <MotionHighlight
+                      activeId={activeTab === 'movies' || activeTab === 'tv' ? activeTab : 'all'}
+                      onActiveChange={(id) => setActiveTab(id as CatalogTab)}
+                      className="flex items-center gap-0.5 p-0.5 rounded-lg bg-white/[0.06]"
+                      itemClassName="px-2.5 py-1 rounded-md text-xs font-medium text-zinc-400 hover:text-white touch-manipulation whitespace-nowrap"
+                      highlightClassName="rounded-md bg-white/[0.16]"
+                      items={[
+                        { id: 'all', label: 'All' },
+                        { id: 'movies', label: 'Movies' },
+                        { id: 'tv', label: 'TV' },
+                      ]}
+                    />
+                    {recentSearches.length > 0 && !trimmedQuery && (
+                      <div className="hidden sm:flex items-center gap-1.5 pl-1 overflow-x-auto scrollbar-none">
+                        {recentSearches.slice(0, 4).map((term) => (
                           <button
-                            key={`srch-sort-${opt.id}`}
+                            key={`rec-bar-${term}`}
                             type="button"
-                            onClick={() => setSearchSort(opt.id)}
-                            className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
-                              searchSort === opt.id
-                                ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm'
-                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                            }`}
+                            onClick={() => {
+                              setQuery(term);
+                              setCommittedQuery(term);
+                            }}
+                            className="px-2 py-1 rounded-md bg-white/[0.05] hover:bg-white/[0.12] text-[11px] text-zinc-300 whitespace-nowrap cursor-pointer touch-manipulation"
                           >
-                            {opt.label}
+                            {term}
                           </button>
                         ))}
                       </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery('');
+                      setCommittedQuery('');
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-zinc-400 hover:text-white cursor-pointer touch-manipulation shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Clear</span>
+                  </button>
+                </div>
+              )}
+
+              {sectionHeading && (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-baseline gap-2.5">
+                    <h2 className="text-sm sm:text-[15px] font-semibold tracking-tight text-white">
+                      {sectionHeading}
+                    </h2>
+                    {isSearchActive && !isFindingSearchResults && enhancedItems.length > 0 && (
+                      <span className="text-xs text-zinc-500 tabular-nums">{enhancedItems.length}</span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    {isSearchActive && !isFindingSearchResults && enhancedItems.length > 1 && (
+                      <MotionHighlight
+                        activeId={searchSort}
+                        onActiveChange={(id) => setSearchSort(id as 'match' | 'newest' | 'rating')}
+                        className="inline-flex items-center gap-0.5 p-0.5 rounded-md bg-white/[0.06] border border-white/[0.06]"
+                        itemClassName="px-2.5 py-1 rounded text-[11px] font-medium text-zinc-400 hover:text-white touch-manipulation whitespace-nowrap"
+                        highlightClassName="rounded bg-white/[0.16] border border-white/[0.1]"
+                        items={[
+                          { id: 'match', label: <span className={searchSort === 'match' ? 'text-white font-semibold' : ''}>Best match</span> },
+                          { id: 'newest', label: <span className={searchSort === 'newest' ? 'text-white font-semibold' : ''}>Newest</span> },
+                          { id: 'rating', label: <span className={searchSort === 'rating' ? 'text-white font-semibold' : ''}>Top rated</span> },
+                        ]}
+                      />
                     )}
                     {hasActiveFilters && (
                       <button
@@ -2221,7 +2169,7 @@ export const MovieView: React.FC<MovieViewProps> = ({
                           setSelectedGenreId(null);
                           setSearchSort('match');
                         }}
-                        className="text-xs font-semibold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer whitespace-nowrap"
+                        className="text-xs font-medium text-red-400 hover:text-red-300 cursor-pointer touch-manipulation"
                       >
                         Clear filters
                       </button>
@@ -2231,111 +2179,98 @@ export const MovieView: React.FC<MovieViewProps> = ({
               )}
 
               {isFindingSearchResults || (isLoading && items.length === 0) ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
-                  {Array.from({ length: 8 }).map((_, i) => (
-                    <div key={i} className="space-y-2.5 animate-pulse">
-                      <div className="aspect-video w-full rounded-xl bg-slate-200/80 dark:bg-white/[0.06]" />
-                      <div className="h-3.5 w-3/4 rounded-md bg-slate-200/80 dark:bg-white/[0.06]" />
-                      <div className="h-2.5 w-1/3 rounded-md bg-slate-200/60 dark:bg-white/[0.04]" />
+                <div className="space-y-3">
+                  {isFindingSearchResults && (
+                    <div className="flex items-center gap-2 text-xs text-zinc-400">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-300" />
+                      <span>Searching...</span>
                     </div>
-                  ))}
-                </div>
-              ) : gridItems.length === 0 && !topSearchResult ? (
-                <div className="py-16 px-6 text-center rounded-2xl border border-dashed border-slate-300 dark:border-white/15 bg-white/60 dark:bg-[#0c1222]/70">
-                  <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-slate-100 dark:bg-white/[0.07] flex items-center justify-center">
-                    <Search className="w-5 h-5 text-slate-400 dark:text-white/45" />
+                  )}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-4">
+                    {Array.from({ length: 12 }).map((_, i) => (
+                      <div key={i} className="space-y-2 animate-pulse">
+                        <div className="aspect-[2/3] w-full rounded-md bg-white/[0.05]" />
+                        <div className="h-3 w-3/4 rounded bg-white/[0.05]" />
+                      </div>
+                    ))}
                   </div>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-white/85">
+                </div>
+              ) : gridItems.length === 0 ? (
+                <BlurFade yOffset={8} duration={0.2}>
+                <div className="py-16 px-6 text-center rounded-lg border border-dashed border-white/[0.1] bg-[#121215]">
+                  <p className="text-sm font-semibold text-zinc-200">
                     {catalogError
                       ? 'Unable to load titles right now'
                       : isSearching
                         ? `No matches found for "${trimmedQuery}"`
                         : 'Nothing matched that'}
                   </p>
-                  <p className="text-xs text-slate-500 dark:text-white/50 mt-1 max-w-md mx-auto">
-                    {catalogError ||
-                      (isSearching && activeTab !== 'all'
-                        ? 'Try searching across both Movies and TV shows, or check your spelling.'
-                        : 'Try a title, partial words, actor name, or release year like Superman 2025.')}
+                  <p className="text-xs text-zinc-500 mt-1 max-w-md mx-auto">
+                    {catalogError || 'Try a title, partial words, actor name, or release year.'}
                   </p>
                   {(hasActiveFilters || catalogError) && (
-                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
-                      {isSearching && activeTab !== 'all' && !catalogError && (
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab('all')}
-                          className="px-4 py-2 rounded-xl bg-[var(--brand-blue)] text-white text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
-                        >
-                          Search All movies & shows
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (catalogError) {
-                            void fetchCatalogForPage(1, true, false);
-                          } else {
-                            setQuery('');
-                            setCommittedQuery('');
-                            setSelectedProviderId(null);
-                            setSelectedGenreId(null);
-                          }
-                        }}
-                        className="px-4 py-2 rounded-xl bg-slate-900 text-white dark:bg-white dark:text-slate-950 text-xs font-semibold hover:opacity-85 transition-opacity cursor-pointer"
-                      >
-                        {catalogError ? 'Try again' : isSearching ? 'Clear search' : 'Reset filters'}
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (catalogError) {
+                          void fetchCatalogForPage(1, true, false);
+                        } else {
+                          resetToHome();
+                        }
+                      }}
+                      className="mt-4 px-4 py-2 rounded-md bg-white text-zinc-950 text-xs font-semibold hover:bg-zinc-200 transition-colors cursor-pointer"
+                    >
+                      {catalogError ? 'Try again' : 'Reset filters'}
+                    </button>
                   )}
                 </div>
-              ) : gridItems.length > 0 ? (
-                <div
-                  className={`grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5 transition-opacity duration-150 ${
-                    isLoading ? 'opacity-75' : 'opacity-100'
-                  }`}
-                >
-                  {gridItems.map((item, index) => {
+                </BlurFade>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4">
+                  {gridItems.map((item, idx) => {
                     const mType = item.media_type || (item.first_air_date && !item.title ? 'tv' : 'movie');
                     return (
-                      <MovieCard
+                      <PosterCard
                         key={item.watchmode_id ? `wm-${item.watchmode_id}` : `${mType}-${item.id}`}
                         item={item}
-                        index={isDefaultUnfilteredView ? index + 18 : index}
+                        index={isDefaultUnfilteredView ? idx + 18 : idx}
                         isSaved={watchlistIds.has(String(item.id))}
                         highlightTokens={queryTokens}
                         onToggleSave={toggleWatchlist}
-                        onSelect={(media) => openTitleDetails(media)}
+                        onSelect={openTitleDetails}
                       />
                     );
                   })}
                 </div>
-              ) : null}
+              )}
 
-            {!isFindingSearchResults && hasMore && items.length > 0 && items.length < MAX_AUTO_SCROLL_ITEMS && (
-              <div ref={loadMoreSentinelRef} className="h-4 w-full" aria-hidden="true" />
-            )}
-            {!isFindingSearchResults && hasMore && items.length >= MAX_AUTO_SCROLL_ITEMS && !isMoreLoading && (
-              <div className="pt-6 flex justify-center">
-                <button
-                  type="button"
-                  onClick={handleLoadMore}
-                  className="press px-5 py-2.5 rounded-xl bg-black/[0.06] hover:bg-black/[0.1] dark:bg-white/[0.09] dark:hover:bg-white/[0.15] border border-black/[0.06] dark:border-white/[0.1] text-sm font-medium text-slate-900 dark:text-white transition-colors cursor-pointer"
-                >
-                  Load more titles
-                </button>
-              </div>
-            )}
-            {isMoreLoading && (
-              <div className="pt-4 flex items-center justify-center gap-2 text-sm text-slate-500 dark:text-white/55 font-medium">
-                <span className="w-4 h-4 rounded-full border-2 border-current border-t-transparent animate-spin" />
-                <span>Loading more...</span>
-              </div>
-            )}
-              </section>
+              {!isFindingSearchResults && hasMore && items.length > 0 && items.length < MAX_AUTO_SCROLL_ITEMS && (
+                <div ref={loadMoreSentinelRef} className="h-4 w-full" aria-hidden="true" />
+              )}
+              {!isFindingSearchResults && hasMore && items.length >= MAX_AUTO_SCROLL_ITEMS && !isMoreLoading && (
+                <div className="pt-4 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={handleLoadMore}
+                    className="px-5 py-2 rounded-md bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-xs font-semibold text-white transition-colors cursor-pointer"
+                  >
+                    Load more titles
+                  </button>
+                </div>
+              )}
+              {isMoreLoading && (
+                <div className="pt-4 flex items-center justify-center gap-2 text-xs text-zinc-400">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Loading more...</span>
+                </div>
+              )}
+            </section>
           )}
-        </main>
+        </div>
       </div>
+      )}
 
+      {/* Media Detail Modal */}
       <AnimatePresence>
         {selectedMedia && (
           <MediaDetailModal
@@ -2357,6 +2292,7 @@ export const MovieView: React.FC<MovieViewProps> = ({
         )}
       </AnimatePresence>
 
+      {/* Fullscreen Custom Movie Player */}
       {typeof document !== 'undefined' &&
         createPortal(
           <AnimatePresence>
@@ -2406,23 +2342,24 @@ export const MovieView: React.FC<MovieViewProps> = ({
           document.body
         )}
 
+      {/* Back to Top Button */}
       <AnimatePresence>
         {showScrollTop && (
           <motion.button
             type="button"
-            initial={{ opacity: 0, y: 12, scale: 0.94 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.94 }}
-            transition={{ duration: 0.18, ease: smoothEase }}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 10 }}
+            transition={{ duration: 0.16, ease: smoothEase }}
             onClick={() => scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
-            className="press fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-6 right-4 sm:right-6 z-40 bg-slate-900 dark:bg-white text-white dark:text-slate-950 px-4 py-2 rounded-full shadow-lg hover:opacity-90 transition-opacity flex items-center gap-2 cursor-pointer text-xs font-semibold"
+            className="fixed bottom-[calc(5.75rem+env(safe-area-inset-bottom))] sm:bottom-6 right-4 sm:right-6 z-40 bg-zinc-900/95 hover:bg-zinc-800 backdrop-blur-md border border-white/[0.15] text-white px-3.5 py-2.5 sm:px-3 sm:py-2 rounded-md shadow-xl flex items-center gap-1.5 cursor-pointer text-xs font-medium touch-manipulation"
             aria-label="Back to top"
           >
             <ArrowUp className="w-3.5 h-3.5" />
-            <span>Back to top</span>
+            <span>Top</span>
           </motion.button>
         )}
       </AnimatePresence>
     </div>
   );
-};
+});

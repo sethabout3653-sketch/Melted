@@ -18,9 +18,8 @@ interface StartupTabConfigModalProps {
 
 const ALL_TABS: { id: AppTab; label: string; icon: any; description: string }[] = [
   { id: 'games', label: 'Games', icon: Gamepad2, description: 'Playable web and arcade games' },
-  { id: 'movies', label: 'Movies', icon: Film, description: 'Movies and TV series' },
+  { id: 'movies', label: 'Movies & TV', icon: Film, description: 'Movies, TV series, and Live TV' },
   { id: 'music', label: 'Music', icon: Music, description: 'Songs, albums, and lyrics' },
-  { id: 'tv', label: 'Live TV', icon: Tv, description: 'Live channels and guide' },
   { id: 'chat', label: 'Community', icon: MessageSquare, description: 'Chat rooms and voice channels' },
   { id: 'assistant', label: 'Assistant', icon: MessageCircle, description: 'Your personal AI chat and helper' },
 ];
