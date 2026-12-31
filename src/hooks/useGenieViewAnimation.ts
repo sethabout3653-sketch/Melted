@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import {
   GENIE_RESTORE_EASE,
-  computeGenieFrame,
+  computeGenieGpuFrame,
   computeGenieMetrics,
   getVisibleDockIconRect,
 } from '../utils/genieAnimation';
@@ -69,11 +69,13 @@ export function useGenieViewAnimation<T extends HTMLElement = HTMLDivElement>(
       const dockRect = getVisibleDockIconRect(appId);
       const metrics = computeGenieMetrics(rect, dockRect);
 
-      // Apply the fully-funneled start frame before the browser paints this frame.
-      const startFrame = computeGenieFrame(1, metrics);
+      // GPU-only: transform + opacity. Never clip-path a live view subtree — that forces
+      // the browser to repaint every card/iframe/video each frame, which is what lagged.
+      el.style.clipPath = 'none';
+      const startFrame = computeGenieGpuFrame(1, metrics);
       el.style.transition = 'none';
-      el.style.willChange = 'transform, opacity, clip-path';
-      el.style.clipPath = startFrame.clipPath;
+      el.style.willChange = 'transform, opacity';
+      el.style.transformOrigin = 'center center';
       el.style.transform = startFrame.transform;
       el.style.opacity = startFrame.opacity;
 
@@ -83,9 +85,8 @@ export function useGenieViewAnimation<T extends HTMLElement = HTMLDivElement>(
         const rawT = Math.min(1, (now - t0) / GENIE_VIEW_DURATION_MS);
         const eased = GENIE_RESTORE_EASE(rawT);
         const p = 1 - eased; // progress from 1 (inside dock) down to 0 (full open)
-        const frame = computeGenieFrame(p, metrics);
+        const frame = computeGenieGpuFrame(p, metrics);
 
-        el.style.clipPath = frame.clipPath;
         el.style.transform = frame.transform;
         el.style.opacity = frame.opacity;
 

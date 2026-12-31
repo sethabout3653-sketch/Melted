@@ -147,6 +147,35 @@ export function buildGenieClipPath(progress: number, metrics: GenieMetrics): str
   return `polygon(${[...leftPts, ...rightPts].join(', ')})`;
 }
 
+/**
+ * GPU-ONLY genie frame: uses ONLY `transform` (translate3d + scale) and `opacity`.
+ * No clip-path polygon -> the browser never repaints/re-rasterizes the subtree,
+ * it just scales the already-composited layer on the GPU. This is what keeps
+ * heavy views (hundreds of cards, playing video, iframes) silky smooth.
+ */
+export function computeGenieGpuFrame(pRaw: number, metrics: GenieMetrics): { transform: string; opacity: string } {
+  const p = clamp01(pRaw);
+  if (p <= 0.001) {
+    return { transform: 'translate3d(0px, 0px, 0px) scale(1, 1)', opacity: '1' };
+  }
+
+  // Move the window center straight toward the dock icon center while shrinking
+  // vertically faster than horizontally (the classic genie "neck" squash).
+  const move = smoothstep(0.0, 1.0, p);
+  const tx = lerp(0, metrics.dx, move);
+  const ty = lerp(0, metrics.dy, move);
+  const sx = lerp(1, 0.14, smoothstep(0.2, 1.0, p));
+  const sy = lerp(1, 0.06, smoothstep(0.08, 1.0, p));
+
+  // Fade only in the last stretch as it tucks behind the dock icon.
+  const opacity = p < 0.8 ? 1 : 1 - smoothstep(0.8, 1.0, p);
+
+  return {
+    transform: `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0px) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`,
+    opacity: opacity.toFixed(3),
+  };
+}
+
 export interface GenieFrameStyle {
   clipPath: string;
   transform: string;

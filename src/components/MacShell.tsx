@@ -7,7 +7,7 @@ import { AnimatePresence, motion, useMotionValue, animate } from 'motion/react';
 import {
   GENIE_MINIMIZE_EASE,
   GENIE_RESTORE_EASE,
-  computeGenieFrame,
+  computeGenieGpuFrame,
   computeGenieMetrics,
   getVisibleDockIconRect,
 } from '../utils/genieAnimation';
@@ -1360,11 +1360,14 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
       const startP = direction === 'minimize' ? 0 : 1;
       const endP = direction === 'minimize' ? 1 : 0;
 
-      // Apply exact starting frame immediately & disable CSS transitions while Genie drives transform/clip-path
-      const initStyle = computeGenieFrame(startP, metrics);
+      // GPU-only: transform + opacity only. No clip-path polygon on the live window
+      // (clip-path forces a full repaint of the whole app tree every frame -> lag with
+      // videos/iframes/hundreds of cards; transform/opacity stay on the compositor).
+      inner.style.clipPath = 'none';
+      const initStyle = computeGenieGpuFrame(startP, metrics);
       inner.style.transition = 'none';
-      inner.style.willChange = 'transform, opacity, clip-path';
-      inner.style.clipPath = initStyle.clipPath;
+      inner.style.willChange = 'transform, opacity';
+      inner.style.transformOrigin = 'center center';
       inner.style.transform = initStyle.transform;
       inner.style.opacity = initStyle.opacity;
 
@@ -1375,8 +1378,7 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
         const rawT = Math.min(1, (now - t0) / duration);
         const eased = ease(rawT);
         const p = startP + (endP - startP) * eased;
-        const frame = computeGenieFrame(p, metrics);
-        inner.style.clipPath = frame.clipPath;
+        const frame = computeGenieGpuFrame(p, metrics);
         inner.style.transform = frame.transform;
         inner.style.opacity = frame.opacity;
 
@@ -1387,14 +1389,13 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
           delete wrap.dataset.geniePending;
           inner.style.willChange = 'auto';
           inner.style.transition = '';
+          inner.style.clipPath = '';
           if (direction === 'restore') {
-            inner.style.clipPath = 'none';
             inner.style.transform = '';
             inner.style.opacity = '1';
           } else {
             inner.style.opacity = '0';
             inner.style.transform = 'scale(0.001)';
-            inner.style.clipPath = 'none';
           }
         }
       };
