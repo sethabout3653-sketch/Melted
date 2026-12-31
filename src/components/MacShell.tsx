@@ -1369,7 +1369,8 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
       inner.style.willChange = 'transform, opacity';
       inner.style.transformOrigin = 'center center';
       inner.style.transform = initStyle.transform;
-      inner.style.opacity = initStyle.opacity;
+      // Restore: visible immediately so the window never sits invisible waiting to fade in.
+      inner.style.opacity = direction === 'restore' ? '1' : initStyle.opacity;
 
       // Capture t0 on the FIRST painted rAF tick so React/layout never steals frames from the animation
       let t0: number | null = null;
@@ -1380,7 +1381,8 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
         const p = startP + (endP - startP) * eased;
         const frame = computeGenieGpuFrame(p, metrics);
         inner.style.transform = frame.transform;
-        inner.style.opacity = frame.opacity;
+        inner.style.opacity =
+          direction === 'restore' && p > 0.92 ? '1' : frame.opacity;
 
         if (rawT < 1) {
           genieRafRef.current = window.requestAnimationFrame(tick);

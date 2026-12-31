@@ -44,9 +44,9 @@ export function cubicBezier(x1: number, y1: number, x2: number, y2: number): (t:
   };
 }
 
-// Authentic macOS Genie easing curves (smooth acceleration + smooth settle, no snap/lag)
-export const GENIE_MINIMIZE_EASE = cubicBezier(0.4, 0.0, 0.2, 1);
-export const GENIE_RESTORE_EASE = cubicBezier(0.4, 0.0, 0.2, 1);
+// Ease-out that starts moving on the very first frame (no dead "delay") and settles smoothly.
+export const GENIE_MINIMIZE_EASE = cubicBezier(0.22, 0.61, 0.36, 1);
+export const GENIE_RESTORE_EASE = cubicBezier(0.22, 0.61, 0.36, 1);
 
 /** Finds the live visible dock icon element for an app ID. */
 export function getVisibleDockIconRect(appId?: string | null): DOMRect | null {
@@ -167,8 +167,8 @@ export function computeGenieGpuFrame(pRaw: number, metrics: GenieMetrics): { tra
   const sx = lerp(1, 0.14, smoothstep(0.2, 1.0, p));
   const sy = lerp(1, 0.06, smoothstep(0.08, 1.0, p));
 
-  // Fade only in the last stretch as it tucks behind the dock icon.
-  const opacity = p < 0.8 ? 1 : 1 - smoothstep(0.8, 1.0, p);
+  // Stay fully visible for almost the whole travel; fade only at the very end as it tucks behind the dock icon.
+  const opacity = p < 0.9 ? 1 : 1 - smoothstep(0.9, 1.0, p);
 
   return {
     transform: `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0px) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`,

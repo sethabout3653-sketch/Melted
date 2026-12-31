@@ -77,18 +77,20 @@ export function useGenieViewAnimation<T extends HTMLElement = HTMLDivElement>(
       el.style.willChange = 'transform, opacity';
       el.style.transformOrigin = 'center center';
       el.style.transform = startFrame.transform;
-      el.style.opacity = startFrame.opacity;
+      // Visible from the very first frame (no invisible waiting period).
+      el.style.opacity = '1';
 
-      let t0: number | null = null;
+      // Start the clock immediately so motion begins on the next painted frame.
+      const t0 =
+        typeof performance !== 'undefined' ? performance.now() : Date.now();
       const tick = (now: number) => {
-        if (t0 === null) t0 = now;
         const rawT = Math.min(1, (now - t0) / GENIE_VIEW_DURATION_MS);
         const eased = GENIE_RESTORE_EASE(rawT);
         const p = 1 - eased; // progress from 1 (inside dock) down to 0 (full open)
         const frame = computeGenieGpuFrame(p, metrics);
 
         el.style.transform = frame.transform;
-        el.style.opacity = frame.opacity;
+        el.style.opacity = p > 0.92 ? frame.opacity : '1';
 
         if (rawT < 1) {
           rafRef.current = requestAnimationFrame(tick);
@@ -107,8 +109,9 @@ export function useGenieViewAnimation<T extends HTMLElement = HTMLDivElement>(
 
     const waitForVisibility = () => {
       if (isVisible()) {
-        // One extra frame so the container has been painted before we warp it.
-        waitRafRef.current = requestAnimationFrame(start);
+        // Start in this same frame — no extra dead frame before the animation begins.
+        waitRafRef.current = null;
+        start();
         return;
       }
       const now =
