@@ -1598,6 +1598,18 @@ html.perf-lite .shadow-xl {
   contain: layout style paint;
 }
 
+/* Off-screen sections/rails are skipped by the browser until scrolled near.
+   Everything stays mounted with full animations; only invisible paint/layout work is skipped. */
+.perf-section-cv {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+
+/* Native media already decodes asynchronously; keep off-screen images from holding decode work */
+img[loading="lazy"] {
+  content-visibility: auto;
+}
+
 /* Aceternity UI components custom styles */
 .backface-hidden {
   backface-visibility: hidden;

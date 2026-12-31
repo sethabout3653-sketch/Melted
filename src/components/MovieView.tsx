@@ -738,7 +738,7 @@ const GenrePosterRow = React.memo(function GenrePosterRow({
   if (!items.length) return null;
 
   return (
-    <section aria-label={title} className="space-y-3">
+    <section aria-label={title} className="space-y-3 perf-section-cv">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <h2 className="text-sm sm:text-[15px] font-semibold tracking-tight text-white">
@@ -1672,7 +1672,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
         >
           {/* Dedicated My List View */}
           {showMyListView && (
-            <section aria-label="My List" className="space-y-5">
+            <section aria-label="My List" className="space-y-5 perf-section-cv">
               <div className="flex items-center justify-between gap-4">
                 <div className="flex items-baseline gap-2.5">
                   <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white">My List</h1>
@@ -1727,7 +1727,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
 
           {/* TOP 10 Numbered Poster Shelf */}
           {!showMyListView && !isSearchActive && !selectedProviderId && !selectedGenreId && (displayedTopTen.length > 0 || topTenLoading) && (
-            <section aria-label="Top 10" className="space-y-3.5">
+            <section aria-label="Top 10" className="space-y-3.5 perf-section-cv">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                   <h2 className="text-[15px] sm:text-base font-extrabold tracking-tight text-white uppercase shrink-0">
@@ -1815,7 +1815,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
             <section
               ref={providerSectionRef}
               aria-label="Providers"
-              className="space-y-2.5"
+              className="space-y-2.5 perf-section-cv"
             >
               <div className="flex items-center justify-end gap-2">
                 {selectedProviderId && (
@@ -1909,7 +1909,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
 
           {/* Continue Watching shelf */}
           {!showMyListView && continueWatchingList.length > 0 && !isSearchActive && !selectedProviderId && !selectedGenreId && (
-            <section aria-label="Continue Watching" className="space-y-3">
+            <section aria-label="Continue Watching" className="space-y-3 perf-section-cv">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm sm:text-[15px] font-semibold tracking-tight text-white">
                   Continue Watching
@@ -2083,7 +2083,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
           {!showMyListView && (
             <section
               aria-label={sectionHeading || 'Catalog results'}
-              className="space-y-4"
+              className="space-y-4 perf-section-cv"
             >
               {/* Clean single-source scope bar offset past the expanded top GooeyInput */}
               {isSearchActive && (
