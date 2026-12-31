@@ -36,11 +36,15 @@ export function useGenieViewAnimation<T extends HTMLElement = HTMLDivElement>(
     if (lastAnimatedNodeRef.current === node) return;
     if (!node.isConnected) return;
 
-    // A GenieTab wrapper plays the Genie for the whole tab; nested views
-    // (e.g. LiveTV inside MovieView) must not double-animate on top of it.
-    const nestedInsideGenieTab = Boolean(node.parentElement?.closest('[data-genie-tab="true"]'));
+    // On desktop the whole MacWindow (frame + chrome + content) plays the genie,
+    // so inner views must not double-animate on top of it.
+    // A GenieTab wrapper plays the Genie for the whole tab; nested views must not double-animate either.
+    const nested = Boolean(
+      node.closest('[data-mac-window="true"]') ||
+      node.parentElement?.closest('[data-genie-tab="true"]')
+    );
     lastAnimatedNodeRef.current = node;
-    if (nestedInsideGenieTab) return;
+    if (nested) return;
 
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);

@@ -7,7 +7,7 @@ import { AnimatePresence, motion, useMotionValue, animate } from 'motion/react';
 import {
   GENIE_MINIMIZE_EASE,
   GENIE_RESTORE_EASE,
-  computeGenieGpuFrame,
+  computeGenieFrame,
   computeGenieMetrics,
   getVisibleDockIconRect,
 } from '../utils/genieAnimation';
@@ -1355,21 +1355,20 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
       const dockRect = getVisibleDockIconRect(activeTab?.app);
       const metrics = computeGenieMetrics(winRect, dockRect);
 
-      const duration = direction === 'minimize' ? 240 : 280;
+      const duration = direction === 'minimize' ? 300 : 420;
       const ease = direction === 'minimize' ? GENIE_MINIMIZE_EASE : GENIE_RESTORE_EASE;
       const startP = direction === 'minimize' ? 0 : 1;
       const endP = direction === 'minimize' ? 1 : 0;
 
-      // GPU-only: transform + opacity only. No clip-path polygon on the live window
-      // (clip-path forces a full repaint of the whole app tree every frame -> lag with
-      // videos/iframes/hundreds of cards; transform/opacity stay on the compositor).
-      inner.style.clipPath = 'none';
-      const initStyle = computeGenieGpuFrame(startP, metrics);
+      // Authentic macOS genie funnel on the WHOLE window (frame + titlebar + content):
+      // curved sides pinched into the dock icon, exactly like the reference clip.
+      const initStyle = computeGenieFrame(startP, metrics);
       inner.style.transition = 'none';
-      inner.style.willChange = 'transform, opacity';
-      inner.style.transformOrigin = 'center center';
+      inner.style.willChange = 'transform, opacity, clip-path';
+      inner.style.transformOrigin = 'center bottom';
+      inner.style.clipPath = initStyle.clipPath;
       inner.style.transform = initStyle.transform;
-      // Restore: visible immediately so the window never sits invisible waiting to fade in.
+      // Restore: visible from the very first frame (no invisible waiting period).
       inner.style.opacity = direction === 'restore' ? '1' : initStyle.opacity;
 
       // Capture t0 on the FIRST painted rAF tick so React/layout never steals frames from the animation
@@ -1379,7 +1378,8 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
         const rawT = Math.min(1, (now - t0) / duration);
         const eased = ease(rawT);
         const p = startP + (endP - startP) * eased;
-        const frame = computeGenieGpuFrame(p, metrics);
+        const frame = computeGenieFrame(p, metrics);
+        inner.style.clipPath = frame.clipPath;
         inner.style.transform = frame.transform;
         inner.style.opacity =
           direction === 'restore' && p > 0.92 ? '1' : frame.opacity;
@@ -1391,13 +1391,14 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
           delete wrap.dataset.geniePending;
           inner.style.willChange = 'auto';
           inner.style.transition = '';
-          inner.style.clipPath = '';
           if (direction === 'restore') {
+            inner.style.clipPath = 'none';
             inner.style.transform = '';
             inner.style.opacity = '1';
           } else {
             inner.style.opacity = '0';
             inner.style.transform = 'scale(0.001)';
+            inner.style.clipPath = 'none';
           }
         }
       };
@@ -1406,40 +1407,38 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
     [activeTab?.app, cancelGenie, localSize.h, localSize.w, win.pos?.x, win.pos?.y]
   );
 
-  // On open, the window chrome appears instantly and the tab content itself plays the
-  // GPU Genie (GenieTab wrapper) — the same way the Settings panel does. No double warp.
+  // On open, the WHOLE window (frame + titlebar + content) warps in from its dock icon
+  // with the authentic genie funnel.
   useLayoutEffect(() => {
     if (hasPlayedInitialGenieRef.current) return;
     hasPlayedInitialGenieRef.current = true;
-    if (win.minimized && innerWindowRef.current) {
+    if (!win.minimized) {
+      const wrap = windowWrapRef.current;
+      if (wrap) wrap.dataset.geniePending = 'true';
+      runGenie('restore');
+    } else if (innerWindowRef.current) {
       innerWindowRef.current.style.opacity = '0';
       innerWindowRef.current.style.transform = 'scale(0.001)';
       innerWindowRef.current.style.clipPath = 'none';
     }
-  }, [win.minimized]);
+  }, [runGenie, win.minimized]);
 
 
-  // Minimize plays the window-genie into the dock. On restore, the window chrome
-  // appears instantly and the freshly-mounted tab content plays its own GenieTab genie
-  // (avoids double-warping the same subtree).
+  // Trigger the whole-window genie funnel on minimize / restore toggle
   useLayoutEffect(() => {
     if (prevMinimizedRef.current === win.minimized) return;
     prevMinimizedRef.current = win.minimized;
-    if (win.minimized) {
-      runGenie('minimize');
-    } else {
-      const wrap = windowWrapRef.current;
-      const inner = innerWindowRef.current;
-      if (wrap) delete wrap.dataset.geniePending;
-      if (inner) {
-        inner.style.willChange = 'auto';
-        inner.style.transition = '';
-        inner.style.clipPath = '';
-        inner.style.transform = '';
-        inner.style.opacity = '1';
-      }
-    }
+    runGenie(win.minimized ? 'minimize' : 'restore');
   }, [win.minimized, runGenie]);
+
+  // Replay the whole-window genie every time this window/tab is (re)opened or brought forward.
+  const prevLayoutNonceRef = useRef<number | undefined>(win.layoutNonce);
+  useLayoutEffect(() => {
+    if (prevLayoutNonceRef.current === win.layoutNonce) return;
+    prevLayoutNonceRef.current = win.layoutNonce;
+    if (win.minimized) return;
+    runGenie('restore');
+  }, [win.layoutNonce, win.minimized, runGenie]);
 
   useEffect(() => {
     return () => {
