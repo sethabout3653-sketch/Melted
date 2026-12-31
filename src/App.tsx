@@ -195,7 +195,9 @@ const DesktopWindowSlot: React.FC<DesktopWindowSlotProps> = React.memo(({
                 </div>
               )}
             >
-              {renderContent(tab.app, tabVisibleOnScreen)}
+              {/* Minimized windows release their view tree so videos/iframes/timers/animation
+                  loops don't pile up in the background and lag the app. They remount on restore. */}
+              {win.minimized ? null : renderContent(tab.app, tabVisibleOnScreen)}
             </ErrorBoundary>
           </div>
         );

@@ -1462,6 +1462,7 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
 
       <motion.div
         ref={windowWrapRef}
+        data-mac-window="true"
         data-genie-pending="true"
         onPointerDown={onFocus}
         style={{

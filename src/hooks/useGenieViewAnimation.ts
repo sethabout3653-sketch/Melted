@@ -36,8 +36,11 @@ export function useGenieViewAnimation<T extends HTMLElement = HTMLDivElement>(
     const el = ref.current;
     if (!el) return;
 
+    // Inside the desktop window manager, MacWindow owns the genie (open / minimize / restore).
+    // Animating the view on top of that double-warps the same subtree and causes lag.
+    // View-level genie only runs where there is no MacWindow (mobile shell / standalone views).
     const isInsideActiveWindowGenie = () =>
-      Boolean(el.closest('[data-genie-pending="true"]'));
+      Boolean(el.closest('[data-mac-window="true"], [data-genie-pending="true"]'));
 
     // The macOS window wrapper is already warping itself into the dock -> let it own the animation.
     if (isInsideActiveWindowGenie()) {
