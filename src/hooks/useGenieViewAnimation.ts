@@ -79,11 +79,15 @@ export function useGenieViewAnimation<T extends HTMLElement = HTMLDivElement>(
       node.style.transform = startFrame.transform;
       node.style.opacity = '1';
 
-      const t0 =
-        typeof performance !== 'undefined' ? performance.now() : Date.now();
-
+      // Clamped frame-time accumulation: heavy views can never skip the genie in one long
+      // jank frame — each frame advances the animation by at most 50ms.
+      let lastTick: number | null = null;
+      let elapsed = 0;
       const tick = (now: number) => {
-        const rawT = Math.min(1, (now - t0) / GENIE_VIEW_DURATION_MS);
+        if (lastTick === null) lastTick = now;
+        elapsed += Math.min(Math.max(now - lastTick, 0), 50);
+        lastTick = now;
+        const rawT = Math.min(1, elapsed / GENIE_VIEW_DURATION_MS);
         const eased = GENIE_RESTORE_EASE(rawT);
         const p = 1 - eased;
         const frame = computeGenieFrame(p, metrics);

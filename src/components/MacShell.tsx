@@ -1301,6 +1301,7 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
   };
 
   const innerWindowRef = useRef<HTMLDivElement | null>(null);
+  const contentSurfaceRef = useRef<HTMLDivElement | null>(null);
   const genieRafRef = useRef<number | null>(null);
   const prevMinimizedRef = useRef<boolean>(win.minimized);
   const hasPlayedInitialGenieRef = useRef(false);
@@ -1329,6 +1330,9 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
     }
     if (innerWindowRef.current) {
       innerWindowRef.current.style.transition = '';
+    }
+    if (contentSurfaceRef.current) {
+      contentSurfaceRef.current.style.opacity = '';
     }
   }, []);
 
@@ -1370,12 +1374,22 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
       inner.style.transform = initStyle.transform;
       // Restore: visible from the very first frame (no invisible waiting period).
       inner.style.opacity = direction === 'restore' ? '1' : initStyle.opacity;
+      // Heavy tab content is kept out of the funnel's repaint until the window is mostly open:
+      // the frame/titlebar/background warp the FULL genie smoothly with zero freeze, then the
+      // content fades in during the final stretch while the funnel is nearly full-size.
+      const contentEl = contentSurfaceRef.current;
+      if (contentEl) contentEl.style.opacity = direction === 'restore' ? '0' : '1';
 
-      // Capture t0 on the FIRST painted rAF tick so React/layout never steals frames from the animation
-      let t0: number | null = null;
+      // Clamped frame-time accumulation: a big paint stall (heavy view mounting) can only
+      // advance the genie by ~50ms per frame, so the funnel always stays visible instead of
+      // jumping straight to the end during a single long jank frame.
+      let lastTick: number | null = null;
+      let elapsed = 0;
       const tick = (now: number) => {
-        if (t0 === null) t0 = now;
-        const rawT = Math.min(1, (now - t0) / duration);
+        if (lastTick === null) lastTick = now;
+        elapsed += Math.min(Math.max(now - lastTick, 0), 50);
+        lastTick = now;
+        const rawT = Math.min(1, elapsed / duration);
         const eased = ease(rawT);
         const p = startP + (endP - startP) * eased;
         const frame = computeGenieFrame(p, metrics);
@@ -1383,6 +1397,11 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
         inner.style.transform = frame.transform;
         inner.style.opacity =
           direction === 'restore' && p > 0.92 ? '1' : frame.opacity;
+        if (contentEl) {
+          // p: 1 = pinched in dock, 0 = fully open. Fade content in only for p < 0.42.
+          const contentFade = 1 - Math.min(1, Math.max(0, (p - 0.14) / (0.42 - 0.14)));
+          contentEl.style.opacity = contentFade.toFixed(3);
+        }
 
         if (rawT < 1) {
           genieRafRef.current = window.requestAnimationFrame(tick);
@@ -1391,6 +1410,7 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
           delete wrap.dataset.geniePending;
           inner.style.willChange = 'auto';
           inner.style.transition = '';
+          if (contentEl) contentEl.style.opacity = '';
           if (direction === 'restore') {
             inner.style.clipPath = 'none';
             inner.style.transform = '';
@@ -1593,6 +1613,7 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
 
       {/* Window Content Surface (translateZ(0) creates a containing block so fixed overlays like Music Lyrics stay inside below the titlebar) */}
       <div
+        ref={contentSurfaceRef}
         style={{ transform: 'translateZ(0)', isolation: 'isolate' }}
         className="relative z-10 flex-1 min-h-0 w-full overflow-hidden"
       >
