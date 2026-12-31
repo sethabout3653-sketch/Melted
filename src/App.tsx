@@ -42,6 +42,7 @@ import { AnimateUIProvider, ScrollToTopPill } from './components/animate-ui';
 import { EmptyStatePanel } from './components/cultui';
 import { useCloak } from './hooks/useCloak';
 import { useGenieViewAnimation } from './hooks/useGenieViewAnimation';
+import { GenieTab } from './components/GenieTab';
 
 import { useGlobalChat } from './hooks/useGlobalChat';
 import { useDeviceAdaptation } from './hooks/useDeviceAdaptation';
@@ -197,7 +198,11 @@ const DesktopWindowSlot: React.FC<DesktopWindowSlotProps> = React.memo(({
             >
               {/* Minimized windows release their view tree so videos/iframes/timers/animation
                   loops don't pile up in the background and lag the app. They remount on restore. */}
-              {win.minimized ? null : renderContent(tab.app, tabVisibleOnScreen)}
+              {win.minimized ? null : (
+                <GenieTab key={tab.id} appId={tab.app}>
+                  {renderContent(tab.app, tabVisibleOnScreen)}
+                </GenieTab>
+              )}
             </ErrorBoundary>
           </div>
         );
@@ -2506,7 +2511,9 @@ function MainPortalApp() {
                   </div>
                 )}
               >
-                {renderAppViewContent(app, true)}
+                <GenieTab key={app} appId={app}>
+                  {renderAppViewContent(app, true)}
+                </GenieTab>
               </ErrorBoundary>
             )}
           />

@@ -1406,36 +1406,40 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
     [activeTab?.app, cancelGenie, localSize.h, localSize.w, win.pos?.x, win.pos?.y]
   );
 
-  // Trigger authentic macOS Genie funnel on open with real content visible right away (no logo placeholder)
+  // On open, the window chrome appears instantly and the tab content itself plays the
+  // GPU Genie (GenieTab wrapper) — the same way the Settings panel does. No double warp.
   useLayoutEffect(() => {
     if (hasPlayedInitialGenieRef.current) return;
     hasPlayedInitialGenieRef.current = true;
-    if (!win.minimized) {
-      runGenie('restore');
-    } else if (innerWindowRef.current) {
+    if (win.minimized && innerWindowRef.current) {
       innerWindowRef.current.style.opacity = '0';
       innerWindowRef.current.style.transform = 'scale(0.001)';
       innerWindowRef.current.style.clipPath = 'none';
     }
-  }, [runGenie, win.minimized]);
+  }, [win.minimized]);
 
 
-  // Trigger authentic macOS Genie funnel on minimize / restore toggle
+  // Minimize plays the window-genie into the dock. On restore, the window chrome
+  // appears instantly and the freshly-mounted tab content plays its own GenieTab genie
+  // (avoids double-warping the same subtree).
   useLayoutEffect(() => {
     if (prevMinimizedRef.current === win.minimized) return;
     prevMinimizedRef.current = win.minimized;
-    runGenie(win.minimized ? 'minimize' : 'restore');
+    if (win.minimized) {
+      runGenie('minimize');
+    } else {
+      const wrap = windowWrapRef.current;
+      const inner = innerWindowRef.current;
+      if (wrap) delete wrap.dataset.geniePending;
+      if (inner) {
+        inner.style.willChange = 'auto';
+        inner.style.transition = '';
+        inner.style.clipPath = '';
+        inner.style.transform = '';
+        inner.style.opacity = '1';
+      }
+    }
   }, [win.minimized, runGenie]);
-
-  // Replay the Genie every time this window's tab/app is (re)opened or brought forward
-  // (openAppWindow / focusWindow bump layoutNonce), not only on first mount.
-  const prevLayoutNonceRef = useRef<number | undefined>(win.layoutNonce);
-  useLayoutEffect(() => {
-    if (prevLayoutNonceRef.current === win.layoutNonce) return;
-    prevLayoutNonceRef.current = win.layoutNonce;
-    if (win.minimized) return;
-    runGenie('restore');
-  }, [win.layoutNonce, win.minimized, runGenie]);
 
   useEffect(() => {
     return () => {
