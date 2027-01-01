@@ -3207,8 +3207,16 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             setRetryCount((c) => c + 1);
           } else {
             awaitingNextStreamRef.current = false;
-            setStatus('error');
-            setStatusMessage('None of our sources are responding right now. Please try again in a moment.');
+            hasStartedPlayingRef.current = false;
+            failedStreamUrlsRef.current.clear();
+            autoRefreshedRef.current = false;
+            setStatus('loading');
+            setStatusMessage('Reconnecting to a working source…');
+            window.setTimeout(() => {
+              if (cancelled) return;
+              setScanMode('auto');
+              setRetryCount((c) => c + 1);
+            }, 2500);
           }
         }
       });
@@ -3350,6 +3358,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     let cancelled = false;
     let streamStarted = false;
     let stallTimer: number | null = null;
+    let autoRetryTimer: number | null = null;
     let mediaRecoveries = 0;
     let networkRecoveries = 0;
 
@@ -3509,32 +3518,78 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         failoverExhausted = true;
         setRetryCount((c) => c + 1);
       } else {
-        console.warn('[MovieServer] All servers failed to respond.');
+        console.warn('[MovieServer] All servers failed to respond — auto-retrying with fresh scan.');
         awaitingNextStreamRef.current = false;
         failoverExhausted = true;
+        hasStartedPlayingRef.current = false;
+        failedStreamUrlsRef.current.clear();
+        autoRefreshedRef.current = false;
         setSwitchingServerLabel(null);
-        setStatus('error');
-        setStatusMessage('None of our sources are responding right now. Please try again in a moment.');
+        setStatus('loading');
+        setStatusMessage('Reconnecting to a working source…');
+        if (autoRetryTimer !== null) clearTimeout(autoRetryTimer);
+        autoRetryTimer = window.setTimeout(() => {
+          autoRetryTimer = null;
+          if (cancelled) return;
+          setScanMode('auto');
+          setRetryCount((c) => c + 1);
+        }, 2500);
       }
 
     };
 
     let serverReloadAttempts = 0;
-    const armStallTimer = (timeoutMs = 4000) => {
+    let connectNudges = 0;
+    const armStallTimer = (timeoutMs = 18000) => {
       if (stallTimer) clearTimeout(stallTimer);
       stallTimer = window.setTimeout(() => {
         if (cancelled) return;
         if (isPrerollActiveRef.current) {
-          armStallTimer(timeoutMs);
+          armStallTimer(10000);
+          return;
+        }
+        // The stream is already loaded / has data / is progressing: never kill it.
+        const hasBuffered = (() => {
+          try { return Boolean(video.buffered && video.buffered.length > 0); } catch { return false; }
+        })();
+        if (
+          streamStarted ||
+          video.readyState >= 2 ||
+          (Number.isFinite(video.currentTime) && video.currentTime > 0.5) ||
+          hasBuffered ||
+          (hlsRef.current && Date.now() - lastHlsProgressAtRef.current < 15000)
+        ) {
+          if (!streamStarted && video.readyState >= 2) {
+            streamStarted = true;
+            hasStartedPlayingRef.current = true;
+            setStatus('playing');
+          }
+          if (!hasUserPausedRef.current) safelyPlayVideo();
+          armStallTimer(15000);
+          return;
+        }
+        // Give slow CDNs up to two nudges before ever switching servers.
+        if (connectNudges < 2) {
+          connectNudges += 1;
+          if (!hasUserPausedRef.current) safelyPlayVideo();
+          try {
+            if (hlsRef.current && Number.isFinite(video.currentTime)) {
+              hlsRef.current.startLoad(Math.max(0, video.currentTime || 0));
+            } else if (stream.type !== 'hls' && video.readyState === 0) {
+              video.load();
+              safelyPlayVideo();
+            }
+          } catch {}
+          armStallTimer(10000);
           return;
         }
         if (!streamStarted) {
-          console.warn(`[MovieServer] Initial connection sluggish/timed out for ${stream.providerName} — instantly failing over to next healthy server...`);
+          console.warn(`[MovieServer] Initial connection timed out for ${stream.providerName} — failing over to next healthy server...`);
           failoverToNext();
         }
       }, timeoutMs);
     };
-    armStallTimer(4000);
+    armStallTimer(18000);
 
     // Mid-playback stall watchdog + fast seek recovery:
     // Ensures far scrubber jumps never stay frozen on video.seeking === true across keyframes.
@@ -3893,6 +3948,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         try { video.pause(); } catch {}
         return;
       }
+      // canplay means the server connected and media is decodable — stop the
+      // initial-connection failover timer so a slow autoplay never kills a healthy stream.
+      streamStarted = true;
+      hasStartedPlayingRef.current = true;
+      if (stallTimer) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
       setSwitchingServerLabel(null);
       setStatus('playing');
       tryApplyDesiredSeek();
@@ -4179,6 +4242,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       video.removeEventListener('waiting', onWaitingMain);
       video.removeEventListener('stalled', onWaitingMain);
       if (stallTimer) clearTimeout(stallTimer);
+      if (autoRetryTimer !== null) {
+        clearTimeout(autoRetryTimer);
+        autoRetryTimer = null;
+      }
       // Save live video position BEFORE stopCurrentPlayback resets video.currentTime to 0
       if (
         video.currentTime > 5 &&
@@ -4827,6 +4894,68 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     }
 
     setSelectedQuality(levelId);
+    setShowSettingsMenu(false);
+  };
+
+  // Change resolution ONLY — never switch servers/providers.
+  const handleResolutionHeightChange = (height: number) => {
+    preferredQualityHeightRef.current = height;
+    const engine = hlsAdapterRef.current?.engine as any;
+
+    // 1. Prefer live HLS adaptive levels (instant quality switch, same stream).
+    let levelId: number | null = null;
+    if (hlsLevels.length > 0) {
+      const match = hlsLevels.find((l) => Math.abs(l.height - height) <= 120);
+      if (match) levelId = match.id;
+    }
+    if (levelId === null && Array.isArray(engine?.levels) && engine.levels.length > 0) {
+      let bestId = -1;
+      let bestDiff = Infinity;
+      engine.levels.forEach((lvl: any, idx: number) => {
+        const h = Number(lvl?.height || 0);
+        if (h > 0 && Math.abs(h - height) < bestDiff) {
+          bestDiff = Math.abs(h - height);
+          bestId = idx;
+        }
+      });
+      if (bestId >= 0 && bestDiff <= 180) levelId = bestId;
+    }
+    if (levelId !== null) {
+      handleQualityChange(levelId);
+      return;
+    }
+
+    // 2. Otherwise switch to a same-provider stream variant at this height
+    //    (provider/server stays identical).
+    const list = streamsRef.current.length ? streamsRef.current : streams;
+    const activeStream = list[currentStreamIndex];
+    if (!activeStream) return;
+    const variantIdx = list.findIndex(
+      (s) =>
+        s.url !== activeStream.url &&
+        streamMatchesSameServer(s, activeStream) &&
+        Number(getStreamResolutionHeight(s) || 0) === height
+    );
+    if (variantIdx >= 0) {
+      const target = list[variantIdx];
+      const preserved = getPreservedResumeTime();
+      if (preserved && preserved > 5) {
+        pendingSeekTimeRef.current = preserved;
+        resumeTargetRef.current = preserved;
+        initialResumeHandled.current = false;
+      }
+      failedStreamUrlsRef.current.delete(target.url);
+      autoRefreshedRef.current = false;
+      activePlaybackUrlRef.current = '';
+      hasStartedPlayingRef.current = false;
+      connectedProviderIdRef.current = target.provider;
+      manualSelectedUrlRef.current = target.url;
+      setDetectedHeight(height);
+      setSelectedQuality(null);
+      setCurrentStreamIndex(variantIdx);
+      manualServerReloadSeqRef.current += 1;
+      setManualServerReloadSeq(manualServerReloadSeqRef.current);
+    }
     setShowSettingsMenu(false);
   };
 
@@ -7134,91 +7263,77 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
                       <Separator className="bg-white/10" />
 
-                      {/* Resolution Picker (Only resolutions for the current server — never switches servers) */}
+                      {/* Resolution Picker — single-select, changes quality only, never switches server */}
                       <div>
                         <p className="text-xs text-white/55 mb-1.5">Picture quality</p>
                         <div className="space-y-1 max-h-44 overflow-y-auto [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/20">
                           {(() => {
                             const activeStream = streams[currentStreamIndex] || null;
-                            const existingHeights = new Set(hlsLevels.map((l) => l.height));
-                            const sameServerByHeight = new Map<number, { idx: number; stream: ResolvedMovieStream }>();
-                            if (activeStream && !browserOnlyMode) {
-                              streams.forEach((s, idx) => {
-                                if (!streamMatchesSameServer(s, activeStream)) return;
-                                const h = getStreamResolutionHeight(s);
-                                if (!h || existingHeights.has(h) || sameServerByHeight.has(h)) return;
-                                sameServerByHeight.set(h, { idx, stream: s });
+                            // Adaptive HLS levels: exactly one selected by level id.
+                            if (hlsLevels.length > 0) {
+                              const activeLevelId = selectedQuality ?? hlsLevels[0]?.id ?? null;
+                              return hlsLevels.map((lvl) => {
+                                const isChecked = lvl.id === activeLevelId;
+                                return (
+                                  <Button
+                                    key={`lvl-${lvl.id}`}
+                                    type="button"
+                                    variant="ghost"
+                                    onClick={() => handleQualityChange(lvl.id)}
+                                    className={`w-full h-auto justify-between px-3 py-2 rounded-xl font-normal ${
+                                      isChecked
+                                        ? 'bg-white/12 text-white font-semibold hover:bg-white/15'
+                                        : 'text-white/80 hover:bg-white/10 hover:text-white'
+                                    }`}
+                                  >
+                                    <span>{lvl.height >= 2160 ? '2160p (4K UHD)' : `${lvl.height}p`}</span>
+                                    {isChecked && <Check className="w-4 h-4 text-[var(--brand-blue)]" />}
+                                  </Button>
+                                );
                               });
                             }
-                            const sameServerEntries = Array.from(sameServerByHeight.entries()).sort((a, b) => b[0] - a[0]);
-                            const fallbackHeight = detectedHeight || getStreamResolutionHeight(activeStream);
 
-                            return (
-                              <>
-                                {hlsLevels.length > 0 ? (
-                                  <>
-                                    {hlsLevels.map((lvl) => {
-                                      const isChecked =
-                                        selectedQuality === lvl.id ||
-                                        (selectedQuality === null && hlsLevels[0]?.id === lvl.id);
-                                      return (
-                                        <Button
-                                          key={lvl.id}
-                                          type="button"
-                                          variant="ghost"
-                                          onClick={() => handleQualityChange(lvl.id)}
-                                          className={`w-full h-auto justify-between px-3 py-2 rounded-xl font-normal ${
-                                            isChecked
-                                              ? 'bg-white/12 text-white font-semibold hover:bg-white/15'
-                                              : 'text-white/80 hover:bg-white/10 hover:text-white'
-                                          }`}
-                                        >
-                                          <span>{lvl.height >= 2160 ? '2160p (4K UHD)' : `${lvl.height}p`}</span>
-                                          {isChecked && <Check className="w-4 h-4 text-[var(--brand-blue)]" />}
-                                        </Button>
-                                      );
-                                    })}
-                                  </>
-                                ) : (
-                                  <>
-                                     {[
-                                      { label: '2160p (4K UHD)', height: 2160 },
-                                      { label: '1440p (2K QHD)', height: 1440 },
-                                      { label: '1080p (Full HD)', height: 1080 },
-                                      { label: '720p (HD)', height: 720 },
-                                      { label: '480p (SD)', height: 480 },
-                                    ].map((res) => {
-                                      const matchedEntry = sameServerEntries.find(([h]) => Math.abs(h - res.height) <= 120);
-                                      const targetIdx = matchedEntry ? matchedEntry[1].idx : -1;
-                                      const isChecked = (detectedHeight || 1080) === res.height || (targetIdx === currentStreamIndex);
-                                      return (
-                                        <Button
-                                          key={`res-${res.height}`}
-                                          type="button"
-                                          variant="ghost"
-                                          onClick={() => {
-                                            preferredQualityHeightRef.current = res.height;
-                                            setDetectedHeight(res.height);
-                                            setShowSettingsMenu(false);
-                                            if (targetIdx >= 0 && targetIdx !== currentStreamIndex) {
-                                              selectServerAtIndex(targetIdx);
-                                            }
-                                          }}
-                                          className={`w-full h-auto justify-between px-3 py-2 rounded-xl font-normal ${
-                                            isChecked
-                                              ? 'bg-white/12 text-white font-semibold hover:bg-white/15'
-                                              : 'text-white/80 hover:bg-white/10 hover:text-white'
-                                          }`}
-                                        >
-                                          <span>{res.label}</span>
-                                          {isChecked && <Check className="w-4 h-4 text-[var(--brand-blue)]" />}
-                                        </Button>
-                                      );
-                                    })}
-                                  </>
-                                )}
-                              </>
-                            );
+                            // Non-HLS: list only real options for the SAME provider/server.
+                            const heightSet = new Set<number>();
+                            if (activeStream && !browserOnlyMode) {
+                              streams.forEach((s) => {
+                                if (!streamMatchesSameServer(s, activeStream)) return;
+                                const h = getStreamResolutionHeight(s);
+                                if (h) heightSet.add(h);
+                              });
+                            }
+                            const activeHeight =
+                              detectedHeight || getStreamResolutionHeight(activeStream) || null;
+                            if (activeHeight) heightSet.add(activeHeight);
+                            const heights = Array.from(heightSet).sort((a, b) => b - a);
+                            const activeKey = activeHeight ?? heights[0] ?? null;
+                            return heights.map((h) => {
+                              const isChecked = h === activeKey;
+                              const label =
+                                h >= 2160
+                                  ? '2160p (4K UHD)'
+                                  : h >= 1440
+                                    ? '1440p (2K QHD)'
+                                    : h >= 1080
+                                      ? '1080p (Full HD)'
+                                      : `${h}p`;
+                              return (
+                                <Button
+                                  key={`res-${h}`}
+                                  type="button"
+                                  variant="ghost"
+                                  onClick={() => handleResolutionHeightChange(h)}
+                                  className={`w-full h-auto justify-between px-3 py-2 rounded-xl font-normal ${
+                                    isChecked
+                                      ? 'bg-white/12 text-white font-semibold hover:bg-white/15'
+                                      : 'text-white/80 hover:bg-white/10 hover:text-white'
+                                  }`}
+                                >
+                                  <span>{label}</span>
+                                  {isChecked && <Check className="w-4 h-4 text-[var(--brand-blue)]" />}
+                                </Button>
+                              );
+                            });
                           })()}
                         </div>
                       </div>
