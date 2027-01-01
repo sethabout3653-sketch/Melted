@@ -7263,73 +7263,140 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
                       <Separator className="bg-white/10" />
 
-                      {/* Resolution Picker — single-select, changes quality only, never switches server */}
+                      {/* Resolution Picker — shows real available resolutions, single-select, never switches server */}
                       <div>
-                        <p className="text-xs text-white/55 mb-1.5">Picture quality</p>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <p className="text-xs text-white/55">Picture quality</p>
+                          {(() => {
+                            const v = videoRef.current;
+                            const realH = v?.videoHeight || detectedHeight || null;
+                            const realW = v?.videoWidth || (realH ? Math.round((realH * 16) / 9) : null);
+                            if (!realH) return null;
+                            return (
+                              <span className="text-[10px] font-medium text-sky-300/90 tabular-nums">
+                                Now: {realW && realW > realH ? `${realW}×${realH}` : `${realH}p`}
+                              </span>
+                            );
+                          })()}
+                        </div>
                         <div className="space-y-1 max-h-44 overflow-y-auto [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/20">
                           {(() => {
                             const activeStream = streams[currentStreamIndex] || null;
-                            // Adaptive HLS levels: exactly one selected by level id.
-                            if (hlsLevels.length > 0) {
-                              const activeLevelId = selectedQuality ?? hlsLevels[0]?.id ?? null;
-                              return hlsLevels.map((lvl) => {
-                                const isChecked = lvl.id === activeLevelId;
-                                return (
-                                  <Button
-                                    key={`lvl-${lvl.id}`}
-                                    type="button"
-                                    variant="ghost"
-                                    onClick={() => handleQualityChange(lvl.id)}
-                                    className={`w-full h-auto justify-between px-3 py-2 rounded-xl font-normal ${
-                                      isChecked
-                                        ? 'bg-white/12 text-white font-semibold hover:bg-white/15'
-                                        : 'text-white/80 hover:bg-white/10 hover:text-white'
-                                    }`}
-                                  >
-                                    <span>{lvl.height >= 2160 ? '2160p (4K UHD)' : `${lvl.height}p`}</span>
-                                    {isChecked && <Check className="w-4 h-4 text-[var(--brand-blue)]" />}
-                                  </Button>
-                                );
+                            const dimsFor = (h: number) => {
+                              if (h >= 2160) return '3840×2160';
+                              if (h >= 1440) return '2560×1440';
+                              if (h >= 1080) return '1920×1080';
+                              if (h >= 720) return '1280×720';
+                              if (h >= 480) return '854×480';
+                              if (h >= 360) return '640×360';
+                              return `${Math.round((h * 16) / 9)}×${h}`;
+                            };
+
+                            type Pick = { key: string; height: number; label: string; badge?: string; onClick: () => void };
+                            const picks: Pick[] = [];
+                            const seenHeights: number[] = [];
+
+                            // 1. Real HLS manifest levels (actual adaptive streams from this server).
+                            for (const lvl of hlsLevels) {
+                              if (!lvl.height || lvl.height <= 0) continue;
+                              if (seenHeights.some((h) => Math.abs(h - lvl.height) <= 40)) continue;
+                              seenHeights.push(lvl.height);
+                              const kbps = lvl.bitrate ? `${Math.round(lvl.bitrate / 1000)} kbps` : '';
+                              picks.push({
+                                key: `lvl-${lvl.id}`,
+                                height: lvl.height,
+                                label: `${lvl.height}p · ${dimsFor(lvl.height)}`,
+                                badge: kbps,
+                                onClick: () => handleQualityChange(lvl.id),
                               });
                             }
 
-                            // Non-HLS: list only real options for the SAME provider/server.
-                            const heightSet = new Set<number>();
+                            // 2. Real same-provider stream variants at different resolutions.
                             if (activeStream && !browserOnlyMode) {
-                              streams.forEach((s) => {
-                                if (!streamMatchesSameServer(s, activeStream)) return;
+                              for (const s of streams) {
+                                if (!streamMatchesSameServer(s, activeStream)) continue;
                                 const h = getStreamResolutionHeight(s);
-                                if (h) heightSet.add(h);
+                                if (!h || seenHeights.some((x) => Math.abs(x - h) <= 40)) continue;
+                                seenHeights.push(h);
+                                picks.push({
+                                  key: `var-${h}`,
+                                  height: h,
+                                  label: `${h}p · ${dimsFor(h)}`,
+                                  badge: 'Stream',
+                                  onClick: () => handleResolutionHeightChange(h),
+                                });
+                              }
+                            }
+
+                            // 3. Actual current video resolution (only if not already represented).
+                            const actualH = videoRef.current?.videoHeight || detectedHeight || getStreamResolutionHeight(activeStream) || 0;
+                            if (actualH > 0 && !seenHeights.some((x) => Math.abs(x - actualH) <= 40)) {
+                              const vw = videoRef.current?.videoWidth;
+                              const vh = videoRef.current?.videoHeight;
+                              seenHeights.push(actualH);
+                              picks.push({
+                                key: `actual-${actualH}`,
+                                height: actualH,
+                                label: vw && vh ? `${vh}p · ${vw}×${vh}` : `${actualH}p · ${dimsFor(actualH)}`,
+                                badge: 'Current',
+                                onClick: () => {},
                               });
                             }
-                            const activeHeight =
-                              detectedHeight || getStreamResolutionHeight(activeStream) || null;
-                            if (activeHeight) heightSet.add(activeHeight);
-                            const heights = Array.from(heightSet).sort((a, b) => b - a);
-                            const activeKey = activeHeight ?? heights[0] ?? null;
-                            return heights.map((h) => {
-                              const isChecked = h === activeKey;
-                              const label =
-                                h >= 2160
-                                  ? '2160p (4K UHD)'
-                                  : h >= 1440
-                                    ? '1440p (2K QHD)'
-                                    : h >= 1080
-                                      ? '1080p (Full HD)'
-                                      : `${h}p`;
+
+                            picks.sort((a, b) => b.height - a.height);
+
+                            // Exactly one active pick: selected HLS level, else actual detected height.
+                            let activeKey: string | null = null;
+                            if (picks.length > 0) {
+                              if (selectedQuality !== null) {
+                                const lvl = hlsLevels.find((l) => l.id === selectedQuality);
+                                const matchByHeight = lvl
+                                  ? picks.find((p) => Math.abs(p.height - lvl.height) <= 40)
+                                  : null;
+                                activeKey = matchByHeight?.key ?? picks[0].key;
+                              } else {
+                                const h = actualH || picks[0].height;
+                                let best = picks[0];
+                                let bestDiff = Math.abs(picks[0].height - h);
+                                for (const p of picks) {
+                                  const d = Math.abs(p.height - h);
+                                  if (d < bestDiff) {
+                                    best = p;
+                                    bestDiff = d;
+                                  }
+                                }
+                                activeKey = best.key;
+                              }
+                            }
+
+                            if (picks.length === 0) {
+                              return (
+                                <p className="px-2 py-1.5 text-[11px] text-white/45">
+                                  Detecting available resolutions…
+                                </p>
+                              );
+                            }
+
+                            return picks.map((pick) => {
+                              const isChecked = pick.key === activeKey;
                               return (
                                 <Button
-                                  key={`res-${h}`}
+                                  key={pick.key}
                                   type="button"
                                   variant="ghost"
-                                  onClick={() => handleResolutionHeightChange(h)}
+                                  onClick={pick.onClick}
                                   className={`w-full h-auto justify-between px-3 py-2 rounded-xl font-normal ${
                                     isChecked
                                       ? 'bg-white/12 text-white font-semibold hover:bg-white/15'
                                       : 'text-white/80 hover:bg-white/10 hover:text-white'
                                   }`}
                                 >
-                                  <span>{label}</span>
+                                  <span className="flex flex-col items-start leading-tight">
+                                    <span>{pick.label}</span>
+                                    {pick.badge && (
+                                      <span className="text-[10px] font-normal text-white/45">{pick.badge}</span>
+                                    )}
+                                  </span>
                                   {isChecked && <Check className="w-4 h-4 text-[var(--brand-blue)]" />}
                                 </Button>
                               );
