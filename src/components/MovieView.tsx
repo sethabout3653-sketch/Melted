@@ -44,7 +44,8 @@ import { MediaDetailModal } from './MediaDetailModal';
 import { LiveTVView } from './LiveTVView';
 import { BlurFade } from './magicui';
 import { useGenieViewAnimation } from '../hooks/useGenieViewAnimation';
-import { MotionHighlight, RippleButton } from './animate-ui';
+import { MotionHighlight, RippleButton, Skeleton } from './animate-ui';
+import { BackgroundBeams, Meteors } from './aceternity';
 
 const IS_MOVIE_PERF_LITE =
   typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite');
@@ -2188,17 +2189,19 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
                   )}
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-4">
                     {Array.from({ length: 12 }).map((_, i) => (
-                      <div key={i} className="space-y-2 animate-pulse">
-                        <div className="aspect-[2/3] w-full rounded-md bg-white/[0.05]" />
-                        <div className="h-3 w-3/4 rounded bg-white/[0.05]" />
+                      <div key={i} className="space-y-2">
+                        <Skeleton className="aspect-[2/3] w-full !rounded-md !bg-white/[0.06]" />
+                        <Skeleton className="h-3 w-3/4 !rounded !bg-white/[0.06]" />
                       </div>
                     ))}
                   </div>
                 </div>
               ) : gridItems.length === 0 ? (
                 <BlurFade yOffset={8} duration={0.2}>
-                <div className="py-16 px-6 text-center rounded-lg border border-dashed border-white/[0.1] bg-[#121215]">
-                  <p className="text-sm font-semibold text-zinc-200">
+                <div className="relative isolate overflow-hidden py-16 px-6 text-center rounded-lg border border-dashed border-white/[0.1] bg-[#121215]">
+                  <BackgroundBeams className="-z-10 opacity-70" />
+                  <Meteors number={12} className="-z-10 opacity-80" />
+                  <p className="relative z-10 text-sm font-semibold text-zinc-200">
                     {catalogError
                       ? 'Unable to load titles right now'
                       : isSearching
