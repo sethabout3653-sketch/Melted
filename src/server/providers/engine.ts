@@ -814,6 +814,7 @@ function ensureWave1Registered(): Promise<void> {
       const modules: Array<{ load: () => Promise<any>; pick: (m: any) => ProviderTask[] }> = [
         { load: () => import('../cinesrcProvider'), pick: (m) => (m.CINESRC_PROVIDERS || (m.CINESRC_PROVIDER ? [m.CINESRC_PROVIDER] : [])) },
         { load: () => import('../vidstuckProvider'), pick: (m) => m.VIDSTUCK_PROVIDERS || [] },
+        { load: () => import('../altEmbedProviders'), pick: (m) => m.ALT_EMBED_PROVIDERS || [] },
         { load: () => import('../vedgeProvider'), pick: (m) => m.VEDGE_PROVIDERS || [] },
         { load: () => import('../vidnestExtractors'), pick: (m) => m.VIDNEST_PROVIDERS || [] },
         { load: () => import('../x8rrExtractors'), pick: (m) => m.OWN_PROVIDERS || [] },
@@ -908,10 +909,15 @@ function getActiveProviders(type: 'movie' | 'tv', requestedProvider?: string): P
     'zxcstream-orion', 'zxcstream-atlas', 'zxcstream-daedalus',
     'zxcstream-icarus', 'zxcstream-berkas', 'zxcstream-athena',
   ]);
+  let filter = (requestedProvider || '').trim().toLowerCase();
+  const externals = new Set(['vidfastvc', 'vidboltst', 'playercinezo', 'playercinezo-embed']);
+  if (externals.has(filter)) {
+    const hit = ordered.filter((p) => p.id.toLowerCase() === filter);
+    if (hit.length > 0) return hit;
+  }
   const vidstuckOnly = ordered.filter((p) => vidstuckAllowed.has(p.id));
   if (vidstuckOnly.length > 0) return vidstuckOnly;
 
-  let filter = (requestedProvider || '').trim().toLowerCase();
   if (filter === 'plus-zxc-vidstuckcc-orion') filter = 'zxcstream-orion';
   if (filter && filter !== 'auto' && filter !== 'all') {
     const exact = ordered.filter((p) => p.id.toLowerCase() === filter || p.name.toLowerCase() === filter);

@@ -442,6 +442,10 @@ const DEFAULT_PRESET_SERVERS: Array<{ id: string; name: string }> = [
   { id: 'zxcstream-icarus', name: 'ZXCStream Icarus (VidStuck.cc)' },
   { id: 'zxcstream-berkas', name: 'ZXCStream Berkas (VidStuck.cc)' },
   { id: 'zxcstream-athena', name: 'ZXCStream Athena (VidStuck.cc)' },
+  { id: 'playercinezo', name: 'Player Cinezo' },
+  { id: 'vidfastvc', name: 'VidFast.vc' },
+  { id: 'vidboltst', name: 'VidBolt.st' },
+  ...VIDSTUCK_SLUGS.map(([slug, label]) => ({ id: `zxccc-${slug}`, name: `ZXCStream ${label} (Backup)` })),
 ];
 
 const _REMOVED_DEFAULT_PRESET_SERVERS: Array<{ id: string; name: string }> = [
@@ -1633,7 +1637,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const [hlsLevels, setHlsLevels] = useState<Array<{ id: number; height: number; bitrate: number }>>([]);
   const [detectedHeight, setDetectedHeight] = useState<number | null>(null);
   const [selectedQuality, setSelectedQuality] = useState<number | null>(null);
-  const preferredQualityHeightRef = useRef<number>(2160);
+  const preferredQualityHeightRef = useRef<number>(720);
   const selectedQualityRef = useRef<number | null>(null);
   selectedQualityRef.current = selectedQuality;
 
@@ -2689,10 +2693,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           targetIndex = connectedIdx;
         }
       } else if (!matchedManual) {
-        const fourKIdx = incomingList.findIndex((s) => (getStreamResolutionHeight(s) || 0) >= 2160);
-        const fhdIdx = incomingList.findIndex((s) => (getStreamResolutionHeight(s) || 0) >= 1080);
-        if (fourKIdx >= 0) targetIndex = fourKIdx;
-        else if (fhdIdx >= 0) targetIndex = fhdIdx;
+        const hdIdx = incomingList.findIndex((s) => (getStreamResolutionHeight(s) || 0) >= 720 && (getStreamResolutionHeight(s) || 0) <= 1080);
+        const sdIdx = incomingList.findIndex((s) => (getStreamResolutionHeight(s) || 0) > 0);
+        if (hdIdx >= 0) targetIndex = hdIdx;
+        else if (sdIdx >= 0) targetIndex = sdIdx;
       }
 
       streamsEpisodeKeyRef.current = activeEpisodeKey;
@@ -3330,15 +3334,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         return;
       }
       setShowServersMenu(false);
-      if (['playercinezo', 'playercinezo-embed', 'vidfastvc', 'vidboltst'].includes(providerId)) {
-        const idx = ALL_BROWSER_SERVERS.findIndex((s) => s.id === providerId);
-        if (idx >= 0) {
-          setBrowserOnlyMode(true);
-          setBrowserServerIndex(idx);
-          setStatus('playing');
-          return;
-        }
-      }
       setSwitchingServerLabel(`Connecting to ${providerLabel}…`);
       console.info(`[MovieServer] [${providerId}] ${providerLabel} -> CONNECTING (manual)`);
       try {
@@ -5055,6 +5050,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           setCurrentTime(latestTarget);
           setHoverPosition(latestPct * 100);
           setHoverTime(latestTarget);
+          const v = videoRef.current;
+          if (v && Math.abs(v.currentTime - latestTarget) > 0.35) {
+            try { v.currentTime = latestTarget; } catch {}
+          }
         });
       }
     };
@@ -5112,10 +5111,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   }
                 }
               } catch {}
-              if (!inBuf && Date.now() - lastHlsProgressAtRef.current > 450 && hlsRef.current === hls) {
+              if (!inBuf && Date.now() - lastHlsProgressAtRef.current > 150 && hlsRef.current === hls) {
                 try { hls.startLoad(latestTarget); } catch {}
               }
-            }, 480);
+            }, 120);
           }
         } catch {}
 
@@ -5218,12 +5217,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     const ctrl = new AbortController();
     setBrowserEmbedUrl(null);
     const embedFallback = getBrowserServerUrl(srv, isTV, media.id, season, episode) || null;
-    if (!['VidStuck', 'ZXCStream'].includes(srv.family)) {
-      setVideojsSource(null);
-      setBrowserEmbedUrl(embedFallback);
-      setStatus('playing');
-      return;
-    }
     (async () => {
       const path = isTV
         ? `/api/movie-server/stream/tv/${encodeURIComponent(media.id)}/${season}/${episode}`
