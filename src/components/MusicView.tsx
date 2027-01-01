@@ -3,6 +3,7 @@ import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { gentleSpring, snappySpring, smoothEase } from '../utils/animations';
 import { BorderBeam } from './magicui/border-beam';
 import { ContainerTextFlip, GlowingEffect, SpotlightCard, WobbleCard } from './aceternity';
+import { Magnetic, ShimmeringText } from './animate-ui';
 import { GooeyTabs } from './animata';
 import { GooeyInput } from './ui/gooey-input';
 import {
@@ -2419,7 +2420,7 @@ export const MusicView: React.FC<MusicViewProps> = React.memo(({
                     />
                     <div className="relative z-10 flex-1 w-full text-center @2xl:text-left space-y-2 min-w-0">
                       <div className="text-xs font-medium text-white/75 flex items-center justify-center @2xl:justify-start gap-1.5 flex-wrap">
-                        <span>Discover</span>
+                        <ShimmeringText text="Discover" duration={2.9} className="text-white/90" />
                         <ContainerTextFlip
                           words={['Picked for you', 'Fresh vibe', 'On repeat', 'Late night']}
                           interval={3400}
@@ -2431,6 +2432,7 @@ export const MusicView: React.FC<MusicViewProps> = React.memo(({
                       </h1>
                       <p className="text-sm @xl:text-base text-white/75 truncate">{spotlightTrack.artist}</p>
                       <div className="pt-3 flex flex-wrap items-center justify-center @2xl:justify-start gap-3">
+                        <Magnetic strength={0.22} range={64}>
                         <button
                           type="button"
                           onClick={() => playTrackFromList(spotlightTrack, shelves[0]?.tracks)}
@@ -2439,6 +2441,7 @@ export const MusicView: React.FC<MusicViewProps> = React.memo(({
                           <Play className="w-4 h-4 fill-current" />
                           <span>Play</span>
                         </button>
+                        </Magnetic>
                         {shelves[0] && (
                           <button
                             type="button"

@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { Switch } from './ui/switch';
 import { Slider } from './animate-ui/slider';
+import { Magnetic, ShimmeringText } from './animate-ui';
 import { cn } from '../lib/utils';
 
 export interface SoundboardItem {
@@ -860,14 +861,16 @@ export const SoundboardApp: React.FC<SoundboardAppProps> = React.memo(({ reloadN
         <div className="flex flex-wrap items-center gap-3">
           {/* Brand mark */}
           <div className="flex items-center gap-2 shrink-0 pr-1">
-            <img
-              src={BUTTON_LOGO_SRC}
-              alt=""
-              draggable={false}
-              className="w-8 h-8 object-contain drop-shadow-sm"
-            />
+            <Magnetic strength={0.28} range={54}>
+              <img
+                src={BUTTON_LOGO_SRC}
+                alt=""
+                draggable={false}
+                className="w-8 h-8 object-contain drop-shadow-sm"
+              />
+            </Magnetic>
             <span className="text-[17px] font-extrabold tracking-tight text-zinc-900 dark:text-white">
-              Soundboard
+              <ShimmeringText text="Soundboard" duration={2.8} />
             </span>
           </div>
 

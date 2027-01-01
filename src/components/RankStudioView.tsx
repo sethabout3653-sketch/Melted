@@ -23,8 +23,8 @@ import {
   type UserRank,
 } from '../services/moderationClient';
 import { frostInlineReveal, frostSectionSwap, snappySpring } from '../utils/animations';
-import { EncryptedText, GlowingEffect } from './aceternity';
-import { SmoothSection, RippleButton } from './animate-ui';
+import { EncryptedText, GlowingEffect, LampBanner } from './aceternity';
+import { LiquidButton, SmoothSection } from './animate-ui';
 
 interface RankStudioViewProps {
   isHeadAdmin: boolean;
@@ -313,8 +313,9 @@ export const RankStudioView: React.FC<RankStudioViewProps> = React.memo(({
       <div className="max-w-[1280px] w-full mx-auto px-4 sm:px-6 lg:px-10 py-8 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-20 space-y-8">
         {/* Header */}
         <SmoothSection>
-        <div className="relative rounded-2xl border border-[var(--border)] bg-[var(--card)]/70 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 overflow-hidden">
+        <LampBanner accent="amber" className="border border-[var(--border)] bg-[var(--card)]/75">
           <GlowingEffect spread={46} proximity={70} borderWidth={1.25} />
+          <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
             <div className="w-11 h-11 rounded-xl bg-amber-500/12 text-amber-600 dark:text-amber-300 flex items-center justify-center shrink-0">
               <UserCog className="w-5 h-5" />
@@ -332,17 +333,18 @@ export const RankStudioView: React.FC<RankStudioViewProps> = React.memo(({
             </div>
           </div>
 
-          <RippleButton
+          <LiquidButton
             type="button"
             disabled={busy}
             onClick={() => void handleSync()}
-            rippleColor="rgba(14, 165, 233, 0.28)"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-black/[0.045] hover:bg-black/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-xs font-medium text-zinc-700 dark:text-zinc-200 transition-colors cursor-pointer"
+            fillClassName="bg-amber-500"
+            className="rounded-full bg-black/[0.045] dark:bg-white/[0.06] text-xs font-medium text-zinc-700 dark:text-zinc-200"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
             <span>Sync</span>
-          </RippleButton>
-        </div>
+          </LiquidButton>
+          </div>
+        </LampBanner>
         </SmoothSection>
 
         {/* Feedback */}

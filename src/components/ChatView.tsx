@@ -57,7 +57,7 @@ import { snappySpring } from '../utils/animations';
 import FoldSend, { type FoldSendHandle } from './FoldSend';
 import { FilePickerModal } from './FilePickerModal';
 import { GooeyTabs } from './animata';
-import { Slider } from './animate-ui';
+import { Magnetic, ShimmeringText, Slider } from './animate-ui';
 import { Button } from './ui/button';
 import { WindowsContextMenu, type WindowsContextMenuState } from './WindowsContextMenu';
 import {
@@ -2520,6 +2520,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({ globalChat, initi
 
             {/* Social / Friends Nav */}
             <div className="space-y-1">
+              <Magnetic strength={0.18} range={60} className="w-full">
               <button
                 type="button"
                 onClick={() => handleChannelSelect('friends')}
@@ -2539,12 +2540,13 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({ globalChat, initi
                   </span>
                 )}
               </button>
+              </Magnetic>
             </div>
             
             {/* Text Channels */}
             <div className="space-y-1">
               <div className="px-3 pb-0.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-                Text
+                <ShimmeringText text="Text" duration={3.4} />
               </div>
 
               {/* General Text Channel */}

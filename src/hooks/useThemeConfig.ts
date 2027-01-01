@@ -23,6 +23,7 @@ export interface ThemeConfig {
   bgSolidColor: string;
   bgGradientPreset: GradientPresetId;
   bgImageUrl: string;
+  bgFit?: 'full' | 'cover' | 'contain';
   bgBlur: number; // 0 to 20px
   bgOverlayOpacity: number; // 0.1 to 0.95
   monochrome: boolean;
@@ -171,6 +172,7 @@ export const DEFAULT_THEME_CONFIG: ThemeConfig = {
   bgSolidColor: '#090d16',
   bgGradientPreset: 'glacier',
   bgImageUrl: '/assets/aistudio/windows-11-dark-mode-blue-stock-official-3840x2400-5630_d5426203.jpg',
+  bgFit: 'full',
   bgBlur: 0,
   bgOverlayOpacity: 0,
   monochrome: false,

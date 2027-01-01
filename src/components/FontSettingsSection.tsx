@@ -106,9 +106,9 @@ export const FontSettingsSection: React.FC<FontSettingsSectionProps> = ({ classN
           </AnimatePresence>
           <div>
             <div className="text-xs font-semibold pr-5">Google Sans (Default)</div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Official Google Sans</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Regular &amp; Medium TTF</div>
           </div>
-          <div className="mt-2 text-[10px] font-mono text-slate-400 dark:text-slate-500">Google Fonts</div>
+          <div className="mt-2 text-[10px] font-mono text-slate-400 dark:text-slate-500">Static TTF</div>
         </button>
 
         {/* Preset 2: Modern & Clean (Outfit Bold/Black + Inter or DM Sans) */}

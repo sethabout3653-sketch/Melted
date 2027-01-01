@@ -2,6 +2,9 @@ import { useState, useEffect, useCallback } from 'react';
 import { GameItem } from '../types/game';
 import { shouldUseScramjetByDefault, getScramjetTargetUrl, getPlayableGameUrl } from '../services/gameService';
 import { launchInScramjetFrame } from '../services/scramjetProxyService';
+import { getSeasonalBrand } from '../utils/seasonalBrand';
+
+const INITIAL_SEASONAL_BRAND = getSeasonalBrand();
 
 
 export interface CloakPreset {
@@ -14,9 +17,9 @@ export interface CloakPreset {
 export const CLOAK_PRESETS: CloakPreset[] = [
   {
     id: 'default',
-    name: 'Frosted',
-    title: 'Frosted',
-    favicon: '/favicon.svg',
+    name: INITIAL_SEASONAL_BRAND.name,
+    title: INITIAL_SEASONAL_BRAND.name,
+    favicon: INITIAL_SEASONAL_BRAND.favicon,
   },
   {
     id: 'google',

@@ -47,4 +47,11 @@ export {
 export { ContainerTextFlip, type ContainerTextFlipProps } from './container-text-flip';
 export { EncryptedText, type EncryptedTextProps } from './encrypted-text';
 export { PointerHighlight, type PointerHighlightProps } from './pointer-highlight';
-
+export { LampBanner, type LampBannerProps } from './lamp';
+export { HeroHighlight, Highlight, type HeroHighlightProps } from './hero-highlight';
+export { BackgroundBoxes, type BackgroundBoxesProps } from './background-boxes';
+export { TracingBeam, type TracingBeamProps } from './tracing-beam';
+export { Meteors, type MeteorsProps } from './meteors';
+export { SparklesCore, type SparklesCoreProps } from './sparkles';
+export { EvervaultCard, type EvervaultCardProps } from './evervault-card';
+export { CardStack, type CardStackProps, type CardStackItem } from './card-stack';

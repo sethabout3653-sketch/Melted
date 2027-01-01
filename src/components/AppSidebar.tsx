@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { FrostHubLogo } from './FrostHubLogo';
+import { getSeasonalBrandName } from '../utils/seasonalBrand';
 import { DeviceStatusWidget } from './DeviceStatusWidget';
 import type { FrostedAccountSession } from '../services/frostedAuthService';
 import type { UserRank } from '../services/moderationClient';
@@ -174,7 +175,7 @@ export const DesktopSidebar: React.FC<NavigationProps> = React.memo((props) => {
         <button
           type="button"
           onClick={onGoHome}
-          aria-label="Go to Frosted home"
+          aria-label={`Go to ${getSeasonalBrandName()} home`}
           className="cursor-pointer flex items-center rounded-md py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]/40"
         >
           <FrostHubLogo size="sm" />
@@ -456,7 +457,7 @@ export const MobileTopBar: React.FC<NavigationProps & { onOpenMenu: () => void }
     <button
       type="button"
       onClick={onGoHome}
-      aria-label="Go to Frosted home"
+      aria-label={`Go to ${getSeasonalBrandName()} home`}
       className="shrink-0 cursor-pointer rounded-md py-1"
     >
       <FrostHubLogo size="sm" />

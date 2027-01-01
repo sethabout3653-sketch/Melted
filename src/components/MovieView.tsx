@@ -11,16 +11,23 @@ import {
   ChevronRight,
   ArrowUp,
   Home,
-  Clapperboard,
-  Monitor,
-  Library,
+  Film,
+  MonitorPlay,
+  Sparkles,
+  BookOpen,
   Tv,
+  Bookmark,
   Loader2,
   Star,
   FolderPlus,
   FolderCheck,
-  Bookmark,
+  RefreshCw,
+  Maximize2,
+  RotateCcw,
+  Pin,
+  Copy,
 } from 'lucide-react';
+import { WindowsContextMenu, type WindowsContextMenuState } from './WindowsContextMenu';
 import {
   watchmodeService,
   WatchmodeMedia,
@@ -42,9 +49,10 @@ import { GooeyInput } from './ui/gooey-input';
 import { CustomMoviePlayer } from './CustomMoviePlayer';
 import { MediaDetailModal } from './MediaDetailModal';
 import { LiveTVView } from './LiveTVView';
+import { MangaReaderView } from './MangaReaderView';
 import { BlurFade } from './magicui';
 import { useGenieViewAnimation } from '../hooks/useGenieViewAnimation';
-import { MotionHighlight, RippleButton } from './animate-ui';
+import { MotionHighlight, RippleButton, ShimmeringText } from './animate-ui';
 import { PointerHighlight } from './aceternity';
 
 const IS_MOVIE_PERF_LITE =
@@ -59,8 +67,8 @@ interface MovieViewProps {
   initialSection?: 'browse' | 'livetv';
 }
 
-type CatalogTab = 'all' | 'movies' | 'tv' | 'top_rated';
-type TopTenFilter = 'all' | 'movies' | 'tv';
+type CatalogTab = 'all' | 'movies' | 'tv' | 'anime' | 'top_rated';
+type TopTenFilter = 'all' | 'movies' | 'tv' | 'anime';
 
 const GENRES = [
   { id: 11, name: 'Horror' },
@@ -826,19 +834,169 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
   const [topTenFilter, setTopTenFilter] = useState<TopTenFilter>('all');
   const [showMyListView, setShowMyListView] = useState(false);
   const [showLiveTVView, setShowLiveTVView] = useState<boolean>(initialSection === 'livetv');
+  const [showMangaView, setShowMangaView] = useState(false);
   const [showSearchBar, setShowSearchBar] = useState(false);
+  const [tabContextMenu, setTabContextMenu] = useState<WindowsContextMenuState | null>(null);
   const [viewportWidth, setViewportWidth] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1024));
   const genieContainerRef = useGenieViewAnimation<HTMLDivElement>('movies');
+
+  const handleTabContextMenu = (
+    e: React.MouseEvent,
+    tabKey: 'all' | 'movies' | 'tv' | 'anime' | 'manga' | 'livetv' | 'mylist',
+    tabLabel: string
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setTabContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      title: `${tabLabel} Tab`,
+      items: [
+        {
+          id: `tab-open-${tabKey}`,
+          label: `Open ${tabLabel}`,
+          icon: Play,
+          onSelect: () => {
+            if (tabKey === 'livetv') {
+              setShowMyListView(false);
+              setShowMangaView(false);
+              setShowLiveTVView(true);
+            } else if (tabKey === 'manga') {
+              setShowLiveTVView(false);
+              setShowMyListView(false);
+              setShowMangaView(true);
+            } else if (tabKey === 'mylist') {
+              setShowLiveTVView(false);
+              setShowMangaView(false);
+              setShowMyListView(true);
+            } else {
+              setShowLiveTVView(false);
+              setShowMangaView(false);
+              setShowMyListView(false);
+              setActiveTab(tabKey);
+              setTopTenFilter(tabKey);
+            }
+          },
+        },
+        {
+          id: `tab-refresh-${tabKey}`,
+          label: `Refresh ${tabLabel} Feed`,
+          icon: RefreshCw,
+          onSelect: () => {
+            setTabSeed((s) => s + 1);
+            if (tabKey === 'manga') {
+              sessionStorage.removeItem('frosted_mangapill_home_v1');
+            }
+          },
+        },
+        {
+          id: `tab-top-${tabKey}`,
+          label: 'Filter by Top Rated',
+          icon: Star,
+          onSelect: () => {
+            setShowLiveTVView(false);
+            setShowMangaView(false);
+            setShowMyListView(false);
+            if (tabKey === 'movies' || tabKey === 'tv' || tabKey === 'anime') {
+              setActiveTab(tabKey);
+              setTopTenFilter(tabKey);
+            }
+          },
+        },
+        {
+          id: `tab-search-${tabKey}`,
+          label: `Search in ${tabLabel}`,
+          icon: Search,
+          onSelect: () => {
+            setShowSearchBar(true);
+            stageSearchInputRef.current?.focus();
+          },
+        },
+        {
+          id: `tab-cinema-${tabKey}`,
+          label: 'Cinema Focus Mode',
+          icon: Maximize2,
+          onSelect: () => {
+            if (typeof document !== 'undefined') {
+              if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen?.().catch(() => {});
+              }
+            }
+          },
+        },
+        { id: `tab-sep-1-${tabKey}`, separator: true },
+        {
+          id: `tab-reset-${tabKey}`,
+          label: 'Reset Filters & Sort',
+          icon: RotateCcw,
+          onSelect: () => {
+            setSelectedGenreId(null);
+            setSelectedProviderId(null);
+            setQuery('');
+            setCommittedQuery('');
+          },
+        },
+        {
+          id: `tab-pin-${tabKey}`,
+          label: 'Pin as Default Startup View',
+          icon: Pin,
+          onSelect: () => {
+            try {
+              localStorage.setItem('frosthub_default_movie_tab', tabKey);
+            } catch {}
+          },
+        },
+        {
+          id: `tab-bookmark-${tabKey}`,
+          label: 'Bookmark Current Section',
+          icon: Bookmark,
+          onSelect: () => {
+            setShowMyListView(true);
+          },
+        },
+        {
+          id: `tab-copy-${tabKey}`,
+          label: `Copy Link to ${tabLabel}`,
+          icon: Copy,
+          onSelect: () => {
+            if (typeof navigator !== 'undefined' && navigator.clipboard) {
+              const url = new URL(window.location.href);
+              url.searchParams.set('tab', tabKey);
+              navigator.clipboard.writeText(url.toString()).catch(() => {});
+            }
+          },
+        },
+        {
+          id: `tab-clear-${tabKey}`,
+          label: 'Clear Section Cache',
+          icon: Trash2,
+          danger: true,
+          onSelect: () => {
+            setItems([]);
+            setIsLoading(true);
+            setTabSeed((s) => s + 1);
+          },
+        },
+      ],
+    });
+  };
 
   useEffect(() => {
     if (initialSection === 'livetv') {
       setShowLiveTVView(true);
+      setShowMangaView(false);
       setShowMyListView(false);
     }
   }, [initialSection]);
 
   const effectiveTopTenFilter: TopTenFilter =
-    activeTab === 'movies' ? 'movies' : activeTab === 'tv' ? 'tv' : topTenFilter;
+    activeTab === 'movies'
+      ? 'movies'
+      : activeTab === 'tv'
+        ? 'tv'
+        : activeTab === 'anime'
+          ? 'anime'
+          : topTenFilter;
 
   useEffect(() => {
     const onResize = () => setViewportWidth(window.innerWidth);
@@ -900,21 +1058,31 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
   const [playingInfo, setPlayingInfo] = useState<{ media: WatchmodeMedia; season?: number; episode?: number } | null>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
 
-  // Separate Top 10 cache state for instant All / Movies / TV switching
-  const [topTenPool, setTopTenPool] = useState<{ all: WatchmodeMedia[]; movies: WatchmodeMedia[]; tv: WatchmodeMedia[] }>({
+  // Separate Top 10 cache state for instant All / Movies / TV / Anime switching
+  const [topTenPool, setTopTenPool] = useState<{
+    all: WatchmodeMedia[];
+    movies: WatchmodeMedia[];
+    tv: WatchmodeMedia[];
+    anime: WatchmodeMedia[];
+  }>({
     all: initialSnap?.slice(0, 10) || [],
     movies: [],
     tv: [],
+    anime: [],
   });
   const [topTenLoading, setTopTenLoading] = useState(false);
 
-  // Curated genre poster rows stored SEPARATELY per tab ('all' | 'movie' | 'tv') so tabs never mirror the same titles
-  const [genreRowsByType, setGenreRowsByType] = useState<Record<'all' | 'movie' | 'tv', Record<number, WatchmodeMedia[]>>>({
+  // Curated genre poster rows stored SEPARATELY per tab ('all' | 'movie' | 'tv' | 'anime') so tabs never mirror the same titles
+  const [genreRowsByType, setGenreRowsByType] = useState<
+    Record<'all' | 'movie' | 'tv' | 'anime', Record<number, WatchmodeMedia[]>>
+  >({
     all: {},
     movie: {},
     tv: {},
+    anime: {},
   });
-  const activeGenreMediaType: 'all' | 'movie' | 'tv' = activeTab === 'tv' ? 'tv' : activeTab === 'movies' ? 'movie' : 'all';
+  const activeGenreMediaType: 'all' | 'movie' | 'tv' | 'anime' =
+    activeTab === 'tv' ? 'tv' : activeTab === 'movies' ? 'movie' : activeTab === 'anime' ? 'anime' : 'all';
   const genreRows = genreRowsByType[activeGenreMediaType];
 
   const [watchlist, setWatchlist] = useState<WatchmodeMedia[]>(() => {
@@ -1047,7 +1215,11 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
     let cancelled = false;
     setTopTenLoading(true);
     const promise =
-      effectiveTopTenFilter === 'movies' ? watchmodeService.getPopularMovies(1) : watchmodeService.getPopularTV(1);
+      effectiveTopTenFilter === 'movies'
+        ? watchmodeService.getPopularMovies(1)
+        : effectiveTopTenFilter === 'anime'
+          ? watchmodeService.getPopularAnime(1)
+          : watchmodeService.getPopularTV(1);
     promise
       .then((res) => {
         if (cancelled || !Array.isArray(res)) return;
@@ -1063,13 +1235,14 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
     return () => {
       cancelled = true;
     };
-  }, [effectiveTopTenFilter, topTenPool.movies.length, topTenPool.tv.length, activeTab, items, committedQuery, selectedGenreId, selectedProviderId]);
+  }, [effectiveTopTenFilter, topTenPool.movies.length, topTenPool.tv.length, topTenPool.anime.length, activeTab, items, committedQuery, selectedGenreId, selectedProviderId]);
 
-  // Populate curated Genre rows per tab ('all' | 'movie' | 'tv') so Home, Movies, and TV each show different titles
+  // Populate curated Genre rows per tab ('all' | 'movie' | 'tv' | 'anime') so Home, Movies, TV, and Anime each show different titles
   useEffect(() => {
-    if (committedQuery.trim() || selectedGenreId !== null || selectedProviderId !== null || showMyListView) return;
+    if (committedQuery.trim() || selectedGenreId !== null || selectedProviderId !== null || showMyListView || showMangaView || showLiveTVView) return;
     let cancelled = false;
-    const mediaType: 'all' | 'movie' | 'tv' = activeTab === 'tv' ? 'tv' : activeTab === 'movies' ? 'movie' : 'all';
+    const mediaType: 'all' | 'movie' | 'tv' | 'anime' =
+      activeTab === 'tv' ? 'tv' : activeTab === 'movies' ? 'movie' : activeTab === 'anime' ? 'anime' : 'all';
     const currentBucket = genreRowsByType[mediaType] || {};
     const missing = CURATED_GENRE_ROWS.filter((g) => !currentBucket[g.id]?.length);
     if (!missing.length) return;
@@ -1097,7 +1270,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
     return () => {
       cancelled = true;
     };
-  }, [activeTab, committedQuery, selectedGenreId, selectedProviderId, showMyListView, genreRowsByType]);
+  }, [activeTab, committedQuery, selectedGenreId, selectedProviderId, showMyListView, showMangaView, showLiveTVView, genreRowsByType]);
 
   // Keep Top 10 "All" synced with default trending feed
   useEffect(() => {
@@ -1121,7 +1294,8 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
       let moreAvailable = true;
 
       if (trimmedQuery) {
-        const searchTab = activeTab === 'movies' ? 'movies' : activeTab === 'tv' ? 'tv' : 'all';
+        const searchTab =
+          activeTab === 'movies' ? 'movies' : activeTab === 'tv' ? 'tv' : activeTab === 'anime' ? 'anime' : 'all';
         const resp = await watchmodeService.searchMultiPaginated(trimmedQuery, targetPage, searchTab);
         results = resp.results;
         moreAvailable = resp.hasMore;
@@ -1136,13 +1310,14 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
         } else {
           results = await watchmodeService.discoverByProvider(
             selectedProviderId,
-            activeTab === 'tv' ? 'tv' : 'movie',
+            activeTab === 'tv' ? 'tv' : activeTab === 'anime' ? 'anime' : 'movie',
             targetPage,
             selectedGenreId
           );
         }
       } else if (selectedGenreId !== null) {
-        const genreMediaType = activeTab === 'tv' ? 'tv' : activeTab === 'movies' ? 'movie' : 'all';
+        const genreMediaType =
+          activeTab === 'tv' ? 'tv' : activeTab === 'movies' ? 'movie' : activeTab === 'anime' ? 'anime' : 'all';
         results = await watchmodeService.discoverByGenre(selectedGenreId, genreMediaType, targetPage);
         const meta = watchmodeService.getCatalogMeta(activeTab, selectedGenreId, null, targetPage);
         if (meta) moreAvailable = meta.hasMore;
@@ -1157,6 +1332,10 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
       } else if (activeTab === 'tv') {
         results = await watchmodeService.getPopularTV(targetPage);
         const meta = watchmodeService.getCatalogMeta('tv', null, null, targetPage);
+        if (meta) moreAvailable = meta.hasMore;
+      } else if (activeTab === 'anime') {
+        results = await watchmodeService.getPopularAnime(targetPage);
+        const meta = watchmodeService.getCatalogMeta('anime', null, null, targetPage);
         if (meta) moreAvailable = meta.hasMore;
       } else if (activeTab === 'top_rated') {
         results = await watchmodeService.getTopRatedMovies(targetPage);
@@ -1332,6 +1511,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
 
   const resetToHome = () => {
     setShowLiveTVView(false);
+    setShowMangaView(false);
     setShowMyListView(false);
     setActiveTab('all');
     setTopTenFilter('all');
@@ -1345,7 +1525,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
   };
 
   const isDefaultUnfilteredView =
-    !showLiveTVView && !showMyListView && !isSearchActive && selectedProviderId === null && selectedGenreId === null && enhancedItems.length >= 10;
+    !showLiveTVView && !showMangaView && !showMyListView && !isSearchActive && selectedProviderId === null && selectedGenreId === null && enhancedItems.length >= 10;
 
   // Diversify Top 10 order per tab so Home / Movies / TV strictly display titles matching that tab
   const displayedTopTen = useMemo(() => {
@@ -1394,15 +1574,17 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
         ? [...enhancedItems, ...topTenPool.movies, ...Object.values(genreRowsByType.movie).flat()]
         : activeTab === 'tv'
           ? [...enhancedItems, ...topTenPool.tv, ...Object.values(genreRowsByType.tv).flat()]
-          : [
-              ...enhancedItems,
-              ...topTenPool.all,
-              ...topTenPool.movies,
-              ...topTenPool.tv,
-              ...Object.values(genreRowsByType.all).flat(),
-              ...Object.values(genreRowsByType.movie).flat(),
-              ...Object.values(genreRowsByType.tv).flat(),
-            ];
+          : activeTab === 'anime'
+            ? [...enhancedItems, ...topTenPool.anime, ...Object.values(genreRowsByType.anime).flat()]
+            : [
+                ...enhancedItems,
+                ...topTenPool.all,
+                ...topTenPool.movies,
+                ...topTenPool.tv,
+                ...Object.values(genreRowsByType.all).flat(),
+                ...Object.values(genreRowsByType.movie).flat(),
+                ...Object.values(genreRowsByType.tv).flat(),
+              ];
     const seen = new Set<string>();
     return sourceBucket
       .map(applyArtOverride)
@@ -1444,11 +1626,13 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
             ? 'Movies'
             : activeTab === 'tv'
               ? 'TV Shows'
-              : activeTab === 'top_rated'
-                ? 'Top Rated'
-                : !activeProvider && !activeGenre
-                  ? 'Explore More'
-                  : null,
+              : activeTab === 'anime'
+                ? 'Anime'
+                : activeTab === 'top_rated'
+                  ? 'Top Rated'
+                  : !activeProvider && !activeGenre
+                    ? 'Explore More'
+                    : null,
         ]
           .filter(Boolean)
           .join(' · ');
@@ -1460,14 +1644,14 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
       ref={genieContainerRef}
       className="flex h-full w-full min-h-0 bg-[#0a0a0c] text-zinc-100 font-sans overflow-hidden relative selection:bg-white/20 origin-bottom"
     >
-      {/* Full-Height Simplified Left Navigation Rail */}
+      {/* Full-Height Icon-Only Left Navigation Rail */}
       <aside
-        aria-label="Movies, Shows and Live TV navigation"
-        className="shrink-0 w-[60px] sm:w-[68px] h-full flex flex-col items-center gap-1.5 pt-3.5 pb-4 border-r border-white/[0.06] bg-[#0b0b0e] z-40"
+        aria-label="Movies, Shows, Anime, Manga and Live TV navigation"
+        className="shrink-0 w-[56px] sm:w-[62px] h-full flex flex-col items-center gap-2 pt-3.5 pb-4 border-r border-white/[0.06] bg-[#0b0b0e] z-40"
       >
         {/* Inline GooeyInput pinned at the top of the rail */}
-        <div className="relative w-9 h-9 mb-2 shrink-0 z-50">
-          <div className="absolute left-0 top-0 h-9 flex items-center">
+        <div className="relative w-10 h-10 mb-2 shrink-0 z-50 flex items-center justify-center">
+          <div className="absolute left-0 top-0 h-10 flex items-center">
             <GooeyInput
               inputRef={stageSearchInputRef}
               placeholder="Search movies & shows..."
@@ -1475,35 +1659,37 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
               open={showSearchBar || Boolean(query)}
               onOpenChange={(nextOpen) => {
                 setShowSearchBar(nextOpen);
-                if (nextOpen && showLiveTVView) {
+                if (nextOpen && (showLiveTVView || showMangaView)) {
                   setShowLiveTVView(false);
+                  setShowMangaView(false);
                 }
                 if (!nextOpen && !query.trim()) {
                   setCommittedQuery('');
                 }
               }}
               onValueChange={(next) => {
-                if (next && showLiveTVView) {
+                if (next && (showLiveTVView || showMangaView)) {
                   setShowLiveTVView(false);
+                  setShowMangaView(false);
                   setShowMyListView(false);
                 }
                 setQuery(next);
                 if (!next) setCommittedQuery('');
               }}
-              collapsedWidth={36}
+              collapsedWidth={40}
               expandedWidth={gooeyExpandedWidth}
               expandedOffset={gooeyExpandedOffset}
               gooeyBlur={4}
               className="justify-start"
               classNames={{
-                filterWrap: 'h-9',
-                buttonRow: 'h-9',
+                filterWrap: 'h-10',
+                buttonRow: 'h-10',
                 trigger:
-                  'h-9 !bg-[#16161c] !text-white !border-white/[0.16] hover:!border-white/35 !shadow-[0_10px_28px_-6px_rgba(0,0,0,0.85)]',
+                  'h-10 !bg-[#16161c] !text-white !border-white/[0.16] hover:!border-white/35 !shadow-[0_10px_28px_-6px_rgba(0,0,0,0.85)]',
                 input: '!text-white placeholder:!text-zinc-400 caret-white text-[13px]',
-                bubble: 'size-9',
+                bubble: 'size-10',
                 bubbleSurface:
-                  'size-9 !bg-[#16161c] !text-white !border-white/[0.16] !shadow-[0_8px_22px_-6px_rgba(0,0,0,0.85)]',
+                  'size-10 !bg-[#16161c] !text-white !border-white/[0.16] !shadow-[0_8px_22px_-6px_rgba(0,0,0,0.85)]',
               }}
             />
           </div>
@@ -1513,16 +1699,16 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
         <button
           type="button"
           onClick={resetToHome}
+          onContextMenu={(e) => handleTabContextMenu(e, 'all', 'Home')}
           aria-label="Home"
           title="Home"
-          className={`w-12 sm:w-14 py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors duration-150 cursor-pointer touch-manipulation ${
-            !showLiveTVView && !showMyListView && activeTab === 'all' && !isSearchActive && !selectedGenreId && !selectedProviderId
-              ? 'bg-white/[0.13] text-white'
-              : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+          className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors duration-150 cursor-pointer touch-manipulation ${
+            !showLiveTVView && !showMangaView && !showMyListView && activeTab === 'all' && !isSearchActive && !selectedGenreId && !selectedProviderId
+              ? 'bg-white/[0.15] text-white'
+              : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
           }`}
         >
-          <Home className="w-[17px] h-[17px]" />
-          <span className="text-[10px] font-medium leading-none tracking-tight">Home</span>
+          <Home className="w-[18px] h-[18px]" strokeWidth={1.8} />
         </button>
 
         {/* Movies */}
@@ -1530,6 +1716,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
           type="button"
           onClick={() => {
             setShowLiveTVView(false);
+            setShowMangaView(false);
             setShowMyListView(false);
             setActiveTab('movies');
             setTopTenFilter('movies');
@@ -1539,16 +1726,16 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
             setSelectedGenreId(null);
             scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
           }}
+          onContextMenu={(e) => handleTabContextMenu(e, 'movies', 'Movies')}
           aria-label="Movies"
           title="Movies"
-          className={`w-12 sm:w-14 py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors duration-150 cursor-pointer touch-manipulation ${
-            !showLiveTVView && !showMyListView && activeTab === 'movies'
-              ? 'bg-white/[0.13] text-white'
-              : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+          className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors duration-150 cursor-pointer touch-manipulation ${
+            !showLiveTVView && !showMangaView && !showMyListView && activeTab === 'movies'
+              ? 'bg-white/[0.15] text-white'
+              : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
           }`}
         >
-          <Clapperboard className="w-[17px] h-[17px]" />
-          <span className="text-[10px] font-medium leading-none tracking-tight">Movies</span>
+          <Film className="w-[18px] h-[18px]" strokeWidth={1.8} />
         </button>
 
         {/* TV Shows */}
@@ -1556,6 +1743,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
           type="button"
           onClick={() => {
             setShowLiveTVView(false);
+            setShowMangaView(false);
             setShowMyListView(false);
             setActiveTab('tv');
             setTopTenFilter('tv');
@@ -1565,70 +1753,122 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
             setSelectedGenreId(null);
             scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
           }}
+          onContextMenu={(e) => handleTabContextMenu(e, 'tv', 'TV Shows')}
           aria-label="TV Shows"
           title="TV Shows"
-          className={`w-12 sm:w-14 py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors duration-150 cursor-pointer touch-manipulation ${
-            !showLiveTVView && !showMyListView && activeTab === 'tv'
-              ? 'bg-white/[0.13] text-white'
-              : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+          className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors duration-150 cursor-pointer touch-manipulation ${
+            !showLiveTVView && !showMangaView && !showMyListView && activeTab === 'tv'
+              ? 'bg-white/[0.15] text-white'
+              : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
           }`}
         >
-          <Monitor className="w-[17px] h-[17px]" />
-          <span className="text-[10px] font-medium leading-none tracking-tight">TV</span>
+          <MonitorPlay className="w-[18px] h-[18px]" strokeWidth={1.8} />
         </button>
 
-        {/* Integrated Live TV */}
-        <button
-          type="button"
-          onClick={() => {
-            setShowMyListView(false);
-            setShowLiveTVView(true);
-            setShowSearchBar(false);
-          }}
-          aria-label="Live TV"
-          title="Live TV Channels & Guide"
-          className={`w-12 sm:w-14 py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors duration-150 cursor-pointer touch-manipulation ${
-            showLiveTVView
-              ? 'bg-white/[0.13] text-white'
-              : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
-          }`}
-        >
-          <Tv className={`w-[17px] h-[17px] ${showLiveTVView ? 'text-red-400' : ''}`} />
-          <span className="text-[10px] font-medium leading-none tracking-tight">Live TV</span>
-        </button>
-
-        {/* My List / Library */}
+        {/* Anime */}
         <button
           type="button"
           onClick={() => {
             setShowLiveTVView(false);
+            setShowMangaView(false);
+            setShowMyListView(false);
+            setActiveTab('anime');
+            setTopTenFilter('anime');
+            setTabSeed((s) => s + 1);
+            setQuery('');
+            setCommittedQuery('');
+            setSelectedGenreId(null);
+            scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onContextMenu={(e) => handleTabContextMenu(e, 'anime', 'Anime')}
+          aria-label="Anime"
+          title="Anime"
+          className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors duration-150 cursor-pointer touch-manipulation ${
+            !showLiveTVView && !showMangaView && !showMyListView && activeTab === 'anime'
+              ? 'bg-white/[0.15] text-white'
+              : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
+          }`}
+        >
+          <Sparkles className="w-[18px] h-[18px]" strokeWidth={1.8} />
+        </button>
+
+        {/* Manga */}
+        <button
+          type="button"
+          onClick={() => {
+            setShowLiveTVView(false);
+            setShowMyListView(false);
+            setShowMangaView(true);
+            setShowSearchBar(false);
+          }}
+          onContextMenu={(e) => handleTabContextMenu(e, 'manga', 'Manga')}
+          aria-label="Manga"
+          title="Manga"
+          className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors duration-150 cursor-pointer touch-manipulation ${
+            showMangaView
+              ? 'bg-white/[0.15] text-white'
+              : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
+          }`}
+        >
+          <BookOpen className="w-[18px] h-[18px]" strokeWidth={1.8} />
+        </button>
+
+        {/* Live TV */}
+        <button
+          type="button"
+          onClick={() => {
+            setShowMyListView(false);
+            setShowMangaView(false);
+            setShowLiveTVView(true);
+            setShowSearchBar(false);
+          }}
+          onContextMenu={(e) => handleTabContextMenu(e, 'livetv', 'Live TV')}
+          aria-label="Live TV"
+          title="Live TV"
+          className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors duration-150 cursor-pointer touch-manipulation ${
+            showLiveTVView
+              ? 'bg-white/[0.15] text-white'
+              : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
+          }`}
+        >
+          <Tv className={`w-[18px] h-[18px] ${showLiveTVView ? 'text-red-400' : ''}`} strokeWidth={1.8} />
+        </button>
+
+        {/* My List / Bookmarks */}
+        <button
+          type="button"
+          onClick={() => {
+            setShowLiveTVView(false);
+            setShowMangaView(false);
             setShowMyListView((prev) => !prev);
             scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
           }}
+          onContextMenu={(e) => handleTabContextMenu(e, 'mylist', 'My List')}
           aria-label="My List"
           title={`My List (${watchlist.length})`}
-          className={`relative w-12 sm:w-14 py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors duration-150 cursor-pointer touch-manipulation ${
-            !showLiveTVView && showMyListView
-              ? 'bg-white/[0.13] text-white'
-              : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+          className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-colors duration-150 cursor-pointer touch-manipulation ${
+            !showLiveTVView && !showMangaView && showMyListView
+              ? 'bg-white/[0.15] text-white'
+              : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
           }`}
         >
-          <div className="relative">
-            <Library className="w-[17px] h-[17px]" />
-            {watchlist.length > 0 && (
-              <span className="absolute -top-1 -right-2 min-w-[14px] h-[14px] px-1 rounded-full bg-white text-black text-[9px] font-bold flex items-center justify-center tabular-nums">
-                {watchlist.length > 99 ? '99+' : watchlist.length}
-              </span>
-            )}
-          </div>
-          <span className="text-[10px] font-medium leading-none tracking-tight">My List</span>
+          <Bookmark className="w-[18px] h-[18px]" strokeWidth={1.8} />
+          {watchlist.length > 0 && (
+            <span className="absolute top-1 right-1 min-w-[14px] h-[14px] px-1 rounded-full bg-white text-black text-[9px] font-bold flex items-center justify-center tabular-nums">
+              {watchlist.length > 99 ? '99+' : watchlist.length}
+            </span>
+          )}
         </button>
       </aside>
 
-      {/* Main Content Stage: either Integrated Live TV OR Scrollable Cinema Stage */}
+      {/* Main Content Stage: Integrated Live TV, Manga Reader, OR Scrollable Cinema Stage */}
       {showLiveTVView ? (
         <div className="flex-1 min-w-0 min-h-0 h-full overflow-hidden flex flex-col bg-[#0a0a0c]">
           <LiveTVView />
+        </div>
+      ) : showMangaView ? (
+        <div className="flex-1 min-w-0 min-h-0 h-full overflow-hidden flex flex-col bg-[#0a0a0c]">
+          <MangaReaderView />
         </div>
       ) : (
       <div
@@ -1732,12 +1972,19 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                   <h2 className="text-[15px] sm:text-base font-extrabold tracking-tight text-white uppercase shrink-0">
-                    <PointerHighlight rectangleClassName="border-sky-400/35 bg-sky-400/10 rounded-md">
-                    {activeTab === 'movies'
-                      ? 'Top 10 Movies'
-                      : activeTab === 'tv'
-                        ? 'Top 10 TV Shows'
-                        : 'Top 10'}
+                    <PointerHighlight rectangleClassName="border-amber-400/40 bg-amber-400/10 rounded-md">
+                    <ShimmeringText
+                      duration={3.1}
+                      text={
+                        activeTab === 'movies'
+                          ? 'Top 10 Movies'
+                          : activeTab === 'tv'
+                            ? 'Top 10 TV Shows'
+                            : activeTab === 'anime'
+                              ? 'Top 10 Anime'
+                              : 'Top 10'
+                      }
+                    />
                     </PointerHighlight>
                   </h2>
                   {activeTab === 'all' && (
@@ -1751,6 +1998,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
                         { id: 'all', label: 'All' },
                         { id: 'movies', label: 'Movies' },
                         { id: 'tv', label: 'TV' },
+                        { id: 'anime', label: 'Anime' },
                       ]}
                     />
                   )}
@@ -1911,8 +2159,17 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
           )}
 
           {/* Continue Watching shelf */}
+          <AnimatePresence initial={false}>
           {!showMyListView && continueWatchingList.length > 0 && !isSearchActive && !selectedProviderId && !selectedGenreId && (
-            <section aria-label="Continue Watching" className="space-y-3 perf-section-cv">
+            <motion.section
+              key="movies-continue-watching-shelf"
+              aria-label="Continue Watching"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8, scale: 0.985, transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] } }}
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+              className="space-y-3 perf-section-cv overflow-hidden"
+            >
               <div className="flex items-center justify-between">
                 <h2 className="text-sm sm:text-[15px] font-semibold tracking-tight text-white">
                   Continue Watching
@@ -1929,6 +2186,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
               </div>
 
               <div className="flex items-start gap-3 overflow-x-auto pb-1 cinema-rail-scroll">
+                <AnimatePresence mode="popLayout" initial={false}>
                 {continueWatchingList.slice(0, IS_MOVIE_PERF_LITE ? 6 : 12).map((item) => {
                   const catalogMatch = enhancedItems.find(
                     (m) =>
@@ -1966,12 +2224,23 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
                     vote_average: 0,
                     vote_count: 0,
                   };
-                  const remaining = formatRemainingTime(item.currentTime, item.duration);
-                  const pct = Math.min(100, Math.max(2, item.progress || 2));
+                  const isUpNext = Boolean(item.mediaType === 'tv' && item.isUpNext);
+                  const remaining = isUpNext ? 'Up next' : formatRemainingTime(item.currentTime, item.duration);
+                  const pct = isUpNext ? 100 : Math.min(100, Math.max(2, item.progress || 2));
 
                   return (
-                    <div
+                    <motion.div
                       key={`cw-${item.id}`}
+                      layout="position"
+                      initial={{ opacity: 0, scale: 0.94, y: 8 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.84, y: -8, filter: 'blur(3px)' }}
+                      transition={{
+                        layout: { type: 'spring', stiffness: 420, damping: 34, mass: 0.8 },
+                        opacity: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
+                        scale: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+                        y: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+                      }}
                       onClick={() =>
                         setPlayingInfo({
                           media: mediaObj,
@@ -1979,7 +2248,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
                           episode: item.mediaType === 'tv' ? item.episode || 1 : undefined,
                         })
                       }
-                      className="group shrink-0 w-[216px] sm:w-[248px] cursor-pointer"
+                      className="group shrink-0 w-[216px] sm:w-[248px] cursor-pointer will-change-transform"
                     >
                       <div className="relative aspect-video w-full rounded-md overflow-hidden bg-[#16161a] border border-white/[0.06] group-hover:border-white/25 transition-colors">
                         {landscapeUrl ? (
@@ -2030,27 +2299,29 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
                             watchHistoryService.remove(item.id);
                           }}
                           aria-label={`Remove ${item.title}`}
-                          className="absolute top-1.5 right-1.5 w-7 h-7 sm:w-6 sm:h-6 rounded bg-black/75 hover:bg-red-600 text-white flex items-center justify-center opacity-85 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer touch-manipulation"
+                          className="absolute top-1.5 right-1.5 w-7 h-7 sm:w-6 sm:h-6 rounded bg-black/75 hover:bg-red-600 active:scale-90 text-white flex items-center justify-center opacity-85 sm:opacity-0 sm:group-hover:opacity-100 transition-[opacity,background-color,transform] duration-150 cursor-pointer touch-manipulation"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
                         <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/20">
-                          <div className="h-full bg-red-600" style={{ width: `${pct}%` }} />
+                          <div className={`h-full ${isUpNext ? 'bg-sky-400' : 'bg-red-600'}`} style={{ width: `${pct}%` }} />
                         </div>
                       </div>
                       <div className="pt-1.5 space-y-0.5 px-0.5">
                         <p className="text-[12.5px] font-medium text-zinc-100 truncate">{item.title}</p>
-                        <p className="text-[11px] text-zinc-500 tabular-nums truncate">
+                        <p className={`text-[11px] tabular-nums truncate ${isUpNext ? 'text-sky-400 font-medium' : 'text-zinc-500'}`}>
                           {item.mediaType === 'tv' ? `S${item.season || 1} E${item.episode || 1} · ` : ''}
                           {remaining || formatDurationTime(item.currentTime)}
                         </p>
                       </div>
-                    </div>
+                    </motion.div>
                   );
                 })}
+                </AnimatePresence>
               </div>
-            </section>
+            </motion.section>
           )}
+          </AnimatePresence>
 
           {/* Real Recently Added Shelf (only titles actually released within the last 90 days) */}
           {!showMyListView && !isSearchActive && !selectedProviderId && !selectedGenreId && recentlyAddedItems.length > 0 && (
@@ -2093,7 +2364,11 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
                 <div className="relative mt-12 md:mt-0 md:ml-[276px] min-h-[36px] rounded-xl bg-[#121216] border border-white/[0.08] px-2.5 py-1 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <MotionHighlight
-                      activeId={activeTab === 'movies' || activeTab === 'tv' ? activeTab : 'all'}
+                      activeId={
+                        activeTab === 'movies' || activeTab === 'tv' || activeTab === 'anime'
+                          ? activeTab
+                          : 'all'
+                      }
                       onActiveChange={(id) => setActiveTab(id as CatalogTab)}
                       className="flex items-center gap-0.5 p-0.5 rounded-lg bg-white/[0.06]"
                       itemClassName="px-2.5 py-1 rounded-md text-xs font-medium text-zinc-400 hover:text-white touch-manipulation whitespace-nowrap"
@@ -2102,6 +2377,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
                         { id: 'all', label: 'All' },
                         { id: 'movies', label: 'Movies' },
                         { id: 'tv', label: 'TV' },
+                        { id: 'anime', label: 'Anime' },
                       ]}
                     />
                     {recentSearches.length > 0 && !trimmedQuery && (
@@ -2337,6 +2613,9 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
                       prev ? { ...prev, episode: Math.max(1, (prev.episode ?? 1) - 1) } : prev
                     );
                   }}
+                  onPlayMedia={(nextMedia) => {
+                    setPlayingInfo({ media: nextMedia, season: 1, episode: 1 });
+                  }}
                   onClose={() => setPlayingInfo(null)}
                 />
               </motion.div>
@@ -2363,6 +2642,9 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
           </motion.button>
         )}
       </AnimatePresence>
+
+      {/* Tab Context Menu (10 specific actions on tab right click) */}
+      <WindowsContextMenu menu={tabContextMenu} onClose={() => setTabContextMenu(null)} />
     </div>
   );
 });

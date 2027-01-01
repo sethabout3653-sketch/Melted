@@ -149,12 +149,15 @@ export const AppCanvasBackground: React.FC<AppCanvasBackgroundProps> = React.mem
     const isPerfLite =
       typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite');
     const safeOpacity = Math.max(0, Number(bgOverlayOpacity) || 0);
+    const fitSize = themeConfig.bgFit === 'cover' ? 'cover' : themeConfig.bgFit === 'contain' ? 'contain' : '100% 100%';
+
     return (
       <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
         <div
-          className="absolute inset-0 bg-cover bg-center bg-no-repeat"
+          className="absolute inset-0 bg-center bg-no-repeat transition-[background-size,filter] duration-200"
           style={{
             backgroundImage: `url(${bgImageUrl})`,
+            backgroundSize: fitSize,
             filter: bgBlur > 0 ? `blur(${bgBlur}px)` : 'none',
           }}
         />

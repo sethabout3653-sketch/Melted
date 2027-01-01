@@ -39,12 +39,10 @@ export const OrbitingCircles: React.FC<OrbitingCirclesProps> = ({
       onMouseLeave={() => setIsHovered(false)}
     >
       <motion.div
-        className="absolute inset-0 flex items-center justify-center"
-        animate={{
-          rotate: isHovered ? 360 : 0,
-        }}
+        className="absolute inset-0 flex items-center justify-center will-change-transform"
+        animate={{ rotate: [0, 360] }}
         transition={{
-          duration,
+          duration: isHovered ? duration * 0.6 : duration,
           repeat: Infinity,
           ease: 'linear',
         }}
@@ -53,46 +51,58 @@ export const OrbitingCircles: React.FC<OrbitingCirclesProps> = ({
           const angle = (index / orbitCount) * 2 * Math.PI;
           const x = Math.cos(angle) * radius;
           const y = Math.sin(angle) * radius;
-          
+          const accentBg = bgColor === 'rgba(255, 255, 255, 0.2)'
+            ? 'color-mix(in srgb, var(--brand-blue) 35%, transparent)'
+            : bgColor;
+          const accentBorder = borderColor === 'rgba(255, 255, 255, 0.5)'
+            ? 'var(--brand-accent-tint)'
+            : borderColor;
+
           return (
             <motion.div
               key={index}
-              className="absolute rounded-full border"
+              className="absolute rounded-full border will-change-transform"
               style={{
                 width: size,
                 height: size,
-                backgroundColor: bgColor,
-                borderColor: borderColor,
-                borderWidth: borderWidth,
+                backgroundColor: accentBg,
+                borderColor: accentBorder,
+                borderWidth,
                 left: `calc(50% + ${x}px - ${size / 2}px)`,
                 top: `calc(50% + ${y}px - ${size / 2}px)`,
               }}
               animate={{
-                x: isHovered ? Math.cos(angle + Math.PI / 4) * radius : x,
-                y: isHovered ? Math.sin(angle + Math.PI / 4) * radius : y,
+                scale: [1, 1.18, 1],
+                opacity: [0.75, 1, 0.75],
               }}
               transition={{
-                duration: duration / 2,
+                duration: 3.2,
+                delay: (index / orbitCount) * 1.4,
                 repeat: Infinity,
-                repeatType: 'reverse',
                 ease: 'easeInOut',
               }}
             />
           );
         })}
       </motion.div>
-      
+
       <motion.div
         className="absolute inset-0 flex items-center justify-center"
         animate={{
-          scale: isHovered ? 1.1 : 1,
+          scale: isHovered ? 1.08 : 1,
         }}
         transition={{
           duration: 0.3,
-          ease: 'easeInOut',
+          ease: [0.22, 1, 0.36, 1],
         }}
       >
-        <div className="w-20 h-20 rounded-full bg-gradient-to-r from-blue-500 to-purple-600 flex items-center justify-center text-white font-bold text-lg">
+        <div
+          className="w-20 h-20 rounded-full flex items-center justify-center text-white font-bold text-lg shadow-lg"
+          style={{
+            background: 'linear-gradient(135deg, var(--brand-blue), var(--brand-blue-hover))',
+            boxShadow: '0 0 28px var(--brand-blue-glow)',
+          }}
+        >
           {orbitCount}
         </div>
       </motion.div>

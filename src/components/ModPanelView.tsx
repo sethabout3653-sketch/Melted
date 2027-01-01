@@ -52,7 +52,7 @@ import {
 import { ALL_PREROLLS, type PrerollConfig } from '../services/prerollService';
 import { RankPill, resolveRankFromState } from './RankStudioView';
 import { frostInlineReveal, frostSectionSwap, snappySpring } from '../utils/animations';
-import { EncryptedText, GlowingEffect } from './aceternity';
+import { EncryptedText, GlowingEffect, LampBanner } from './aceternity';
 import { SmoothSection, CountingNumber, RippleButton } from './animate-ui';
 
 type PanelTab = 'people' | 'broadcast' | 'controls';
@@ -416,8 +416,9 @@ export const ModPanelView: React.FC<ModPanelViewProps> = React.memo(({
       <div className="max-w-[1280px] w-full mx-auto px-4 sm:px-6 lg:px-10 py-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-20 space-y-5">
         {/* Clean Header */}
         <SmoothSection>
-        <div className="relative rounded-2xl border border-[var(--border)] bg-[var(--card)]/70 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 overflow-hidden">
+        <LampBanner accent={isAdmin ? 'amber' : 'rose'} className="border border-[var(--border)] bg-[var(--card)]/75">
           <GlowingEffect spread={46} proximity={70} borderWidth={1.25} />
+          <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div
               className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
@@ -475,7 +476,8 @@ export const ModPanelView: React.FC<ModPanelViewProps> = React.memo(({
               <span>Sync</span>
             </RippleButton>
           </div>
-        </div>
+          </div>
+        </LampBanner>
         </SmoothSection>
 
         {/* Inline Feedback */}

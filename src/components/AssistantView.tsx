@@ -66,8 +66,8 @@ import {
   type AssistantTone,
 } from '../services/localAssistantEngine';
 import { gentleSpring, smoothEase } from '../utils/animations';
-import { CopyButton, CopyButtonIcon, Progress } from './animate-ui';
-import { BackgroundBeams, FlipWords } from './aceternity';
+import { CopyButton, CopyButtonIcon, Magnetic, Progress, ShimmeringText } from './animate-ui';
+import { BackgroundBeams, FlipWords, HeroHighlight } from './aceternity';
 
 interface AssistantViewProps {
   onNavigateTab?: (tab: AppTab) => void;
@@ -591,7 +591,12 @@ export const AssistantView: React.FC<AssistantViewProps> = React.memo(({ onNavig
       {/* Main Conversation Column */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full bg-white dark:bg-[#09090b]">
         {/* Top Bar */}
-        <header className="h-14 shrink-0 px-4 sm:px-6 flex items-center justify-between gap-3 bg-white dark:bg-[#09090b] border-b border-black/[0.05] dark:border-white/[0.06]">
+        <HeroHighlight
+          dotColor="rgba(99, 102, 241, 0.42)"
+          spotlightColor="rgba(99, 102, 241, 0.14)"
+          containerClassName="shrink-0 bg-white dark:bg-[#09090b] border-b border-black/[0.05] dark:border-white/[0.06]"
+        >
+        <header className="h-14 px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -601,12 +606,12 @@ export const AssistantView: React.FC<AssistantViewProps> = React.memo(({ onNavig
             >
               <PanelLeft className="w-4 h-4" />
             </button>
-            <div className="w-8 h-8 rounded-xl bg-slate-900/[0.06] dark:bg-white/[0.08] text-slate-800 dark:text-slate-100 flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-indigo-500/12 dark:bg-indigo-400/15 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
               <MessageCircle className="w-4 h-4" />
             </div>
             <div className="min-w-0">
               <h1 className="text-[15px] font-semibold text-slate-900 dark:text-white truncate leading-tight">
-                {settings.name}
+                <ShimmeringText text={settings.name} duration={3} />
               </h1>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight">
                 {activeModelMeta.label} · {PERSONALITY_PROFILES.find((p) => p.id === settings.personality)?.label || 'Chill'}
@@ -615,6 +620,7 @@ export const AssistantView: React.FC<AssistantViewProps> = React.memo(({ onNavig
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0" ref={settingsRef}>
+            <Magnetic strength={0.22} range={52}>
             <button
               type="button"
               onClick={startNewChat}
@@ -624,6 +630,7 @@ export const AssistantView: React.FC<AssistantViewProps> = React.memo(({ onNavig
             >
               <Plus className="w-4 h-4" />
             </button>
+            </Magnetic>
             <div className="relative">
               <button
                 type="button"
@@ -771,6 +778,7 @@ export const AssistantView: React.FC<AssistantViewProps> = React.memo(({ onNavig
             </div>
           </div>
         </header>
+        </HeroHighlight>
 
         {/* Messages Area */}
         <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-6">

@@ -1,44 +1,26 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
 
-/* Self-hosted Google Sans Variable (Latin + Latin-ext, wght 400..700, opsz 17..18, GRAD -50..200) */
+/* Self-hosted static Google Sans Regular (400) & Medium (500) TrueType fonts */
 @font-face {
-  font-family: 'Google Sans Variable';
+  font-family: 'Google Sans';
   font-style: normal;
   font-display: swap;
-  font-weight: 400 700;
-  src: url('./assets/fonts/google-sans-latin-ext-full-normal.woff2') format('woff2-variations');
-  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+  font-weight: 400;
+  src: url('./assets/fonts/GoogleSans-Regular.ttf') format('truetype');
 }
 @font-face {
-  font-family: 'Google Sans Variable';
+  font-family: 'Google Sans';
   font-style: normal;
   font-display: swap;
-  font-weight: 400 700;
-  src: url('./assets/fonts/google-sans-latin-full-normal.woff2') format('woff2-variations');
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-@font-face {
-  font-family: 'Google Sans Variable';
-  font-style: italic;
-  font-display: swap;
-  font-weight: 400 700;
-  src: url('./assets/fonts/google-sans-latin-ext-full-italic.woff2') format('woff2-variations');
-  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
-}
-@font-face {
-  font-family: 'Google Sans Variable';
-  font-style: italic;
-  font-display: swap;
-  font-weight: 400 700;
-  src: url('./assets/fonts/google-sans-latin-full-italic.woff2') format('woff2-variations');
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+  font-weight: 500;
+  src: url('./assets/fonts/GoogleSans-Medium.ttf') format('truetype');
 }
 
 @variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Google Sans Variable", "Google Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "Google Sans", system-ui, -apple-system, sans-serif;
   --default-transition-duration: 300ms;
   --default-transition-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94);
   --font-weight: 500;
@@ -68,8 +50,8 @@
     --color-blue-800: var(--brand-blue-hover);
     --color-blue-900: var(--brand-blue-hover);
     /* App Dynamic Font Configuration */
-    --app-font-family: 'Google Sans Variable', 'Google Sans', system-ui, -apple-system, sans-serif;
-    --app-font-heading: 'Google Sans Variable', 'Google Sans', system-ui, -apple-system, sans-serif;
+    --app-font-family: 'Google Sans', system-ui, -apple-system, sans-serif;
+    --app-font-heading: 'Google Sans', system-ui, -apple-system, sans-serif;
     --app-font-weight: 500;
 
     /* shadcn/ui semantic design tokens (light) */
@@ -145,9 +127,7 @@
     -moz-osx-font-smoothing: grayscale;
     -webkit-overflow-scrolling: touch;
     text-rendering: optimizeLegibility;
-    font-optical-sizing: auto;
     font-style: normal;
-    font-variation-settings: "GRAD" 0;
     font-weight: var(--app-font-weight, 500);
   }
 
@@ -785,8 +765,6 @@ html,
 body,
 #root {
   font-family: var(--app-font-family) !important;
-  font-optical-sizing: auto;
-  font-variation-settings: "GRAD" 0;
   font-weight: var(--app-font-weight);
 }
 
@@ -802,8 +780,6 @@ span:not(.katex *):not(.katex),
 .frosthub-logo,
 .frosthub-logo * {
   font-family: var(--app-font-family) !important;
-  font-optical-sizing: auto;
-  font-variation-settings: "GRAD" 0;
   font-weight: var(--app-font-weight);
 }
 
@@ -816,17 +792,13 @@ h6,
 .font-heading {
   font-family: var(--app-font-heading) !important;
   font-weight: var(--app-font-weight) !important;
-  font-optical-sizing: auto;
   font-style: normal;
-  font-variation-settings: "GRAD" 0;
 }
 
 .google-sans-default {
-  font-family: "Google Sans Variable", "Google Sans", sans-serif;
-  font-optical-sizing: auto;
+  font-family: "Google Sans", system-ui, -apple-system, sans-serif;
   font-weight: 500;
   font-style: normal;
-  font-variation-settings: "GRAD" 0;
 }
 
 /* Authentic Undertale AI Workspace & Dialog Box styling */
@@ -1583,11 +1555,14 @@ html.perf-lite .shadow-xl {
 }
 
 @keyframes frostShinyText {
-  0%, 90%, 100% {
-    background-position: calc(-100% - var(--shiny-width, 110px)) 0;
+  0% {
+    background-position: calc(-120% - var(--shiny-width, 110px)) 0;
   }
-  30%, 60% {
-    background-position: calc(100% + var(--shiny-width, 110px)) 0;
+  55% {
+    background-position: calc(120% + var(--shiny-width, 110px)) 0;
+  }
+  100% {
+    background-position: calc(120% + var(--shiny-width, 110px)) 0;
   }
 }
 
@@ -1620,10 +1595,10 @@ img[loading="lazy"] {
 }
 
 @keyframes frostAuroraDrift {
-  0% {
+  0%, 100% {
     transform: translate3d(-4%, -2%, 0) scale(1);
   }
-  100% {
+  50% {
     transform: translate3d(4%, 3%, 0) scale(1.06);
   }
 }
@@ -1707,7 +1682,7 @@ html.mobile-mode .overflow-x-auto a {
 
 /* Cinema TOP 10 oversized hollow rank numerals */
 .cinema-rank-stroke {
-  font-family: "Google Sans Variable", "Google Sans", system-ui, sans-serif;
+  font-family: "Google Sans", system-ui, sans-serif;
   font-weight: 700;
   color: #0a0a0c;
   -webkit-text-stroke: 1.75px rgba(212, 212, 216, 0.62);
@@ -1719,7 +1694,7 @@ html.mobile-mode .overflow-x-auto a {
 }
 
 .cinema-rank-stroke-sm {
-  font-family: "Google Sans Variable", "Google Sans", system-ui, sans-serif;
+  font-family: "Google Sans", system-ui, sans-serif;
   font-weight: 800;
   color: rgba(10, 10, 12, 0.88);
   -webkit-text-stroke: 1.5px rgba(212, 212, 216, 0.48);
@@ -1836,13 +1811,109 @@ html.mobile-mode .overflow-x-auto a {
 }
 
 .perf-lite .frost-fade-rise,
-.perf-lite .frost-pulse-soft {
+.perf-lite .frost-pulse-soft,
+.perf-lite [data-app-surface] > * {
   animation: none !important;
+}
+
+/* Distinct per-app visual atmospheres & sleek compositor-only view switching */
+@keyframes appSwitchGames {
+  from { opacity: 0.92; transform: translate3d(0, 8px, 0) scale(0.992); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes appSwitchCinema {
+  from { opacity: 0.88; transform: translate3d(0, 12px, 0) scale(0.986); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes appSwitchSlideRight {
+  from { opacity: 0.9; transform: translate3d(-10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes appSwitchSlideLeft {
+  from { opacity: 0.9; transform: translate3d(10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes appSwitchSettle {
+  from { opacity: 0.9; transform: translate3d(0, -6px, 0) scale(0.994); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+[data-app-surface="games"] {
+  background-image: radial-gradient(ellipse 75% 45% at 20% 0%, rgba(14, 165, 233, 0.08), transparent 65%);
+}
+[data-app-surface="games"] > * {
+  animation: appSwitchGames 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-app-surface="movies"] {
+  background-image: radial-gradient(ellipse 80% 42% at 50% 0%, rgba(245, 158, 11, 0.08), transparent 62%);
+}
+[data-app-surface="movies"] > * {
+  animation: appSwitchCinema 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-app-surface="livetv"] {
+  background-image: radial-gradient(ellipse 70% 42% at 80% 0%, rgba(16, 185, 129, 0.075), transparent 65%);
+}
+[data-app-surface="livetv"] > * {
+  animation: appSwitchSlideLeft 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-app-surface="music"] {
+  background-image: radial-gradient(ellipse 75% 48% at 50% 0%, rgba(168, 85, 247, 0.085), transparent 66%);
+}
+[data-app-surface="music"] > * {
+  animation: appSwitchCinema 310ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-app-surface="chat"] {
+  background-image: radial-gradient(ellipse 70% 40% at 15% 10%, rgba(56, 189, 248, 0.065), transparent 65%);
+}
+[data-app-surface="chat"] > * {
+  animation: appSwitchSlideRight 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-app-surface="assistant"] {
+  background-image: radial-gradient(ellipse 75% 45% at 85% 5%, rgba(99, 102, 241, 0.08), transparent 68%);
+}
+[data-app-surface="assistant"] > * {
+  animation: appSwitchSettle 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-app-surface="soundboard"] {
+  background-image: radial-gradient(ellipse 75% 40% at 50% 0%, rgba(236, 72, 153, 0.07), transparent 65%);
+}
+[data-app-surface="soundboard"] > * {
+  animation: appSwitchGames 260ms cubic-bezier(0.2, 1, 0.3, 1);
+}
+
+[data-app-surface="notepad"] {
+  background-image: radial-gradient(ellipse 70% 35% at 50% 0%, rgba(251, 191, 36, 0.045), transparent 65%);
+}
+[data-app-surface="notepad"] > * {
+  animation: appSwitchSettle 250ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-app-surface="files"] {
+  background-image: radial-gradient(ellipse 75% 40% at 10% 0%, rgba(59, 130, 246, 0.065), transparent 65%);
+}
+[data-app-surface="files"] > * {
+  animation: appSwitchSlideRight 250ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-app-surface="modpanel"],
+[data-app-surface="rankstudio"] {
+  background-image: radial-gradient(ellipse 75% 40% at 50% 0%, rgba(244, 63, 94, 0.065), transparent 65%);
+}
+[data-app-surface="modpanel"] > *,
+[data-app-surface="rankstudio"] > * {
+  animation: appSwitchCinema 290ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .frost-fade-rise,
-  .frost-pulse-soft {
+  .frost-pulse-soft,
+  [data-app-surface] > * {
     animation: none !important;
   }
   button:not(:disabled):active,
@@ -1852,3 +1923,21 @@ html.mobile-mode .overflow-x-auto a {
     transform: none !important;
   }
 }
+
+@keyframes aceternityMeteor {
+  0% {
+    transform: rotate(215deg) translateX(0);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  70% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: rotate(215deg) translateX(-420px);
+    opacity: 0;
+  }
+}
+

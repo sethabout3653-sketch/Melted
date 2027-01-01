@@ -63,7 +63,7 @@ import {
   type ButtonActionState,
 } from './aceternity';
 import { FileUpload } from './ui/file-upload';
-import { Progress } from './animate-ui';
+import { Magnetic, Progress, ShimmeringText } from './animate-ui';
 import { WindowsContextMenu, type WindowsContextMenuState } from './WindowsContextMenu';
 
 type VirtualViewId = 'home' | 'starred';
@@ -832,7 +832,11 @@ export const FileExplorerView: React.FC<FileExplorerViewProps> = React.memo(({
                     : 'text-zinc-600 dark:text-zinc-300'
                 )}
               >
-                {crumb.label}
+                {idx === breadcrumbs.length - 1 ? (
+                  <ShimmeringText text={crumb.label} duration={3.2} />
+                ) : (
+                  crumb.label
+                )}
               </button>
             </React.Fragment>
           ))}
@@ -867,6 +871,7 @@ export const FileExplorerView: React.FC<FileExplorerViewProps> = React.memo(({
         <div className="flex items-center gap-0.5 shrink-0">
           {/* + New Dropdown */}
           <div className="relative">
+            <Magnetic strength={0.2} range={52}>
             <button
               type="button"
               onClick={() => {
@@ -881,6 +886,7 @@ export const FileExplorerView: React.FC<FileExplorerViewProps> = React.memo(({
               <span>New</span>
               <ChevronDown className="w-3 h-3 opacity-65" />
             </button>
+            </Magnetic>
             <AnimatePresence>
               {newMenuOpen && (
                 <motion.div

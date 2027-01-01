@@ -3,6 +3,7 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { cn } from '../lib/utils';
 import { FrostedSnowflake } from './FrostHubLogo';
+import { getSeasonalBrand } from '../utils/seasonalBrand';
 import { AnimatePresence, motion, useMotionValue, animate } from 'motion/react';
 import {
   GENIE_MINIMIZE_EASE,
@@ -1045,7 +1046,7 @@ export const MacWindow: React.FC<MacWindowProps> = React.memo(({
   const WindowIcon = windowMeta?.icon;
   const windowTitle = activeTab
     ? getWindowTabDisplayTitle(activeTab, isAdmin, isHeadAdmin)
-    : 'Frosted';
+    : getSeasonalBrand().name;
 
   /**
    * Keeps a window's titlebar (its tab strip) on-screen for every layout mode —
@@ -1873,7 +1874,7 @@ export const MacAppDock: React.FC<MacAppDockProps> = React.memo((props) => {
                 onOpenContextMenu({
                   x: e.clientX,
                   y: e.clientY,
-                  title: displayLabel,
+                  title: `${displayLabel} Tab`,
                   items: [
                     {
                       id: `ctx-open-${id}`,
@@ -1881,57 +1882,78 @@ export const MacAppDock: React.FC<MacAppDockProps> = React.memo((props) => {
                       icon: Icon,
                       onSelect: () => onDockAppClick(id),
                     },
-                    ...(hostWin && onMinimizeWindow && !hostWin.minimized
-                      ? [
-                          {
-                            id: `ctx-min-${id}`,
-                            label: 'Minimize Window',
-                            icon: Minimize2,
-                            onSelect: () => onMinimizeWindow(hostWin.id),
-                          },
-                        ]
-                      : []),
-                    ...(hostWin && onSnapWindowLeft
-                      ? [
-                          {
-                            id: `ctx-snap-l-${id}`,
-                            label: 'Snap Left',
-                            icon: PanelLeft,
-                            onSelect: () => onSnapWindowLeft(hostWin.id),
-                          },
-                        ]
-                      : []),
-                    ...(hostWin && onSnapWindowRight
-                      ? [
-                          {
-                            id: `ctx-snap-r-${id}`,
-                            label: 'Snap Right',
-                            icon: PanelRight,
-                            onSelect: () => onSnapWindowRight(hostWin.id),
-                          },
-                        ]
-                      : []),
-                    ...(hostWin && onCloseWindow
-                      ? [
-                          {
-                            id: `ctx-close-${id}`,
-                            label: 'Close Window',
-                            icon: X,
-                            onSelect: () => onCloseWindow(hostWin.id),
-                          },
-                        ]
-                      : []),
-                    { id: `ctx-sep-${id}`, separator: true },
+                    {
+                      id: `ctx-new-${id}`,
+                      label: `New ${displayLabel} Window`,
+                      icon: FolderPlus,
+                      onSelect: () => onOpenApp?.({ app: id as any }),
+                    },
+                    {
+                      id: `ctx-max-${id}`,
+                      label: hostWin?.maximized ? 'Restore Window Size' : 'Maximize Window',
+                      icon: Maximize2,
+                      onSelect: () => onDockAppClick(id),
+                    },
+                    {
+                      id: `ctx-min-${id}`,
+                      label: 'Minimize to Dock',
+                      icon: Minimize2,
+                      disabled: !hostWin || hostWin.minimized,
+                      onSelect: () => {
+                        if (hostWin && onMinimizeWindow) onMinimizeWindow(hostWin.id);
+                      },
+                    },
+                    {
+                      id: `ctx-snap-l-${id}`,
+                      label: 'Snap Left Half',
+                      icon: PanelLeft,
+                      disabled: !hostWin,
+                      onSelect: () => {
+                        if (hostWin && onSnapWindowLeft) onSnapWindowLeft(hostWin.id);
+                      },
+                    },
+                    {
+                      id: `ctx-snap-r-${id}`,
+                      label: 'Snap Right Half',
+                      icon: PanelRight,
+                      disabled: !hostWin,
+                      onSelect: () => {
+                        if (hostWin && onSnapWindowRight) onSnapWindowRight(hostWin.id);
+                      },
+                    },
+                    { id: `ctx-sep-1-${id}`, separator: true },
+                    {
+                      id: `ctx-taskview-${id}`,
+                      label: `Task View & Switcher (${windows.length})`,
+                      icon: LayoutGrid,
+                      onSelect: onToggleMissionControl,
+                    },
                     ...(onSetDockEditMode
                       ? [
                           {
                             id: `ctx-edit-${id}`,
-                            label: dockEditMode ? 'Done Editing Dock' : 'Edit Dock Icons',
+                            label: dockEditMode ? 'Done Editing Dock' : 'Edit Dock Icons & Order',
                             icon: Pencil,
                             onSelect: () => onSetDockEditMode(!dockEditMode),
                           },
                         ]
                       : []),
+                    {
+                      id: `ctx-settings-${id}`,
+                      label: 'App & Tab Settings…',
+                      icon: Settings,
+                      onSelect: () => onOpenStartupConfig?.(),
+                    },
+                    {
+                      id: `ctx-close-${id}`,
+                      label: `Close ${displayLabel}`,
+                      icon: X,
+                      disabled: !hostWin,
+                      danger: true,
+                      onSelect: () => {
+                        if (hostWin && onCloseWindow) onCloseWindow(hostWin.id);
+                      },
+                    },
                     ...(onRemoveDockItem
                       ? [
                           {
@@ -2463,7 +2485,7 @@ export const MacAppDock: React.FC<MacAppDockProps> = React.memo((props) => {
                       {(frostedAccount?.displayName || frostedAccount?.username || 'F').charAt(0).toUpperCase()}
                     </span>
                     <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-100 truncate">
-                      {frostedAccount?.displayName || frostedAccount?.username || 'Frosted OS'}
+                      {frostedAccount?.displayName || frostedAccount?.username || getSeasonalBrand().osName}
                     </span>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
@@ -3148,7 +3170,7 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = React.memo(({
           },
           {
             id: 'desk-upload',
-            label: 'Upload Files…',
+            label: 'Upload Files to Desktop…',
             icon: Upload,
             onSelect: () => {
               pendingUploadPosRef.current = pos;
@@ -3158,60 +3180,70 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = React.memo(({
           { id: 'desk-sep-new', separator: true },
           {
             id: 'desk-refresh',
-            label: 'Refresh',
+            label: 'Refresh Desktop & Icons',
             icon: RefreshCw,
             onSelect: () => {
               void refresh();
               onRefreshDesktop?.();
             },
           },
+          {
+            id: 'desk-wallpaper',
+            label: 'Personalize Full Wallpaper…',
+            icon: ImageIcon,
+            onSelect: onOpenWallpaper,
+          },
           { id: 'desk-sep-1', separator: true },
           {
-            id: 'desk-games',
-            label: 'Open Games',
-            icon: Gamepad2,
-            onSelect: () => onOpenApp({ app: 'games' }),
+            id: 'desk-taskview',
+            label: `Task View & Switcher (${windows.length})`,
+            icon: LayoutGrid,
+            onSelect: onToggleMissionControl,
+          },
+          {
+            id: 'desk-tile',
+            label: 'Tile Windows Side-by-Side',
+            icon: PanelLeft,
+            disabled: windows.length < 2,
+            onSelect: onTileWindows,
+          },
+          {
+            id: 'desk-cascade',
+            label: 'Cascade Windows',
+            icon: Layers,
+            disabled: windows.length < 2,
+            onSelect: onCascadeWindows,
+          },
+          {
+            id: 'desk-show',
+            label: 'Show Desktop (Minimize All)',
+            icon: Minimize2,
+            onSelect: onShowDesktop,
+          },
+          { id: 'desk-sep-2', separator: true },
+          {
+            id: 'desk-theme',
+            label: theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+            icon: theme === 'dark' ? Sun : Moon,
+            onSelect: onToggleTheme,
+          },
+          {
+            id: 'desk-settings',
+            label: 'Display & System Settings…',
+            icon: Settings,
+            onSelect: onOpenSettings,
           },
           {
             id: 'desk-files',
-            label: 'Open Files',
+            label: 'Open Files Explorer',
             icon: FolderOpen,
             onSelect: () => onOpenApp({ app: 'files' }),
           },
           {
-            id: 'desk-notepad',
-            label: 'New Note in Notepad',
-            icon: FileText,
-            onSelect: () => onOpenApp({ app: 'notepad' }),
-          },
-          { id: 'desk-sep-2', separator: true },
-          {
-            id: 'desk-taskview',
-            label: `Task View (${windows.length})`,
-            icon: LayoutGrid,
-            onSelect: onToggleMissionControl,
-          },
-          ...(windows.length >= 2
-            ? [
-                {
-                  id: 'desk-tile',
-                  label: 'Tile Windows Side-by-Side',
-                  icon: PanelLeft,
-                  onSelect: onTileWindows,
-                },
-                {
-                  id: 'desk-cascade',
-                  label: 'Cascade Windows',
-                  icon: Layers,
-                  onSelect: onCascadeWindows,
-                },
-              ]
-            : []),
-          {
-            id: 'desk-show',
-            label: 'Show Desktop',
-            icon: Minimize2,
-            onSelect: onShowDesktop,
+            id: 'desk-games',
+            label: 'Open Games Library',
+            icon: Gamepad2,
+            onSelect: () => onOpenApp({ app: 'games' }),
           },
           ...(hiddenDockIds.length > 0 && onRestoreDockItems
             ? [
@@ -3223,25 +3255,6 @@ export const MacDesktopCanvas: React.FC<MacDesktopCanvasProps> = React.memo(({
                 },
               ]
             : []),
-          { id: 'desk-sep-3', separator: true },
-          {
-            id: 'desk-theme',
-            label: theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode',
-            icon: theme === 'dark' ? Sun : Moon,
-            onSelect: onToggleTheme,
-          },
-          {
-            id: 'desk-wallpaper',
-            label: 'Personalize Wallpaper…',
-            icon: ImageIcon,
-            onSelect: onOpenWallpaper,
-          },
-          {
-            id: 'desk-settings',
-            label: 'Display & Settings…',
-            icon: Settings,
-            onSelect: onOpenSettings,
-          },
         ],
       });
     },

@@ -43,6 +43,7 @@ import { EmptyStatePanel } from './components/cultui';
 import { useCloak } from './hooks/useCloak';
 import { useGenieViewAnimation } from './hooks/useGenieViewAnimation';
 import { GenieTab } from './components/GenieTab';
+import { useSeasonalBrand } from './utils/seasonalBrand';
 
 import { useGlobalChat } from './hooks/useGlobalChat';
 import { useDeviceAdaptation } from './hooks/useDeviceAdaptation';
@@ -606,6 +607,7 @@ function MainPortalApp() {
   }, []);
 
   const [hasOpenedThemeModal, setHasOpenedThemeModal] = useState(false);
+  const seasonalBrand = useSeasonalBrand();
   const [frostedAccount, setFrostedAccount] = useState<FrostedAccountSession | null>(() => getStoredFrostedAccount());
   const [showWelcomeOnboarding, setShowWelcomeOnboarding] = useState<boolean>(() => !hasCompletedOnboarding());
   const [bootComplete, setBootComplete] = useState(false);
@@ -2056,8 +2058,17 @@ function MainPortalApp() {
           )}
 
           {/* Continue playing (Recently Played) shelf */}
+          <AnimatePresence initial={false}>
           {!showFavoritesOnly && !searchQuery && selectedCategory === 'All' && recentGames.length > 0 && (
-            <section aria-label="Continue playing" className="mb-8 space-y-3">
+            <motion.section
+              key="games-continue-playing-shelf"
+              aria-label="Continue playing"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8, scale: 0.985, transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] } }}
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+              className="mb-8 space-y-3 overflow-hidden"
+            >
               <div className="flex items-baseline justify-between gap-3">
                 <h2 className="text-base sm:text-lg font-semibold tracking-tight text-zinc-950 dark:text-white">
                   Continue playing
@@ -2071,12 +2082,23 @@ function MainPortalApp() {
                 </button>
               </div>
               <div className="flex items-stretch gap-3 overflow-x-auto scrollbar-none pb-1 -mx-1 px-1">
+                <AnimatePresence mode="popLayout" initial={false}>
                 {recentGames.slice(0, 10).map((game) => {
                   const thumb = game.resolvedCover || game.fallbackCover || game.localCover || game.cover;
                   return (
-                    <div
+                    <motion.div
                       key={`recent-${game.id}`}
-                      className="group relative shrink-0 w-[210px] sm:w-[228px] rounded-lg bg-[var(--card)] hover:bg-[var(--secondary)] border border-[var(--border)] hover:border-[var(--brand-blue)]/40 hover:-translate-y-0.5 transition-[background-color,border-color,transform] duration-150 ease-out"
+                      layout="position"
+                      initial={{ opacity: 0, scale: 0.94, y: 8 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.84, y: -8, filter: 'blur(3px)' }}
+                      transition={{
+                        layout: { type: 'spring', stiffness: 420, damping: 34, mass: 0.8 },
+                        opacity: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
+                        scale: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+                        y: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+                      }}
+                      className="group relative shrink-0 w-[210px] sm:w-[228px] rounded-lg bg-[var(--card)] hover:bg-[var(--secondary)] border border-[var(--border)] hover:border-[var(--brand-blue)]/40 hover:-translate-y-0.5 transition-[background-color,border-color,transform] duration-150 ease-out will-change-transform"
                     >
                       <button
                         type="button"
@@ -2116,16 +2138,18 @@ function MainPortalApp() {
                         }}
                         aria-label={`Remove ${game.name} from Continue playing`}
                         title="Remove from Continue playing"
-                        className="press absolute top-1.5 right-1.5 w-6 h-6 rounded-full flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:bg-rose-500 hover:text-white opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 transition-opacity cursor-pointer"
+                        className="press absolute top-1.5 right-1.5 w-6 h-6 rounded-full flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:bg-rose-500 hover:text-white active:scale-90 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 transition-[opacity,background-color,transform] duration-150 cursor-pointer"
                       >
                         <XIcon className="w-3.5 h-3.5" />
                       </button>
-                    </div>
+                    </motion.div>
                   );
                 })}
+                </AnimatePresence>
               </div>
-            </section>
+            </motion.section>
           )}
+          </AnimatePresence>
 
           {/* Saved by you shelf */}
           {!searchQuery && selectedCategory === 'All' && savedGames.length > 0 && (
@@ -2281,7 +2305,7 @@ function MainPortalApp() {
               >
                 <FrostHubLogo size="sm" />
               </button>
-              <div>&copy; {new Date().getFullYear()} Frosted</div>
+              <div>&copy; {new Date().getFullYear()} {seasonalBrand.name}</div>
             </div>
           </div>
         </footer>

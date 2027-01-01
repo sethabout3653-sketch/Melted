@@ -143,7 +143,6 @@
       if (!window.__frostIsPerfLite) {
         (function() {
           var fonts = [
-            'https://fonts.googleapis.com/css2?family=Google+Sans:ital,opsz,wght,GRAD@0,17..18,400..700,-50..200;1,17..18,400..700,-50..200&display=swap',
             'https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Outfit:wght@400;500;600;700&family=Pixelify+Sans:wght@400;500;600;700&family=VT323&display=swap'
           ];
           fonts.forEach(function(href) {
@@ -163,8 +162,20 @@
     <script>
       (function() {
         try {
+          var m = new Date().getMonth();
+          var isSummer = m >= 5 && m <= 7;
+          var seasonalName = isSummer ? 'Melted' : 'Frosted';
+          var seasonalFav = isSummer ? '/favicon-melted.svg' : '/favicon.svg';
+          document.documentElement.dataset.brandSeason = isSummer ? 'summer' : 'winter';
+          var ogT = document.querySelector('meta[property="og:title"]');
+          if (ogT) ogT.setAttribute('content', seasonalName);
+          var twT = document.querySelector('meta[name="twitter:title"]');
+          if (twT) twT.setAttribute('content', seasonalName);
+          var amT = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+          if (amT) amT.setAttribute('content', seasonalName);
+
           var PRESETS = {
-            default: { title: 'Frosted', favicon: '/favicon.svg' },
+            default: { title: seasonalName, favicon: seasonalFav },
             google: { title: 'Google', favicon: 'https://favicon.vemetric.com/google.com' },
             classroom: { title: 'Classes', favicon: 'https://ssl.gstatic.com/classroom/ic_product_classroom_48.png' },
             drive: { title: 'My Drive - Google Drive', favicon: 'https://ssl.gstatic.com/images/branding/product/2x/drive_2020q4_48dp.png' },

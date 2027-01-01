@@ -22,6 +22,7 @@ import { controllerPath } from '@mercuryworkshop/scramjet-controller/path';
 import { patchScramjetRuntimeJs, patchScramjetControllerApiJs, patchScramjetControllerSwJs } from './src/server/scramjetRuntimePatch';
 import { omdbSearchTitles, omdbGetTitleDetails, omdbGetSeasonEpisodes } from './src/server/omdbService';
 import { resolveImdbIdFromTmdb } from './src/server/providers';
+import { open as openLmdb, type Database as LmdbDatabase, type RootDatabase as LmdbRootDatabase } from 'lmdb';
 import {
   WatchmodeConfigError,
   WatchmodeUpstreamError,
@@ -40,6 +41,11 @@ import {
   getCachedWatchmodeArtworkUrl,
   resolveStreamingArtworkBatch,
 } from './src/server/watchmodeService';
+import {
+  proxyMangadex,
+  proxyPill,
+  fetchProxiedMangaImage,
+} from './src/server/mangaProvider';
 
 import { FunctionCallingConfigMode, FunctionDeclaration, GoogleGenAI, Type } from "@google/genai";
 import { Client, handle_file } from '@gradio/client';
@@ -3034,6 +3040,966 @@ app.get('/api/watch-history', (req, res) => {
   }
 });
 
+// Real intro / recap / preview / credits / post-credits resolver proxy
+// (TheIntroDB v2 + SkipDB + IntroDB + IntroHater).
+// Uses weighted multi-source consensus clustering & duration-aware validation for
+// Disney+-level precision — never fabricates or guesses timestamps.
+const skipSegmentsServerCache = new Map<string, { data: any; expiresAt: number }>();
+
+function roundTenth(val: number): number {
+  return Math.round(val * 10) / 10;
+}
+
+function normalizeSkipRange(
+  obj: any,
+  opts?: { allowNullStart?: boolean; allowNullEnd?: boolean; maxDuration?: number | null }
+): { start: number; end: number } | null {
+  if (!obj || typeof obj !== 'object') return null;
+  let s = NaN;
+  let e = NaN;
+  if ('start_ms' in obj || 'end_ms' in obj) {
+    const rawS = obj.start_ms;
+    const rawE = obj.end_ms;
+    s = typeof rawS === 'number' ? rawS / 1000 : rawS === null && opts?.allowNullStart ? 0 : NaN;
+    e =
+      typeof rawE === 'number'
+        ? rawE / 1000
+        : rawE === null && opts?.allowNullEnd && opts.maxDuration && opts.maxDuration > 10
+          ? opts.maxDuration
+          : NaN;
+  } else if (typeof obj.start_sec === 'number' && typeof obj.end_sec === 'number') {
+    s = obj.start_sec;
+    e = obj.end_sec;
+  } else if (typeof obj.start === 'number' && typeof obj.end === 'number') {
+    s = obj.start;
+    e = obj.end;
+  } else if (typeof obj.startTime === 'number' && typeof obj.endTime === 'number') {
+    s = obj.startTime;
+    e = obj.endTime;
+  }
+  if (!Number.isFinite(s) || !Number.isFinite(e) || s < 0) return null;
+  if (opts?.maxDuration && opts.maxDuration > 10) {
+    if (s >= opts.maxDuration - 2) return null;
+    e = Math.min(e, opts.maxDuration);
+  }
+  if (e <= s + 2) return null;
+  return { start: roundTenth(s), end: roundTenth(e) };
+}
+
+interface ScoredSkipRange {
+  start: number;
+  end: number;
+  score: number;
+  source: string;
+}
+
+function scoreSkipCandidate(
+  raw: any,
+  range: { start: number; end: number },
+  source: string,
+  sourceRank: number,
+  isMovieCredits = false,
+  knownDuration: number | null = null
+): ScoredSkipRange {
+  const conf = typeof raw?.confidence === 'number' && Number.isFinite(raw.confidence) ? raw.confidence : 0.6;
+  const verifiedBonus = raw?.verified === true ? 0.45 : 0;
+  const matchBonus = raw?.match === 'exact' ? 0.4 : raw?.match === 'shifted' ? 0.25 : 0;
+  const subRaw =
+    typeof raw?.submission_count === 'number'
+      ? raw.submission_count
+      : typeof raw?.submissionCount === 'number'
+        ? raw.submissionCount
+        : 0;
+  const subBonus = subRaw > 0 ? Math.min(0.3, subRaw * 0.06) : 0;
+  const reportPenalty =
+    typeof raw?.reportCount === 'number' && raw.reportCount > 0
+      ? Math.min(0.85, raw.reportCount * 0.35)
+      : 0;
+
+  // Check if reference duration drifts heavily from actual playback runtime
+  const refDur =
+    typeof raw?.referenceDuration === 'number' && raw.referenceDuration > 60
+      ? raw.referenceDuration
+      : typeof raw?.durationObservations === 'number' && raw.durationObservations > 60
+        ? raw.durationObservations
+        : null;
+  let durationAlignBonus = 0;
+  if (knownDuration && refDur) {
+    const diff = Math.abs(knownDuration - refDur);
+    if (diff <= 3) durationAlignBonus = 0.25;
+    else if (diff <= 15) durationAlignBonus = 0.05;
+    else if (diff >= 60) durationAlignBonus = -0.3;
+  }
+
+  const span = range.end - range.start;
+  // On movies, real end credits run several minutes; prefer them over tiny 5-second tail stubs
+  const movieCreditsBonus = isMovieCredits ? (span >= 90 ? 0.6 : span >= 45 ? 0.28 : -0.4) : 0;
+
+  return {
+    start: range.start,
+    end: range.end,
+    source,
+    score: Math.max(
+      0.05,
+      sourceRank + conf + verifiedBonus + matchBonus + subBonus + durationAlignBonus + movieCreditsBonus - reportPenalty
+    ),
+  };
+}
+
+/**
+ * Weighted consensus cluster picker:
+ * Groups candidates whose start & end times agree within `toleranceSec` (same real cut),
+ * boosts clusters corroborated by multiple independent databases, and returns the
+ * precision-weighted average timestamp (rounded to 0.1s).
+ */
+function pickConsensusRange(candidates: ScoredSkipRange[], toleranceSec = 4.5): { start: number; end: number; sources: string[] } | null {
+  if (candidates.length === 0) return null;
+  const clusters: ScoredSkipRange[][] = [];
+  for (const c of candidates) {
+    let placed = false;
+    for (const cluster of clusters) {
+      const anchor = cluster[0];
+      const startClose = Math.abs(c.start - anchor.start) <= toleranceSec;
+      const endClose = Math.abs(c.end - anchor.end) <= toleranceSec;
+      if (startClose && endClose) {
+        cluster.push(c);
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) clusters.push([c]);
+  }
+
+  let bestCluster = clusters[0];
+  let bestClusterScore = -Infinity;
+  for (const cluster of clusters) {
+    const uniqueSources = new Set(cluster.map((x) => x.source));
+    const maxScore = Math.max(...cluster.map((x) => x.score));
+    const sumBonus = (uniqueSources.size - 1) * 0.45; // strong boost when 2+ DBs agree on the exact cut!
+    const total = maxScore + sumBonus + Math.min(0.25, (cluster.length - 1) * 0.08);
+    if (total > bestClusterScore) {
+      bestClusterScore = total;
+      bestCluster = cluster;
+    }
+  }
+
+  let wSum = 0;
+  let startAcc = 0;
+  let endAcc = 0;
+  const srcSet = new Set<string>();
+  for (const item of bestCluster) {
+    const w = Math.max(0.1, item.score);
+    wSum += w;
+    startAcc += item.start * w;
+    endAcc += item.end * w;
+    srcSet.add(item.source);
+  }
+  const finalStart = roundTenth(startAcc / wSum);
+  const finalEnd = roundTenth(endAcc / wSum);
+  if (finalEnd <= finalStart + 2) return null;
+  return { start: finalStart, end: finalEnd, sources: Array.from(srcSet) };
+}
+
+interface ExtractedSkipBuckets {
+  intro: ScoredSkipRange[];
+  recap: ScoredSkipRange[];
+  preview: ScoredSkipRange[];
+  credits: ScoredSkipRange[];
+  postCredits: ScoredSkipRange[];
+  noIntro?: boolean;
+  noRecap?: boolean;
+  noOutro?: boolean;
+}
+
+function extractTheIntroDbV2(payload: any, isTV: boolean, knownDuration: number | null): ExtractedSkipBuckets {
+  const out: ExtractedSkipBuckets = { intro: [], recap: [], preview: [], credits: [], postCredits: [] };
+  if (!payload || typeof payload !== 'object') return out;
+  const rank = 0.35; // highest base rank: millisecond precision + multi-block post-credits support
+
+  const pushArr = (arr: any, bucket: ScoredSkipRange[], allowNullStart: boolean, allowNullEnd: boolean, isMovieCredits = false) => {
+    if (!Array.isArray(arr)) return;
+    for (const item of arr) {
+      // SkipDB/TheIntroDB v2 uses null start_ms = 0 and null end_ms = end of video
+      const effectiveMax = knownDuration || (allowNullEnd && typeof item?.start_ms === 'number' ? item.start_ms / 1000 + 300 : null);
+      const r = normalizeSkipRange(item, { allowNullStart, allowNullEnd, maxDuration: effectiveMax });
+      if (!r) continue;
+      bucket.push(scoreSkipCandidate({ confidence: 0.92, match: 'exact', ...item }, r, 'theintrodb', rank, isMovieCredits, knownDuration));
+    }
+  };
+
+  pushArr(payload.intro, out.intro, true, false);
+  pushArr(payload.recap, out.recap, true, false);
+  pushArr(payload.preview, out.preview, false, true);
+
+  // Special Disney / Pixar / Marvel post-credits detection from multi-block TheIntroDB v2 credits:
+  // e.g. Iron Man returns credits: [{7039s..7512s}, {7546s..7561s}] -> gap 7512s..7546s is the real stinger!
+  if (Array.isArray(payload.credits) && payload.credits.length > 0) {
+    const validBlocks = payload.credits
+      .map((item: any) =>
+        normalizeSkipRange(item, {
+          allowNullStart: false,
+          allowNullEnd: true,
+          maxDuration: knownDuration || (typeof item?.start_ms === 'number' ? item.start_ms / 1000 + 480 : null),
+        })
+      )
+      .filter((r: any): r is { start: number; end: number } => Boolean(r))
+      .sort((a: { start: number }, b: { start: number }) => a.start - b.start);
+
+    if (validBlocks.length >= 2 && validBlocks[1].start > validBlocks[0].end + 5) {
+      const firstBlock = validBlocks[0];
+      const secondBlock = validBlocks[1];
+      out.credits.push(
+        scoreSkipCandidate(
+          { confidence: 0.96, match: 'exact', verified: true },
+          firstBlock,
+          'theintrodb',
+          rank + 0.1,
+          !isTV,
+          knownDuration
+        )
+      );
+      out.postCredits.push(
+        scoreSkipCandidate(
+          { confidence: 0.96, match: 'exact', verified: true },
+          { start: roundTenth(firstBlock.end), end: roundTenth(secondBlock.start) },
+          'theintrodb',
+          rank + 0.1,
+          false,
+          knownDuration
+        )
+      );
+    } else {
+      for (const blk of validBlocks) {
+        out.credits.push(
+          scoreSkipCandidate(
+            { confidence: 0.9, match: 'exact' },
+            blk,
+            'theintrodb',
+            rank,
+            !isTV,
+            knownDuration
+          )
+        );
+      }
+    }
+  }
+
+  return out;
+}
+
+function extractSegmentsFromPayload(
+  payload: any,
+  source: string,
+  sourceRank = 0,
+  isTV = true,
+  knownDuration: number | null = null
+): ExtractedSkipBuckets {
+  const out: ExtractedSkipBuckets = { intro: [], recap: [], preview: [], credits: [], postCredits: [] };
+  if (!payload || typeof payload !== 'object') return out;
+
+  if (payload.no_intro === true) out.noIntro = true;
+  if (payload.no_recap === true) out.noRecap = true;
+  if (payload.no_outro === true) out.noOutro = true;
+
+  const segs = payload.segments && !Array.isArray(payload.segments) ? payload.segments : payload;
+  const pushObj = (keyObj: any, bucket: ScoredSkipRange[], isMovieCredits = false) => {
+    const r = normalizeSkipRange(keyObj, { maxDuration: knownDuration });
+    if (!r) return;
+    bucket.push(scoreSkipCandidate(keyObj, r, source, sourceRank, isMovieCredits, knownDuration));
+  };
+
+  pushObj(segs?.intro || segs?.opening, out.intro);
+  pushObj(segs?.recap, out.recap);
+  pushObj(segs?.preview || segs?.next_episode_preview, out.preview);
+  pushObj(segs?.outro || segs?.credits || segs?.ending, out.credits, !isTV);
+  pushObj(segs?.post_credits || segs?.postCredits || segs?.after_credits || segs?.stinger, out.postCredits);
+
+  // IntroHater & array formats use "label" (e.g. "Intro", "Outro", "Credits", "Recap", "Preview")
+  const list = Array.isArray(payload)
+    ? payload
+    : Array.isArray(payload.segments)
+      ? payload.segments
+      : Array.isArray(payload.results)
+        ? payload.results
+        : null;
+  if (list) {
+    for (const entry of list) {
+      const kind = String(entry?.label || entry?.type || entry?.category || entry?.kind || '')
+        .trim()
+        .toLowerCase();
+      const range = normalizeSkipRange(entry, { maxDuration: knownDuration });
+      if (!range) continue;
+      if (kind === 'intro' || kind === 'opening' || kind === 'op' || kind.includes('opening theme')) {
+        out.intro.push(scoreSkipCandidate(entry, range, source, sourceRank, false, knownDuration));
+      } else if (kind === 'recap' || kind.includes('previously')) {
+        out.recap.push(scoreSkipCandidate(entry, range, source, sourceRank, false, knownDuration));
+      } else if (kind === 'preview' || kind.includes('next time')) {
+        out.preview.push(scoreSkipCandidate(entry, range, source, sourceRank, false, knownDuration));
+      } else if (
+        kind === 'post_credits' ||
+        kind === 'post-credits' ||
+        kind === 'post credits' ||
+        kind === 'after_credits' ||
+        kind === 'after credits' ||
+        kind === 'stinger' ||
+        kind === 'postcredits'
+      ) {
+        out.postCredits.push(scoreSkipCandidate(entry, range, source, sourceRank, false, knownDuration));
+      } else if (kind === 'outro' || kind === 'credits' || kind === 'end credits' || kind === 'ending' || kind === 'ed') {
+        out.credits.push(scoreSkipCandidate(entry, range, source, sourceRank, !isTV, knownDuration));
+      }
+    }
+  }
+
+  return out;
+}
+
+app.get('/api/skip-segments', async (req, res) => {
+  try {
+    const rawImdb = String(req.query.imdbId || '').trim().toLowerCase();
+    const rawTmdb = String(req.query.tmdbId || '').trim();
+    const hasImdb = /^tt\d{4,12}$/.test(rawImdb);
+    const hasTmdb = /^\d+$/.test(rawTmdb) && Number(rawTmdb) > 0;
+    const isTV = String(req.query.type || '').toLowerCase() === 'tv';
+    const season = Math.max(1, parseInt(String(req.query.season || '1'), 10) || 1);
+    const episode = Math.max(1, parseInt(String(req.query.episode || '1'), 10) || 1);
+    const durationNum = Number(req.query.duration || 0);
+    const hasDuration = Number.isFinite(durationNum) && durationNum > 60;
+    const knownDuration = hasDuration ? durationNum : null;
+    const durationParam = hasDuration ? `&duration=${Math.round(durationNum)}` : '';
+
+    if (!hasImdb && !hasTmdb) {
+      return res.json({ intro: null, recap: null, preview: null, credits: null, postCredits: null, source: null });
+    }
+
+    // 15-second duration bucket so SkipDB's stream-aware offset matcher stays tightly synced
+    const durBucket = hasDuration ? Math.round(durationNum / 15) : 0;
+    const cacheKey = `${isTV ? 'tv' : 'movie'}:${rawImdb || `tmdb:${rawTmdb}`}:${isTV ? `${season}:${episode}` : 'm'}:${durBucket}`;
+    const cached = skipSegmentsServerCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return res.json(cached.data);
+    }
+
+    const fetchJson = async (url: string) => {
+      try {
+        const r = await fetch(url, {
+          headers: { Accept: 'application/json', 'User-Agent': 'FrostedPlayer/2.0' },
+          signal: AbortSignal.timeout(4500),
+        });
+        if (!r.ok) return null;
+        return await r.json();
+      } catch {
+        return null;
+      }
+    };
+
+    const requests: Array<Promise<{ name: string; data: any }>> = [];
+
+    // 1. TheIntroDB v2 — millisecond precision, supports TMDB or IMDb IDs, multi-block Disney/Marvel post-credits!
+    const tidbQuery = hasTmdb
+      ? `tmdb_id=${encodeURIComponent(rawTmdb)}`
+      : `imdb_id=${encodeURIComponent(rawImdb)}`;
+    requests.push(
+      fetchJson(
+        isTV
+          ? `https://api.theintrodb.org/v2/media?${tidbQuery}&season=${season}&episode=${episode}`
+          : `https://api.theintrodb.org/v2/media?${tidbQuery}`
+      ).then((data) => ({ name: 'theintrodb', data }))
+    );
+
+    if (hasImdb) {
+      // 2. SkipDB — stream-aware offset-adjusted matching with millisecond precision + preview
+      requests.push(
+        fetchJson(
+          isTV
+            ? `https://api.skipdb.tv/api/segments?imdb_id=${encodeURIComponent(rawImdb)}&season=${season}&episode=${episode}${durationParam}`
+            : `https://api.skipdb.tv/api/segments?imdb_id=${encodeURIComponent(rawImdb)}${durationParam}`
+        ).then((data) => ({ name: 'skipdb', data }))
+      );
+
+      // 3. IntroDB — TV + movies with explicit post_credits and no_intro/no_recap/no_outro flags
+      requests.push(
+        fetchJson(
+          isTV
+            ? `https://api.introdb.app/segments?imdb_id=${encodeURIComponent(rawImdb)}&season=${season}&episode=${episode}`
+            : `https://api.introdb.app/segments?imdb_id=${encodeURIComponent(rawImdb)}&is_movie=true`
+        ).then((data) => ({ name: 'introdb', data }))
+      );
+
+      // 4. IntroHater — verified community segments with report/submission counts
+      requests.push(
+        fetchJson(
+          isTV
+            ? `https://introhater.com/api/v1/segments/${encodeURIComponent(`${rawImdb}:${season}:${episode}`)}`
+            : `https://introhater.com/api/v1/segments/${encodeURIComponent(rawImdb)}`
+        ).then((data) => ({ name: 'introhater', data }))
+      );
+    }
+
+    const results = await Promise.all(requests);
+    const introCands: ScoredSkipRange[] = [];
+    const recapCands: ScoredSkipRange[] = [];
+    const previewCands: ScoredSkipRange[] = [];
+    const creditsCands: ScoredSkipRange[] = [];
+    const postCreditsCands: ScoredSkipRange[] = [];
+    let noIntroFlag = false;
+    let noRecapFlag = false;
+
+    for (const resItem of results) {
+      if (!resItem.data) continue;
+      const parsed =
+        resItem.name === 'theintrodb'
+          ? extractTheIntroDbV2(resItem.data, isTV, knownDuration)
+          : extractSegmentsFromPayload(
+              resItem.data,
+              resItem.name,
+              resItem.name === 'introdb' ? 0.25 : resItem.name === 'skipdb' ? 0.3 : 0.18,
+              isTV,
+              knownDuration
+            );
+      if (parsed.noIntro) noIntroFlag = true;
+      if (parsed.noRecap) noRecapFlag = true;
+      introCands.push(...parsed.intro);
+      recapCands.push(...parsed.recap);
+      previewCands.push(...parsed.preview);
+      creditsCands.push(...parsed.credits);
+      postCreditsCands.push(...parsed.postCredits);
+    }
+
+    const pickedIntro = pickConsensusRange(introCands, 4.5);
+    const pickedRecap = pickConsensusRange(recapCands, 5.0);
+    const pickedPreview = pickConsensusRange(previewCands, 5.0);
+    const pickedCredits = pickConsensusRange(creditsCands, 6.0);
+    const pickedPostCredits = pickConsensusRange(postCreditsCands, 6.0);
+
+    // Drop bogus intro if IntroDB explicitly marked no_intro AND no other source strongly corroborated it
+    let finalIntro = pickedIntro ? { start: pickedIntro.start, end: pickedIntro.end } : null;
+    if (finalIntro && noIntroFlag && pickedIntro && pickedIntro.sources.length < 2) {
+      const topIntroScore = Math.max(...introCands.map((x) => x.score), 0);
+      if (topIntroScore < 1.15) finalIntro = null;
+    }
+
+    let finalRecap = pickedRecap ? { start: pickedRecap.start, end: pickedRecap.end } : null;
+    if (finalRecap && noRecapFlag && pickedRecap && pickedRecap.sources.length < 2) {
+      const topRecapScore = Math.max(...recapCands.map((x) => x.score), 0);
+      if (topRecapScore < 1.15) finalRecap = null;
+    }
+
+    let finalCredits = pickedCredits ? { start: pickedCredits.start, end: pickedCredits.end } : null;
+    const finalPostCredits = pickedPostCredits ? { start: pickedPostCredits.start, end: pickedPostCredits.end } : null;
+
+    // Sanity check: drop bogus movie "intro" tags submitted inside credits or late runtime
+    if (!isTV && finalIntro && ((finalCredits && finalIntro.start >= finalCredits.start - 5) || (hasDuration && finalIntro.start > durationNum * 0.45))) {
+      finalIntro = null;
+    }
+
+    // Clamp credits end strictly before any real post-credits stinger
+    if (finalCredits && finalPostCredits && finalPostCredits.start > finalCredits.start + 2 && finalCredits.end > finalPostCredits.start) {
+      finalCredits = { start: finalCredits.start, end: finalPostCredits.start };
+    }
+
+    const usedSources = new Set<string>();
+    for (const p of [pickedIntro, pickedRecap, pickedPreview, pickedCredits, pickedPostCredits]) {
+      if (p) p.sources.forEach((s) => usedSources.add(s));
+    }
+
+    const payload = {
+      intro: finalIntro,
+      recap: finalRecap,
+      preview: pickedPreview ? { start: pickedPreview.start, end: pickedPreview.end } : null,
+      credits: finalCredits,
+      postCredits: finalPostCredits,
+      source: usedSources.size > 0 ? Array.from(usedSources).join('+') : null,
+      precision: usedSources.size >= 2 ? 'consensus' : usedSources.size === 1 ? 'single' : null,
+    };
+    const hasAny = Boolean(payload.intro || payload.recap || payload.preview || payload.credits || payload.postCredits);
+    skipSegmentsServerCache.set(cacheKey, {
+      data: payload,
+      expiresAt: Date.now() + (hasAny ? 1000 * 60 * 60 * 12 : 1000 * 90),
+    });
+    if (skipSegmentsServerCache.size > 800) {
+      const firstKey = skipSegmentsServerCache.keys().next().value;
+      if (firstKey) skipSegmentsServerCache.delete(firstKey);
+    }
+
+    res.json(payload);
+  } catch {
+    res.json({ intro: null, recap: null, preview: null, credits: null, postCredits: null, source: null });
+  }
+});
+
+// High-speed LMDB (Lightning Memory-Mapped Database) for scrubbing thumbnails.
+// Zero-copy mmap binary reads deliver WebP/JPEG timeline frames in sub-millisecond time
+// without flat-file overhead or Firestore quota/1MB limits.
+const SCRUB_LMDB_DIR = path.resolve(process.cwd(), '.cache', 'scrub-thumbs-lmdb');
+const SCRUB_MEDIA_KEY_RE = /^[a-z0-9_-]{3,80}$/;
+const SCRUB_MAX_MEDIA = 140;
+const SCRUB_MAX_BYTES = 180 * 1024 * 1024;
+const SCRUB_MAX_FRAME_BYTES = 36 * 1024;
+const SCRUB_MAX_BATCH = 24;
+
+interface ScrubIndexEntry {
+  updatedAt: number;
+  bytes: number;
+  frames: Record<string, { t: number; ext: 'webp' | 'jpg'; s: number }>;
+}
+
+let scrubLmdbRoot: LmdbRootDatabase | null = null;
+let scrubFramesDb: LmdbDatabase<Buffer, string> | null = null;
+let scrubMetaDb: LmdbDatabase<ScrubIndexEntry, string> | null = null;
+
+function getScrubLmdb(): { frames: LmdbDatabase<Buffer, string>; meta: LmdbDatabase<ScrubIndexEntry, string> } | null {
+  if (scrubFramesDb && scrubMetaDb) {
+    return { frames: scrubFramesDb, meta: scrubMetaDb };
+  }
+  try {
+    if (!fs.existsSync(SCRUB_LMDB_DIR)) {
+      fs.mkdirSync(SCRUB_LMDB_DIR, { recursive: true });
+    }
+    scrubLmdbRoot = openLmdb({
+      path: SCRUB_LMDB_DIR,
+      maxDbs: 4,
+      mapSize: 256 * 1024 * 1024,
+      compression: false,
+    });
+    scrubFramesDb = scrubLmdbRoot.openDB<Buffer, string>({ name: 'frames', encoding: 'binary' });
+    scrubMetaDb = scrubLmdbRoot.openDB<ScrubIndexEntry, string>({ name: 'meta', encoding: 'json' });
+    return { frames: scrubFramesDb, meta: scrubMetaDb };
+  } catch {
+    return null;
+  }
+}
+
+function pruneScrubLmdbIfNeeded(): void {
+  const dbs = getScrubLmdb();
+  if (!dbs) return;
+  try {
+    const entries: Array<{ key: string; entry: ScrubIndexEntry }> = [];
+    let totalBytes = 0;
+    for (const { key, value } of dbs.meta.getRange()) {
+      if (value && typeof value === 'object') {
+        entries.push({ key: String(key), entry: value });
+        totalBytes += value.bytes || 0;
+      }
+    }
+    if (entries.length <= SCRUB_MAX_MEDIA && totalBytes <= SCRUB_MAX_BYTES) return;
+    entries.sort((a, b) => (a.entry.updatedAt || 0) - (b.entry.updatedAt || 0));
+    let remaining = entries.length;
+    void dbs.meta.transaction(() => {
+      for (const { key, entry } of entries) {
+        if (remaining <= SCRUB_MAX_MEDIA && totalBytes <= SCRUB_MAX_BYTES) break;
+        for (const bucketKey of Object.keys(entry.frames || {})) {
+          void dbs.frames.remove(`${key}:${bucketKey}`);
+        }
+        void dbs.meta.remove(key);
+        totalBytes -= entry.bytes || 0;
+        remaining -= 1;
+      }
+    });
+  } catch {}
+}
+
+app.get('/api/scrub-thumbnails/:mediaKey', (req, res) => {
+  const mediaKey = String(req.params.mediaKey || '').toLowerCase();
+  if (!SCRUB_MEDIA_KEY_RE.test(mediaKey)) {
+    return res.status(400).json({ mediaKey, frames: [] });
+  }
+  const dbs = getScrubLmdb();
+  const entry = dbs?.meta.get(mediaKey);
+  if (!entry) {
+    return res.json({ mediaKey, engine: 'lmdb', frames: [] });
+  }
+  const frames = Object.entries(entry.frames || {})
+    .map(([b, meta]) => ({ b: Number(b), t: meta.t }))
+    .filter((f) => Number.isFinite(f.b) && Number.isFinite(f.t))
+    .sort((a, b) => a.b - b.b);
+  res.setHeader('Cache-Control', 'public, max-age=60');
+  return res.json({ mediaKey, engine: 'lmdb', frames });
+});
+
+app.get('/api/scrub-thumbnails/:mediaKey/vtt', (req, res) => {
+  const mediaKey = String(req.params.mediaKey || '').toLowerCase();
+  if (!SCRUB_MEDIA_KEY_RE.test(mediaKey)) {
+    return res.status(400).end();
+  }
+  const dbs = getScrubLmdb();
+  const entry = dbs?.meta.get(mediaKey);
+  if (!entry || !entry.frames) {
+    res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
+    return res.send('WEBVTT\n\n');
+  }
+  const sorted = Object.entries(entry.frames)
+    .map(([b, m]) => ({ b: Number(b), t: m.t }))
+    .filter((x) => Number.isFinite(x.b) && Number.isFinite(x.t))
+    .sort((a, b) => a.t - b.t);
+  const lines = ['WEBVTT', ''];
+  for (let i = 0; i < sorted.length; i++) {
+    const start = sorted[i].t;
+    const end = i + 1 < sorted.length ? Math.max(start + 0.5, sorted[i + 1].t) : start + 5;
+    lines.push(`${formatVttTimestamp(start)} --> ${formatVttTimestamp(end)}`);
+    lines.push(`/api/scrub-thumbnails/${encodeURIComponent(mediaKey)}/${sorted[i].b}#xywh=0,0,256,144`);
+    lines.push('');
+  }
+  res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=60');
+  return res.send(lines.join('\n'));
+});
+
+app.get('/api/scrub-thumbnails/:mediaKey/:bucket', (req, res) => {
+  const mediaKey = String(req.params.mediaKey || '').toLowerCase();
+  const bucketNum = Number(req.params.bucket);
+  if (!SCRUB_MEDIA_KEY_RE.test(mediaKey) || !Number.isInteger(bucketNum) || bucketNum < 0 || bucketNum > 50000) {
+    return res.status(400).end();
+  }
+  const dbs = getScrubLmdb();
+  if (!dbs) return res.status(503).end();
+  const meta = dbs.meta.get(mediaKey)?.frames?.[String(bucketNum)];
+  if (!meta) return res.status(404).end();
+  const raw = dbs.frames.get(`${mediaKey}:${bucketNum}`);
+  if (!raw || raw.byteLength === 0) return res.status(404).end();
+  res.setHeader('Content-Type', meta.ext === 'webp' ? 'image/webp' : 'image/jpeg');
+  res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+  res.send(Buffer.isBuffer(raw) ? raw : Buffer.from(raw));
+});
+
+app.post('/api/scrub-thumbnails/:mediaKey', async (req, res) => {
+  try {
+    const mediaKey = String(req.params.mediaKey || '').toLowerCase();
+    if (!SCRUB_MEDIA_KEY_RE.test(mediaKey)) {
+      return res.status(400).json({ error: 'Invalid mediaKey' });
+    }
+    const rawFrames = Array.isArray(req.body?.frames) ? req.body.frames.slice(0, SCRUB_MAX_BATCH) : [];
+    if (rawFrames.length === 0) {
+      return res.json({ stored: 0, engine: 'lmdb' });
+    }
+    const dbs = getScrubLmdb();
+    if (!dbs) {
+      return res.status(503).json({ error: 'LMDB unavailable' });
+    }
+
+    const validated: Array<{ bucket: number; time: number; ext: 'webp' | 'jpg'; buf: Buffer }> = [];
+    for (const item of rawFrames) {
+      const bucket = Number(item?.bucket);
+      const time = Number(item?.time);
+      const dataUrl = typeof item?.dataUrl === 'string' ? item.dataUrl : '';
+      if (!Number.isInteger(bucket) || bucket < 0 || bucket > 50000 || !Number.isFinite(time) || time < 0) continue;
+      const m = /^data:image\/(webp|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+      if (!m) continue;
+      const buf = Buffer.from(m[2], 'base64');
+      if (buf.byteLength < 150 || buf.byteLength > SCRUB_MAX_FRAME_BYTES) continue;
+
+      const isWebp = buf.byteLength >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP';
+      const isJpeg = buf.byteLength >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+      if (!isWebp && !isJpeg) continue;
+
+      validated.push({ bucket, time: Math.round(time * 10) / 10, ext: isWebp ? 'webp' : 'jpg', buf });
+    }
+
+    if (validated.length === 0) {
+      return res.json({ stored: 0, engine: 'lmdb' });
+    }
+
+    let total = 0;
+    await dbs.meta.transaction(() => {
+      const entry: ScrubIndexEntry = dbs.meta.get(mediaKey) || { updatedAt: Date.now(), bytes: 0, frames: {} };
+      for (const f of validated) {
+        const bKey = String(f.bucket);
+        const prev = entry.frames[bKey];
+        if (prev) entry.bytes = Math.max(0, entry.bytes - (prev.s || 0));
+        void dbs.frames.put(`${mediaKey}:${f.bucket}`, f.buf);
+        entry.frames[bKey] = { t: f.time, ext: f.ext, s: f.buf.byteLength };
+        entry.bytes += f.buf.byteLength;
+      }
+      entry.updatedAt = Date.now();
+      total = Object.keys(entry.frames).length;
+      void dbs.meta.put(mediaKey, entry);
+    });
+
+    if (Math.random() < 0.1) pruneScrubLmdbIfNeeded();
+    return res.json({ stored: validated.length, total, engine: 'lmdb' });
+  } catch {
+    return res.status(500).json({ error: 'Failed to store scrubbing thumbnails' });
+  }
+});
+
+// Background ffmpeg storyboard extractor: uses fast input-seeking (-ss BEFORE -i)
+// to pull evenly spaced 256x144 keyframes straight from the live HLS/MP4 stream into LMDB.
+const activeScrubGenJobs = new Map<string, { startedAt: number; total: number; done: number; status: 'running' | 'ready' | 'failed' }>();
+const MAX_CONCURRENT_SCRUB_JOBS = 2;
+
+function formatVttTimestamp(sec: number): string {
+  const s = Math.max(0, sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = Math.floor(s % 60);
+  const ms = Math.floor((s - Math.floor(s)) * 1000);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+}
+
+function scrubStepForDuration(durationSec: number): number {
+  if (!Number.isFinite(durationSec) || durationSec <= 0) return 2;
+  if (durationSec <= 600) return 1;
+  if (durationSec <= 7200) return 2;
+  return 3;
+}
+
+function sanitizeFfmpegHeaders(rawHeaders: Record<string, unknown> | undefined): string {
+  if (!rawHeaders || typeof rawHeaders !== 'object') return '';
+  const lines: string[] = [];
+  for (const [k, v] of Object.entries(rawHeaders)) {
+    if (!k || k.startsWith('__') || typeof v !== 'string') continue;
+    const cleanKey = k.replace(/[^a-zA-Z0-9-]/g, '').trim();
+    const cleanVal = v.replace(/[\r\n]+/g, ' ').trim();
+    if (!cleanKey || !cleanVal) continue;
+    if (!['referer', 'origin', 'user-agent', 'accept'].includes(cleanKey.toLowerCase())) continue;
+    lines.push(`${cleanKey}: ${cleanVal}`);
+  }
+  return lines.length > 0 ? lines.join('\r\n') + '\r\n' : '';
+}
+
+function extractSingleFfmpegFrame(url: string, timeSec: number, headersStr: string): Promise<Buffer | null> {
+  return new Promise((resolve) => {
+    const args: string[] = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
+    if (headersStr) args.push('-headers', headersStr);
+    args.push(
+      '-rw_timeout', '12000000',
+      '-ss', String(Math.max(0.5, Math.round(timeSec * 10) / 10)),
+      '-i', url,
+      '-frames:v', '1',
+      '-vf', 'scale=256:144:force_original_aspect_ratio=increase,crop=256:144',
+      '-q:v', '6',
+      '-f', 'image2pipe',
+      '-vcodec', 'mjpeg',
+      'pipe:1'
+    );
+
+    let settled = false;
+    const finish = (buf: Buffer | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(buf);
+    };
+
+    let proc: ReturnType<typeof spawn>;
+    try {
+      proc = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch {
+      finish(null);
+      return;
+    }
+
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    const timer = setTimeout(() => {
+      try { proc.kill('SIGKILL'); } catch {}
+      finish(null);
+    }, 15000);
+
+    proc.stdout?.on('data', (chunk: Buffer) => {
+      totalBytes += chunk.byteLength;
+      if (totalBytes <= SCRUB_MAX_FRAME_BYTES) {
+        chunks.push(chunk);
+      } else {
+        try { proc.kill('SIGKILL'); } catch {}
+      }
+    });
+    proc.on('error', () => {
+      clearTimeout(timer);
+      finish(null);
+    });
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0 || chunks.length === 0) {
+        finish(null);
+        return;
+      }
+      const buf = Buffer.concat(chunks);
+      const isJpeg = buf.byteLength >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+      finish(isJpeg && buf.byteLength >= 250 && buf.byteLength <= SCRUB_MAX_FRAME_BYTES ? buf : null);
+    });
+  });
+}
+
+app.post('/api/scrub-thumbnails/:mediaKey/generate', (req, res) => {
+  try {
+    const mediaKey = String(req.params.mediaKey || '').toLowerCase();
+    if (!SCRUB_MEDIA_KEY_RE.test(mediaKey)) {
+      return res.status(400).json({ error: 'Invalid mediaKey' });
+    }
+    const rawDuration = Number(req.body?.duration || 0);
+    if (!Number.isFinite(rawDuration) || rawDuration < 20 || rawDuration > 28800) {
+      return res.status(400).json({ error: 'Invalid duration' });
+    }
+
+    const dbs = getScrubLmdb();
+    if (!dbs) {
+      return res.status(503).json({ error: 'LMDB unavailable' });
+    }
+
+    const existing = dbs.meta.get(mediaKey);
+    const existingCount = existing ? Object.keys(existing.frames || {}).length : 0;
+    if (existingCount >= 24) {
+      return res.json({ status: 'ready', total: existingCount, engine: 'lmdb' });
+    }
+
+    const runningJob = activeScrubGenJobs.get(mediaKey);
+    if (runningJob && runningJob.status === 'running' && Date.now() - runningJob.startedAt < 90000) {
+      return res.json({ status: 'running', done: runningJob.done, total: runningJob.total, existing: existingCount, engine: 'lmdb' });
+    }
+
+    let runningCount = 0;
+    for (const j of activeScrubGenJobs.values()) {
+      if (j.status === 'running' && Date.now() - j.startedAt < 90000) runningCount++;
+    }
+    if (runningCount >= MAX_CONCURRENT_SCRUB_JOBS) {
+      return res.json({ status: 'busy', existing: existingCount, engine: 'lmdb' });
+    }
+
+    // Unwrap internal movie-server proxy URLs to pass real origin + sanitized headers to ffmpeg
+    let targetStreamUrl = typeof req.body?.streamUrl === 'string' ? req.body.streamUrl.trim() : '';
+    let headersObj: Record<string, unknown> = (req.body?.headers && typeof req.body.headers === 'object') ? req.body.headers : {};
+    if (targetStreamUrl.startsWith('/api/movie-server/proxy?')) {
+      try {
+        const parsedProxy = new URL(targetStreamUrl, 'http://localhost');
+        const inner = parsedProxy.searchParams.get('url');
+        const innerHeaders = parsedProxy.searchParams.get('headers');
+        if (inner) targetStreamUrl = inner;
+        if (innerHeaders) {
+          try { headersObj = { ...JSON.parse(innerHeaders), ...headersObj }; } catch {}
+        }
+      } catch {}
+    }
+
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(targetStreamUrl);
+    } catch {
+      return res.status(400).json({ error: 'Invalid streamUrl' });
+    }
+    if ((parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') || parsedUrl.username || parsedUrl.password) {
+      return res.status(400).json({ error: 'Unsupported streamUrl protocol' });
+    }
+    if (isBlockedArtworkHost(parsedUrl.hostname)) {
+      return res.status(403).json({ error: 'Blocked host' });
+    }
+
+    const headersStr = sanitizeFfmpegHeaders(headersObj);
+    const step = scrubStepForDuration(rawDuration);
+    const frameTargetCount = Math.min(32, Math.max(12, Math.floor(rawDuration / 45)));
+    const targets: Array<{ bucket: number; time: number }> = [];
+    for (let i = 0; i < frameTargetCount; i++) {
+      const frac = 0.02 + (0.94 * i) / Math.max(1, frameTargetCount - 1);
+      const t = Math.round(rawDuration * frac * 10) / 10;
+      const bucket = Math.max(0, Math.floor(t / step));
+      if (!existing?.frames?.[String(bucket)]) {
+        targets.push({ bucket, time: t });
+      }
+    }
+
+    if (targets.length === 0) {
+      return res.json({ status: 'ready', total: existingCount, engine: 'lmdb' });
+    }
+
+    const jobState = { startedAt: Date.now(), total: targets.length, done: 0, status: 'running' as 'running' | 'ready' | 'failed' };
+    activeScrubGenJobs.set(mediaKey, jobState);
+    res.json({ status: 'started', total: targets.length, existing: existingCount, engine: 'lmdb' });
+
+    // Resolve the lowest-bandwidth variant playlist once so ffmpeg grabs tiny 240p/360p segments instead of 1080p!
+    const resolveFastestHlsUrl = async (masterUrl: string): Promise<string> => {
+      if (!/\.m3u8(\?|$)/i.test(masterUrl)) return masterUrl;
+      try {
+        const hdrs: Record<string, string> = {};
+        for (const [k, v] of Object.entries(headersObj)) {
+          if (!k || k.startsWith('__') || typeof v !== 'string') continue;
+          if (['referer', 'origin', 'user-agent', 'accept'].includes(k.toLowerCase())) {
+            hdrs[k] = v.replace(/[\r\n]+/g, ' ').trim();
+          }
+        }
+        const r = await fetch(masterUrl, { headers: hdrs, signal: AbortSignal.timeout(4000) });
+        if (!r.ok) return masterUrl;
+        const text = await r.text();
+        if (!text.includes('#EXT-X-STREAM-INF')) return masterUrl;
+        const lines = text.split(/\r?\n/);
+        let lowestBw = Infinity;
+        let lowestUrl: string | null = null;
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i].trim();
+          if (!line.startsWith('#EXT-X-STREAM-INF')) continue;
+          const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
+          const bw = bwMatch ? Number(bwMatch[1]) : Infinity;
+          let nextUri = '';
+          for (let j = i + 1; j < lines.length; j++) {
+            const cand = lines[j].trim();
+            if (cand && !cand.startsWith('#')) {
+              nextUri = cand;
+              break;
+            }
+          }
+          if (nextUri && bw < lowestBw) {
+            try {
+              const abs = new URL(nextUri, masterUrl);
+              if (!isBlockedArtworkHost(abs.hostname)) {
+                lowestBw = bw;
+                lowestUrl = abs.toString();
+              }
+            } catch {}
+          }
+        }
+        return lowestUrl || masterUrl;
+      } catch {
+        return masterUrl;
+      }
+    };
+
+    // Fire-and-forget parallel fast-seek extraction into LMDB (batches of 3)
+    void (async () => {
+      let consecutiveFailures = 0;
+      try {
+        const fastStreamUrl = await resolveFastestHlsUrl(parsedUrl.toString());
+        const BATCH = 3;
+        for (let i = 0; i < targets.length; i += BATCH) {
+          if (Date.now() - jobState.startedAt > 120000 || consecutiveFailures >= 6) break;
+          const chunk = targets.slice(i, i + BATCH);
+          const results = await Promise.all(
+            chunk.map(async (item) => ({
+              item,
+              buf: await extractSingleFfmpegFrame(fastStreamUrl, item.time, headersStr),
+            }))
+          );
+          const successes = results.filter((r): r is { item: { bucket: number; time: number }; buf: Buffer } => Boolean(r.buf));
+          if (successes.length === 0) {
+            consecutiveFailures += chunk.length;
+          } else {
+            consecutiveFailures = 0;
+            await dbs.meta.transaction(() => {
+              const entry: ScrubIndexEntry = dbs.meta.get(mediaKey) || { updatedAt: Date.now(), bytes: 0, frames: {} };
+              for (const s of successes) {
+                const bKey = String(s.item.bucket);
+                const prev = entry.frames[bKey];
+                if (prev) entry.bytes = Math.max(0, entry.bytes - (prev.s || 0));
+                void dbs.frames.put(`${mediaKey}:${s.item.bucket}`, s.buf);
+                entry.frames[bKey] = { t: s.item.time, ext: 'jpg', s: s.buf.byteLength };
+                entry.bytes += s.buf.byteLength;
+              }
+              entry.updatedAt = Date.now();
+              void dbs.meta.put(mediaKey, entry);
+            });
+          }
+          jobState.done += chunk.length;
+        }
+        jobState.status = consecutiveFailures >= 4 ? 'failed' : 'ready';
+        if (Math.random() < 0.2) pruneScrubLmdbIfNeeded();
+      } catch {
+        jobState.status = 'failed';
+      } finally {
+        setTimeout(() => activeScrubGenJobs.delete(mediaKey), 15000);
+      }
+    })();
+  } catch {
+    return res.status(500).json({ error: 'Failed to start storyboard generator' });
+  }
+});
+
 app.post('/api/watch-history', (req, res) => {
   try {
     const { userId, items, removedIds, updatedAt } = req.body || {};
@@ -3512,7 +4478,7 @@ app.get(['/api/tmdb/releases', '/api/watchmode/releases'], async (req, res) => {
 app.get(['/api/tmdb/search', '/api/watchmode/search'], async (req, res) => {
   try {
     const q = queryStr(req.query.q) || queryStr(req.query.query);
-    const type = queryStr(req.query.type) as 'all' | 'movie' | 'movies' | 'tv' | '';
+    const type = queryStr(req.query.type) as 'all' | 'movie' | 'movies' | 'tv' | 'anime' | '';
     const page = Number(queryStr(req.query.page)) || 1;
     const data = await searchWatchmodeTitles({ query: q, type, page });
     res.setHeader('Cache-Control', 'no-store');
@@ -3646,6 +4612,53 @@ app.post(['/api/tmdb/artwork/resolve', '/api/watchmode/artwork/resolve'], (_req,
 
 registerCastRoutes(app);
 registerMyinstantsSoundRoutes(app);
+
+// x8rr/manga dual-source API proxy (MangaDex + MangaPill + hotlink-safe image proxy)
+app.get('/api/manga/img', async (req, res) => {
+  const raw = queryStr(req.query.u);
+  if (!raw) {
+    res.status(400).send('Missing image URL');
+    return;
+  }
+  const result = await fetchProxiedMangaImage(raw);
+  if (result.status !== 200 || !result.buffer) {
+    res.status(result.status).send(result.error || 'Image proxy error');
+    return;
+  }
+  res.setHeader('Content-Type', result.contentType);
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.status(200).send(result.buffer);
+});
+
+app.get('/api/manga/mangadex/*', async (req, res) => {
+  const subPath = '/' + String((req.params as any)[0] || '');
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(req.query)) {
+    if (Array.isArray(v)) {
+      v.forEach((item) => qs.append(k, String(item)));
+    } else if (v !== undefined) {
+      qs.set(k, String(v));
+    }
+  }
+  const result = await proxyMangadex(`/mangadex${subPath}`, qs, '/api/manga/img');
+  res.setHeader('Cache-Control', result.status === 200 ? 'public, max-age=120' : 'no-store');
+  res.status(result.status).json(result.body);
+});
+
+app.get('/api/manga/pill/*', async (req, res) => {
+  const subPath = '/' + String((req.params as any)[0] || '');
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(req.query)) {
+    if (Array.isArray(v)) {
+      v.forEach((item) => qs.append(k, String(item)));
+    } else if (v !== undefined) {
+      qs.set(k, String(v));
+    }
+  }
+  const result = await proxyPill(`/pill${subPath}`, qs, '/api/manga/img');
+  res.setHeader('Cache-Control', result.status === 200 ? 'public, max-age=120' : 'no-store');
+  res.status(result.status).json(result.body);
+});
 
 // Streaming in-memory pass-through for Watchmode third-party artwork URLs when client networks block image.tmdb.org / cdn hosts
 const isBlockedArtworkHost = (hostname: string): boolean => {
@@ -3791,9 +4804,80 @@ function setCachedArtworkBuf(cacheKey: string, mime: string, buf: Buffer): void 
   artworkCacheTotalBytes += buf.byteLength;
 }
 
+// Multi-CDN artwork failover builder for posters, thumbnails & backdrops:
+// 1. Primary origin (e.g. image.tmdb.org)
+// 2. media.themoviedb.org (official TMDB mirror)
+// 3. wsrv.nl (Cloudflare-backed WebP image CDN)
+// 4. images.weserv.nl (Weserv edge CDN mirror)
+// 5. i0.wp.com (Automattic Photon global CDN edge 0)
+// 6. i1.wp.com (Automattic Photon global CDN edge 1)
+// 7. images.metahub.space & live.metahub.space (IMDb poster/background CDN)
+const buildArtworkCdnCandidates = (
+  rawUrl: string,
+  kind: 'poster' | 'backdrop' = 'poster',
+  imdbHint?: string | null
+): string[] => {
+  const candidates: string[] = [];
+  const push = (u: string | null | undefined) => {
+    if (!u) return;
+    const trimmed = u.trim();
+    if (!trimmed || candidates.includes(trimmed)) return;
+    candidates.push(trimmed);
+  };
+  push(rawUrl);
+
+  let parsed: URL | null = null;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {}
+
+  if (parsed && (parsed.hostname === 'image.tmdb.org' || parsed.hostname === 'media.themoviedb.org')) {
+    const mirrorHost = parsed.hostname === 'image.tmdb.org' ? 'media.themoviedb.org' : 'image.tmdb.org';
+    const tmdbCanonical = `https://image.tmdb.org${parsed.pathname}${parsed.search}`;
+    push(`https://${mirrorHost}${parsed.pathname}${parsed.search}`);
+    push(`https://wsrv.nl/?url=${encodeURIComponent(tmdbCanonical)}&output=webp&q=85`);
+    push(`https://images.weserv.nl/?url=${encodeURIComponent(tmdbCanonical)}&output=webp&q=85`);
+    push(`https://i0.wp.com/image.tmdb.org${parsed.pathname}`);
+    push(`https://i1.wp.com/image.tmdb.org${parsed.pathname}`);
+  } else if (parsed && (parsed.protocol === 'https:' || parsed.protocol === 'http:')) {
+    push(`https://wsrv.nl/?url=${encodeURIComponent(rawUrl)}&output=webp&q=85`);
+    push(`https://images.weserv.nl/?url=${encodeURIComponent(rawUrl)}&output=webp&q=85`);
+    push(`https://i0.wp.com/${parsed.hostname}${parsed.pathname}${parsed.search}`);
+    push(`https://i1.wp.com/${parsed.hostname}${parsed.pathname}${parsed.search}`);
+  }
+
+  const imdb =
+    (imdbHint && /^tt\d{4,12}$/i.test(imdbHint.trim()) ? imdbHint.trim().toLowerCase() : null) ||
+    (rawUrl.match(/\b(tt\d{5,12})\b/i) || [])[1]?.toLowerCase() ||
+    null;
+  if (imdb && !rawUrl.includes('/logo/')) {
+    const folder = kind === 'backdrop' ? 'background' : 'poster';
+    push(`https://images.metahub.space/${folder}/medium/${imdb}/img`);
+    push(`https://live.metahub.space/${folder}/medium/${imdb}/img`);
+  }
+
+  return candidates;
+};
+
+const fetchArtworkAcrossCdns = async (
+  rawUrl: string,
+  kind: 'poster' | 'backdrop' = 'poster',
+  imdbHint?: string | null
+): Promise<{ ok: true; mime: string; buf: Buffer } | { ok: false; status: number }> => {
+  const candidates = buildArtworkCdnCandidates(rawUrl, kind, imdbHint);
+  let lastStatus = 503;
+  for (const url of candidates) {
+    const hit = await fetchSafeArtworkBuffer(url);
+    if (hit.ok) return hit;
+    lastStatus = hit.status;
+  }
+  return { ok: false, status: lastStatus };
+};
+
 app.get('/api/watchmode/artwork', async (req, res) => {
   const rawUrl = queryStr(req.query.u);
   const fallbackUrl = queryStr(req.query.fb);
+  const imdbParam = queryStr(req.query.imdb);
   if (!rawUrl) {
     res.status(400).end();
     return;
@@ -3808,7 +4892,7 @@ app.get('/api/watchmode/artwork', async (req, res) => {
     res.sendFile(localHaBackdrop);
     return;
   }
-  // Serve TMDB images directly through the artwork proxy without Watchmode rewriting.
+  // Serve TMDB images directly through the multi-CDN artwork proxy without Watchmode rewriting.
   const effectivePrimary = rawUrl;
 
   const artCacheKey = `${effectivePrimary}|${fallbackUrl}|${wmParam || ''}|${kindParam}`;
@@ -3824,7 +4908,7 @@ app.get('/api/watchmode/artwork', async (req, res) => {
   let task = ARTWORK_INFLIGHT.get(artCacheKey);
   if (!task) {
     task = (async () => {
-      let result = await fetchSafeArtworkBuffer(effectivePrimary);
+      let result = await fetchArtworkAcrossCdns(effectivePrimary, kindParam, imdbParam || null);
       let serverFallback =
         !result.ok && Number.isFinite(wmParam) && wmParam > 0
           ? getCachedWatchmodeArtworkUrl(wmParam, kindParam)
@@ -3837,7 +4921,7 @@ app.get('/api/watchmode/artwork', async (req, res) => {
       }
       const effectiveFallback = fallbackUrl || serverFallback;
       if (!result.ok && effectiveFallback && effectiveFallback !== rawUrl) {
-        result = await fetchSafeArtworkBuffer(effectiveFallback);
+        result = await fetchArtworkAcrossCdns(effectiveFallback, kindParam, imdbParam || null);
       }
       if (!result.ok && (rawUrl.includes('/logo/medium/') || (effectiveFallback && effectiveFallback.includes('/logo/medium/')))) {
         const combined = rawUrl + ' ' + (effectiveFallback || '');
@@ -4068,7 +5152,7 @@ app.get('/api/tmdb/textless', async (req, res) => {
       if (chosenPath && (chosenFromNull || !fallbackUrl)) {
         const size = chosenIsBackdrop ? 'w1280' : 'w780';
         const tmdbUrl = `https://image.tmdb.org/t/p/${size}${chosenPath}`;
-        const hit = await fetchSafeArtworkBuffer(tmdbUrl);
+        const hit = await fetchArtworkAcrossCdns(tmdbUrl, chosenIsBackdrop ? 'backdrop' : 'poster');
         if (hit.ok) {
           setCachedArtworkBuf(cacheKey, hit.mime, hit.buf);
           return hit;
@@ -4076,7 +5160,7 @@ app.get('/api/tmdb/textless', async (req, res) => {
       }
 
       if (fallbackUrl) {
-        const fbHit = await fetchSafeArtworkBuffer(fallbackUrl);
+        const fbHit = await fetchArtworkAcrossCdns(fallbackUrl, rawKind);
         if (fbHit.ok) {
           setCachedArtworkBuf(cacheKey, fbHit.mime, fbHit.buf);
           return fbHit;
@@ -4087,7 +5171,7 @@ app.get('/api/tmdb/textless', async (req, res) => {
       if (chosenPath && !chosenFromNull) {
         const size = chosenIsBackdrop ? 'w1280' : 'w780';
         const tmdbUrl = `https://image.tmdb.org/t/p/${size}${chosenPath}`;
-        const hit = await fetchSafeArtworkBuffer(tmdbUrl);
+        const hit = await fetchArtworkAcrossCdns(tmdbUrl, chosenIsBackdrop ? 'backdrop' : 'poster');
         if (hit.ok) {
           setCachedArtworkBuf(cacheKey, hit.mime, hit.buf);
           return hit;

@@ -617,6 +617,7 @@ export interface WatchmodeTitleSummary {
   critic_score?: number | null;
   popularity?: number;
   content_rating?: string | null;
+  genre_ids?: number[];
   genres?: { id: number; name: string }[];
   runtime?: number;
   number_of_seasons?: number;
@@ -816,6 +817,7 @@ async function enrichTmdbCards(
         hasBackdrop: r?.hasBackdrop !== undefined ? Boolean(r.hasBackdrop) : Boolean(r?.backdrop_path),
         rawPoster: typeof r?.poster_path === 'string' ? r.poster_path : null,
         rawBackdrop: typeof r?.backdrop_path === 'string' ? r.backdrop_path : null,
+        genreIds: Array.isArray(r?.genre_ids) ? r.genre_ids.map(Number).filter(Number.isFinite) : undefined,
       };
     })
     .filter((item) => item.tmdbId > 0 && isAuthenticCinemaEntry(item, allowSearchRelaxed));
@@ -874,6 +876,7 @@ async function enrichTmdbCards(
       vote_average: item.voteAverage,
       vote_count: item.voteCount,
       popularity: item.popularity,
+      genre_ids: item.genreIds,
       critic_score: null,
       content_rating: null,
     };
@@ -1046,8 +1049,9 @@ export async function listWatchmodeTitles(params: {
   const page = Math.max(1, Math.min(500, Number(params.page) || 1));
   const limit = Math.max(1, Math.min(100, Number(params.limit) || 24));
   const rawType = String(params.types || 'all').toLowerCase();
-  const isMovieOnly = rawType.includes('movie') && !rawType.includes('tv') && !rawType.includes('all');
-  const isTvOnly = (rawType === 'tv' || rawType.includes('tv_series')) && !rawType.includes('movie') && !rawType.includes('all');
+  const isAnimeOnly = rawType === 'anime';
+  const isMovieOnly = !isAnimeOnly && rawType.includes('movie') && !rawType.includes('tv') && !rawType.includes('all');
+  const isTvOnly = !isAnimeOnly && (rawType === 'tv' || rawType.includes('tv_series')) && !rawType.includes('movie') && !rawType.includes('all');
   const sortTopRated = params.sortBy === 'relevance_desc' || params.sortBy === 'vote_average_desc';
 
   const watchProvider = mapWatchmodeSourceParamToTmdb(params.sourceIds);
@@ -1057,7 +1061,59 @@ export async function listWatchmodeTitles(params: {
   let totalPages = 1;
   let totalResults = 0;
 
-  if (!params.genres && !watchProvider && !sortTopRated && !isMovieOnly && !isTvOnly) {
+  if (isAnimeOnly) {
+    const mergeAnimeGenre = (base?: string): string => {
+      if (!base) return '16';
+      const parts = base.split(',').map((s) => s.trim()).filter(Boolean);
+      return parts.includes('16') ? parts.join(',') : `16,${parts.join(',')}`;
+    };
+    const movieGenres = mergeAnimeGenre(mapWatchmodeGenreParamToTmdb(params.genres, 'movie'));
+    const tvGenres = mergeAnimeGenre(mapWatchmodeGenreParamToTmdb(params.genres, 'tv'));
+    const [tvData, mData] = await Promise.all([
+      tmdbFetch<{ results?: any[]; total_pages?: number; total_results?: number }>(
+        '/discover/tv',
+        {
+          page,
+          sort_by: sortTopRated ? 'vote_average.desc' : 'popularity.desc',
+          'vote_count.gte': sortTopRated ? 180 : 40,
+          with_genres: tvGenres,
+          with_original_language: 'ja',
+          with_watch_providers: watchProvider,
+          watch_region: watchProvider ? region : undefined,
+          include_adult: 'false',
+        },
+        TTL.LIST
+      ).catch(() => null),
+      tmdbFetch<{ results?: any[]; total_pages?: number; total_results?: number }>(
+        '/discover/movie',
+        {
+          page,
+          sort_by: sortTopRated ? 'vote_average.desc' : 'popularity.desc',
+          'vote_count.gte': sortTopRated ? 220 : 60,
+          with_genres: movieGenres,
+          with_original_language: 'ja',
+          with_watch_providers: watchProvider,
+          watch_region: watchProvider ? region : undefined,
+          include_adult: 'false',
+        },
+        TTL.LIST
+      ).catch(() => null),
+    ]);
+    const tRows = (Array.isArray(tvData?.results) ? tvData!.results : []).map((r) => ({ ...r, media_type: 'tv' }));
+    const mRows = (Array.isArray(mData?.results) ? mData!.results : []).map((r) => ({ ...r, media_type: 'movie' }));
+    const maxLen = Math.max(tRows.length, mRows.length);
+    for (let i = 0; i < maxLen; i++) {
+      if (tRows[i]) rawPool.push(tRows[i]);
+      if (mRows[i]) rawPool.push(mRows[i]);
+    }
+    rawPool.sort((a, b) =>
+      sortTopRated
+        ? (b.vote_average || 0) - (a.vote_average || 0)
+        : (b.popularity || 0) - (a.popularity || 0)
+    );
+    totalPages = Math.max(Number(tvData?.total_pages || 1), Number(mData?.total_pages || 1));
+    totalResults = Number(tvData?.total_results || 0) + Number(mData?.total_results || 0);
+  } else if (!params.genres && !watchProvider && !sortTopRated && !isMovieOnly && !isTvOnly) {
     // Default "For you" feed -> TMDB Trending All Week
     const data = await tmdbFetch<{ results?: any[]; total_pages?: number; total_results?: number }>(
       '/trending/all/week',
@@ -1172,6 +1228,27 @@ export async function getWatchmodeReleases(params: {
 }): Promise<{ releases: WatchmodeTitleSummary[] }> {
   const limit = Math.max(1, Math.min(60, Number(params.limit) || 24));
   const rawType = String(params.types || 'all').toLowerCase();
+  if (rawType === 'anime') {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const [mRes, tvRes] = await Promise.all([
+      tmdbFetch<{ results?: any[] }>(
+        '/discover/movie',
+        { page: 1, with_genres: '16', with_original_language: 'ja', sort_by: 'primary_release_date.desc', 'primary_release_date.lte': todayIso, 'vote_count.gte': 15 },
+        TTL.RELEASES
+      ).catch(() => null),
+      tmdbFetch<{ results?: any[] }>(
+        '/discover/tv',
+        { page: 1, with_genres: '16', with_original_language: 'ja', sort_by: 'first_air_date.desc', 'first_air_date.lte': todayIso, 'vote_count.gte': 15 },
+        TTL.RELEASES
+      ).catch(() => null),
+    ]);
+    const pool = [
+      ...(Array.isArray(mRes?.results) ? mRes!.results.map((r) => ({ ...r, media_type: 'movie' })) : []),
+      ...(Array.isArray(tvRes?.results) ? tvRes!.results.map((r) => ({ ...r, media_type: 'tv' })) : []),
+    ].sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
+    const releases = (await enrichTmdbCards(pool.slice(0, limit + 6), undefined, 24)).slice(0, limit);
+    return { releases };
+  }
   const [mRes, tvRes] = await Promise.all([
     rawType === 'tv'
       ? Promise.resolve(null)
@@ -1413,7 +1490,7 @@ function scorePartialTitleMatch(title: string, altTitle: string | undefined, que
 
 export async function searchWatchmodeTitles(params: {
   query: string;
-  type?: 'all' | 'movie' | 'movies' | 'tv' | '';
+  type?: 'all' | 'movie' | 'movies' | 'tv' | 'anime' | '';
   page?: number;
 }): Promise<{
   results: WatchmodeTitleSummary[];
@@ -1436,6 +1513,7 @@ export async function searchWatchmodeTitles(params: {
   const page = Math.max(1, Number(params.page) || 1);
   const pageSize = 24;
   const t = String(params.type || 'all').toLowerCase();
+  const isAnimeSearch = t === 'anime';
   const typeKind: 'all' | 'movie' | 'tv' =
     t === 'movie' || t === 'movies' ? 'movie' : t === 'tv' || t === 'series' ? 'tv' : 'all';
 
@@ -1706,6 +1784,10 @@ export async function searchWatchmodeTitles(params: {
 
   // Retain candidates matching the title OR matched via actor/director credits
   candidates = candidates.filter((card) => {
+    if (isAnimeSearch) {
+      const hasAnimation = Array.isArray(card.genre_ids) && card.genre_ids.includes(16);
+      if (!hasAnimation) return false;
+    }
     const tScore = scorePartialTitleMatch(card.title, card.original_title, searchStr);
     const key = `${card.media_type}:${card.tmdb_id || card.id}`;
     const pScore = personCreditScoreByKey.get(key) || 0;

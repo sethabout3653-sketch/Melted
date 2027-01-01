@@ -19,9 +19,16 @@ export const GenieTab: React.FC<GenieTabProps> = ({
   className = 'absolute inset-0 flex flex-col min-h-0 h-full w-full overflow-hidden',
 }) => {
   const ref = useGenieViewAnimation<HTMLDivElement>(appId);
+  const surface = (appId || 'default').toLowerCase().replace(/[^a-z0-9_-]/g, '');
   return (
-    <div ref={ref} data-genie-tab="true" className={className}>
+    <div
+      ref={ref}
+      data-genie-tab="true"
+      data-app-surface={surface}
+      className={className}
+    >
       {children}
     </div>
   );
 };
+

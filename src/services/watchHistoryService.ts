@@ -20,6 +20,8 @@ export interface WatchProgressItem {
   currentTime: number;
   duration: number;
   progress: number; // percentage 0 - 100
+  isUpNext?: boolean;
+  creditsStart?: number;
   updatedAt: number;
 }
 
@@ -92,7 +94,10 @@ function normalizeItem(raw: any): WatchProgressItem | null {
     ? String(raw.imdbId).toLowerCase()
     : extractedImdb;
   const logoPath = raw.logoPath ? String(raw.logoPath) : null;
-  const progress = Math.min(100, Math.max(0, Math.round((currentTime / duration) * 100)));
+  const isUpNext = mediaType === 'tv' && Boolean(raw.isUpNext);
+  const creditsStartRaw = Number(raw.creditsStart);
+  const creditsStart = Number.isFinite(creditsStartRaw) && creditsStartRaw > 60 ? Math.floor(creditsStartRaw) : undefined;
+  const progress = isUpNext ? 0 : Math.min(100, Math.max(0, Math.round((currentTime / duration) * 100)));
   return {
     id,
     tmdbId: String(baseTmdbId),
@@ -106,6 +111,8 @@ function normalizeItem(raw: any): WatchProgressItem | null {
     currentTime: Math.floor(currentTime),
     duration: Math.floor(duration),
     progress,
+    ...(isUpNext ? { isUpNext: true } : {}),
+    ...(creditsStart ? { creditsStart } : {}),
     updatedAt: Number(raw.updatedAt) || Date.now(),
   };
 }
@@ -297,9 +304,22 @@ function saveStore(items: WatchProgressItem[], removedIds = readRemovedIds(), im
 
 export const watchHistoryService = {
   getAll(): WatchProgressItem[] {
+    const seenImdb = new Set<string>();
     return [...getStore()]
-      .filter((item) => item.currentTime >= MIN_CONTINUE_WATCHING_SEC)
-      .sort((a, b) => b.updatedAt - a.updatedAt);
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .filter((item) => {
+        if (item.mediaType === 'movie' && item.progress >= 96 && item.duration - item.currentTime < 180) {
+          return false;
+        }
+        const visible = item.isUpNext === true || item.currentTime >= MIN_CONTINUE_WATCHING_SEC;
+        if (!visible) return false;
+        if (item.imdbId) {
+          const key = `${item.mediaType}:${item.imdbId}`;
+          if (seenImdb.has(key)) return false;
+          seenImdb.add(key);
+        }
+        return true;
+      });
   },
 
   getLatest(tmdbId: string | number, mediaType: 'movie' | 'tv'): WatchProgressItem | null {
@@ -369,7 +389,14 @@ export const watchHistoryService = {
     isTV: boolean,
     season = 1,
     episode = 1,
-    options?: { forceImmediate?: boolean; allowResetToZero?: boolean; isEnded?: boolean }
+    options?: {
+      forceImmediate?: boolean;
+      allowResetToZero?: boolean;
+      isEnded?: boolean;
+      creditsStart?: number | null;
+      creditsEnd?: number | null;
+      hasPostCredits?: boolean;
+    }
   ) {
     if (!media || !media.id) return;
     if (!duration || !isFinite(duration) || duration <= 0) return;
@@ -415,10 +442,30 @@ export const watchHistoryService = {
       } catch {}
     }
 
-    // Only auto-complete / remove when real playback finishes near the end of an actual movie/episode (> 3–5 min)
+    // Smart completion: triggers on playback end, real end-credits (unless a post-credits scene follows), or near-end progress
+    const creditsStart =
+      typeof options?.creditsStart === 'number' && Number.isFinite(options.creditsStart) && options.creditsStart > 60
+        ? options.creditsStart
+        : existingItem?.creditsStart;
+    const creditsEnd =
+      typeof options?.creditsEnd === 'number' && Number.isFinite(options.creditsEnd) && options.creditsEnd > 60
+        ? options.creditsEnd
+        : undefined;
+    const hasPostCredits = Boolean(
+      options?.hasPostCredits || (creditsEnd && duration > 60 && duration - creditsEnd >= 12)
+    );
+    const pastPostCreditsEnd = Boolean(
+      hasPostCredits && creditsEnd && duration > 180 && currentTime >= Math.max(creditsEnd + 5, duration - 12)
+    );
+    const hitRealCredits = Boolean(!hasPostCredits && creditsStart && duration > 180 && currentTime >= creditsStart + 5);
+    const hitNearEndWithoutPostCredits = Boolean(
+      !hasPostCredits && progress >= 95 && duration > 300 && duration - currentTime < 150
+    );
     if (
       (options?.isEnded && duration > 180) ||
-      (progress >= 98 && duration > 300 && duration - currentTime < 12)
+      pastPostCreditsEnd ||
+      hitRealCredits ||
+      hitNearEndWithoutPostCredits
     ) {
       if (mediaType === 'tv') {
         const removed = { ...readRemovedIds() };
@@ -442,6 +489,7 @@ export const watchHistoryService = {
           currentTime: 0,
           duration: Math.floor(duration),
           progress: 0,
+          isUpNext: true,
           updatedAt: Date.now(),
         };
         const nextItems = [newItem, ...currentItems.filter((i) => i.id !== id)];
@@ -506,6 +554,7 @@ export const watchHistoryService = {
       currentTime: Math.floor(currentTime),
       duration: Math.floor(duration),
       progress: Math.round(progress),
+      ...(creditsStart ? { creditsStart: Math.floor(creditsStart) } : {}),
       updatedAt: Date.now(),
     };
 

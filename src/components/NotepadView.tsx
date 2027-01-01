@@ -28,8 +28,10 @@ import { cn } from '../lib/utils';
 import {
   MagneticButton,
   StatefulButton,
+  TracingBeam,
   type ButtonActionState,
 } from './aceternity';
+import { ShimmeringText } from './animate-ui';
 
 interface NotepadViewProps {
   requestedFile?: { entryId: string; nonce: number } | null;
@@ -325,16 +327,19 @@ export const NotepadView: React.FC<NotepadViewProps> = React.memo(({ requestedFi
   const fontSizePx = Math.round((14 * zoom) / 100);
 
   return (
-    <div className="flex flex-col h-full w-full bg-[#fdfdfd] dark:bg-[#1e1f22] text-zinc-900 dark:text-zinc-100 select-none overflow-hidden">
-      {/* Windows 11 Notepad Document Tab Header */}
-      <div className="shrink-0 h-9 px-3 flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.07] bg-[#f3f3f3] dark:bg-[#202124]">
+    <TracingBeam accent="from-amber-400 via-sky-400 to-indigo-400" className="h-full">
+    <div className="flex flex-col h-full w-full bg-[#fdfcfa] dark:bg-[#1b1c1f] text-zinc-900 dark:text-zinc-100 select-none overflow-hidden">
+      {/* Editorial Paper Document Tab Header */}
+      <div className="shrink-0 h-9 px-3 flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.07] bg-[#f5f3ee] dark:bg-[#1e1f23]">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="inline-flex items-center gap-2 px-3 h-7 rounded-t-lg bg-[#fdfdfd] dark:bg-[#1e1f22] border border-b-0 border-black/[0.07] dark:border-white/[0.08] translate-y-[4px] max-w-[260px]">
-            <FileText className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-            <span className="text-[12px] font-medium truncate">{fileName}</span>
+          <div className="inline-flex items-center gap-2 px-3 h-7 rounded-t-lg bg-[#fdfcfa] dark:bg-[#1b1c1f] border border-b-0 border-black/[0.07] dark:border-white/[0.08] translate-y-[4px] max-w-[260px]">
+            <FileText className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span className="text-[12px] font-medium truncate">
+              <ShimmeringText text={fileName} duration={3.2} />
+            </span>
             {isDirty && (
               <span
-                className="w-2 h-2 rounded-full bg-zinc-700 dark:bg-zinc-200 shrink-0"
+                className="w-2 h-2 rounded-full bg-amber-500 shrink-0"
                 title="Unsaved changes"
               />
             )}
@@ -823,5 +828,6 @@ export const NotepadView: React.FC<NotepadViewProps> = React.memo(({ requestedFi
         )}
       </AnimatePresence>
     </div>
+    </TracingBeam>
   );
 });

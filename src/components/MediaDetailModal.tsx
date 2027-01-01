@@ -58,15 +58,18 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
     watchHistoryService.getLatest(detailedMedia.id, isTV ? 'tv' : 'movie') ||
     (detailedMedia.tmdb_id ? watchHistoryService.getLatest(detailedMedia.tmdb_id, isTV ? 'tv' : 'movie') : null) ||
     watchHistoryService.getLatest(media.id, isTV ? 'tv' : 'movie');
+  const isUpNextEpisode = Boolean(isTV && savedProgress?.isUpNext);
   const hasContinueProgress = Boolean(
     savedProgress &&
-      savedProgress.progress < 95 &&
-      (savedProgress.progress >= 1 || savedProgress.currentTime >= 15)
+      (isUpNextEpisode ||
+        (savedProgress.progress < 95 &&
+          (savedProgress.progress >= 1 || savedProgress.currentTime >= 15)))
   );
-  const continuePct = hasContinueProgress && savedProgress
+  const continuePct = hasContinueProgress && savedProgress && !isUpNextEpisode
     ? Math.min(99, Math.max(2, Math.round(savedProgress.progress || 2)))
     : 0;
   const continueRemainingLabel = (() => {
+    if (isUpNextEpisode) return 'Up next';
     if (!hasContinueProgress || !savedProgress || !savedProgress.duration || savedProgress.duration <= savedProgress.currentTime) {
       return '';
     }
@@ -367,7 +370,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                         <span>
                           {hasContinueProgress
                             ? isTV
-                              ? `Continue S${continueSeason} E${continueEpisode}`
+                              ? `${isUpNextEpisode ? 'Play next' : 'Continue'} S${continueSeason} E${continueEpisode}`
                               : 'Continue watching'
                             : isTV
                               ? `Play S${selectedSeason} E${selectedEpisode}`
@@ -493,7 +496,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                     <Play className="w-4 h-4 fill-current" />
                     {hasContinueProgress
                       ? isTV
-                        ? `Continue S${continueSeason} E${continueEpisode}`
+                        ? `${isUpNextEpisode ? 'Play next' : 'Continue'} S${continueSeason} E${continueEpisode}`
                         : 'Continue watching'
                       : isTV
                         ? `Play S${selectedSeason} E${selectedEpisode}`

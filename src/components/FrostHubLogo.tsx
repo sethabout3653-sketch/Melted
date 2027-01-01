@@ -1,5 +1,6 @@
 import React from 'react';
 import { motion } from 'motion/react';
+import { useSeasonalBrand } from '../utils/seasonalBrand';
 
 interface FrostedSnowflakeProps {
   className?: string;
@@ -10,14 +11,60 @@ const OUTER_ANGLES = [0, 60, 120, 180, 240, 300] as const;
 const INNER_ANGLES = [30, 90, 150, 210, 270, 330] as const;
 
 /**
- * Geometric 6-fold hexagonal crystal snowflake mark.
- * Uses pure currentColor strokes with exact 60° branch symmetry so it stays
- * crisp from 16px favicon scale up to 96px+ boot screens.
+ * Minimal geometric flame mark for the summer "Melted" brand.
+ * Uses pure currentColor strokes/opacity fill so it stays crisp from
+ * 16px icons up to 96px+ boot screens and matches Frosted's weight.
+ */
+export const MeltedFlame: React.FC<FrostedSnowflakeProps> = ({
+  className = 'w-6 h-6',
+  strokeWidthScale = 1,
+}) => {
+  const sw = (base: number) => Number((base * strokeWidthScale).toFixed(2));
+
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 64 64"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      {/* Outer flame silhouette */}
+      <path
+        d="M32 6C34.2 11.8 41.5 18.6 45.4 25.4C47.7 29.4 49 33.4 49 37.8C49 48.1 41.4 56 32 56C22.6 56 15 48.1 15 37.8C15 31.6 17.8 25.8 21.8 21.2C21.6 25.2 23.4 28.4 26.4 29.4C24.8 22.6 27 13.8 32 6Z"
+        strokeWidth={sw(3)}
+        fill="currentColor"
+        fillOpacity="0.14"
+      />
+      {/* Inner core tongue */}
+      <path
+        d="M32 29C34.8 33.2 39 37.6 39 42.5C39 47 35.9 50.5 32 50.5C28.1 50.5 25 47 25 42.5C25 37.6 29.2 33.2 32 29Z"
+        strokeWidth={sw(2.2)}
+        fill="currentColor"
+        fillOpacity="0.85"
+      />
+    </svg>
+  );
+};
+
+/**
+ * Seasonal brand mark:
+ * - Winter / rest of year ("Frosted"): Geometric 6-fold hexagonal crystal snowflake
+ * - Summer ("Melted"): Minimal geometric flame mark
+ * Uses pure currentColor strokes so it stays crisp from 16px favicon scale up to 96px+ boot screens.
  */
 export const FrostedSnowflake: React.FC<FrostedSnowflakeProps> = ({
   className = 'w-6 h-6',
   strokeWidthScale = 1,
 }) => {
+  const brand = useSeasonalBrand();
+  if (brand.isSummer) {
+    return <MeltedFlame className={className} strokeWidthScale={strokeWidthScale} />;
+  }
+
   const sw = (base: number) => Number((base * strokeWidthScale).toFixed(2));
 
   return (
@@ -79,6 +126,7 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
   className = '',
   onClick,
 }) => {
+  const brand = useSeasonalBrand();
   const sizeClasses = {
     sm: {
       text: 'text-[17px] font-semibold',
@@ -123,19 +171,27 @@ export const FrostHubLogo: React.FC<FrostHubLogoProps> = ({
       >
         <motion.span
           className="inline-flex shrink-0"
-          variants={{ rest: { rotate: 0 }, hover: { rotate: 90 } }}
+          variants={
+            brand.isSummer
+              ? { rest: { y: 0, scale: 1 }, hover: { y: -1, scale: 1.08 } }
+              : { rest: { rotate: 0 }, hover: { rotate: 90 } }
+          }
           transition={{ type: 'spring', stiffness: 220, damping: 18, mass: 0.6 }}
         >
           <FrostedSnowflake
             strokeWidthScale={1.08}
-            className={`shrink-0 text-slate-900 dark:text-white ${sizeClasses.icon}`}
+            className={`shrink-0 ${
+              brand.isSummer
+                ? 'text-orange-500 dark:text-amber-400'
+                : 'text-slate-900 dark:text-white'
+            } ${sizeClasses.icon}`}
           />
         </motion.span>
         <span
           className="frosthub-logo-text text-slate-900 dark:text-white tracking-[-0.025em] transition-colors font-semibold"
           style={{ fontFamily: 'var(--app-font-heading)' }}
         >
-          Frosted
+          {brand.name}
         </span>
       </div>
       {variant === 'community' && (

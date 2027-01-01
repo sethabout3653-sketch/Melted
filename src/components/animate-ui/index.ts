@@ -41,4 +41,10 @@ export {
 } from './interactive-controls';
 export { SmoothSection, type SmoothSectionProps } from './smooth-section';
 export { AnimateTooltip, type AnimateTooltipItemProps } from './tooltip';
-
+export { ShimmeringText, type ShimmeringTextProps } from './shimmering-text';
+export { Magnetic, type MagneticProps } from './magnetic';
+export { LiquidButton, type LiquidButtonProps } from './liquid-button';
+export { MorphingText, type MorphingTextProps } from './morphing-text';
+export { RollingText, type RollingTextProps } from './rolling-text';
+export { BubbleBackground, type BubbleBackgroundProps } from './bubble-background';
+export { TypingText, type TypingTextProps } from './typing-text';

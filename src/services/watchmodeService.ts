@@ -194,6 +194,78 @@ export const getTitleLogoUrl = (
   return null;
 };
 
+/**
+ * Verified multi-CDN mirrors for movie/TV posters, thumbnails & backdrops:
+ * 1. media.themoviedb.org (official TMDB CDN mirror)
+ * 2. wsrv.nl (global Cloudflare-backed WebP image CDN)
+ * 3. images.weserv.nl (Weserv edge CDN mirror)
+ * 4. i0.wp.com (Automattic Photon global CDN edge 0)
+ * 5. i1.wp.com (Automattic Photon global CDN edge 1)
+ * 6. images.metahub.space & live.metahub.space (IMDb poster/background CDN)
+ */
+export const ARTWORK_IMAGE_CDNS = [
+  'https://media.themoviedb.org',
+  'https://wsrv.nl',
+  'https://images.weserv.nl',
+  'https://i0.wp.com',
+  'https://i1.wp.com',
+  'https://images.metahub.space',
+  'https://live.metahub.space',
+] as const;
+
+export function getArtworkCdnUrls(
+  rawUrl: string | null | undefined,
+  opts?: { kind?: 'poster' | 'backdrop'; imdbId?: string | null }
+): string[] {
+  const s = String(rawUrl || '').trim();
+  if (!s || s.startsWith('/placeholder-')) return [];
+  let originUrl = s;
+  if (s.startsWith('/api/watchmode/artwork')) {
+    try {
+      const u = new URL(s, 'http://localhost').searchParams.get('u');
+      if (u && /^https?:\/\//i.test(u)) originUrl = u;
+    } catch {}
+  }
+  if (!/^https?:\/\//i.test(originUrl)) return [];
+
+  const urls: string[] = [];
+  const push = (u: string) => {
+    if (u && !urls.includes(u)) urls.push(u);
+  };
+
+  let parsed: URL | null = null;
+  try {
+    parsed = new URL(originUrl);
+  } catch {}
+
+  if (parsed && (parsed.hostname === 'image.tmdb.org' || parsed.hostname === 'media.themoviedb.org')) {
+    const mirrorHost = parsed.hostname === 'image.tmdb.org' ? 'media.themoviedb.org' : 'image.tmdb.org';
+    const canonical = `https://image.tmdb.org${parsed.pathname}${parsed.search}`;
+    push(`https://${mirrorHost}${parsed.pathname}${parsed.search}`);
+    push(`https://wsrv.nl/?url=${encodeURIComponent(canonical)}&output=webp&q=85`);
+    push(`https://images.weserv.nl/?url=${encodeURIComponent(canonical)}&output=webp&q=85`);
+    push(`https://i0.wp.com/image.tmdb.org${parsed.pathname}`);
+    push(`https://i1.wp.com/image.tmdb.org${parsed.pathname}`);
+  } else if (parsed) {
+    push(`https://wsrv.nl/?url=${encodeURIComponent(originUrl)}&output=webp&q=85`);
+    push(`https://images.weserv.nl/?url=${encodeURIComponent(originUrl)}&output=webp&q=85`);
+    push(`https://i0.wp.com/${parsed.hostname}${parsed.pathname}${parsed.search}`);
+    push(`https://i1.wp.com/${parsed.hostname}${parsed.pathname}${parsed.search}`);
+  }
+
+  const imdb =
+    (opts?.imdbId && /^tt\d{4,12}$/i.test(opts.imdbId.trim()) ? opts.imdbId.trim().toLowerCase() : null) ||
+    (originUrl.match(/\b(tt\d{5,12})\b/i) || [])[1]?.toLowerCase() ||
+    null;
+  if (imdb) {
+    const folder = opts?.kind === 'backdrop' ? 'background' : 'poster';
+    push(`https://images.metahub.space/${folder}/medium/${imdb}/img`);
+    push(`https://live.metahub.space/${folder}/medium/${imdb}/img`);
+  }
+
+  return urls;
+}
+
 export function handleWatchmodeImgError(
   e: { currentTarget: HTMLImageElement },
   rawUrl?: string | null
@@ -201,11 +273,24 @@ export function handleWatchmodeImgError(
   const img = e.currentTarget;
   if (!img) return;
   const candidate = String(rawUrl || img.dataset.wmRaw || img.getAttribute('src') || '').trim();
+  const isBackdrop =
+    img.dataset.wmKind === 'backdrop' ||
+    (img.clientWidth > 0 && img.clientHeight > 0 && img.clientWidth / img.clientHeight > 1.25);
+
   if (!img.dataset.wmProxyTried && /^https?:\/\//i.test(candidate)) {
     img.dataset.wmProxyTried = '1';
     img.src = `/api/watchmode/artwork?u=${encodeURIComponent(candidate)}`;
     return;
   }
+
+  const cdnList = getArtworkCdnUrls(candidate, { kind: isBackdrop ? 'backdrop' : 'poster' });
+  const nextIdx = Number(img.dataset.wmCdnIdx || '0');
+  if (nextIdx < cdnList.length) {
+    img.dataset.wmCdnIdx = String(nextIdx + 1);
+    img.src = cdnList[nextIdx];
+    return;
+  }
+
   if (!img.getAttribute('src')?.includes('placeholder-poster')) {
     img.src = FALLBACK_POSTER_URL;
   }
@@ -529,7 +614,7 @@ function resolveMediaTypeHint(id: string | number, fallback?: 'movie' | 'tv'): '
 }
 
 function buildListKey(
-  tab: 'all' | 'movies' | 'tv' | 'top_rated',
+  tab: 'all' | 'movies' | 'tv' | 'anime' | 'top_rated',
   genreId: number | string | null,
   providerId: string | null,
   page = 1
@@ -773,7 +858,7 @@ export const watchmodeService = {
   },
 
   getInstantFeedSnapshot: (
-    tab: 'all' | 'movies' | 'tv' | 'top_rated',
+    tab: 'all' | 'movies' | 'tv' | 'anime' | 'top_rated',
     genreId: number | string | null,
     query: string,
     providerId: string | null = null
@@ -790,7 +875,7 @@ export const watchmodeService = {
 
   searchCachedTitles: (
     query: string,
-    tab: 'all' | 'movies' | 'tv' | 'top_rated' = 'all'
+    tab: 'all' | 'movies' | 'tv' | 'anime' | 'top_rated' = 'all'
   ): WatchmodeMedia[] => {
     const { clean, titleQuery, targetYear } = parseClientSearchQuery(query);
     if (!clean) return [];
@@ -798,6 +883,7 @@ export const watchmodeService = {
     const pool = collectAllCachedClientMedia().filter((item) => {
       if (tab === 'movies') return item.media_type === 'movie' || (!item.first_air_date && Boolean(item.title));
       if (tab === 'tv') return item.media_type === 'tv' || Boolean(item.first_air_date && !item.title);
+      if (tab === 'anime') return Array.isArray(item.genre_ids) && item.genre_ids.includes(16);
       return true;
     });
     const JUNK_RE =
@@ -872,11 +958,12 @@ export const watchmodeService = {
   },
 
   getPopularSearchCandidates: (
-    tab: 'all' | 'movies' | 'tv' | 'top_rated' = 'all'
+    tab: 'all' | 'movies' | 'tv' | 'anime' | 'top_rated' = 'all'
   ): WatchmodeMedia[] => {
     const pool = collectAllCachedClientMedia().filter((item) => {
       if (tab === 'movies') return item.media_type === 'movie';
       if (tab === 'tv') return item.media_type === 'tv';
+      if (tab === 'anime') return Array.isArray(item.genre_ids) && item.genre_ids.includes(16);
       return true;
     });
     pool.sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
@@ -899,7 +986,7 @@ export const watchmodeService = {
 
   prefetchProvider: (
     providerId: string,
-    tab: 'all' | 'movies' | 'tv' | 'top_rated' = 'all',
+    tab: 'all' | 'movies' | 'tv' | 'anime' | 'top_rated' = 'all',
     genreId: number | string | null = null
   ) => {
     const key = buildListKey(tab, genreId, providerId, 1);
@@ -908,6 +995,8 @@ export const watchmodeService = {
       void watchmodeService
         .discoverByProviderAll(providerId, 1, genreId, tab === 'top_rated' ? 'relevance_desc' : 'popularity_desc')
         .catch(() => {});
+    } else if (tab === 'anime') {
+      void watchmodeService.discoverByProvider(providerId, 'anime', 1, genreId).catch(() => {});
     } else {
       void watchmodeService.discoverByProvider(providerId, tab === 'tv' ? 'tv' : 'movie', 1, genreId).catch(() => {});
     }
@@ -919,6 +1008,7 @@ export const watchmodeService = {
     const run = async () => {
       try { await watchmodeService.getPopularMovies(1); } catch {}
       try { await watchmodeService.getPopularTV(1); } catch {}
+      try { await watchmodeService.getPopularAnime(1); } catch {}
       try { await watchmodeService.getTopRatedMovies(1); } catch {}
     };
     window.setTimeout(() => {
@@ -931,7 +1021,7 @@ export const watchmodeService = {
   },
 
   getCatalogMeta: (
-    tab: 'all' | 'movies' | 'tv' | 'top_rated',
+    tab: 'all' | 'movies' | 'tv' | 'anime' | 'top_rated',
     genreId: number | string | null = null,
     providerId: string | null = null,
     page = 1
@@ -992,6 +1082,21 @@ export const watchmodeService = {
     return items;
   },
 
+  getPopularAnime: async (page = 1): Promise<WatchmodeMedia[]> => {
+    const key = buildListKey('anime', null, null, page);
+    const hit = getCatalogEntry(key);
+    if (hit?.fresh) return hit.items;
+
+    const limit = getCatalogPageLimit();
+    const data = await apiGet<{ titles: WatchmodeMedia[]; page: number; total_pages: number; total_results?: number }>(
+      `/api/tmdb/list?types=anime&sort_by=popularity_desc&page=${page}&limit=${limit}`
+    );
+    const items = Array.isArray(data.titles) ? applyCachedArtwork(data.titles) : [];
+    const hasMore = (data.page || page) < (data.total_pages || 1);
+    saveCatalogEntry(key, items, hasMore, data.total_results);
+    return items;
+  },
+
   getTopRatedMovies: async (page = 1): Promise<WatchmodeMedia[]> => {
     const key = buildListKey('top_rated', null, null, page);
     const hit = getCatalogEntry(key);
@@ -1007,7 +1112,7 @@ export const watchmodeService = {
     return items;
   },
 
-  getReleases: async (types: 'all' | 'movie' | 'tv' = 'all', sourceIds?: string, limit = 48): Promise<WatchmodeMedia[]> => {
+  getReleases: async (types: 'all' | 'movie' | 'tv' | 'anime' = 'all', sourceIds?: string, limit = 48): Promise<WatchmodeMedia[]> => {
     const qs = new URLSearchParams({ types, limit: String(limit) });
     if (sourceIds) qs.set('source_ids', sourceIds);
     const data = await apiGet<{ releases: WatchmodeMedia[] }>(`/api/tmdb/releases?${qs.toString()}`);
@@ -1018,10 +1123,10 @@ export const watchmodeService = {
 
   discoverByGenre: async (
     genreId: number | string,
-    mediaType: 'movie' | 'tv' | 'all' = 'movie',
+    mediaType: 'movie' | 'tv' | 'all' | 'anime' = 'movie',
     page = 1
   ): Promise<WatchmodeMedia[]> => {
-    const tab = mediaType === 'tv' ? 'tv' : mediaType === 'all' ? 'all' : 'movies';
+    const tab = mediaType === 'tv' ? 'tv' : mediaType === 'anime' ? 'anime' : mediaType === 'all' ? 'all' : 'movies';
     const key = buildListKey(tab, genreId, null, page);
     const hit = getCatalogEntry(key);
     if (hit?.fresh) return hit.items;
@@ -1038,12 +1143,12 @@ export const watchmodeService = {
 
   discoverByProvider: async (
     providerId: string | number,
-    mediaType: 'movie' | 'tv' = 'movie',
+    mediaType: 'movie' | 'tv' | 'anime' = 'movie',
     page = 1,
     genreId: number | string | null = null,
     sortBy: 'popularity_desc' | 'relevance_desc' = 'popularity_desc'
   ): Promise<WatchmodeMedia[]> => {
-    const tab = mediaType === 'tv' ? 'tv' : 'movies';
+    const tab = mediaType === 'tv' ? 'tv' : mediaType === 'anime' ? 'anime' : 'movies';
     const provStr = String(providerId);
     const key = buildListKey(sortBy === 'relevance_desc' && mediaType === 'movie' ? 'top_rated' : tab, genreId, provStr, page);
     const hit = getCatalogEntry(key);
@@ -1098,7 +1203,7 @@ export const watchmodeService = {
     return items;
   },
 
-  searchMulti: async (query: string, page = 1, tab: 'all' | 'movies' | 'tv' = 'all'): Promise<WatchmodeMedia[]> => {
+  searchMulti: async (query: string, page = 1, tab: 'all' | 'movies' | 'tv' | 'anime' = 'all'): Promise<WatchmodeMedia[]> => {
     const res = await watchmodeService.searchMultiPaginated(query, page, tab);
     return res.results;
   },
@@ -1106,12 +1211,12 @@ export const watchmodeService = {
   searchMultiPaginated: async (
     query: string,
     page = 1,
-    tab: 'all' | 'movies' | 'tv' = 'all'
+    tab: 'all' | 'movies' | 'tv' | 'anime' = 'all'
   ): Promise<{ results: WatchmodeMedia[]; hasMore: boolean; totalResults: number }> => {
     const clean = query.trim();
     if (!clean) return { results: [], hasMore: false, totalResults: 0 };
 
-    const typeParam = tab === 'movies' ? 'movie' : tab === 'tv' ? 'tv' : 'all';
+    const typeParam = tab === 'movies' ? 'movie' : tab === 'tv' ? 'tv' : tab === 'anime' ? 'anime' : 'all';
     const cacheKey = `${typeParam}:${page}:${clean.toLowerCase()}`;
     const hit = searchMemCache.get(cacheKey) || readSearchFromStorage(cacheKey);
     const qs = new URLSearchParams({ q: clean, type: typeParam, page: String(page) });

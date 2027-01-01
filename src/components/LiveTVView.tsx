@@ -6,7 +6,7 @@ import { NumberTicker } from './magicui/number-ticker';
 import { AnimatedShinyText } from './magicui/animated-shiny-text';
 import { GooeyInput } from './ui/gooey-input';
 import { PointerHighlight } from './aceternity';
-import { CountingNumber, AnimateTooltip } from './animate-ui';
+import { CountingNumber, AnimateTooltip, ShimmeringText } from './animate-ui';
 import {
   Tv,
   Search,
@@ -2021,7 +2021,7 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
               <div className="flex items-baseline justify-between gap-2 mb-3">
                 <h3 className="text-base font-semibold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
                   <PointerHighlight rectangleClassName="border-[var(--brand-blue)]/35 bg-[var(--brand-blue)]/8 rounded-md">
-                    <span>Channel guide</span>
+                    <ShimmeringText text="Channel guide" duration={2.9} />
                   </PointerHighlight>
                   <AnimateTooltip label="Streaming live right now" side="bottom">
                     <AnimatedShinyText className="text-[11px] font-medium">Live</AnimatedShinyText>

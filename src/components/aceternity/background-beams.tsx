@@ -38,10 +38,10 @@ export const BackgroundBeams: React.FC<BackgroundBeamsProps> = ({ className }) =
       >
         <defs>
           <linearGradient id="aceternity-beam-a" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="rgba(56,189,248,0)" />
-            <stop offset="45%" stopColor="rgba(56,189,248,0.45)" />
-            <stop offset="70%" stopColor="rgba(14,165,233,0.22)" />
-            <stop offset="100%" stopColor="rgba(14,165,233,0)" />
+            <stop offset="0%" stopColor="var(--brand-blue, #38bdf8)" stopOpacity="0" />
+            <stop offset="45%" stopColor="var(--brand-accent-tint, #7dd3fc)" stopOpacity="0.48" />
+            <stop offset="70%" stopColor="var(--brand-blue, #0ea5e9)" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="var(--brand-blue, #0ea5e9)" stopOpacity="0" />
           </linearGradient>
           <linearGradient id="aceternity-beam-b" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor="rgba(255,255,255,0)" />
