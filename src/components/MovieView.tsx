@@ -45,6 +45,7 @@ import { LiveTVView } from './LiveTVView';
 import { BlurFade } from './magicui';
 import { useGenieViewAnimation } from '../hooks/useGenieViewAnimation';
 import { MotionHighlight, RippleButton } from './animate-ui';
+import { PointerHighlight } from './aceternity';
 
 const IS_MOVIE_PERF_LITE =
   typeof document !== 'undefined' && document.documentElement.classList.contains('perf-lite');
@@ -1731,11 +1732,13 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                   <h2 className="text-[15px] sm:text-base font-extrabold tracking-tight text-white uppercase shrink-0">
+                    <PointerHighlight rectangleClassName="border-sky-400/35 bg-sky-400/10 rounded-md">
                     {activeTab === 'movies'
                       ? 'Top 10 Movies'
                       : activeTab === 'tv'
                         ? 'Top 10 TV Shows'
                         : 'Top 10'}
+                    </PointerHighlight>
                   </h2>
                   {activeTab === 'all' && (
                     <MotionHighlight

@@ -97,12 +97,14 @@ export const GameCard: React.FC<GameCardProps> = React.memo(({
 
   return (
     <motion.article
-      initial={{ opacity: 0, y: 8 }}
+      initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
+      whileHover={{ y: -3 }}
       transition={{
-        duration: 0.24,
+        duration: 0.26,
         delay: Math.min(index % 12, 10) * 0.022,
         ease: [0.22, 1, 0.36, 1],
+        y: { type: 'spring', stiffness: 420, damping: 28, mass: 0.55 },
       }}
       onClick={() => onPlay(game)}
       onContextMenu={(e) => {
@@ -119,7 +121,7 @@ export const GameCard: React.FC<GameCardProps> = React.memo(({
       <GlareCard
         maxTilt={5}
         glareOpacity={0.2}
-        className="w-full aspect-[16/10] rounded-lg bg-[var(--secondary)] border border-[var(--border)] group-hover:border-[var(--brand-blue)]/55 group-hover:shadow-[0_12px_26px_-12px_rgba(10,132,255,0.36)] group-active:scale-[0.985]"
+        className="w-full aspect-[16/10] rounded-lg bg-[var(--secondary)] border border-[var(--border)] group-hover:border-[var(--brand-blue)]/55 group-hover:shadow-[0_14px_30px_-12px_rgba(10,132,255,0.38)] group-active:scale-[0.985]"
       >
         {imageError || !currentCover ? (
           <div className="absolute inset-0 bg-[var(--secondary)] flex flex-col items-center justify-center p-3 text-center select-none">
@@ -155,7 +157,9 @@ export const GameCard: React.FC<GameCardProps> = React.memo(({
         {/* Favorite toggle with tactile spring bounce */}
         <motion.button
           type="button"
-          whileTap={{ scale: 0.8 }}
+          whileHover={{ scale: 1.08 }}
+          whileTap={{ scale: 0.78 }}
+          animate={isFavorite ? { scale: [1, 1.24, 0.94, 1] } : { scale: 1 }}
           transition={{ type: 'spring', stiffness: 520, damping: 22, mass: 0.45 }}
           onClick={(e) => {
             e.stopPropagation();
@@ -173,8 +177,8 @@ export const GameCard: React.FC<GameCardProps> = React.memo(({
         </motion.button>
 
         {/* Smooth hover play overlay with springy center pop */}
-        <div className="absolute inset-0 bg-black/28 opacity-0 group-hover:opacity-100 transition-opacity duration-180 ease-out flex items-center justify-center pointer-events-none">
-          <div className="w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg scale-75 group-hover:scale-100 transition-transform duration-200 ease-[cubic-bezier(0.22,1.4,0.36,1)]">
+        <div className="absolute inset-0 bg-black/28 opacity-0 group-hover:opacity-100 transition-opacity duration-200 ease-out flex items-center justify-center pointer-events-none">
+          <div className="w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg scale-75 group-hover:scale-100 transition-transform duration-220 ease-[cubic-bezier(0.22,1.4,0.36,1)]">
             <Play className="w-3.5 h-3.5 fill-current translate-x-0.5" />
           </div>
         </div>

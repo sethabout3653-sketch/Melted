@@ -23,6 +23,8 @@ import {
   type UserRank,
 } from '../services/moderationClient';
 import { frostInlineReveal, frostSectionSwap, snappySpring } from '../utils/animations';
+import { EncryptedText, GlowingEffect } from './aceternity';
+import { SmoothSection, RippleButton } from './animate-ui';
 
 interface RankStudioViewProps {
   isHeadAdmin: boolean;
@@ -310,15 +312,17 @@ export const RankStudioView: React.FC<RankStudioViewProps> = React.memo(({
     <div className="flex-1 flex flex-col min-h-0 h-full w-full overflow-y-auto">
       <div className="max-w-[1280px] w-full mx-auto px-4 sm:px-6 lg:px-10 py-8 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-20 space-y-8">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
+        <SmoothSection>
+        <div className="relative rounded-2xl border border-[var(--border)] bg-[var(--card)]/70 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 overflow-hidden">
+          <GlowingEffect spread={46} proximity={70} borderWidth={1.25} />
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="w-11 h-11 rounded-full bg-amber-500/12 text-amber-600 dark:text-amber-300 flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-xl bg-amber-500/12 text-amber-600 dark:text-amber-300 flex items-center justify-center shrink-0">
               <UserCog className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-2xl font-semibold tracking-tight text-zinc-950 dark:text-white">
-                  Ranks & Roles
+                  <EncryptedText text="Ranks & Roles" revealDelayMs={36} />
                 </h1>
                 <RankPill rank={isHeadAdmin ? 'head_admin' : isAdmin ? 'admin' : 'member'} />
               </div>
@@ -328,16 +332,18 @@ export const RankStudioView: React.FC<RankStudioViewProps> = React.memo(({
             </div>
           </div>
 
-          <button
+          <RippleButton
             type="button"
             disabled={busy}
             onClick={() => void handleSync()}
-            className="press inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-black/[0.045] hover:bg-black/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-xs font-medium text-zinc-700 dark:text-zinc-200 transition-colors cursor-pointer"
+            rippleColor="rgba(14, 165, 233, 0.28)"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-black/[0.045] hover:bg-black/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-xs font-medium text-zinc-700 dark:text-zinc-200 transition-colors cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
             <span>Sync</span>
-          </button>
+          </RippleButton>
         </div>
+        </SmoothSection>
 
         {/* Feedback */}
         <AnimatePresence initial={false}>

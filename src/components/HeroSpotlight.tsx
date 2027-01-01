@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, Play } from 'lucide-react';
 import { GameItem } from '../types/game';
 import { ShimmerButton } from './magicui/shimmer-button';
 import { BorderBeam } from './magicui/border-beam';
-import { BackgroundBeams, CardContainer, GlowingEffect } from './aceternity';
+import { BackgroundBeams, CardContainer, ContainerTextFlip, GlowingEffect } from './aceternity';
 
 interface HeroSpotlightProps {
   featuredGames: GameItem[];
@@ -16,12 +16,12 @@ const ROTATE_MS = 8500;
 const getGameCover = (game: GameItem) =>
   game.resolvedCover || game.fallbackCover || game.localCover || game.cover || undefined;
 
-function getSpotlightEyebrow(): string {
+function getSpotlightLabels(): string[] {
   const hour = new Date().getHours();
-  if (hour >= 5 && hour < 12) return 'Morning pick';
-  if (hour >= 12 && hour < 17) return 'Afternoon spotlight';
-  if (hour >= 17 && hour < 22) return 'Picked for tonight';
-  return 'Late-night pick';
+  if (hour >= 5 && hour < 12) return ['Morning pick', 'Worth a spin', 'Top pick'];
+  if (hour >= 12 && hour < 17) return ['Afternoon spotlight', 'Fresh find', 'Fan favorite'];
+  if (hour >= 17 && hour < 22) return ['Picked for tonight', 'Top pick', 'Crowd favorite'];
+  return ['Late-night pick', 'Chill pick', 'Hidden gem'];
 }
 
 /**
@@ -125,10 +125,14 @@ export const HeroSpotlight: React.FC<HeroSpotlightProps> = React.memo(({
                 transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                 className="space-y-1.5 max-w-xl will-change-transform"
               >
-                <p className="text-xs font-medium text-white/80">
-                  {getSpotlightEyebrow()}
-                  {activeGame.category ? ` · ${activeGame.category}` : ''}
-                  {activeGame.author ? ` · ${activeGame.author}` : ''}
+                <p className="text-xs font-medium text-white/85 flex items-center flex-wrap gap-1.5">
+                  <ContainerTextFlip
+                    words={getSpotlightLabels()}
+                    interval={3200}
+                    className="bg-white/12 border-white/20 text-white text-[11px] px-2 py-0.5 rounded-md"
+                  />
+                  {activeGame.category ? `· ${activeGame.category}` : ''}
+                  {activeGame.author ? `· ${activeGame.author}` : ''}
                 </p>
                 <h2 className="text-2xl sm:text-3xl lg:text-4xl font-semibold text-white tracking-tight leading-[1.1] [text-wrap:balance] line-clamp-2">
                   {activeGame.name}

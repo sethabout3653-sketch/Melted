@@ -5,6 +5,8 @@ import { frostIconSwap, frostInlineReveal, gentleSpring, popoverVariants, snappy
 import { NumberTicker } from './magicui/number-ticker';
 import { AnimatedShinyText } from './magicui/animated-shiny-text';
 import { GooeyInput } from './ui/gooey-input';
+import { PointerHighlight } from './aceternity';
+import { CountingNumber, AnimateTooltip } from './animate-ui';
 import {
   Tv,
   Search,
@@ -2018,11 +2020,15 @@ let inMemoryEpgCache: Record<string, ChannelNowNext> | null = null;
             <div className="px-4 pt-4 pb-3 border-b border-slate-200/70 dark:border-white/[0.08] shrink-0">
               <div className="flex items-baseline justify-between gap-2 mb-3">
                 <h3 className="text-base font-semibold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
-                  <span>Channel guide</span>
-                  <AnimatedShinyText className="text-[11px] font-medium">Live</AnimatedShinyText>
+                  <PointerHighlight rectangleClassName="border-[var(--brand-blue)]/35 bg-[var(--brand-blue)]/8 rounded-md">
+                    <span>Channel guide</span>
+                  </PointerHighlight>
+                  <AnimateTooltip label="Streaming live right now" side="bottom">
+                    <AnimatedShinyText className="text-[11px] font-medium">Live</AnimatedShinyText>
+                  </AnimateTooltip>
                 </h3>
                 <span className="text-xs text-slate-400 dark:text-slate-500 tabular-nums">
-                  <NumberTicker value={filteredChannels.length} /> channels
+                  <CountingNumber value={filteredChannels.length} /> channels
                 </span>
               </div>
               <div className="flex items-center gap-2">

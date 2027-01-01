@@ -48,8 +48,11 @@ export const LibrarySelector: React.FC<LibrarySelectorProps> = React.memo(({
 
   return (
     <div ref={containerRef} className="relative shrink-0">
-      <button
+      <motion.button
         type="button"
+        whileHover={{ scale: 1.02 }}
+        whileTap={{ scale: 0.96 }}
+        transition={popSpring}
         onClick={() => setIsOpen((prev) => !prev)}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
@@ -62,11 +65,11 @@ export const LibrarySelector: React.FC<LibrarySelectorProps> = React.memo(({
       >
         <span>{activeLabel}</span>
         <ChevronDown
-          className={`w-3.5 h-3.5 text-[var(--muted-foreground)] transition-transform duration-150 ${
+          className={`w-3.5 h-3.5 text-[var(--muted-foreground)] transition-transform duration-200 ease-out ${
             isOpen ? 'rotate-180 text-[var(--foreground)]' : ''
           }`}
         />
-      </button>
+      </motion.button>
 
       <AnimatePresence>
         {isOpen && (
@@ -80,14 +83,17 @@ export const LibrarySelector: React.FC<LibrarySelectorProps> = React.memo(({
             className="absolute right-0 top-full mt-1.5 w-56 rounded-xl border border-[var(--border)] bg-[var(--background)] shadow-lg z-[120] origin-top-right overflow-hidden"
           >
             <SpotlightCard className="p-1.5 rounded-xl border-0 shadow-none bg-transparent">
-            {LIBRARIES.map((lib) => {
+            {LIBRARIES.map((lib, idx) => {
               const isSelected = selectedLibrary === lib.id;
               return (
-                <button
+                <motion.button
                   key={lib.id}
                   type="button"
                   role="option"
                   aria-selected={isSelected}
+                  initial={{ opacity: 0, x: -6 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{ duration: 0.16, delay: idx * 0.03, ease: [0.22, 1, 0.36, 1] }}
                   onClick={() => {
                     onSelectLibrary(lib.id);
                     setIsOpen(false);
@@ -109,7 +115,7 @@ export const LibrarySelector: React.FC<LibrarySelectorProps> = React.memo(({
                       <Check className="w-3.5 h-3.5 text-[var(--brand-blue)] shrink-0" />
                     </motion.span>
                   )}
-                </button>
+                </motion.button>
               );
             })}
             </SpotlightCard>

@@ -39,4 +39,6 @@ export {
   PulseRingButton,
   type PulseRingButtonProps,
 } from './interactive-controls';
+export { SmoothSection, type SmoothSectionProps } from './smooth-section';
+export { AnimateTooltip, type AnimateTooltipItemProps } from './tooltip';
 

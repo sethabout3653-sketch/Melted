@@ -33,6 +33,8 @@ import {
   popoverVariants,
   frostSheetVariants,
   modalBackdropVariants,
+  frostIconSwap,
+  popSpring,
 } from '../utils/animations';
 import { Separator } from './ui/separator';
 import { Button } from './ui/button';
@@ -213,7 +215,9 @@ export const DesktopSidebar: React.FC<NavigationProps> = React.memo((props) => {
                 <motion.button
                   key={id}
                   type="button"
+                  whileHover={{ x: 2 }}
                   whileTap={{ scale: 0.98 }}
+                  transition={popSpring}
                   onClick={() => onTabChange(id)}
                   aria-current={isActive ? 'page' : undefined}
                   className={`relative w-full h-9 px-2.5 rounded-lg flex items-center gap-2.5 text-[13px] transition-colors duration-150 cursor-pointer text-left ${
@@ -231,8 +235,8 @@ export const DesktopSidebar: React.FC<NavigationProps> = React.memo((props) => {
                     />
                   )}
                   <motion.span
-                    animate={{ scale: isActive ? 1.06 : 1 }}
-                    transition={{ type: 'spring', stiffness: 480, damping: 24, mass: 0.45 }}
+                    animate={{ scale: isActive ? 1.08 : 1 }}
+                    transition={popSpring}
                     className="relative z-10 flex shrink-0 items-center justify-center"
                   >
                     <Icon
@@ -246,7 +250,7 @@ export const DesktopSidebar: React.FC<NavigationProps> = React.memo((props) => {
                   </span>
                   {id === 'chat' && onlineCount > 0 && (
                     <span className="relative z-10 inline-flex items-center gap-1.5 text-[11px] tabular-nums font-medium text-[var(--muted-foreground)]">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 frost-pulse-soft" aria-hidden="true" />
                       {onlineCount}
                     </span>
                   )}
@@ -267,26 +271,43 @@ export const DesktopSidebar: React.FC<NavigationProps> = React.memo((props) => {
           <div className="px-2.5 pb-1.5 text-[11px] font-medium text-[var(--muted-foreground)]">
             Yours
           </div>
-          <button
+          <motion.button
             type="button"
+            whileHover={{ x: 2 }}
+            whileTap={{ scale: 0.98 }}
+            transition={popSpring}
             onClick={onToggleTheme}
             className="w-full h-9 px-2.5 rounded-lg flex items-center gap-2.5 text-[13px] font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)]/70 transition-colors duration-100 cursor-pointer text-left"
           >
-            {theme === 'dark' ? (
-              <Sun className="w-4 h-4 shrink-0" />
-            ) : (
-              <Moon className="w-4 h-4 shrink-0" />
-            )}
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.span
+                key={theme}
+                variants={frostIconSwap}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className="inline-flex shrink-0"
+              >
+                {theme === 'dark' ? (
+                  <Sun className="w-4 h-4 shrink-0" />
+                ) : (
+                  <Moon className="w-4 h-4 shrink-0" />
+                )}
+              </motion.span>
+            </AnimatePresence>
             <span className="truncate">{theme === 'dark' ? 'Switch to light' : 'Switch to dark'}</span>
-          </button>
-          <button
+          </motion.button>
+          <motion.button
             type="button"
+            whileHover={{ x: 2 }}
+            whileTap={{ scale: 0.98 }}
+            transition={popSpring}
             onClick={onOpenStartupConfig}
-            className="w-full h-9 px-2.5 rounded-lg flex items-center gap-2.5 text-[13px] font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)]/70 transition-colors duration-100 cursor-pointer text-left"
+            className="group w-full h-9 px-2.5 rounded-lg flex items-center gap-2.5 text-[13px] font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)]/70 transition-colors duration-100 cursor-pointer text-left"
           >
-            <Settings className="w-4 h-4 shrink-0" />
+            <Settings className="w-4 h-4 shrink-0 transition-transform duration-300 ease-out group-hover:rotate-45" />
             <span className="truncate">Preferences</span>
-          </button>
+          </motion.button>
         </div>
       </div>
 

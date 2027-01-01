@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { gentleSpring, snappySpring, smoothEase } from '../utils/animations';
 import { BorderBeam } from './magicui/border-beam';
-import { SpotlightCard, WobbleCard } from './aceternity';
+import { ContainerTextFlip, GlowingEffect, SpotlightCard, WobbleCard } from './aceternity';
 import { GooeyTabs } from './animata';
 import { GooeyInput } from './ui/gooey-input';
 import {
@@ -2396,9 +2396,10 @@ export const MusicView: React.FC<MusicViewProps> = React.memo(({
               >
                 {spotlightTrack && (
                   <WobbleCard
-                    containerClassName="bg-zinc-900 text-white shadow-[0_24px_60px_-24px_rgba(0,0,0,0.65)]"
+                    containerClassName="relative bg-zinc-900 text-white shadow-[0_24px_60px_-24px_rgba(0,0,0,0.65)]"
                     className="p-5 @xl:p-8 @3xl:p-10 flex flex-col @2xl:flex-row items-center gap-5 @2xl:gap-7"
                   >
+                    <GlowingEffect spread={52} proximity={80} borderWidth={1.5} />
                     {spotlightTrack.cover && (typeof document === 'undefined' || !document.documentElement.classList.contains('perf-lite')) && (
                       <>
                         <img
@@ -2417,8 +2418,13 @@ export const MusicView: React.FC<MusicViewProps> = React.memo(({
                       rounded="rounded-2xl"
                     />
                     <div className="relative z-10 flex-1 w-full text-center @2xl:text-left space-y-2 min-w-0">
-                      <div className="text-xs font-medium text-white/65">
-                        Discover · Picked for you
+                      <div className="text-xs font-medium text-white/75 flex items-center justify-center @2xl:justify-start gap-1.5 flex-wrap">
+                        <span>Discover</span>
+                        <ContainerTextFlip
+                          words={['Picked for you', 'Fresh vibe', 'On repeat', 'Late night']}
+                          interval={3400}
+                          className="bg-white/12 border-white/20 text-white text-[11px] px-2 py-0.5 rounded-md"
+                        />
                       </div>
                       <h1 className="text-xl @xl:text-2xl @3xl:text-4xl font-semibold tracking-tight line-clamp-2 break-words [text-wrap:balance]">
                         {spotlightTrack.title}

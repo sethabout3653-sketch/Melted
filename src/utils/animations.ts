@@ -15,6 +15,19 @@ export const frostRefractionEase = [0.16, 1, 0.3, 1] as const;
 // Unified alias
 export const smoothEase = glacialEase;
 
+// App-wide default spring injected into <MotionConfig transition={...}>
+export const globalMotionTransition: Transition = {
+  type: 'spring',
+  stiffness: 380,
+  damping: 32,
+  mass: 0.72,
+  restDelta: 0.001,
+};
+
+// Shared tactile button feedback presets
+export const frostButtonHover = { scale: 1.02, y: -1 };
+export const frostButtonTap = { scale: 0.965 };
+
 // Lively yet zero-overshoot spring for sliding nav pills, bottom bar indicators, and active chips
 export const snappySpring: Transition = {
   type: 'spring',

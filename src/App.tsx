@@ -2430,7 +2430,7 @@ function MainPortalApp() {
 
   return (
       <AnimateUIProvider tempo={1}>
-      <MotionConfig reducedMotion="never">
+      <MotionConfig reducedMotion="never" transition={globalMotionTransition}>
       <FrostHubLoadingScreen
         holdBlackOnComplete={showWelcomeOnboarding}
         onComplete={() => setBootComplete(true)}

@@ -67,7 +67,7 @@ import {
 } from '../services/localAssistantEngine';
 import { gentleSpring, smoothEase } from '../utils/animations';
 import { CopyButton, CopyButtonIcon, Progress } from './animate-ui';
-import { FlipWords } from './aceternity';
+import { BackgroundBeams, FlipWords } from './aceternity';
 
 interface AssistantViewProps {
   onNavigateTab?: (tab: AppTab) => void;
@@ -780,9 +780,10 @@ export const AssistantView: React.FC<AssistantViewProps> = React.memo(({ onNavig
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.24, ease: smoothEase }}
-                className="min-h-[56vh] flex flex-col items-center justify-center text-center px-2"
+                className="relative overflow-hidden rounded-3xl min-h-[56vh] flex flex-col items-center justify-center text-center px-2"
               >
-                <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white [text-wrap:balance]">
+                <BackgroundBeams className="opacity-30" />
+                <h2 className="relative z-10 text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white [text-wrap:balance]">
                   {memory.userName ? `yo ${memory.userName}, what's up?` : `what's on your mind?`}
                 </h2>
                 <p className="mt-2.5 text-sm text-slate-500 dark:text-slate-400 max-w-md leading-relaxed">

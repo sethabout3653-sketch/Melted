@@ -44,3 +44,7 @@ export {
   type InfiniteMovingCardsProps,
   type InfiniteMovingCardItem,
 } from './infinite-moving-cards';
+export { ContainerTextFlip, type ContainerTextFlipProps } from './container-text-flip';
+export { EncryptedText, type EncryptedTextProps } from './encrypted-text';
+export { PointerHighlight, type PointerHighlightProps } from './pointer-highlight';
+

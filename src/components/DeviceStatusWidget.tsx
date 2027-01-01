@@ -280,8 +280,11 @@ export const DeviceStatusWidget: React.FC<{ placement?: 'bottom-right' | 'top-le
   return (
     <div ref={wrapRef} className="relative shrink-0">
       <AnimatedTooltip label={hasActiveTimer ? 'Check your timer' : 'Clock & quick timer'} placement={placement === 'top-left' ? 'top' : 'bottom'}>
-      <button
+      <motion.button
         type="button"
+        whileHover={{ scale: 1.03 }}
+        whileTap={{ scale: 0.96 }}
+        transition={snappySpring}
         onClick={() => {
           setOpen((v) => !v);
           if (timerDone && !open) setTimerDone(false);
@@ -333,7 +336,7 @@ export const DeviceStatusWidget: React.FC<{ placement?: 'bottom-right' | 'top-le
             </span>
           </span>
         )}
-      </button>
+      </motion.button>
       </AnimatedTooltip>
 
       <AnimatePresence>

@@ -52,6 +52,8 @@ import {
 import { ALL_PREROLLS, type PrerollConfig } from '../services/prerollService';
 import { RankPill, resolveRankFromState } from './RankStudioView';
 import { frostInlineReveal, frostSectionSwap, snappySpring } from '../utils/animations';
+import { EncryptedText, GlowingEffect } from './aceternity';
+import { SmoothSection, CountingNumber, RippleButton } from './animate-ui';
 
 type PanelTab = 'people' | 'broadcast' | 'controls';
 type LogCategory = 'ALL' | 'BANS' | 'KICKS' | 'MUTES' | 'TABS' | 'VOTES' | 'RANKS';
@@ -413,7 +415,9 @@ export const ModPanelView: React.FC<ModPanelViewProps> = React.memo(({
     <div className="flex-1 flex flex-col min-h-0 h-full w-full overflow-y-auto">
       <div className="max-w-[1280px] w-full mx-auto px-4 sm:px-6 lg:px-10 py-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-20 space-y-5">
         {/* Clean Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <SmoothSection>
+        <div className="relative rounded-2xl border border-[var(--border)] bg-[var(--card)]/70 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 overflow-hidden">
+          <GlowingEffect spread={46} proximity={70} borderWidth={1.25} />
           <div className="flex items-center gap-3 min-w-0">
             <div
               className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
@@ -427,18 +431,21 @@ export const ModPanelView: React.FC<ModPanelViewProps> = React.memo(({
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-                  {isHeadAdmin ? 'Head Admin Panel' : isAdmin ? 'Admin Panel' : 'Mod Panel'}
+                  <EncryptedText
+                    text={isHeadAdmin ? 'Head Admin Panel' : isAdmin ? 'Admin Panel' : 'Mod Panel'}
+                    revealDelayMs={34}
+                  />
                 </h1>
                 <RankPill rank={isHeadAdmin ? 'head_admin' : isAdmin ? 'admin' : 'moderator'} />
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                 @{currentUsername}
                 <span className="mx-1.5" aria-hidden="true">·</span>
-                {onlineUsers.length} online
+                <CountingNumber value={onlineUsers.length} /> online
                 {banMuteTotal > 0 && (
                   <>
                     <span className="mx-1.5" aria-hidden="true">·</span>
-                    {modState.bans.length} banned, {modState.mutes.length} muted
+                    <CountingNumber value={modState.bans.length} /> banned, <CountingNumber value={modState.mutes.length} /> muted
                   </>
                 )}
               </p>
@@ -447,26 +454,29 @@ export const ModPanelView: React.FC<ModPanelViewProps> = React.memo(({
 
           <div className="flex items-center gap-2 shrink-0">
             {(isAdmin || isHeadAdmin) && onOpenRanksTab && (
-              <button
+              <RippleButton
                 type="button"
                 onClick={onOpenRanksTab}
+                rippleColor="rgba(245, 158, 11, 0.28)"
                 className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <UserCog className="w-3.5 h-3.5" />
                 <span>Manage Ranks</span>
-              </button>
+              </RippleButton>
             )}
-            <button
+            <RippleButton
               type="button"
               disabled={busy}
               onClick={() => void run(onRefresh, 'Synced latest state.')}
-              className="press inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-black/[0.045] hover:bg-black/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-xs font-medium text-zinc-700 dark:text-zinc-200 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+              rippleColor="rgba(14, 165, 233, 0.28)"
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-black/[0.045] hover:bg-black/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-xs font-medium text-zinc-700 dark:text-zinc-200 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
               <span>Sync</span>
-            </button>
+            </RippleButton>
           </div>
         </div>
+        </SmoothSection>
 
         {/* Inline Feedback */}
         <AnimatePresence initial={false}>

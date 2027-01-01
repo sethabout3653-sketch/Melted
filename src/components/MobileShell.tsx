@@ -140,14 +140,16 @@ export const MobileShell: React.FC<MobileShellProps> = ({
             )}
           </button>
 
-          <button
+          <motion.button
             type="button"
+            whileTap={{ rotate: 40, scale: 0.9 }}
+            transition={snappySpring}
             onClick={onOpenSettings}
             aria-label="Settings"
             className="w-10 h-10 flex items-center justify-center rounded-full text-[var(--muted-foreground)] hover:text-[var(--foreground)] active:bg-black/[0.06] dark:active:bg-white/[0.08] transition-colors cursor-pointer touch-manipulation"
           >
             <Settings className="w-[19px] h-[19px]" />
-          </button>
+          </motion.button>
         </div>
       </header>
 
@@ -233,11 +235,23 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                       className="absolute inset-0 rounded-full bg-[var(--brand-blue)]/16 shadow-sm"
                     />
                   )}
-                  <Icon className="relative z-10 w-[18px] h-[18px]" />
+                  <motion.span
+                    animate={{ scale: active ? 1.12 : 1, y: active ? -1 : 0 }}
+                    transition={snappySpring}
+                    className="relative z-10 inline-flex items-center justify-center"
+                  >
+                    <Icon className="w-[18px] h-[18px]" />
+                  </motion.span>
                   {item.id === 'chat' && onlineCount > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 z-20 min-w-[16px] h-4 px-1 rounded-full bg-[var(--brand-blue)] text-white text-[9.5px] font-bold flex items-center justify-center tabular-nums">
+                    <motion.span
+                      key="mobile-online-badge"
+                      initial={{ scale: 0.6, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      transition={snappySpring}
+                      className="absolute -top-0.5 -right-0.5 z-20 min-w-[16px] h-4 px-1 rounded-full bg-[var(--brand-blue)] text-white text-[9.5px] font-bold flex items-center justify-center tabular-nums"
+                    >
                       {onlineCount > 99 ? '99+' : onlineCount}
-                    </span>
+                    </motion.span>
                   )}
                 </span>
                 <span className={`text-[10px] leading-tight truncate max-w-full px-1 ${active ? 'font-bold' : 'font-medium'}`}>
