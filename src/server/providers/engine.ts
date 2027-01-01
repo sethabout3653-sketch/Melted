@@ -903,7 +903,8 @@ function getActiveProviders(type: 'movie' | 'tv', requestedProvider?: string): P
       return rankA - rankB;
     });
 
-  const filter = (requestedProvider || '').trim().toLowerCase();
+  let filter = (requestedProvider || '').trim().toLowerCase();
+  if (filter === 'plus-zxc-vidstuckcc-orion') filter = 'zxcstream-orion';
   if (filter && filter !== 'auto' && filter !== 'all') {
     const exact = ordered.filter((p) => p.id.toLowerCase() === filter || p.name.toLowerCase() === filter);
     if (exact.length > 0) return exact;

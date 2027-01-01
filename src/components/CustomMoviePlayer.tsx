@@ -297,7 +297,8 @@ const FRIENDLY_SERVER_NAMES: Record<string, string> = {
   'vidstuck-ursa': 'VidStuck Ursa',
   'vidstuck-aquarius': 'VidStuck Aquarius',
   zxcstream: 'ZXCStream (VidStuck)',
-  'zxcstream-orion': 'ZXCStream Orion',
+  'zxcstream-orion': 'ZXCStream Orion (VidStuck.cc)',
+  'plus-zxc-vidstuckcc-orion': 'ZXCStream Orion (VidStuck.cc)',
   'zxcstream-atlas': 'ZXCStream Atlas',
   'zxcstream-daedalus': 'ZXCStream Daedalus',
   'vedge-direct': 'Vedge Direct (4K/HD)',
@@ -417,7 +418,8 @@ const DEFAULT_PRESET_SERVERS: Array<{ id: string; name: string }> = [
   { id: 'vidstuck-andromeda', name: 'VidStuck Andromeda' },
   { id: 'vidstuck-ursa', name: 'VidStuck Ursa' },
   { id: 'zxcstream', name: 'ZXCStream (VidStuck 4K)' },
-  { id: 'zxcstream-orion', name: 'ZXCStream Orion 4K' },
+  { id: 'zxcstream-orion', name: 'ZXCStream Orion (VidStuck.cc)' },
+  { id: 'plus-zxc-vidstuckcc-orion', name: 'ZXCStream Orion (VidStuck.cc)' },
   { id: 'zxcstream-atlas', name: 'ZXCStream Atlas' },
   { id: 'zxcstream-daedalus', name: 'ZXCStream Daedalus' },
   { id: 'vedge-direct', name: 'Vedge Direct (4K/HD)' },
@@ -3289,7 +3291,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         const base = isTV
           ? `/api/movie-server/stream/tv/${media.id}/${season}/${episode}`
           : `/api/movie-server/stream/movie/${media.id}`;
-        const r = await fetch(`${base}?provider=${encodeURIComponent(providerId)}&refresh=1`, { cache: 'no-store' });
+        const requestProvider =
+          providerId === 'plus-zxc-vidstuckcc-orion' ? 'zxcstream-orion' : providerId;
+        const r = await fetch(`${base}?provider=${encodeURIComponent(requestProvider)}&refresh=1`, { cache: 'no-store' });
         if (r.ok) {
           const data = (await r.json()) as { streams?: ResolvedMovieStream[] };
           const found = Array.isArray(data.streams) ? data.streams : [];
