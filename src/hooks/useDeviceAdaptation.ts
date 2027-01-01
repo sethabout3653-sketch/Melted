@@ -29,9 +29,12 @@ export function useDeviceAdaptation(): DeviceAdaptationInfo {
     }
 
     const ua = navigator.userAgent || '';
+    const platform = (navigator as any).userAgentData?.platform || navigator.platform || '';
     const isMobileOs = /Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
     const isDesktopOs =
-      /Windows NT|Macintosh|Mac OS X|CrOS|Linux x86_64|Linux i686/i.test(ua) && !isMobileOs;
+      (/Windows NT|Win32|Win64|Macintosh|Mac OS X|CrOS|Linux x86_64|Linux i686|X11|Win/i.test(ua) ||
+        /Windows|macOS|MacIntel|Chrome OS|Linux/i.test(platform)) &&
+      !isMobileOs;
     const hasFinePointer =
       typeof window.matchMedia === 'function' && window.matchMedia('(any-pointer: fine)').matches;
     const isCoarseOnly =
@@ -43,14 +46,12 @@ export function useDeviceAdaptation(): DeviceAdaptationInfo {
     const orientation = window.innerHeight > window.innerWidth ? 'portrait' : 'landscape';
 
     let deviceType: DeviceType = 'desktop';
-    if (!isDesktopOs && (width < 768 || ((isMobileOs || isCoarseOnly) && width < 1024))) {
-      deviceType = 'mobile';
-    } else if (!isDesktopOs && width >= 768 && width < 1024) {
-      deviceType = 'tablet';
-    } else if (isDesktopOs && width < 640) {
-      deviceType = 'tablet';
-    } else {
+    if (isDesktopOs || (hasFinePointer && !isMobileOs)) {
       deviceType = 'desktop';
+    } else if (width < 768 || ((isMobileOs || isCoarseOnly) && width < 1024)) {
+      deviceType = 'mobile';
+    } else if (width >= 768 && width < 1024) {
+      deviceType = 'tablet';
     }
 
     return {

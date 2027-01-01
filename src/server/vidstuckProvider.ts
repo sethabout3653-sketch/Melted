@@ -203,7 +203,7 @@ async function fetchVidstuckTechies(
       'User-Agent': SCRAPER_UA,
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(6000),
+    signal: AbortSignal.timeout(4500),
   }).catch(() => null);
 
   if (!resp || !resp.ok) return null;
@@ -274,7 +274,167 @@ function fetchVidstuckCaptions(
 
 const serverResultCache = new Map<string, { at: number; promise: Promise<MovieStream[]> }>();
 
-async function scrapeVidstuckSingleServer(
+function raceFirstStreams(tasks: Array<() => Promise<MovieStream[]>>): Promise<MovieStream[]> {
+  if (!tasks.length) return Promise.resolve([]);
+  return new Promise<MovieStream[]>((resolve) => {
+    let remaining = tasks.length;
+    let settled = false;
+    for (const run of tasks) {
+      Promise.resolve()
+        .then(run)
+        .then((res) => {
+          if (!settled && Array.isArray(res) && res.length > 0) {
+            settled = true;
+            resolve(res);
+            return;
+          }
+          remaining -= 1;
+          if (!settled && remaining === 0) resolve([]);
+        })
+        .catch(() => {
+          remaining -= 1;
+          if (!settled && remaining === 0) resolve([]);
+        });
+    }
+  });
+}
+
+async function fetchVidstuckOrigin(
+  base: string,
+  meta: VidstuckMeta,
+  serverPath: string,
+  providerId: string,
+  providerName: string,
+  type: 'movie' | 'tv',
+  s: number,
+  e: number,
+  captionsPromise: Promise<MovieCaption[]>
+): Promise<MovieStream[]> {
+  try {
+    const tech = await fetchVidstuckTechies(base, meta, serverPath, s, e);
+    if (!tech) return [];
+
+    const qs = new URLSearchParams({
+      a8f31c9e72d64b01252333b1: meta.tmdbId,
+      c8a35f7e23a3c6e73429223d531012: serverPath,
+      '2e445e19d234a332337b54812c610': meta.mediaType,
+      '7c4e91b2d8f53603ae1218f306': String(tech.ts),
+      e2a76d4c91b384d212c523b8406: tech.token,
+      '9f3b72d1c6e532923e4123c6583f20': meta.title,
+      b6d28f41a94704962b31012: meta.year,
+      a4d821e9f46c8154e7223012: meta.date,
+    });
+    qs.set('sessionId', tech.sessionId);
+    if (meta.mediaType === 'tv') {
+      qs.set('3e8a51d3cf4ef722393c41210', String(s));
+      qs.set('f1c74b92815a7293b640d12', String(e));
+      if (meta.latestDate) qs.set('d04341a6e9d334233512c728f410', meta.latestDate);
+    }
+    if (meta.imdbId) {
+      qs.set('6d2f9153a34d1f8223e3745c1210', meta.imdbId);
+    }
+
+    const referer =
+      meta.mediaType === 'tv' ? `${base}/tv/${meta.tmdbId}/${s}/${e}` : `${base}/movie/${meta.tmdbId}`;
+
+    const resp = await fastFetch(`${base}/backend/servers/${encodeURIComponent(serverPath)}?${qs.toString()}`, {
+      headers: {
+        'x-media-origin': 'streamgate\u00a0',
+        'x-player-source': 'videngine\u00a0',
+        Referer: referer,
+        Origin: base,
+        'User-Agent': SCRAPER_UA,
+      },
+      signal: AbortSignal.timeout(5500),
+    });
+    if (!resp.ok) return [];
+
+    const data: any = await resp.json().catch(() => null);
+    const links = Array.isArray(data?.links) ? data.links : [];
+    if (!links.length) return [];
+
+    const captions = await captionsPromise;
+    const out: MovieStream[] = [];
+    const seen = new Set<string>();
+
+    const decodedLinks = links
+      .map((item: any) => {
+        const rawDec = decryptVidstuckLink(item?.link || item?.url || '');
+        if (!rawDec) return null;
+        let resolved = rawDec.trim();
+        if (resolved.startsWith('/')) resolved = base + resolved;
+        return {
+          url: resolved,
+          rawType: String(item?.type || '').toLowerCase(),
+          resolution: Number(item?.resolution) || 0,
+        };
+      })
+      .filter((x: any): x is { url: string; rawType: string; resolution: number } =>
+        Boolean(x && isValidMediaUrl(x.url) && !isSuspectHscowCamUrl(x.url))
+      )
+      .sort((a: any, b: any) => b.resolution - a.resolution);
+
+    for (const item of decodedLinks) {
+      if (seen.has(item.url)) continue;
+      let resolvedUrl = item.url;
+      let resolvedType = item.rawType;
+      if (item.rawType === 'dash' || /\.mpd(\?|$)/i.test(item.url)) {
+        const mpdText = await fastFetch(item.url, {
+          headers: { Referer: referer, Origin: base, 'User-Agent': SCRAPER_UA },
+          signal: AbortSignal.timeout(3500),
+        })
+          .then((mr) => (mr.ok ? mr.text() : ''))
+          .catch(() => '');
+        const baseMp4 = mpdText.match(/<BaseURL>\s*(https?:\/\/[^<]+\.(?:mp4|m3u8)[^<]*)\s*<\/BaseURL>/i)?.[1];
+        if (!baseMp4) continue;
+        resolvedUrl = baseMp4.trim();
+        resolvedType = /\.m3u8/i.test(resolvedUrl) ? 'hls' : 'mp4';
+      }
+      seen.add(resolvedUrl);
+
+      const isMp4 = resolvedType === 'mp4' || /\.(mp4|mkv|webm)(\?|$)/i.test(resolvedUrl);
+      const quality =
+        item.resolution >= 2160
+          ? '4K (2160p)'
+          : item.resolution >= 1080
+            ? '1080p'
+            : item.resolution >= 720
+              ? '720p'
+              : item.resolution > 0
+                ? `${item.resolution}p`
+                : serverPath === 'milkyway'
+                  ? '1080p'
+                  : undefined;
+
+      let headers: Record<string, string | null> = { Referer: base + '/', Origin: base };
+      try {
+        if (/\.hakunaymatata\.com$/i.test(new URL(resolvedUrl).hostname)) {
+          headers = { 'User-Agent': 'okhttp/4.12.0', Referer: null, Origin: null };
+        }
+      } catch {}
+
+      out.push({
+        url: resolvedUrl,
+        type: isMp4 ? 'file' : 'hls',
+        ...(quality ? { quality } : {}),
+        provider: providerId,
+        providerName,
+        headers,
+        englishVerified: true,
+        ...(captions.length ? { captions } : {}),
+      });
+    }
+
+    if (out.length) {
+      console.info(`[vidstuck] ${providerId} (${serverPath}) resolved ${out.length} stream(s) via ${base}`);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function scrapeVidstuckSingleServerRaw(
   serverPath: string,
   providerId: string,
   providerName: string,
@@ -294,147 +454,55 @@ async function scrapeVidstuckSingleServer(
   const work = (async (): Promise<MovieStream[]> => {
     const meta = await resolveVidstuckMeta(type, tmdbId, season, episode);
     if (!meta) return [];
-
-    const isTV = meta.mediaType === 'tv';
     const s = Math.max(1, Number(season) || 1);
     const e = Math.max(1, Number(episode) || 1);
-
     const captionsPromise = fetchVidstuckCaptions(type, meta.tmdbId, s, e).catch(() => [] as MovieCaption[]);
-
-    for (const base of VIDSTUCK_ORIGINS) {
-      try {
-        const tech = await fetchVidstuckTechies(base, meta, serverPath, s, e);
-        if (!tech) continue;
-
-        const qs = new URLSearchParams({
-          a8f31c9e72d64b01252333b1: meta.tmdbId,
-          c8a35f7e23a3c6e73429223d531012: serverPath,
-          '2e445e19d234a332337b54812c610': meta.mediaType,
-          '7c4e91b2d8f53603ae1218f306': String(tech.ts),
-          e2a76d4c91b384d212c523b8406: tech.token,
-          '9f3b72d1c6e532923e4123c6583f20': meta.title,
-          b6d28f41a94704962b31012: meta.year,
-          a4d821e9f46c8154e7223012: meta.date,
-        });
-        qs.set('sessionId', tech.sessionId);
-        if (isTV) {
-          qs.set('3e8a51d3cf4ef722393c41210', String(s));
-          qs.set('f1c74b92815a7293b640d12', String(e));
-          if (meta.latestDate) qs.set('d04341a6e9d334233512c728f410', meta.latestDate);
-        }
-        if (meta.imdbId) {
-          qs.set('6d2f9153a34d1f8223e3745c1210', meta.imdbId);
-        }
-
-        const referer = isTV
-          ? `${base}/tv/${meta.tmdbId}/${s}/${e}`
-          : `${base}/movie/${meta.tmdbId}`;
-
-        const resp = await fastFetch(`${base}/backend/servers/${encodeURIComponent(serverPath)}?${qs.toString()}`, {
-          headers: {
-            'x-media-origin': 'streamgate\u00a0',
-            'x-player-source': 'videngine\u00a0',
-            Referer: referer,
-            Origin: base,
-            'User-Agent': SCRAPER_UA,
-          },
-          signal: AbortSignal.timeout(7500),
-        });
-        if (!resp.ok) continue;
-
-        const data: any = await resp.json().catch(() => null);
-        const links = Array.isArray(data?.links) ? data.links : [];
-        if (!links.length) continue;
-
-        const captions = await captionsPromise;
-        const out: MovieStream[] = [];
-        const seen = new Set<string>();
-
-        const decodedLinks = links
-          .map((item: any) => {
-            const rawDec = decryptVidstuckLink(item?.link || item?.url || '');
-            if (!rawDec) return null;
-            let resolved = rawDec.trim();
-            if (resolved.startsWith('/')) resolved = base + resolved;
-            return {
-              url: resolved,
-              rawType: String(item?.type || '').toLowerCase(),
-              resolution: Number(item?.resolution) || 0,
-            };
-          })
-          .filter((x: any): x is { url: string; rawType: string; resolution: number } =>
-            Boolean(x && isValidMediaUrl(x.url) && !isSuspectHscowCamUrl(x.url))
-          )
-          .sort((a: any, b: any) => b.resolution - a.resolution);
-
-        for (const item of decodedLinks) {
-          if (seen.has(item.url)) continue;
-          let resolvedUrl = item.url;
-          let resolvedType = item.rawType;
-          if (item.rawType === 'dash' || /\.mpd(\?|$)/i.test(item.url)) {
-            const mpdText = await fastFetch(item.url, {
-              headers: { Referer: referer, Origin: base, 'User-Agent': SCRAPER_UA },
-              signal: AbortSignal.timeout(4000),
-            }).then((mr) => (mr.ok ? mr.text() : '')).catch(() => '');
-            const baseMp4 = mpdText.match(/<BaseURL>\s*(https?:\/\/[^<]+\.(?:mp4|m3u8)[^<]*)\s*<\/BaseURL>/i)?.[1];
-            if (!baseMp4) continue;
-            resolvedUrl = baseMp4.trim();
-            resolvedType = /\.m3u8/i.test(resolvedUrl) ? 'hls' : 'mp4';
-          }
-          seen.add(resolvedUrl);
-
-          const isMp4 = resolvedType === 'mp4' || /\.(mp4|mkv|webm)(\?|$)/i.test(resolvedUrl);
-          const quality =
-            item.resolution >= 2160
-              ? '4K (2160p)'
-              : item.resolution >= 1080
-                ? '1080p'
-                : item.resolution >= 720
-                  ? '720p'
-                  : item.resolution > 0
-                    ? `${item.resolution}p`
-                    : serverPath === 'milkyway'
-                      ? '1080p'
-                      : undefined;
-
-          let headers: Record<string, string | null> = { Referer: base + '/', Origin: base };
-          try {
-            if (/\.hakunaymatata\.com$/i.test(new URL(resolvedUrl).hostname)) {
-              headers = { 'User-Agent': 'okhttp/4.12.0', Referer: null, Origin: null };
-            }
-          } catch {}
-
-          out.push({
-            url: resolvedUrl,
-            type: isMp4 ? 'file' : 'hls',
-            ...(quality ? { quality } : {}),
-            provider: providerId,
-            providerName,
-            headers,
-            englishVerified: true,
-            ...(captions.length ? { captions } : {}),
-          });
-        }
-
-        if (out.length) {
-          console.info(`[vidstuck] ${providerId} (${serverPath}) resolved ${out.length} stream(s) via ${base}`);
-          return out;
-        }
-      } catch {}
+    const res = await raceFirstStreams(
+      VIDSTUCK_ORIGINS.map(
+        (base) => () =>
+          fetchVidstuckOrigin(base, meta, serverPath, providerId, providerName, type, s, e, captionsPromise)
+      )
+    );
+    if (!res.length) {
+      serverResultCache.delete(cacheKey);
     }
-    return [];
-  })();
-
-  const guardedWork = work.then((res) => {
-    if (!res.length) serverResultCache.delete(cacheKey);
     return res;
+  })().catch(() => {
+    serverResultCache.delete(cacheKey);
+    return [];
   });
-  serverResultCache.set(cacheKey, { at: Date.now(), promise: guardedWork });
+
+  serverResultCache.set(cacheKey, { at: Date.now(), promise: work });
   if (serverResultCache.size > 200) {
     const oldest = serverResultCache.keys().next().value;
     if (oldest) serverResultCache.delete(oldest);
   }
-  return guardedWork;
+  return work;
+}
+
+async function scrapeVidstuckSingleServer(
+  serverPath: string,
+  providerId: string,
+  providerName: string,
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season?: number | string,
+  episode?: number | string
+): Promise<MovieStream[]> {
+  const direct = await scrapeVidstuckSingleServerRaw(
+    serverPath, providerId, providerName, type, tmdbId, season, episode
+  );
+  if (direct.length) return direct;
+
+  // Always fall back to the original working VidStuck Orion / Atlas / MilkyWay / Daedalus nodes
+  const fallbackNodes = ['orion', 'atlas', 'milkyway', 'daedalus'].filter((n) => n !== serverPath);
+  const rescued = await raceFirstStreams(
+    fallbackNodes.map(
+      (node) => () =>
+        scrapeVidstuckSingleServerRaw(node, providerId, providerName, type, tmdbId, season, episode)
+    )
+  );
+  return rescued.map((s) => ({ ...s, provider: providerId, providerName }));
 }
 
 async function scrapeVidstuckMain(
@@ -573,6 +641,20 @@ export const VIDSTUCK_PROVIDERS: ProviderTask[] = [
     timeout: 11000,
     extract: (type, tmdbId, season, episode) =>
       scrapeVidstuckSingleServer('milkyway', 'zxcstream-milkyway', 'ZXCStream Milky Way 4K', type, tmdbId, season, episode),
+  },
+  {
+    id: 'zxcstream-ursa',
+    name: 'ZXCStream Ursa',
+    timeout: 11000,
+    extract: (type, tmdbId, season, episode) =>
+      scrapeVidstuckSingleServer('ursa', 'zxcstream-ursa', 'ZXCStream Ursa', type, tmdbId, season, episode),
+  },
+  {
+    id: 'zxcstream-andromeda',
+    name: 'ZXCStream Andromeda',
+    timeout: 11000,
+    extract: (type, tmdbId, season, episode) =>
+      scrapeVidstuckSingleServer('andromeda', 'zxcstream-andromeda', 'ZXCStream Andromeda', type, tmdbId, season, episode),
   },
   {
     id: 'zxcstream-aquarius',

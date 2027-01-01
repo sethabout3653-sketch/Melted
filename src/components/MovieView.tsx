@@ -394,7 +394,7 @@ const CinemaHero = React.memo(function CinemaHero({
   return (
     <section
       aria-label="Featured showcase"
-      className="relative w-full min-h-[360px] sm:min-h-[450px] lg:min-h-[530px] xl:min-h-[580px] overflow-hidden bg-[#0a0a0c] cursor-pointer group"
+      className="relative w-full min-h-[310px] sm:min-h-[450px] lg:min-h-[530px] xl:min-h-[580px] overflow-hidden bg-[#0a0a0c] cursor-pointer group"
       onClick={() => onOpenDetails(featuredItem)}
       onMouseEnter={() => {
         setIsPaused(true);
@@ -441,7 +441,7 @@ const CinemaHero = React.memo(function CinemaHero({
       {/* Measured matte-obsidian contrast scrims merging straight into #0a0a0c */}
       <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0c] via-[#0a0a0c]/35 to-black/25 pointer-events-none" />
       <div className="absolute inset-0 bg-gradient-to-r from-[#0a0a0c]/92 via-[#0a0a0c]/55 to-transparent pointer-events-none" />
-      <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#0a0a0c] to-transparent pointer-events-none" />
+      <div className="absolute inset-x-0 bottom-0 h-24 sm:h-28 bg-gradient-to-t from-[#0a0a0c] to-transparent pointer-events-none" />
 
       {/* Outer prev/next chevrons */}
       {slides.length > 1 && (
@@ -458,15 +458,15 @@ const CinemaHero = React.memo(function CinemaHero({
             type="button"
             aria-label="Next featured title"
             onClick={(e) => stepSlide(1, e)}
-            className="flex items-center justify-center absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full text-white/75 hover:text-white hover:bg-black/45 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-all cursor-pointer"
+            className="flex items-center justify-center absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full text-white/75 hover:text-white hover:bg-black/45 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-all cursor-pointer touch-manipulation"
           >
             <ChevronRight className="w-6 h-6" />
           </button>
         </>
       )}
 
-      {/* Foreground Focal Stack (extra right padding on mobile so text never hits the next chevron) */}
-      <div className="relative z-10 h-full min-h-[360px] sm:min-h-[450px] lg:min-h-[530px] xl:min-h-[580px] flex flex-col justify-end pl-4 pr-12 sm:px-9 lg:px-14 pb-7 sm:pb-12 pt-14">
+      {/* Foreground Focal Stack */}
+      <div className="relative z-10 h-full min-h-[310px] sm:min-h-[450px] lg:min-h-[530px] xl:min-h-[580px] flex flex-col justify-end pl-4 pr-11 sm:px-9 lg:px-14 pb-6 sm:pb-12 pt-10 sm:pt-14">
         <div className="max-w-md sm:max-w-lg space-y-2.5 sm:space-y-3">
           <MovieTitleLogo
             title={title}
@@ -672,7 +672,7 @@ const PosterCard = React.memo(function PosterCard({
             </span>
           )}
 
-        {/* Quick watchlist toggle on hover */}
+        {/* Quick watchlist toggle */}
         {onToggleSave && (
           <button
             type="button"
@@ -682,10 +682,10 @@ const PosterCard = React.memo(function PosterCard({
             }}
             aria-label={isSaved ? `Remove ${name} from list` : `Add ${name} to list`}
             title={isSaved ? 'In your list' : 'Add to list'}
-            className={`absolute top-1.5 right-1.5 z-20 w-7 h-7 rounded-md flex items-center justify-center transition-opacity duration-150 cursor-pointer ${
+            className={`absolute top-1.5 right-1.5 z-20 w-8 h-8 sm:w-7 sm:h-7 rounded-md flex items-center justify-center transition-opacity duration-150 cursor-pointer touch-manipulation ${
               isSaved
                 ? 'bg-red-600 text-white opacity-100'
-                : 'bg-black/65 hover:bg-black/85 border border-white/15 text-white opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100'
+                : 'bg-black/65 hover:bg-black/85 border border-white/15 text-white opacity-85 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100'
             }`}
           >
             <Bookmark className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} />
@@ -790,7 +790,7 @@ const GenrePosterRow = React.memo(function GenrePosterRow({
         {items.slice(0, 18).map((item, idx) => {
           const mType = item.media_type || (item.first_air_date && !item.title ? 'tv' : 'movie');
           return (
-            <div key={`${title}-${mType}-${item.id}`} className="shrink-0 snap-start w-[128px] sm:w-[162px] lg:w-[184px]">
+            <div key={`${title}-${mType}-${item.id}`} className="shrink-0 snap-start w-[134px] sm:w-[162px] lg:w-[184px]">
               <PosterCard
                 item={item}
                 index={idx + 12}
@@ -1642,12 +1642,139 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
   return (
     <div
       ref={genieContainerRef}
-      className="flex h-full w-full min-h-0 bg-[#0a0a0c] text-zinc-100 font-sans overflow-hidden relative selection:bg-white/20 origin-bottom"
+      className="flex flex-col sm:flex-row h-full w-full min-h-0 bg-[#0a0a0c] text-zinc-100 font-sans overflow-hidden relative selection:bg-white/20 origin-bottom"
     >
-      {/* Full-Height Icon-Only Left Navigation Rail */}
+      {/* Mobile Compact Horizontal Navigation & Search Bar (replaces left rail on phones) */}
+      <nav
+        aria-label="Movies navigation"
+        className="sm:hidden shrink-0 z-30 bg-[#0b0b0e]/95 backdrop-blur-md border-b border-white/[0.07] px-3 py-2 flex items-center gap-2"
+      >
+        {showSearchBar || Boolean(query) ? (
+          <div className="flex items-center gap-2 w-full">
+            <div className="relative flex-1 flex items-center">
+              <Search className="w-4 h-4 text-zinc-400 absolute left-3 pointer-events-none" />
+              <input
+                type="text"
+                value={query}
+                autoFocus
+                onChange={(e) => {
+                  const next = e.target.value;
+                  if (next && (showLiveTVView || showMangaView)) {
+                    setShowLiveTVView(false);
+                    setShowMangaView(false);
+                    setShowMyListView(false);
+                  }
+                  setQuery(next);
+                  if (!next) setCommittedQuery('');
+                }}
+                placeholder="Search movies, shows, anime..."
+                className="w-full h-10 pl-9 pr-9 rounded-xl bg-[#16161c] border border-white/[0.16] text-[13px] text-white placeholder:text-zinc-400 outline-none focus:border-white/35"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    setCommittedQuery('');
+                  }}
+                  aria-label="Clear search"
+                  className="absolute right-1.5 w-7 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setShowSearchBar(false);
+                if (!query.trim()) setCommittedQuery('');
+              }}
+              className="h-10 px-3 rounded-xl bg-white/[0.08] text-xs font-medium text-zinc-200 whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
+            >
+              Done
+            </button>
+          </div>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setShowLiveTVView(false);
+                setShowMangaView(false);
+                setShowSearchBar(true);
+              }}
+              aria-label="Search movies and shows"
+              className="w-10 h-10 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white flex items-center justify-center shrink-0 cursor-pointer touch-manipulation"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+            <div className="flex-1 flex items-center gap-1.5 overflow-x-auto scrollbar-none py-0.5">
+              {(
+                [
+                  { id: 'all', label: 'Home', icon: Home, active: !showLiveTVView && !showMangaView && !showMyListView && activeTab === 'all' && !isSearchActive && !selectedGenreId && !selectedProviderId },
+                  { id: 'movies', label: 'Movies', icon: Film, active: !showLiveTVView && !showMangaView && !showMyListView && activeTab === 'movies' },
+                  { id: 'tv', label: 'TV', icon: MonitorPlay, active: !showLiveTVView && !showMangaView && !showMyListView && activeTab === 'tv' },
+                  { id: 'anime', label: 'Anime', icon: Sparkles, active: !showLiveTVView && !showMangaView && !showMyListView && activeTab === 'anime' },
+                  { id: 'manga', label: 'Manga', icon: BookOpen, active: showMangaView },
+                  { id: 'livetv', label: 'Live TV', icon: Tv, active: showLiveTVView },
+                  { id: 'mylist', label: watchlist.length > 0 ? `List (${watchlist.length})` : 'List', icon: Bookmark, active: !showLiveTVView && !showMangaView && showMyListView },
+                ] as const
+              ).map((t) => {
+                const Icon = t.icon;
+                return (
+                  <button
+                    key={`mob-tab-${t.id}`}
+                    type="button"
+                    onClick={() => {
+                      if (t.id === 'all') {
+                        resetToHome();
+                      } else if (t.id === 'manga') {
+                        setShowLiveTVView(false);
+                        setShowMyListView(false);
+                        setShowMangaView(true);
+                      } else if (t.id === 'livetv') {
+                        setShowMyListView(false);
+                        setShowMangaView(false);
+                        setShowLiveTVView(true);
+                      } else if (t.id === 'mylist') {
+                        setShowLiveTVView(false);
+                        setShowMangaView(false);
+                        setShowMyListView((prev) => !prev);
+                        scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                      } else {
+                        setShowLiveTVView(false);
+                        setShowMangaView(false);
+                        setShowMyListView(false);
+                        setActiveTab(t.id);
+                        setTopTenFilter(t.id);
+                        setTabSeed((s) => s + 1);
+                        setQuery('');
+                        setCommittedQuery('');
+                        setSelectedGenreId(null);
+                        scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
+                    }}
+                    className={`h-9 px-3 rounded-xl flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer touch-manipulation ${
+                      t.active
+                        ? 'bg-white text-zinc-950 font-semibold'
+                        : 'bg-white/[0.06] text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    <Icon className={`w-3.5 h-3.5 ${t.id === 'livetv' && t.active ? 'text-red-600' : ''}`} />
+                    <span>{t.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </nav>
+
+      {/* Desktop / Tablet Full-Height Icon-Only Left Navigation Rail */}
       <aside
         aria-label="Movies, Shows, Anime, Manga and Live TV navigation"
-        className="shrink-0 w-[56px] sm:w-[62px] h-full flex flex-col items-center gap-2 pt-3.5 pb-4 border-r border-white/[0.06] bg-[#0b0b0e] z-40"
+        className="hidden sm:flex shrink-0 w-[62px] h-full flex-col items-center gap-2 pt-3.5 pb-4 border-r border-white/[0.06] bg-[#0b0b0e] z-40"
       >
         {/* Inline GooeyInput pinned at the top of the rail */}
         <div className="relative w-10 h-10 mb-2 shrink-0 z-50 flex items-center justify-center">
@@ -1879,7 +2006,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
           const nextTop = el.scrollTop > 420;
           setShowScrollTop((prev) => (prev === nextTop ? prev : nextTop));
         }}
-        className="flex-1 min-w-0 min-h-0 h-full overflow-y-auto overflow-x-hidden [overflow-anchor:none] bg-[#0a0a0c] pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:pb-14 relative"
+        className="flex-1 min-w-0 min-h-0 h-full overflow-y-auto overflow-x-hidden [overflow-anchor:none] bg-[#0a0a0c] pb-6 sm:pb-14 relative"
       >
         {/* Full-Bleed Hero Spotlight (only on browse home/tabs, hidden in search or My List) */}
         {enhancedFeaturedItem && !isSearchActive && !showMyListView && !selectedProviderId && !selectedGenreId && (
@@ -1903,11 +2030,11 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
 
         {/* Vertical Poster Shelves Column */}
         <div
-          className={`px-4 sm:px-7 lg:px-10 space-y-8 sm:space-y-10 ${
+          className={`px-3.5 sm:px-7 lg:px-10 space-y-7 sm:space-y-10 ${
             enhancedFeaturedItem && !isSearchActive && !showMyListView && !selectedProviderId && !selectedGenreId
               ? 'pt-4 sm:pt-6'
               : showSearchBar && !isSearchActive
-                ? 'pt-14 sm:pt-16'
+                ? 'pt-4 sm:pt-16'
                 : 'pt-4 sm:pt-5'
           }`}
         >
@@ -2359,9 +2486,9 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
               aria-label={sectionHeading || 'Catalog results'}
               className="space-y-4 perf-section-cv"
             >
-              {/* Clean single-source scope bar offset past the expanded top GooeyInput */}
+              {/* Clean single-source scope bar offset past the expanded top GooeyInput on desktop */}
               {isSearchActive && (
-                <div className="relative mt-12 md:mt-0 md:ml-[276px] min-h-[36px] rounded-xl bg-[#121216] border border-white/[0.08] px-2.5 py-1 flex flex-wrap items-center justify-between gap-2">
+                <div className="relative mt-0 sm:ml-[276px] min-h-[36px] rounded-xl bg-[#121216] border border-white/[0.08] px-2.5 py-1 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <MotionHighlight
                       activeId={

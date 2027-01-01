@@ -20,6 +20,7 @@ import {
   upstreamHeaders,
 } from './fetchers';
 import { buildProviders } from './runner';
+import { fetchWithFast403Bypass } from '../proxyBypass403';
 import {
   targets,
   type AllowedMovieServer,
@@ -51,7 +52,7 @@ const CHECK_TIMEOUT = 6_500;
 const MIN_SEGMENT_BYTES = 256;
 const CACHE_TTL = isEdgeRuntime() ? 6 * 60 * 1000 : 20 * 60 * 1000;
 const CACHE_MAX = 250;
-const MAX_CONCURRENT_DESKTOP = 16;
+const MAX_CONCURRENT_DESKTOP = 24;
 const MAX_CONCURRENT_EDGE = 5;
 
 function getEnvVar(name: string): string | undefined {
@@ -393,6 +394,22 @@ async function isAlive(
           alt?.body?.cancel().catch(() => {});
           winningHeaders = { Referer: null, Origin: null };
           alt = await fetch(url, { headers: { 'User-Agent': SCRAPER_UA, Accept: '*/*' }, signal: AbortSignal.timeout(CHECK_TIMEOUT) }).catch(() => null);
+        }
+        if ((!alt || alt.status === 401 || alt.status === 403) && !edge) {
+          alt?.body?.cancel().catch(() => {});
+          const bypassRes = await fetchWithFast403Bypass(
+            url,
+            upstreamHeaders(url, stream.headers),
+            AbortSignal.timeout(CHECK_TIMEOUT)
+          ).catch(() => null);
+          if (bypassRes?.response?.ok) {
+            alt = bypassRes.response;
+            const hUsed = bypassRes.headersUsed || {};
+            winningHeaders = {
+              Referer: hUsed.Referer || hUsed.referer || null,
+              Origin: hUsed.Origin || hUsed.origin || null,
+            };
+          }
         }
         if (!alt || alt.status >= 400) {
           alt?.body?.cancel().catch(() => {});
@@ -810,6 +827,7 @@ async function ensureSussyCodeRegistered(): Promise<void> {
 }
 
 let wave1Registration: Promise<void> | null = null;
+let buildDynamicE5kTask: ((id: string) => ProviderTask) | null = null;
 function ensureWave1Registered(): Promise<void> {
   if (!wave1Registration) {
     wave1Registration = (async () => {
@@ -825,6 +843,15 @@ function ensureWave1Registered(): Promise<void> {
         { load: () => import('../vidsrcTsScraper'), pick: (m) => (m.VIDSRC_TS_PROVIDER ? [m.VIDSRC_TS_PROVIDER] : []) },
         { load: () => import('../vidlinkExtractor'), pick: (m) => (m.VIDLINK_PROVIDER ? [m.VIDLINK_PROVIDER] : []) },
         { load: () => import('../videasyVidnestServers'), pick: (m) => m.VIDEOASY_VIDNEST_PROVIDERS || [] },
+        { load: () => import('../vidrockVidzee50Providers'), pick: (m) => m.VIDROCK_VIDZEE_50_PROVIDERS || [] },
+        { load: () => import('../everywhere59Providers'), pick: (m) => m.EVERYWHERE_59_PROVIDERS || [] },
+        {
+          load: () => import('../servers500EverywhereProviders'),
+          pick: (m) => {
+            if (typeof m.createDynamicE5kTask === 'function') buildDynamicE5kTask = m.createDynamicE5kTask;
+            return m.SERVERS_500_EVERYWHERE_PROVIDERS || [];
+          },
+        },
       ];
       await Promise.all(
         modules.map(async (mod) => {
@@ -907,26 +934,64 @@ function getActiveProviders(type: 'movie' | 'tv', requestedProvider?: string): P
       return rankA - rankB;
     });
 
-  // Testing mode: VidStuck family only (Orion, Atlas, Daedalus).
-  const vidstuckAllowed = new Set([
-    'zxcstream-orion', 'zxcstream-atlas', 'zxcstream-daedalus',
-    'zxcstream-icarus', 'zxcstream-berkas', 'zxcstream-athena',
-  ]);
   let filter = (requestedProvider || '').trim().toLowerCase();
-  const externals = new Set(['vidfastvc', 'vidboltst', 'playercinezo', 'playercinezo-embed']);
-  if (externals.has(filter)) {
-    const hit = ordered.filter((p) => p.id.toLowerCase() === filter);
-    if (hit.length > 0) return hit;
-  }
-  const vidstuckOnly = ordered.filter((p) => vidstuckAllowed.has(p.id));
-  if (vidstuckOnly.length > 0) return vidstuckOnly;
-
   if (filter === 'plus-zxc-vidstuckcc-orion') filter = 'zxcstream-orion';
+  if (filter.startsWith('zxccc-')) filter = `zxcstream-${filter.slice(6)}`;
+
   if (filter && filter !== 'auto' && filter !== 'all') {
+    if (filter.startsWith('e5k-') && buildDynamicE5kTask) {
+      const dynTask = buildDynamicE5kTask(filter);
+      if (/^e5k-(?:zxcstream|vidstuck)/i.test(filter)) {
+        const zxcBackup = ordered.filter((p) => p.id === 'zxcstream-orion' || p.id === 'vidstuck-orion');
+        return [dynTask, ...zxcBackup];
+      }
+      return [dynTask];
+    }
+
+    const isZxcReq = /(?:zxc|vidstuck)/i.test(filter);
+    const zxcBackups = isZxcReq
+      ? ordered.filter((p) => ['zxcstream-orion', 'vidstuck-orion', 'zxcstream', 'vidstuck'].includes(p.id))
+      : [];
+
     const exact = ordered.filter((p) => p.id.toLowerCase() === filter || p.name.toLowerCase() === filter);
-    if (exact.length > 0) return exact;
-    return ordered.filter((p) => `${p.id} ${p.name}`.toLowerCase().includes(filter.replace(/^srv-/, '')));
+    if (exact.length > 0) {
+      return isZxcReq ? [...exact, ...zxcBackups.filter((b) => !exact.some((e) => e.id === b.id))] : exact;
+    }
+
+    const stripped = filter.replace(/^(?:srv|plus|ultra|mega|extracted|ew59|vr50|vz50|e500|e5k)-/, '');
+    const partial = ordered.filter((p) => {
+      const hay = `${p.id} ${p.name}`.toLowerCase();
+      return hay.includes(filter) || (stripped.length >= 3 && hay.includes(stripped));
+    });
+    if (partial.length > 0) {
+      const picked = partial.slice(0, 12);
+      return isZxcReq ? [...picked, ...zxcBackups.filter((b) => !picked.some((e) => e.id === b.id))] : picked;
+    }
+
+    const familyMatch = filter.match(
+      /(vidrock|vidzee|cinesrc|vidstuck|zxcstream|zxc|videasy|vidnest|vidcore|vixsrc|vidfast|vidlink|vidsrc|2embed|twoembed|autoembed|vidprime|vidspark|moviesapi|flixhq|primesrc|vedge|streamflux|novacore|xpass|vidplus|cinemaos|pstream|smashy|embedsu|bingeapi|embedmaster|vidbolt|vidup|mapple|frembed|cinezo|ridomovies|multiembed|superembed|111movies|hexa|vidjoy|vidbinge|vidking|vidsync|vidgold|vidbox|vidzen|streamflix|velarium|kuroko)/i
+    );
+    if (familyMatch) {
+      const rawFam = familyMatch[1].toLowerCase();
+      const fam = rawFam === '2embed' ? 'twoembed' : rawFam === 'zxcstream' || rawFam === 'zxc' ? 'vidstuck' : rawFam;
+      const famHits = ordered.filter((p) => `${p.id} ${p.name}`.toLowerCase().includes(fam));
+      if (famHits.length > 0) {
+        const picked = famHits.slice(0, 12);
+        return isZxcReq ? [...picked, ...zxcBackups.filter((b) => !picked.some((e) => e.id === b.id))] : picked;
+      }
+    }
+    if (zxcBackups.length > 0) return zxcBackups;
   }
+
+  // Multi-family Wave 1 auto-scan pool (fast verified extractors across top families)
+  const fastWavePool = ordered.filter((p) => {
+    if (FAST_WAVE1_IDS.has(p.id)) return true;
+    return /^(?:zxcstream-|vidstuck-|cinesrc|vedge-|streamflux-|novacore-|vidrock|vidzee|videasy-|vidnest-|vn-|vr50-(?:astra|titan|4k)|vz50-(?:v6-en|core-1)|ew59-(?:cinesrc-main|vixsrc-1|2embed-cc|xpass|flixhq|primesrc))/.test(
+      p.id
+    );
+  });
+  if (fastWavePool.length > 0) return fastWavePool;
+
   return ordered;
 }
 
@@ -939,9 +1004,22 @@ export function listMovieProviders(): Array<{ id: string; name: string; sourcePr
     'zxcstream-icarus', 'zxcstream-berkas', 'zxcstream-athena',
     'zxcstream', 'vidstuck',
     'vidfastvc', 'vidboltst', 'playercinezo', 'playercinezo-embed',
+    'vidrock', 'vidrock-astra', 'vidrock-nova', 'vidrock-atlas', 'vidrock-titan', 'vidrock-orion',
+    'vidzee', 'vidzee-v6english', 'vidzee-acme',
+    'cinesrc', 'cinesrc-nebula', 'cinesrc-thunder', 'cinesrc-ember',
+    'vedge-direct', 'vedge-4k', 'streamflux-direct', 'novacore-master',
+    'vn-flixhq', 'vn-primesrc', 'vidprime', 'vixsrc', 'twoembed', 'xpass', 'vidlink',
   ]);
   for (const p of getAllTasks('movie')) {
-    if (!allowedIds.has(p.id)) continue;
+    const isExpandedSet =
+      allowedIds.has(p.id) ||
+      p.id.startsWith('vr50-') ||
+      p.id.startsWith('vz50-') ||
+      p.id.startsWith('ew59-') ||
+      p.id.startsWith('e500-') ||
+      p.id.startsWith('videasy-') ||
+      p.id.startsWith('vidnest-');
+    if (!isExpandedSet) continue;
     if (seen.has(p.id) || DEAD_PROVIDER_REGEX.test(p.id) || SERVER_BLACKLIST.has(p.id)) continue;
     if (NON_ENGLISH_NAME_REGEX.test(`${p.id} ${p.name}`)) continue;
     if (edge && (p.id === 'cinesrc' || p.id === 'vidlink')) continue;
@@ -1248,10 +1326,14 @@ export async function scrapeMovieStreams(
             const extracted = await provider.extract(type, targetId, cleanSeason, cleanEpisode);
             if (options?.signal?.aborted || signal?.aborted) return;
             if (!Array.isArray(extracted) || !extracted.length) {
+              const neverBlacklist = /(?:zxcstream|vidstuck)/i.test(provider.id);
               const prev = PROVIDER_HEALTH.get(provider.id) || { cooldownUntil: 0, fails: 0 };
               const fails = prev.fails + 1;
-              if (fails >= 8) SERVER_BLACKLIST.add(provider.id);
-              PROVIDER_HEALTH.set(provider.id, { fails, cooldownUntil: fails >= 3 ? Date.now() + Math.min(30_000 * (fails - 2), 120_000) : 0 });
+              if (fails >= 8 && !neverBlacklist) SERVER_BLACKLIST.add(provider.id);
+              PROVIDER_HEALTH.set(provider.id, {
+                fails,
+                cooldownUntil: !neverBlacklist && fails >= 3 ? Date.now() + Math.min(30_000 * (fails - 2), 120_000) : 0,
+              });
               emit({ phase, providerId: provider.id, providerName: provider.name, state: 'unavailable', message: `${provider.name} unavailable` });
               return;
             }
@@ -1322,10 +1404,14 @@ export async function scrapeMovieStreams(
           })
           .catch(() => {
             if (options?.signal?.aborted || signal?.aborted) return;
+            const neverBlacklist = /(?:zxcstream|vidstuck)/i.test(provider.id);
             const prev = PROVIDER_HEALTH.get(provider.id) || { cooldownUntil: 0, fails: 0 };
             const fails = prev.fails + 1;
-            if (fails >= 8) SERVER_BLACKLIST.add(provider.id);
-            PROVIDER_HEALTH.set(provider.id, { fails, cooldownUntil: fails >= 3 ? Date.now() + Math.min(30_000 * (fails - 2), 120_000) : 0 });
+            if (fails >= 8 && !neverBlacklist) SERVER_BLACKLIST.add(provider.id);
+            PROVIDER_HEALTH.set(provider.id, {
+              fails,
+              cooldownUntil: !neverBlacklist && fails >= 3 ? Date.now() + Math.min(30_000 * (fails - 2), 120_000) : 0,
+            });
             emit({ phase, providerId: provider.id, providerName: provider.name, state: 'unavailable', message: `${provider.name} unavailable` });
           }),
         perProviderBudget,
@@ -1563,7 +1649,6 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
     'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
     'Access-Control-Allow-Headers': '*',
     'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges',
-    'Cross-Origin-Resource-Policy': 'cross-origin',
   };
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders });
 
@@ -1605,67 +1690,72 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
   if (request.signal?.aborted) controller.abort();
   else request.signal?.addEventListener('abort', onClientAbort, { once: true });
 
-  const hostLower = parsed.hostname.toLowerCase();
-  const isVidnestTarget = hostLower.endsWith('vidnest.fun');
-  const isWorkersDevTarget = hostLower.endsWith('workers.dev');
-  const isHakunaTarget = hostLower.endsWith('hakunaymatata.com');
+  const isVidnestTarget = parsed.hostname.toLowerCase().endsWith('vidnest.fun');
   const timer = setTimeout(() => controller.abort(), isVidnestTarget ? 14000 : 15000);
   let activeHeaders = headers;
 
   try {
     let r: Response | null = null;
-    const mediaOrigin = parsed.origin;
-    const bareHeaders: Record<string, string> = { 'User-Agent': SCRAPER_UA, Accept: '*/*' };
-    if (headers.Range) bareHeaders.Range = headers.Range;
-    const primaryIsMediaProfile = headers.Referer === mediaOrigin + '/' && headers.Origin === mediaOrigin;
-    const headerPlan: Array<Record<string, string>> = [
-      headers,
-      ...((primaryIsMediaProfile || isHakunaTarget) ? [] : [{ ...headers, Referer: mediaOrigin + '/', Origin: mediaOrigin }]),
-      bareHeaders,
-      ...(isVidnestTarget ? [{ ...bareHeaders, Referer: 'https://vidnest.fun/', Origin: 'https://vidnest.fun' }] : []),
-      ...(isWorkersDevTarget ? [{ ...bareHeaders, Referer: 'https://vidstuck.cc/', Origin: 'https://vidstuck.cc' }] : []),
-    ];
-    for (let attempt = 0; attempt < headerPlan.length; attempt++) {
-      if (controller.signal.aborted) break;
-      const useHeaders = headerPlan[attempt];
-      activeHeaders = useHeaders;
-      try {
-        r = await fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
-        if (!controller.signal.aborted && !isEdgeRuntime() && (r.status === 401 || r.status === 403)) {
-          const impit = await getEngineImpitClient();
-          if (impit) {
-            r.body?.cancel().catch(() => {});
-            r = await impit.fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
-          }
-        }
-      } catch (fetchErr) {
-        if (controller.signal.aborted) throw fetchErr;
-        if (!isEdgeRuntime()) {
-          const impit = await getEngineImpitClient();
-          if (impit) {
-            try {
+    if (!isEdgeRuntime()) {
+      const fastBypass = await fetchWithFast403Bypass(targetUrl, headers, controller.signal);
+      if (fastBypass.response && fastBypass.response.ok) {
+        r = fastBypass.response;
+        activeHeaders = fastBypass.headersUsed;
+      }
+    }
+    if (!r) {
+      const mediaOrigin = parsed.origin;
+      const bareHeaders: Record<string, string> = { 'User-Agent': SCRAPER_UA, Accept: '*/*' };
+      if (headers.Range) bareHeaders.Range = headers.Range;
+      const primaryIsMediaProfile = headers.Referer === mediaOrigin + '/' && headers.Origin === mediaOrigin;
+      const headerPlan: Array<Record<string, string>> = [
+        headers,
+        ...(primaryIsMediaProfile ? [] : [{ ...headers, Referer: mediaOrigin + '/', Origin: mediaOrigin }]),
+        bareHeaders,
+        ...(isVidnestTarget ? [{ ...bareHeaders, Referer: 'https://vidnest.fun/', Origin: 'https://vidnest.fun' }] : []),
+      ];
+      for (let attempt = 0; attempt < headerPlan.length; attempt++) {
+        if (controller.signal.aborted) break;
+        const useHeaders = headerPlan[attempt];
+        activeHeaders = useHeaders;
+        try {
+          r = await fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
+          if (!controller.signal.aborted && !isEdgeRuntime() && (r.status === 401 || r.status === 403)) {
+            const impit = await getEngineImpitClient();
+            if (impit) {
+              r.body?.cancel().catch(() => {});
               r = await impit.fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
-            } catch {}
+            }
+          }
+        } catch (fetchErr) {
+          if (controller.signal.aborted) throw fetchErr;
+          if (!isEdgeRuntime()) {
+            const impit = await getEngineImpitClient();
+            if (impit) {
+              try {
+                r = await impit.fetch(targetUrl, { headers: useHeaders, redirect: 'follow', signal: controller.signal });
+              } catch {}
+            }
+          }
+          if (!r) {
+            if (attempt === 2 || controller.signal.aborted) throw fetchErr;
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            continue;
           }
         }
-        if (!r) {
-          if (attempt === headerPlan.length - 1 || controller.signal.aborted) throw fetchErr;
-          await new Promise((resolve) => setTimeout(resolve, 200));
+        if (!r || r.ok) break;
+        const status = r.status;
+        r.body?.cancel().catch(() => {});
+        if (status === 401 || status === 403 || status === 407) {
+          if (attempt + 1 < headerPlan.length) continue;
+          break;
+        }
+        if ((status === 429 || status === 502 || status === 503 || status === 504) && attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
           continue;
         }
-      }
-      if (!r || r.ok) break;
-      const status = r.status;
-      r.body?.cancel().catch(() => {});
-      if (status === 401 || status === 403 || status === 407 || status === 429) {
-        if (attempt + 1 < headerPlan.length) continue;
         break;
       }
-      if ((status === 502 || status === 503 || status === 504) && attempt === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 250));
-        continue;
-      }
-      break;
     }
     clearTimeout(timer);
     if (controller.signal.aborted) {

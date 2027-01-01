@@ -683,8 +683,20 @@ function MainPortalApp() {
     }
   });
 
+  const isDesktopDevice = deviceInfo.isDesktop;
+
   const isMobileMode =
-    layoutModePref === 'mobile' || (layoutModePref === null && deviceInfo.isMobile);
+    !isDesktopDevice &&
+    (layoutModePref === 'mobile' || (layoutModePref === null && deviceInfo.isMobile));
+
+  useEffect(() => {
+    if (isDesktopDevice && layoutModePref === 'mobile') {
+      setLayoutModePref('desktop');
+      try {
+        localStorage.setItem('frosthub_layout_mode', 'desktop');
+      } catch {}
+    }
+  }, [isDesktopDevice, layoutModePref]);
 
   const isChatWindowVisible = Boolean(
     (isMobileMode
@@ -820,6 +832,7 @@ function MainPortalApp() {
   }, [isChatWindowVisible, globalChat.activeChannel, globalChat.activeNotification, globalChat.dismissNotification]);
 
   const showMobilePrompt =
+    !isDesktopDevice &&
     layoutModePref === null &&
     deviceInfo.isTablet &&
     bootComplete &&
@@ -2768,12 +2781,16 @@ function MainPortalApp() {
           currentTab={currentTab}
           disabledTabs={disabledTabs}
           mobileMode={isMobileMode}
-          onToggleMobileMode={(enabled) => {
-            setLayoutMode(enabled ? 'mobile' : 'desktop');
-            if (!enabled) {
-              openAppWindow({ app: currentTab });
-            }
-          }}
+          onToggleMobileMode={
+            isDesktopDevice
+              ? undefined
+              : (enabled) => {
+                  setLayoutMode(enabled ? 'mobile' : 'desktop');
+                  if (!enabled) {
+                    openAppWindow({ app: currentTab });
+                  }
+                }
+          }
           onSavePreferences={(newDefault, newDisabled) => {
             const cleanDisabled = sanitizeDisabledTabs(newDisabled);
             const safeDefault = getFirstVisibleTab(cleanDisabled, newDefault);

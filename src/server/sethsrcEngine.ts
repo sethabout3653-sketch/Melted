@@ -17,6 +17,7 @@ import {
   isNonEnglishAudioLine,
   type ScrapeProgressEvent,
 } from './providers';
+import { fetchWithFast403Bypass } from './proxyBypass403';
 
 import { initX8rrMusicEngine } from './x8rrMusicEngine';
 import {
@@ -181,6 +182,18 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
         try {
           upstreamResponse = await fetchWithTimeout('https://turnerlive.warnermediacdn.com/hls/live/2023185/aswest/noslate/VIDEO_1_5128000.m3u8');
         } catch {}
+      }
+
+      if (!upstreamResponse.ok && (upstreamResponse.status === 401 || upstreamResponse.status === 403 || upstreamResponse.status === 407)) {
+        upstreamResponse.body?.cancel?.().catch(() => {});
+        const bypassed = await fetchWithFast403Bypass(
+          initialFetchUrl,
+          buildHeaders(explicitReferer || undefined),
+          clientAbort.signal
+        ).catch(() => null);
+        if (bypassed?.response && bypassed.response.ok) {
+          upstreamResponse = bypassed.response;
+        }
       }
 
       if (!upstreamResponse.ok) {
@@ -980,6 +993,90 @@ export function initSethsrcEngine(app: express.Express, baseDir: string) {
     } finally {
       req.off('aborted', onReqClose);
       res.off('close', onReqClose);
+    }
+  });
+
+  app.options('/api/cors-proxy', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', '*');
+    res.sendStatus(204);
+  });
+
+  app.get('/api/cors-proxy', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', '*');
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
+
+    const rawUrl = String(req.query.url || '').trim();
+    if (!rawUrl) return res.status(400).json({ error: 'url required' });
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return res.status(400).json({ error: 'invalid url' });
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (
+      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal')
+    ) {
+      return res.status(403).json({ error: 'Disallowed target host' });
+    }
+
+    const abortCtrl = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) abortCtrl.abort();
+    };
+    req.on('aborted', onClose);
+    res.on('close', onClose);
+
+    try {
+      const hdrs: Record<string, string> = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: '*/*',
+      };
+      if (typeof req.query.referer === 'string' && req.query.referer.trim()) {
+        hdrs['Referer'] = req.query.referer.trim();
+        try { hdrs['Origin'] = new URL(hdrs['Referer']).origin; } catch {}
+      }
+      if (typeof req.headers.range === 'string') {
+        hdrs['Range'] = req.headers.range;
+      }
+
+      const result = await fetchWithFast403Bypass(rawUrl, hdrs, abortCtrl.signal);
+      if (abortCtrl.signal.aborted || res.destroyed) {
+        result.response?.body?.cancel?.().catch(() => {});
+        return;
+      }
+      if (!result.response || !result.response.ok) {
+        return res.status(result.response?.status || 502).json({ error: 'Upstream failed' });
+      }
+      res.status(result.response.status);
+      for (const pass of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+        const val = result.response.headers.get(pass);
+        if (val) res.setHeader(pass, val);
+      }
+      if (!result.response.body) return res.end();
+      const stream = Readable.fromWeb(result.response.body as any);
+      stream.on('error', () => {
+        if (!res.writableEnded) res.end();
+      });
+      res.once('close', () => stream.destroy());
+      stream.pipe(res);
+    } catch {
+      if (!res.headersSent) res.status(502).json({ error: 'CORS proxy failed' });
+    } finally {
+      req.off('aborted', onClose);
+      res.off('close', onClose);
     }
   });
 
