@@ -1,4 +1,13 @@
 export { AnimateUIProvider, useAnimateUITempo } from './provider';
+export {
+  Accordion,
+  AccordionItem,
+  AccordionTrigger,
+  AccordionContent,
+} from './accordion';
+export { Tooltip, type TooltipProps } from './tooltip';
+export { Skeleton, type SkeletonProps } from './skeleton';
+export { ToggleGroup, type ToggleGroupProps, type ToggleGroupItem } from './toggle-group';
 export { PreviewCard, HoverCard } from './preview-card';
 export { Progress } from './progress';
 export { Slider } from './slider';

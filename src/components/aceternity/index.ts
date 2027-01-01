@@ -1,4 +1,10 @@
 export { SpotlightCard } from './spotlight-card';
+export { TextScramble, type TextScrambleProps } from './text-scramble';
+export { HoverBorderGradient, type HoverBorderGradientProps } from './hover-border-gradient';
+export { Spotlight, type SpotlightProps } from './spotlight';
+export { Sparkles, type SparklesProps } from './sparkles';
+export { Meteors, type MeteorsProps } from './meteors';
+export { BackgroundBeams, type BackgroundBeamsProps } from './background-beams';
 export { MovingBorderFrame } from './moving-border';
 export { WobbleCard } from './wobble-card';
 export { BackgroundGradient } from './background-gradient';
