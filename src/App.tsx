@@ -36,7 +36,7 @@ import { pushDesktopNotification } from './services/desktopNotifications';
 import { VoiceAudioEngine } from './components/VoiceAudioEngine';
 import { getAllGames, getUGSGames, getCKVGames, mergeUgsGames, deduplicateAcrossLibraries } from './services/gameService';
 import { initEsrbRatingsCache, getCachedGameRating, subscribeToGameRatings } from './services/gameRatingService';
-import { getTabDirection } from './utils/animations';
+import { getTabDirection, globalMotionTransition } from './utils/animations';
 import { Button } from './components/ui/button';
 import { AnimateUIProvider, ScrollToTopPill } from './components/animate-ui';
 import { EmptyStatePanel } from './components/cultui';
