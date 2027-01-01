@@ -5,6 +5,7 @@ import { HlsJsVideo, type HlsJsAdapter } from '@videojs/react/media/hlsjs-video'
 import '@videojs/react/video/skin.css';
 import {
   BROWSER_MOVIE_SERVERS,
+  getBrowserServerUrl,
   type BrowserMovieServer,
 } from '../utils/browserMovieServers';
 import { EXPANDED_MOVIE_SERVERS } from '../utils/expandedServers';
@@ -13,8 +14,11 @@ import { EXTRACTED_LIVE_SERVERS } from '../utils/extractedServers';
 import { ADDITIONAL_MOVIE_SERVERS } from '../utils/additionalServers';
 import { MEGA_MOVIE_SERVERS } from '../utils/megaServers';
 import { ULTRA_MOVIE_SERVERS } from '../utils/ultraServers';
+import { EXTRA_100_SERVERS } from '../utils/extra100Servers';
 
 const PRIORITY_SERVER_IDS = [
+  'plus-bingeapi', 'plus-cinesrc-nebula', 'plus-vidstuck-milkyway', 'plus-vidcore-org',
+  'plus-2embed-cc', 'plus-vidfast-pro', 'plus-vidlink-pro', 'plus-embedmaster',
   'ultra-vidsrc-zone', 'ultra-vidsrc-direct', 'ultra-autoembed-vip', 'ultra-vidlink-vip',
   'ultra-embedsu-cdn', 'ultra-smashy-f1', 'ultra-vidrock-fast', 'ultra-moviesapi-vip',
   'extracted-vidsrcsh', 'extracted-vidsrc2ru', 'extracted-vidsrcir', 'extracted-vidsrcnet',
@@ -31,6 +35,7 @@ const ALL_BROWSER_SERVERS: BrowserMovieServer[] = (() => {
   const all: BrowserMovieServer[] = [];
   for (const s of [
     ...ULTRA_MOVIE_SERVERS,
+    ...EXTRA_100_SERVERS,
     ...EXTRACTED_LIVE_SERVERS,
     ...ADDITIONAL_MOVIE_SERVERS,
     ...BROWSER_MOVIE_SERVERS,
@@ -1813,6 +1818,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const [previewSource, setPreviewSource] = useState<any>(null);
   const [browserOnlyMode, setBrowserOnlyMode] = useState(false);
   const [browserServerIndex, setBrowserServerIndex] = useState(0);
+  const [browserEmbedUrl, setBrowserEmbedUrl] = useState<string | null>(null);
   const [browserServerQuery, setBrowserServerQuery] = useState('');
   const [serverMenuTab, setServerMenuTab] = useState<'active' | 'all' | '4k'>('active');
   const [browserVisibleLimit, setBrowserVisibleLimit] = useState(80);
@@ -5012,6 +5018,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     if (!srv) return;
     let cancelled = false;
     const ctrl = new AbortController();
+    setBrowserEmbedUrl(null);
+    const embedFallback = getBrowserServerUrl(srv, isTV, media.id, season, episode) || null;
     (async () => {
       const path = isTV
         ? `/api/movie-server/stream/tv/${encodeURIComponent(media.id)}/${season}/${episode}`
@@ -5030,35 +5038,50 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           list = (Array.isArray(d?.streams) ? d.streams : []) as ResolvedMovieStream[];
           if (list.length) break;
         }
+        if (cancelled) return;
         if (!list.length) {
+          // Backend unavailable or no direct stream: always fall back to the
+          // provider's own embed player so the movie still plays.
           setFailedServerIds((prev) => {
             if (prev.has(srv.id)) return prev;
             const next = new Set(prev);
             next.add(srv.id);
             return next;
           });
-          if (browserAutoSkipCountRef.current < 8) {
-            browserAutoSkipCountRef.current += 1;
-            const nextIdx = (browserServerIndex + 1) % ALL_BROWSER_SERVERS.length;
-            if (nextIdx !== browserServerIndex) setBrowserServerIndex(nextIdx);
-          }
+          browserAutoSkipCountRef.current = 0;
+          setVideojsSource(null);
+          setBrowserEmbedUrl(embedFallback);
+          setStatus('playing');
           return;
         }
         browserAutoSkipCountRef.current = 0;
-        const direct = list[0];
-        // Direct HLS URL straight into Video.js 10 — no proxy hop, no embed iframe
-        const url = direct.url;
+        const preferred = preferredQualityHeightRef.current;
+        const chosenIdx = Math.max(
+          0,
+          list.findIndex((s) => {
+            const q = `${s.quality || ''}`.toLowerCase();
+            return q.includes('4k') ? preferred >= 2160 : q.includes(`${preferred}`) || q.includes('1080') && preferred === 1080;
+          })
+        );
+        const direct = list[chosenIdx] || list[0];
         streamsRef.current = list;
         setStreams(list);
-        setCurrentStreamIndex(0);
+        setCurrentStreamIndex(chosenIdx);
         activePlaybackUrlRef.current = direct.url;
+        setBrowserEmbedUrl(null);
         setVideojsSource({
-          src: url,
+          src: direct.url,
           type: direct.type === 'hls' ? 'application/vnd.apple.mpegurl' : 'video/mp4',
           preferPlayback: 'mse',
         });
         setStatus('playing');
-      } catch {}
+      } catch {
+        if (cancelled) return;
+        // Network / static-host failure: use the embed iframe player directly.
+        setVideojsSource(null);
+        setBrowserEmbedUrl(embedFallback);
+        setStatus('playing');
+      }
     })();
     return () => {
       cancelled = true;
@@ -6018,6 +6041,21 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           className="video-js w-full h-full object-contain pointer-events-none"
         />
         </div>
+
+        {/* Direct embed iframe fallback (always connects even with no backend) */}
+        {browserOnlyMode && browserEmbedUrl && (
+          <iframe
+            key={`embed-${browserServerIndex}-${browserEmbedUrl}`}
+            data-frosthub-embed="true"
+            src={browserEmbedUrl}
+            title={ALL_BROWSER_SERVERS[browserServerIndex]?.name || 'Movie server'}
+            allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
+            allowFullScreen
+            referrerPolicy="origin-when-cross-origin"
+            onClick={(e) => e.stopPropagation()}
+            className="absolute inset-0 z-10 w-full h-full border-0 bg-black"
+          />
+        )}
 
         {/* Preroll Video Player Overlay */}
         {isPrerollActive && activePreroll && (

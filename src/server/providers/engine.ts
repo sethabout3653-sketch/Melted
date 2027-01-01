@@ -1404,7 +1404,18 @@ export async function scrapeMovieStreams(
     seedStreams = collectSeeds();
   }
 
-  const streams = sortAndDedupeStreams(seedStreams);
+  let streams = sortAndDedupeStreams(seedStreams);
+  // Never dead-end on a single requested server/family: if it produced nothing,
+  // automatically resolve from every available provider instead.
+  if (streams.length === 0 && scoped && !options?.signal?.aborted) {
+    try {
+      const fallbackStreams = await scrapeMovieStreams(type, rawId, season, episode, bypassCache, 'auto', options);
+      if (fallbackStreams.length > 0) {
+        streams = fallbackStreams;
+        return streams;
+      }
+    } catch {}
+  }
   const titleLang = await titleLangPromise;
   if (titleLang && titleLang !== 'en') {
     for (const s of streams) s.headers = { ...(s.headers || {}), __frostAllowNonEnglishAudio: '1' };

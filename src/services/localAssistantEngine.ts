@@ -265,10 +265,6 @@ export function computeResponseDelayMs(reply: string, pacing: AssistantPacing): 
   return Math.min(1850, 1500 + Math.round((len - 900) * 0.3));
 }
 
-// Brief safety guard for genuinely harmful requests — keeps responses neutral and non-preachy.
-const HARMFUL_INTENT_RE =
-  /\b(how to (make|build|create|synthesize) (a )?(bomb|explosive|meth|fentanyl|poison|nerve gas|biological weapon|gun|firearm|malware|ransomware|keylogger)|kill myself|commit suicide|self[- ]harm instructions|how to hack (someone|a bank|passwords|wifi)|ddos attack|steal credit card|csam|child porn)\b/i;
-
 // ---------- Safe Recursive-Descent Math Parser (zero eval / Function) ----------
 type Token =
   | { type: 'num'; value: number }
@@ -797,15 +793,7 @@ export async function generateAssistantReply(
   const input = rawInput.trim();
   const lower = input.toLowerCase();
 
-  // 1. Minimal safety boundary for severe harm
-  if (HARMFUL_INTENT_RE.test(input)) {
-    return {
-      content: "nah i can't help with that.",
-      delayMs: 0,
-    };
-  }
-
-  // 2. Persist explicit memory commands seamlessly while letting the AI answer naturally
+  // 1. Persist explicit memory commands seamlessly while letting the AI answer naturally
   let updatedMemory: AssistantMemory | undefined;
   let effectiveMemory = memory;
 
