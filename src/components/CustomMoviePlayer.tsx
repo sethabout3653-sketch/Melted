@@ -44,7 +44,23 @@ const VIDSTUCK_SLUGS: Array<[string, string]> = [
   ['icarus', 'Icarus'], ['berkas', 'Berkas'], ['athena', 'Athena'],
   ['milkyway', 'Milky Way'], ['ursa', 'Ursa'], ['andromeda', 'Andromeda'], ['aquarius', 'Aquarius'],
 ];
+const NEW_VDN_IDS = [
+  'videasy-neon', 'videasy-yoru', 'videasy-sage', 'videasy-cypher', 'videasy-reyna', 'videasy-omen', 'videasy-breach', 'videasy-vyse',
+  'videasy-lamda', 'videasy-primesrc', 'videasy-sigma', 'videasy-alfa', 'videasy-beta', 'videasy-gama', 'videasy-catflix', 'videasy-hexa', 'videasy-delta',
+  'vidnest-primesrc', 'vidnest-voe', 'vidnest-luluvdoo', 'vidnest-vidara', 'vidnest-doodstream', 'vidnest-streamtape', 'vidnest-filemoon', 'vidnest-streamwish', 'vidnest-vidhide', 'vidnest-vupload', 'vidnest-mp4upload', 'vidnest-dailymotion', 'vidnest-okru', 'vidnest-vidsrc', 'vidnest-embedmaster', 'vidnest-smashystream', 'vidnest-vixsrc', 'vidnest-vidlink',
+];
+const NEW_VDN_SERVERS: BrowserMovieServer[] = NEW_VDN_IDS.map((id) => {
+  const name = id.split('-').map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
+  return {
+    id,
+    name,
+    family: id.startsWith('vidnest') ? 'VidNest' : 'Videasy',
+    movie: (tmdb: string) => `/api/movie-server/stream/movie/${encodeURIComponent(tmdb)}?provider=${encodeURIComponent(id)}`,
+    tv: (tmdb: string, s: number, e: number) => `/api/movie-server/stream/tv/${encodeURIComponent(tmdb)}/${s}/${e}?provider=${encodeURIComponent(id)}`,
+  };
+});
 const ALL_BROWSER_SERVERS: BrowserMovieServer[] = [
+  ...NEW_VDN_SERVERS,
   ...VIDSTUCK_TEST_SERVERS.map(([id, name, slug]) => ({
     id, name, family: 'VidStuck',
     movie: (tmdb: string) => `https://vidstuck.cc/embed/movie/${tmdb}/${slug}`,
