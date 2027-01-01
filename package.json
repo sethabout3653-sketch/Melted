@@ -44,6 +44,7 @@
     "express": "^4.21.2",
     "fflate": "^0.8.3",
     "happy-dom": "^21.0.4",
+    "idb-keyval": "^6.3.0",
     "impit": "^0.14.10",
     "lru-cache": "7",
     "meriyah": "^7.4.3",
