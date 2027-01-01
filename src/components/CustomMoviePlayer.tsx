@@ -39,15 +39,43 @@ const VIDSTUCK_TEST_SERVERS: Array<[string, string, string]> = [
   ['zxcstream-berkas', 'ZXCStream Berkas (VidStuck.cc)', 'berkas'],
   ['zxcstream-athena', 'ZXCStream Athena (VidStuck.cc)', 'athena'],
 ];
-const ALL_BROWSER_SERVERS: BrowserMovieServer[] = VIDSTUCK_TEST_SERVERS.map(
-  ([id, name, slug]) => ({
-    id,
-    name,
-    family: 'VidStuck',
+const VIDSTUCK_SLUGS: Array<[string, string]> = [
+  ['orion', 'Orion'], ['atlas', 'Atlas'], ['daedalus', 'Daedalus'],
+  ['icarus', 'Icarus'], ['berkas', 'Berkas'], ['athena', 'Athena'],
+  ['milkyway', 'Milky Way'], ['ursa', 'Ursa'], ['andromeda', 'Andromeda'], ['aquarius', 'Aquarius'],
+];
+const ALL_BROWSER_SERVERS: BrowserMovieServer[] = [
+  ...VIDSTUCK_TEST_SERVERS.map(([id, name, slug]) => ({
+    id, name, family: 'VidStuck',
     movie: (tmdb: string) => `https://vidstuck.cc/embed/movie/${tmdb}/${slug}`,
     tv: (tmdb: string, s: number, e: number) => `https://vidstuck.cc/embed/tv/${tmdb}/${s}/${e}/${slug}`,
-  })
-);
+  })),
+  ...VIDSTUCK_SLUGS.map(([slug, label]) => ({
+    id: `zxccc-${slug}`, name: `ZXCStream ${label} (Backup)`, family: 'ZXCStream',
+    movie: (tmdb: string) => `https://zxcstream.cc/embed/movie/${tmdb}/${slug}`,
+    tv: (tmdb: string, s: number, e: number) => `https://zxcstream.cc/embed/tv/${tmdb}/${s}/${e}/${slug}`,
+  })),
+  {
+    id: 'playercinezo', name: 'Player Cinezo', family: 'Cinezo',
+    movie: (tmdb: string) => `https://player.cinezo.live/movie/${tmdb}`,
+    tv: (tmdb: string, s: number, e: number) => `https://player.cinezo.live/tv/${tmdb}/${s}/${e}`,
+  },
+  {
+    id: 'playercinezo-embed', name: 'Player Cinezo Embed', family: 'Cinezo',
+    movie: (tmdb: string) => `https://player.cinezo.live/embed/movie/${tmdb}`,
+    tv: (tmdb: string, s: number, e: number) => `https://player.cinezo.live/embed/tv/${tmdb}/${s}/${e}`,
+  },
+  {
+    id: 'vidfastvc', name: 'VidFast.vc', family: 'VidFast',
+    movie: (tmdb: string) => `https://vidfast.vc/movie/${tmdb}`,
+    tv: (tmdb: string, s: number, e: number) => `https://vidfast.vc/tv/${tmdb}/${s}/${e}`,
+  },
+  {
+    id: 'vidboltst', name: 'VidBolt.st', family: 'VidBolt',
+    movie: (tmdb: string) => `https://vidbolt.st/movie/${tmdb}`,
+    tv: (tmdb: string, s: number, e: number) => `https://vidbolt.st/tv/${tmdb}/${s}/${e}`,
+  },
+];
 import { popoverVariants } from '../utils/animations';
 import {
   Play,
@@ -3302,14 +3330,29 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         return;
       }
       setShowServersMenu(false);
+      if (['playercinezo', 'playercinezo-embed', 'vidfastvc', 'vidboltst'].includes(providerId)) {
+        const idx = ALL_BROWSER_SERVERS.findIndex((s) => s.id === providerId);
+        if (idx >= 0) {
+          setBrowserOnlyMode(true);
+          setBrowserServerIndex(idx);
+          setStatus('playing');
+          return;
+        }
+      }
       setSwitchingServerLabel(`Connecting to ${providerLabel}…`);
       console.info(`[MovieServer] [${providerId}] ${providerLabel} -> CONNECTING (manual)`);
       try {
         const base = isTV
           ? `/api/movie-server/stream/tv/${media.id}/${season}/${episode}`
           : `/api/movie-server/stream/movie/${media.id}`;
-        const requestProvider =
-          providerId === 'plus-zxc-vidstuckcc-orion' ? 'zxcstream-orion' : providerId;
+        let requestProvider = providerId.startsWith('zxccc-')
+          ? `zxcstream-${providerId.slice(6)}`
+          : providerId === 'plus-zxc-vidstuckcc-orion'
+            ? 'zxcstream-orion'
+            : providerId;
+        if (['zxcstream-milkyway', 'zxcstream-ursa', 'zxcstream-andromeda', 'zxcstream-aquarius'].includes(requestProvider)) {
+          requestProvider = 'zxcstream';
+        }
         const r = await fetch(`${base}?provider=${encodeURIComponent(requestProvider)}&refresh=1`, { cache: 'no-store' });
         if (r.ok) {
           const data = (await r.json()) as { streams?: ResolvedMovieStream[] };
@@ -5175,6 +5218,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     const ctrl = new AbortController();
     setBrowserEmbedUrl(null);
     const embedFallback = getBrowserServerUrl(srv, isTV, media.id, season, episode) || null;
+    if (!['VidStuck', 'ZXCStream'].includes(srv.family)) {
+      setVideojsSource(null);
+      setBrowserEmbedUrl(embedFallback);
+      setStatus('playing');
+      return;
+    }
     (async () => {
       const path = isTV
         ? `/api/movie-server/stream/tv/${encodeURIComponent(media.id)}/${season}/${episode}`
