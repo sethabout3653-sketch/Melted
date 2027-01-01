@@ -30,4 +30,17 @@ export { AnimatedList } from './animated-list';
 export { GlowingEffect, type GlowingEffectProps } from './glowing-effect';
 export { AuroraBackground, type AuroraBackgroundProps } from './aurora-background';
 export { LayoutGrid, type LayoutGridCard, type LayoutGridProps } from './layout-grid';
-
+export { AnimatedTabs, type AnimatedTabOption } from './animated-tabs';
+export { CometCard, type CometCardProps } from './comet-card';
+export { FileUpload, type FileUploadProps } from './file-upload';
+export { GlowingInputWrapper } from './glowing-input';
+export { MultiStepLoader, type MultiStepLoaderStep, type MultiStepLoaderProps } from './multi-step-loader';
+export { TextGenerateEffect } from './text-generate-effect';
+export { HoverBorderGradient, type HoverBorderGradientProps } from './hover-border-gradient';
+export { BackgroundBeams, type BackgroundBeamsProps } from './background-beams';
+export { TextRevealCard, type TextRevealCardProps } from './text-reveal-card';
+export {
+  InfiniteMovingCards,
+  type InfiniteMovingCardsProps,
+  type InfiniteMovingCardItem,
+} from './infinite-moving-cards';

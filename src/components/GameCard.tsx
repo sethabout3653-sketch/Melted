@@ -190,7 +190,7 @@ export const GameCard: React.FC<GameCardProps> = React.memo(({
         <p className="text-[11.5px] text-[var(--muted-foreground)] truncate mt-0.5">
           {game.category && game.author
             ? `${game.category} · ${game.author}`
-            : game.category || game.author || 'Play'}
+            : game.category || game.author || 'Ready to play'}
         </p>
       </div>
     </motion.article>

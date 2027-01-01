@@ -19,6 +19,7 @@ import { Input } from './ui/input';
 import { NumberTicker } from './magicui/number-ticker';
 import { BorderBeam } from './magicui/border-beam';
 import { snappySpring } from '../utils/animations';
+import { AnimatedTooltip } from './aceternity';
 
 interface BatteryManagerLike extends EventTarget {
   charging: boolean;
@@ -278,6 +279,7 @@ export const DeviceStatusWidget: React.FC<{ placement?: 'bottom-right' | 'top-le
 
   return (
     <div ref={wrapRef} className="relative shrink-0">
+      <AnimatedTooltip label={hasActiveTimer ? 'Check your timer' : 'Clock & quick timer'} placement={placement === 'top-left' ? 'top' : 'bottom'}>
       <button
         type="button"
         onClick={() => {
@@ -332,6 +334,7 @@ export const DeviceStatusWidget: React.FC<{ placement?: 'bottom-right' | 'top-le
           </span>
         )}
       </button>
+      </AnimatedTooltip>
 
       <AnimatePresence>
         {open && (

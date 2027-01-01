@@ -36,6 +36,7 @@ import {
 } from '../utils/animations';
 import { Separator } from './ui/separator';
 import { Button } from './ui/button';
+import { GlowingEffect, HoverBorderGradient } from './aceternity';
 
 export type AppTab = 'games' | 'chat' | 'movies' | 'tv' | 'music' | 'files' | 'notepad' | 'assistant' | 'mod' | 'ranks';
 
@@ -184,11 +185,12 @@ export const DesktopSidebar: React.FC<NavigationProps> = React.memo((props) => {
           <button
             type="button"
             onClick={onOpenCommandPalette}
-            className="w-full h-9 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--secondary)]/55 hover:bg-[var(--secondary)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] flex items-center justify-between gap-2 text-[13px] transition-colors duration-100 cursor-pointer"
+            className="relative w-full h-9 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--secondary)]/55 hover:bg-[var(--secondary)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] flex items-center justify-between gap-2 text-[13px] transition-colors duration-100 cursor-pointer"
           >
+            <GlowingEffect spread={36} proximity={48} borderWidth={1} />
             <span className="flex items-center gap-2 min-w-0">
               <Search className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Quick jump</span>
+              <span className="truncate">Find anything…</span>
             </span>
             <kbd className="px-1.5 h-5 inline-flex items-center rounded border border-[var(--border)] bg-[var(--background)] text-[10px] font-mono text-[var(--muted-foreground)] shrink-0">
               ⌘K
@@ -202,7 +204,7 @@ export const DesktopSidebar: React.FC<NavigationProps> = React.memo((props) => {
         <LayoutGroup id="desktop-sidebar-nav">
           <nav aria-label="Main navigation" className="space-y-0.5">
             <div className="px-2.5 pb-1.5 text-[11px] font-medium text-[var(--muted-foreground)]">
-              Browse
+              Explore
             </div>
             {navItems.map(({ id, label, icon: Icon }) => {
               const isActive = currentTab === id && !(id === 'games' && showFavoritesOnly);
@@ -243,7 +245,8 @@ export const DesktopSidebar: React.FC<NavigationProps> = React.memo((props) => {
                     {id === 'mod' && (isHeadAdmin || isAdmin) ? 'Admin' : label}
                   </span>
                   {id === 'chat' && onlineCount > 0 && (
-                    <span className="relative z-10 text-[11px] tabular-nums font-medium text-[var(--muted-foreground)]">
+                    <span className="relative z-10 inline-flex items-center gap-1.5 text-[11px] tabular-nums font-medium text-[var(--muted-foreground)]">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
                       {onlineCount}
                     </span>
                   )}
@@ -262,7 +265,7 @@ export const DesktopSidebar: React.FC<NavigationProps> = React.memo((props) => {
         {/* Settings shortcuts */}
         <div className="space-y-0.5">
           <div className="px-2.5 pb-1.5 text-[11px] font-medium text-[var(--muted-foreground)]">
-            System
+            Yours
           </div>
           <button
             type="button"
@@ -274,7 +277,7 @@ export const DesktopSidebar: React.FC<NavigationProps> = React.memo((props) => {
             ) : (
               <Moon className="w-4 h-4 shrink-0" />
             )}
-            <span className="truncate">{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+            <span className="truncate">{theme === 'dark' ? 'Switch to light' : 'Switch to dark'}</span>
           </button>
           <button
             type="button"
@@ -282,7 +285,7 @@ export const DesktopSidebar: React.FC<NavigationProps> = React.memo((props) => {
             className="w-full h-9 px-2.5 rounded-lg flex items-center gap-2.5 text-[13px] font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)]/70 transition-colors duration-100 cursor-pointer text-left"
           >
             <Settings className="w-4 h-4 shrink-0" />
-            <span className="truncate">Settings</span>
+            <span className="truncate">Preferences</span>
           </button>
         </div>
       </div>
@@ -300,8 +303,9 @@ export const DesktopSidebar: React.FC<NavigationProps> = React.memo((props) => {
               onClick={() => setAccountOpen((v) => !v)}
               aria-haspopup="menu"
               aria-expanded={accountOpen}
-              className="w-full p-2 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)]/70 flex items-center gap-2.5 text-left transition-colors duration-100 cursor-pointer"
+              className="relative w-full p-2 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)]/70 flex items-center gap-2.5 text-left transition-colors duration-100 cursor-pointer"
             >
+              <GlowingEffect spread={36} proximity={44} borderWidth={1} />
               {frostedAccount.avatarUrl ? (
                 <img
                   src={frostedAccount.avatarUrl}
@@ -327,13 +331,14 @@ export const DesktopSidebar: React.FC<NavigationProps> = React.memo((props) => {
               </div>
             </button>
           ) : (
-            <Button
+            <HoverBorderGradient
               type="button"
               onClick={() => onOpenAuthModal?.('login')}
-              className="w-full h-9 rounded-lg text-[13px] font-medium"
+              containerClassName="w-full h-9 rounded-lg"
+              className="text-[13px] font-medium py-0"
             >
               Sign in
-            </Button>
+            </HoverBorderGradient>
           )}
 
           <AnimatePresence>

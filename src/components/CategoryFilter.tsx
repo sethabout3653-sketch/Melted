@@ -140,7 +140,7 @@ export const CategoryFilter: React.FC<CategoryFilterProps> = React.memo(({
           <ArrowUpDown className="w-3.5 h-3.5 text-[var(--muted-foreground)] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         </div>
         {sortBy === 'random' && onReshuffle && (
-          <AnimatedTooltip label="Shuffle again">
+          <AnimatedTooltip label="Mix things up">
             <ActionIconButton
               onClick={handleReshuffleClick}
               aria-label="Shuffle game order"

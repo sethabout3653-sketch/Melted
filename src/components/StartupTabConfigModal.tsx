@@ -5,9 +5,9 @@ import type { AppTab } from './AppSidebar';
 import { modalBackdropVariants, modalPanelVariants, popSpring } from '../utils/animations';
 import { Switch } from './ui/switch';
 import { Separator } from './ui/separator';
-import { Button } from './ui/button';
 import { GooeyTabs } from './animata';
 import { BorderBeam } from './magicui/border-beam';
+import { GlowingEffect, HoverBorderGradient, SpotlightCard } from './aceternity';
 
 interface StartupTabConfigModalProps {
   isOpen: boolean;
@@ -73,14 +73,15 @@ export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
             exit="exit"
             className="relative w-full max-w-lg rounded-xl border border-[var(--border)] bg-[var(--background)] shadow-2xl p-6 text-[var(--foreground)] overflow-hidden flex flex-col max-h-[90vh]"
           >
+            <GlowingEffect spread={48} proximity={72} borderWidth={1.5} />
             <BorderBeam size={140} duration={8} borderWidth={1.25} />
             <div className="flex items-center gap-3 pb-4">
               <div className="w-10 h-10 rounded-xl bg-[var(--accent)] border border-[var(--brand-blue)]/25 flex items-center justify-center text-[var(--brand-blue)] shrink-0">
                 <Sliders className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="text-lg font-semibold tracking-tight text-[var(--foreground)]">Preferences</h2>
-                <p className="text-xs text-[var(--muted-foreground)]">Choose your default tab and visible sections.</p>
+                <h2 className="text-lg font-semibold tracking-tight text-[var(--foreground)]">Make Frosted yours</h2>
+                <p className="text-xs text-[var(--muted-foreground)]">Pick where you land and keep your sidebar calm and uncluttered.</p>
               </div>
             </div>
 
@@ -90,7 +91,7 @@ export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
               {/* Default Startup Tab Section */}
               <div>
                 <label className="block text-sm font-semibold text-[var(--foreground)] mb-2.5">
-                  Start on
+                  Where should we start?
                 </label>
                 <GooeyTabs
                   activeIndex={ALL_TABS.findIndex((t) => t.id === defaultTab)}
@@ -130,13 +131,13 @@ export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
               <div>
                 <div className="flex items-center justify-between mb-2.5">
                   <label className="block text-sm font-semibold text-[var(--foreground)]">
-                    Visible tabs
+                    In your sidebar
                   </label>
                   <span className="text-xs text-[var(--muted-foreground)] tabular-nums">
                     {ALL_TABS.length - disabledTabs.length} of {ALL_TABS.length} shown
                   </span>
                 </div>
-                <div className="rounded-xl border border-[var(--border)] divide-y divide-[var(--border)] overflow-hidden">
+                <SpotlightCard className="rounded-xl border border-[var(--border)] bg-transparent p-0 divide-y divide-[var(--border)] overflow-hidden">
                   {ALL_TABS.map(({ id, label, icon: Icon, description }) => {
                     const isEnabled = !disabledTabs.includes(id);
                     const isDefault = defaultTab === id;
@@ -168,7 +169,7 @@ export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
                               <span>{label}</span>
                               {isDefault && (
                                 <span className="text-[11px] font-medium text-[var(--brand-blue)]">
-                                  · Default
+                                  · Home tab
                                 </span>
                               )}
                             </div>
@@ -186,15 +187,19 @@ export const StartupTabConfigModal: React.FC<StartupTabConfigModalProps> = ({
                       </motion.div>
                     );
                   })}
-                </div>
+                </SpotlightCard>
               </div>
             </div>
 
             <Separator className="mt-6 mb-4" />
             <div className="flex items-center justify-end">
-              <Button type="button" onClick={handleLaunch} className="px-5">
-                Save preferences
-              </Button>
+              <HoverBorderGradient
+                type="button"
+                onClick={handleLaunch}
+                className="px-5 py-2 text-sm font-medium"
+              >
+                Looks good
+              </HoverBorderGradient>
             </div>
           </motion.div>
         </motion.div>

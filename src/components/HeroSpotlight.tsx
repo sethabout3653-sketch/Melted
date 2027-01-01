@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, Play } from 'lucide-react';
 import { GameItem } from '../types/game';
 import { ShimmerButton } from './magicui/shimmer-button';
 import { BorderBeam } from './magicui/border-beam';
-import { CardContainer } from './aceternity';
+import { BackgroundBeams, CardContainer, GlowingEffect } from './aceternity';
 
 interface HeroSpotlightProps {
   featuredGames: GameItem[];
@@ -15,6 +15,14 @@ const ROTATE_MS = 8500;
 
 const getGameCover = (game: GameItem) =>
   game.resolvedCover || game.fallbackCover || game.localCover || game.cover || undefined;
+
+function getSpotlightEyebrow(): string {
+  const hour = new Date().getHours();
+  if (hour >= 5 && hour < 12) return 'Morning pick';
+  if (hour >= 12 && hour < 17) return 'Afternoon spotlight';
+  if (hour >= 17 && hour < 22) return 'Picked for tonight';
+  return 'Late-night pick';
+}
 
 /**
  * Single-banner Hero Spotlight with smooth 60 FPS compositor animations:
@@ -66,6 +74,7 @@ export const HeroSpotlight: React.FC<HeroSpotlightProps> = React.memo(({
         onClick={() => onPlay(activeGame)}
         className="relative h-[220px] sm:h-[270px] lg:h-[296px] w-full overflow-hidden rounded-xl border border-[var(--border)] bg-zinc-950 cursor-pointer group transition-colors duration-200 hover:border-[var(--brand-blue)]/40"
       >
+        <GlowingEffect spread={46} proximity={80} borderWidth={1.5} />
         <BorderBeam size={160} duration={7} borderWidth={1.5} />
 
         {/* Crossfade + gentle scale-settle artwork */}
@@ -99,7 +108,8 @@ export const HeroSpotlight: React.FC<HeroSpotlightProps> = React.memo(({
           )}
         </AnimatePresence>
 
-        {/* Measured contrast scrims */}
+        {/* Subtle Aceternity ambient beams + measured contrast scrims */}
+        <BackgroundBeams className="z-[1] opacity-40" />
         <div className="absolute inset-0 bg-gradient-to-t from-black/88 via-black/35 to-transparent pointer-events-none z-[1]" />
         <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/30 to-transparent pointer-events-none z-[1]" />
 
@@ -115,8 +125,8 @@ export const HeroSpotlight: React.FC<HeroSpotlightProps> = React.memo(({
                 transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                 className="space-y-1.5 max-w-xl will-change-transform"
               >
-                <p className="text-xs font-medium text-white/75">
-                  Featured
+                <p className="text-xs font-medium text-white/80">
+                  {getSpotlightEyebrow()}
                   {activeGame.category ? ` · ${activeGame.category}` : ''}
                   {activeGame.author ? ` · ${activeGame.author}` : ''}
                 </p>
@@ -158,7 +168,7 @@ export const HeroSpotlight: React.FC<HeroSpotlightProps> = React.memo(({
                 className="bg-white hover:bg-white/95 text-zinc-950 h-9 px-4 rounded-lg font-medium shadow-sm"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                <span>Play now</span>
+                <span>Jump in</span>
               </ShimmerButton>
             </div>
           </div>

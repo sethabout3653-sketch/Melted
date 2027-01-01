@@ -3,17 +3,18 @@ import { Check, ChevronDown } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { GameLibrarySelection } from '../types/game';
 import { popSpring, popoverVariants } from '../utils/animations';
+import { SpotlightCard } from './aceternity';
 
 interface LibrarySelectorProps {
   selectedLibrary: GameLibrarySelection;
   onSelectLibrary: (library: GameLibrarySelection) => void;
 }
 
-const LIBRARIES: { id: GameLibrarySelection; label: string }[] = [
-  { id: 'all', label: 'All libraries' },
-  { id: 'gn-math', label: 'GN Math' },
-  { id: 'ugs', label: 'UGS' },
-  { id: 'ckv', label: 'CKV' },
+const LIBRARIES: { id: GameLibrarySelection; label: string; description: string }[] = [
+  { id: 'all', label: 'All libraries', description: 'Everything in one place' },
+  { id: 'gn-math', label: 'GN Math', description: 'Classic favorites & hits' },
+  { id: 'ugs', label: 'UGS', description: 'Fast community arcade' },
+  { id: 'ckv', label: 'CKV', description: 'Curated retro & indie' },
 ];
 
 export const LibrarySelector: React.FC<LibrarySelectorProps> = React.memo(({
@@ -76,8 +77,9 @@ export const LibrarySelector: React.FC<LibrarySelectorProps> = React.memo(({
             initial="hidden"
             animate="visible"
             exit="exit"
-            className="absolute right-0 top-full mt-1.5 w-44 rounded-lg border border-[var(--border)] bg-[var(--background)] shadow-lg p-1 z-[120] origin-top-right"
+            className="absolute right-0 top-full mt-1.5 w-56 rounded-xl border border-[var(--border)] bg-[var(--background)] shadow-lg z-[120] origin-top-right overflow-hidden"
           >
+            <SpotlightCard className="p-1.5 rounded-xl border-0 shadow-none bg-transparent">
             {LIBRARIES.map((lib) => {
               const isSelected = selectedLibrary === lib.id;
               return (
@@ -96,7 +98,12 @@ export const LibrarySelector: React.FC<LibrarySelectorProps> = React.memo(({
                       : 'text-[var(--muted-foreground)] hover:bg-black/[0.04] hover:text-[var(--foreground)] dark:hover:bg-white/[0.06]'
                   }`}
                 >
-                  <span>{lib.label}</span>
+                  <div className="min-w-0">
+                    <div className="leading-snug truncate">{lib.label}</div>
+                    <div className="text-[11px] font-normal text-[var(--muted-foreground)] truncate">
+                      {lib.description}
+                    </div>
+                  </div>
                   {isSelected && (
                     <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} transition={popSpring}>
                       <Check className="w-3.5 h-3.5 text-[var(--brand-blue)] shrink-0" />
@@ -105,6 +112,7 @@ export const LibrarySelector: React.FC<LibrarySelectorProps> = React.memo(({
                 </button>
               );
             })}
+            </SpotlightCard>
           </motion.div>
         )}
       </AnimatePresence>

@@ -68,13 +68,13 @@ export const GamesToolbar: React.FC<GamesToolbarProps> = React.memo(({
       className="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto"
     >
       <GooeyInput
-        placeholder="Search..."
+        placeholder="Find a game…"
         value={searchQuery}
         open={open}
         onValueChange={onSearchChange}
         onOpenChange={setOpen}
-        collapsedWidth={122}
-        expandedWidth={224}
+        collapsedWidth={128}
+        expandedWidth={232}
         expandedOffset={46}
         gooeyBlur={5}
         classNames={{
@@ -87,7 +87,7 @@ export const GamesToolbar: React.FC<GamesToolbarProps> = React.memo(({
       />
       {onToggleFavoritesOnly && (
         <AnimatedTooltip
-          label={showFavoritesOnly ? 'Show all games' : 'Show saved games'}
+          label={showFavoritesOnly ? 'Show everything again' : 'Only your saved games'}
           placement="bottom"
         >
         <motion.button
