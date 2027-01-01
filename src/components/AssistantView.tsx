@@ -67,7 +67,7 @@ import {
 } from '../services/localAssistantEngine';
 import { gentleSpring, smoothEase } from '../utils/animations';
 import { CopyButton, CopyButtonIcon, Progress } from './animate-ui';
-import { FlipWords } from './aceternity';
+import { BackgroundBeams, FlipWords, HoverBorderGradient, Sparkles } from './aceternity';
 
 interface AssistantViewProps {
   onNavigateTab?: (tab: AppTab) => void;
@@ -780,9 +780,11 @@ export const AssistantView: React.FC<AssistantViewProps> = React.memo(({ onNavig
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.24, ease: smoothEase }}
-                className="min-h-[56vh] flex flex-col items-center justify-center text-center px-2"
+                className="relative isolate min-h-[56vh] flex flex-col items-center justify-center text-center px-2"
               >
-                <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white [text-wrap:balance]">
+                <BackgroundBeams className="-z-10 opacity-60" />
+                <Sparkles density={26} minSize={0.5} maxSize={1.3} className="-z-10 opacity-70" />
+                <h2 className="relative z-10 text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white [text-wrap:balance]">
                   {memory.userName ? `yo ${memory.userName}, what's up?` : `what's on your mind?`}
                 </h2>
                 <p className="mt-2.5 text-sm text-slate-500 dark:text-slate-400 max-w-md leading-relaxed">
@@ -800,19 +802,15 @@ export const AssistantView: React.FC<AssistantViewProps> = React.memo(({ onNavig
                 </p>
                 <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full max-w-lg">
                   {STARTER_PROMPTS.map((prompt) => (
-                    <motion.button
+                    <HoverBorderGradient
                       key={prompt}
-                      type="button"
-                      initial={{ opacity: 0, y: 6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      whileHover={{ y: -2 }}
-                      whileTap={{ scale: 0.98 }}
-                      transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.55 }}
+                      radiusClassName="rounded-2xl"
+                      containerClassName="w-full"
+                      className="justify-start text-left px-4 py-3 rounded-2xl bg-white dark:bg-white/[0.03] text-sm font-medium text-slate-700 dark:text-slate-200 transition-colors"
                       onClick={() => void sendMessage(prompt)}
-                      className="text-left px-4 py-3 rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-white/[0.03] hover:bg-slate-50 dark:hover:bg-white/[0.07] text-sm font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
                     >
                       {prompt}
-                    </motion.button>
+                    </HoverBorderGradient>
                   ))}
                 </div>
               </motion.div>

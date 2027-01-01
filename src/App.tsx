@@ -39,6 +39,7 @@ import { initEsrbRatingsCache, getCachedGameRating, subscribeToGameRatings } fro
 import { getTabDirection } from './utils/animations';
 import { Button } from './components/ui/button';
 import { AnimateUIProvider, ScrollToTopPill } from './components/animate-ui';
+import { TextScramble } from './components/aceternity';
 import { EmptyStatePanel } from './components/cultui';
 import { useCloak } from './hooks/useCloak';
 import { useGenieViewAnimation } from './hooks/useGenieViewAnimation';
@@ -2005,13 +2006,18 @@ function MainPortalApp() {
         <div className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--background)] px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
           <div className="flex items-baseline gap-2.5 min-w-0">
             <h1 className="text-base sm:text-lg font-semibold tracking-tight text-[var(--foreground)] truncate">
-              {showFavoritesOnly
-                ? 'Saved games'
-                : searchQuery
-                  ? 'Search results'
-                  : selectedCategory === 'All'
-                    ? greetingLabel
-                    : selectedCategory}
+              <TextScramble
+                text={
+                  showFavoritesOnly
+                    ? 'Saved games'
+                    : searchQuery
+                      ? 'Search results'
+                      : selectedCategory === 'All'
+                        ? greetingLabel
+                        : selectedCategory
+                }
+                duration={460}
+              />
             </h1>
             <span className="hidden sm:inline text-xs text-[var(--muted-foreground)] tabular-nums shrink-0">
               {filteredGames.length.toLocaleString()} {filteredGames.length === 1 ? 'game' : 'games'}
