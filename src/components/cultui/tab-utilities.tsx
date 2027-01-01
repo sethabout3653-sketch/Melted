@@ -5,6 +5,7 @@ import { motion } from "motion/react";
 import { Plus, X, type LucideIcon } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { KbdShortcut } from "../originui/kbd-shortcut";
+import { BackgroundBeams, HoverBorderGradient, Meteors } from "../aceternity";
 
 /* 14. TogglePillButton — stateful toggle button with optional tabular count */
 export interface TogglePillButtonProps {
@@ -197,27 +198,41 @@ export const EmptyStatePanel: React.FC<EmptyStatePanelProps> = ({
 }) => (
   <div
     className={cn(
-      "flex flex-col items-center justify-center text-center px-6 py-12 rounded-2xl border border-[var(--border)] bg-[var(--card)]/70",
+      "relative overflow-hidden flex flex-col items-center justify-center text-center px-6 py-12 rounded-2xl border border-[var(--border)] bg-[var(--card)]/70",
       className
     )}
   >
+    <BackgroundBeams className="opacity-70" />
+    <Meteors number={10} className="opacity-80" />
     {Icon && (
-      <div className="w-11 h-11 rounded-xl bg-black/[0.05] dark:bg-white/[0.07] text-[var(--foreground)] flex items-center justify-center mb-3.5">
-        <Icon className="w-5 h-5" />
+      <div className="relative mb-4">
+        <span
+          aria-hidden="true"
+          className="absolute inset-0 rounded-2xl bg-[var(--brand-blue)]/25 blur-lg"
+        />
+        <motion.div
+          initial={{ scale: 0.86, opacity: 0, y: 6 }}
+          animate={{ scale: 1, opacity: 1, y: 0 }}
+          transition={{ type: "spring", stiffness: 360, damping: 22, mass: 0.6 }}
+          className="relative w-12 h-12 rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] flex items-center justify-center shadow-sm"
+        >
+          <Icon className="w-5 h-5" />
+        </motion.div>
       </div>
     )}
-    <h3 className="text-sm font-semibold text-[var(--foreground)]">{title}</h3>
-    <p className="mt-1 text-xs text-[var(--muted-foreground)] max-w-xs leading-relaxed">
+    <h3 className="relative z-10 text-sm font-semibold text-[var(--foreground)]">{title}</h3>
+    <p className="relative z-10 mt-1 text-xs text-[var(--muted-foreground)] max-w-xs leading-relaxed">
       {description}
     </p>
     {actionLabel && onAction && (
-      <button
-        type="button"
+      <HoverBorderGradient
+        radiusClassName="rounded-xl"
+        containerClassName="mt-5"
+        className="h-9 px-4 text-xs font-semibold text-[var(--foreground)]"
         onClick={onAction}
-        className="mt-4 h-9 px-4 rounded-lg bg-neutral-900 text-white dark:bg-white dark:text-neutral-950 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
       >
         {actionLabel}
-      </button>
+      </HoverBorderGradient>
     )}
   </div>
 );

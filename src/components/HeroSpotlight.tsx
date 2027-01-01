@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, Play } from 'lucide-react';
 import { GameItem } from '../types/game';
 import { ShimmerButton } from './magicui/shimmer-button';
 import { BorderBeam } from './magicui/border-beam';
-import { CardContainer } from './aceternity';
+import { CardContainer, Spotlight, Sparkles } from './aceternity';
 
 interface HeroSpotlightProps {
   featuredGames: GameItem[];
@@ -67,6 +67,17 @@ export const HeroSpotlight: React.FC<HeroSpotlightProps> = React.memo(({
         className="relative h-[220px] sm:h-[270px] lg:h-[296px] w-full overflow-hidden rounded-xl border border-[var(--border)] bg-zinc-950 cursor-pointer group transition-colors duration-200 hover:border-[var(--brand-blue)]/40"
       >
         <BorderBeam size={160} duration={7} borderWidth={1.5} />
+        <Spotlight
+          className="-top-24 left-0 sm:-top-40 sm:left-10"
+          fill="rgba(130, 180, 255, 0.55)"
+        />
+        <Sparkles
+          density={28}
+          minSize={0.5}
+          maxSize={1.3}
+          speed={2.8}
+          className="z-[2] opacity-75 mix-blend-screen"
+        />
 
         {/* Crossfade + gentle scale-settle artwork */}
         <AnimatePresence mode="sync" initial={false}>

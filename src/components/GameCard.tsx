@@ -4,6 +4,7 @@ import { Play, Heart, Gamepad2 } from 'lucide-react';
 import { GameItem } from '../types/game';
 import { requestSteamCover, subscribeSteamCovers, getCachedSteamCover } from '../services/steamCoverService';
 import { GlareCard } from './aceternity';
+import { Tooltip } from './animate-ui';
 
 interface GameCardProps {
   game: GameItem;
@@ -153,24 +154,29 @@ export const GameCard: React.FC<GameCardProps> = React.memo(({
         )}
 
         {/* Favorite toggle with tactile spring bounce */}
-        <motion.button
-          type="button"
-          whileTap={{ scale: 0.8 }}
-          transition={{ type: 'spring', stiffness: 520, damping: 22, mass: 0.45 }}
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleFavorite(game.id);
-          }}
-          aria-label={isFavorite ? `Remove ${game.name} from saved` : `Save ${game.name}`}
-          className={`absolute top-1.5 right-1.5 w-7 h-7 flex items-center justify-center rounded-md transition-[opacity,background-color,transform] duration-150 cursor-pointer z-10 focus-visible:opacity-100 ${
-            isFavorite
-              ? 'bg-rose-500 text-white opacity-100 shadow-sm'
-              : 'bg-black/65 text-white/90 hover:bg-black/85 opacity-0 sm:group-hover:opacity-100'
-          }`}
-          title={isFavorite ? 'Remove from saved' : 'Save game'}
+        <Tooltip
+          content={isFavorite ? 'Remove from saved' : 'Save game'}
+          side="bottom"
+          className="absolute top-1.5 right-1.5 z-10"
         >
-          <Heart className={`w-3.5 h-3.5 transition-colors duration-150 ${isFavorite ? 'fill-current' : ''}`} />
-        </motion.button>
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.8 }}
+            transition={{ type: 'spring', stiffness: 520, damping: 22, mass: 0.45 }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleFavorite(game.id);
+            }}
+            aria-label={isFavorite ? `Remove ${game.name} from saved` : `Save ${game.name}`}
+            className={`w-7 h-7 flex items-center justify-center rounded-md transition-[opacity,background-color,transform] duration-150 cursor-pointer focus-visible:opacity-100 ${
+              isFavorite
+                ? 'bg-rose-500 text-white opacity-100 shadow-sm'
+                : 'bg-black/65 text-white/90 hover:bg-black/85 opacity-0 sm:group-hover:opacity-100'
+            }`}
+          >
+            <Heart className={`w-3.5 h-3.5 transition-colors duration-150 ${isFavorite ? 'fill-current' : ''}`} />
+          </motion.button>
+        </Tooltip>
 
         {/* Smooth hover play overlay with springy center pop */}
         <div className="absolute inset-0 bg-black/28 opacity-0 group-hover:opacity-100 transition-opacity duration-180 ease-out flex items-center justify-center pointer-events-none">
