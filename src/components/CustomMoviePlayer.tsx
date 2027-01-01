@@ -31,20 +31,42 @@ const PRIORITY_SERVER_IDS = [
   'vixsrc-server1', 'vixsrc-server2', 'cinesrc-main', 'vidfast-pro', 'vidlink',
 ];
 const ALL_BROWSER_SERVERS: BrowserMovieServer[] = (() => {
-  const seen = new Set<string>();
+  const seenIds = new Set<string>();
+  const seenUrls = new Set<string>();
   const all: BrowserMovieServer[] = [];
+  const normUrl = (u: string) =>
+    u
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/^www\./, '')
+      .replace(/\/+$/, '')
+      .replace(/([?&])autoplay=1&?/g, '$1')
+      .replace(/[?&]$/, '');
   for (const s of [
     ...ULTRA_MOVIE_SERVERS,
-    ...EXTRA_100_SERVERS,
     ...EXTRACTED_LIVE_SERVERS,
     ...ADDITIONAL_MOVIE_SERVERS,
     ...BROWSER_MOVIE_SERVERS,
     ...MORE_MOVIE_SERVERS,
     ...EXPANDED_MOVIE_SERVERS,
     ...MEGA_MOVIE_SERVERS,
+    ...EXTRA_100_SERVERS,
   ]) {
-    if (seen.has(s.id)) continue;
-    seen.add(s.id);
+    if (seenIds.has(s.id)) continue;
+    // Remove duplicate servers/copies (same movie+TV URL templates under a different id).
+    let movieSig = '';
+    let tvSig = '';
+    try {
+      movieSig = normUrl(s.movie('1'));
+      tvSig = normUrl(s.tv('1', 1, 1));
+    } catch {
+      continue;
+    }
+    const urlKey = `${movieSig}|${tvSig}`;
+    if (!movieSig || seenUrls.has(urlKey)) continue;
+    seenIds.add(s.id);
+    seenUrls.add(urlKey);
     all.push(s);
   }
   const rank = (s: BrowserMovieServer) => {
@@ -419,7 +441,6 @@ const DEFAULT_PRESET_SERVERS: Array<{ id: string; name: string }> = [
   { id: 'vidstuck-ursa', name: 'VidStuck Ursa' },
   { id: 'zxcstream', name: 'ZXCStream (VidStuck 4K)' },
   { id: 'zxcstream-orion', name: 'ZXCStream Orion (VidStuck.cc)' },
-  { id: 'plus-zxc-vidstuckcc-orion', name: 'ZXCStream Orion (VidStuck.cc)' },
   { id: 'zxcstream-atlas', name: 'ZXCStream Atlas' },
   { id: 'zxcstream-daedalus', name: 'ZXCStream Daedalus' },
   { id: 'vedge-direct', name: 'Vedge Direct (4K/HD)' },
@@ -5115,6 +5136,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     null;
   const loadingCopy = friendlyLoadingCopy(connectionPhase, searchElapsedSec);
   const unavailableSourceCount = serverAttempts.filter((a) => a.state === 'unavailable').length;
+  const liveAttempts = serverAttempts.filter((a) => a.state !== 'idle');
+  const attemptingAttempts = liveAttempts.filter((a) => a.state === 'connecting' || a.state === 'checking');
+  const connectedAttemptsCount = Math.max(
+    streams.length,
+    liveAttempts.filter((a) => a.state === 'connected').length
+  );
+  const recentAttempts = [...liveAttempts].reverse().slice(0, 5);
 
   const availablePreviewImages = useMemo(() => {
     const list: string[] = [];
@@ -6305,6 +6333,106 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 <p className="text-sm font-medium text-white/60 tracking-wide">
                   {isTV ? `S${season} · E${episode}` : loadingCopy.sub || loadingCopy.headline}
                 </p>
+              </div>
+
+              {/* Live server connection panel */}
+              <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-white/[0.045] backdrop-blur-md p-4 shadow-2xl text-left">
+                <div className="flex items-center justify-between gap-3 mb-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="relative flex h-2 w-2 shrink-0">
+                      <span className="absolute inline-flex h-full w-full rounded-full bg-sky-400 opacity-60 animate-ping" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-sky-400" />
+                    </span>
+                    <span className="text-xs font-semibold tracking-wide text-white/90 truncate">
+                      {attemptingAttempts.length > 0
+                        ? `Trying ${attemptingAttempts.length} server${attemptingAttempts.length === 1 ? '' : 's'} live`
+                        : connectionPhase === 'player'
+                          ? 'Connecting to stream'
+                          : 'Searching servers live'}
+                    </span>
+                  </div>
+                  <span className="text-[11px] tabular-nums text-white/45 shrink-0">{searchElapsedSec}s</span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 mb-3">
+                  {[
+                    { label: 'Trying', value: attemptingAttempts.length, accent: 'text-sky-300' },
+                    { label: 'Checked', value: liveAttempts.length, accent: 'text-white' },
+                    { label: 'Found', value: connectedAttemptsCount, accent: 'text-emerald-300' },
+                  ].map((stat) => (
+                    <div
+                      key={stat.label}
+                      className="rounded-xl bg-white/[0.05] border border-white/[0.07] px-2.5 py-2"
+                    >
+                      <div className={`text-lg font-semibold tabular-nums leading-none ${stat.accent}`}>
+                        {stat.value}
+                      </div>
+                      <div className="mt-1 text-[10px] uppercase tracking-wider text-white/40">
+                        {stat.label}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="relative h-1 w-full overflow-hidden rounded-full bg-white/10 mb-3">
+                  <motion.div
+                    className="absolute inset-y-0 w-1/3 rounded-full bg-gradient-to-r from-transparent via-sky-400 to-transparent"
+                    animate={{ x: ['-120%', '320%'] }}
+                    transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
+                  />
+                </div>
+
+                <div className="space-y-1.5 min-h-[28px]">
+                  <AnimatePresence initial={false} mode="popLayout">
+                    {recentAttempts.map((attempt) => {
+                      const isGood = attempt.state === 'connected';
+                      const isBad = attempt.state === 'unavailable';
+                      return (
+                        <motion.div
+                          key={`${attempt.id}-${attempt.state}`}
+                          layout
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -4 }}
+                          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                          className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 bg-white/[0.035]"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {isGood ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            ) : isBad ? (
+                              <AlertCircle className="w-3.5 h-3.5 text-white/25 shrink-0" />
+                            ) : (
+                              <span className="w-3.5 h-3.5 rounded-full border-2 border-white/20 border-t-sky-400 animate-spin shrink-0" />
+                            )}
+                            <span
+                              className={`text-xs truncate ${
+                                isGood
+                                  ? 'text-emerald-200/90'
+                                  : isBad
+                                    ? 'text-white/30'
+                                    : 'text-white/80'
+                              }`}
+                            >
+                              {attempt.name || attempt.id}
+                            </span>
+                          </div>
+                          <span
+                            className={`text-[10px] shrink-0 ${
+                              isGood
+                                ? 'text-emerald-300/80'
+                                : isBad
+                                  ? 'text-white/25'
+                                  : 'text-sky-300/80'
+                            }`}
+                          >
+                            {isGood ? 'Connected' : isBad ? 'No stream' : 'Connecting'}
+                          </span>
+                        </motion.div>
+                      );
+                    })}
+                  </AnimatePresence>
+                </div>
               </div>
             </div>
           </div>
