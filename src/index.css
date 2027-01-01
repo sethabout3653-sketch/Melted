@@ -1741,3 +1741,93 @@ html.mobile-mode .overflow-x-auto a {
   -webkit-overflow-scrolling: touch;
 }
 
+
+
+/* ============================================================
+   Aceternity UI + Animate UI motion primitives & polish
+   ============================================================ */
+
+@keyframes ac-border-orbit {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes ac-meteor {
+  0% { transform: rotate(215deg) translateX(0); opacity: 1; }
+  70% { opacity: 1; }
+  100% { transform: rotate(215deg) translateX(-540px); opacity: 0; }
+}
+
+@keyframes ac-spotlight {
+  0% { opacity: 0; transform: translate(-72%, -62%) scale(0.65); }
+  100% { opacity: 1; transform: translate(-50%, -40%) scale(1); }
+}
+
+@keyframes ac-float-y {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, -4px, 0); }
+}
+
+@keyframes ac-aurora-drift {
+  0% { transform: translate3d(-8%, -4%, 0) scale(1); }
+  50% { transform: translate3d(6%, 5%, 0) scale(1.12); }
+  100% { transform: translate3d(-4%, 3%, 0) scale(1.04); }
+}
+
+.ac-meteor {
+  animation: ac-meteor linear infinite;
+  border-radius: 9999px;
+  box-shadow: 0 0 6px 1px var(--meteor-tail, rgba(10, 132, 255, 0.45));
+  will-change: transform, opacity;
+}
+
+.ac-spotlight {
+  animation: ac-spotlight 2.2s ease 0.25s forwards;
+}
+
+.ac-aurora {
+  animation: ac-aurora-drift 18s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.ac-hover-lift {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 240ms ease, border-color 200ms ease;
+  will-change: transform;
+}
+.ac-hover-lift:hover {
+  transform: translate3d(0, -2px, 0);
+  box-shadow: 0 14px 34px -18px rgba(10, 132, 255, 0.42);
+}
+
+.ac-glass-surface {
+  background: color-mix(in srgb, var(--card) 78%, transparent);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+}
+
+.ac-focus-ring:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--background), 0 0 0 4px color-mix(in srgb, var(--brand-blue) 55%, transparent);
+}
+
+html.perf-lite .ac-meteor,
+html.perf-lite .ac-spotlight,
+html.perf-lite .ac-aurora {
+  display: none;
+}
+html.perf-lite .ac-hover-lift:hover {
+  transform: none;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ac-meteor,
+  .ac-spotlight,
+  .ac-aurora {
+    animation: none;
+    display: none;
+  }
+  .ac-hover-lift:hover {
+    transform: none;
+  }
+}
