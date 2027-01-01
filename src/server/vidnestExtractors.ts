@@ -53,7 +53,7 @@ async function decryptPromox(d: string, n: string): Promise<any> {
 
 const promoxResponseCache = new Map<string, { at: number; promise: Promise<any> }>();
 
-async function fetchPromoxEndpoint(pathWithQuery: string): Promise<any> {
+export async function fetchPromoxEndpoint(pathWithQuery: string): Promise<any> {
   const hit = promoxResponseCache.get(pathWithQuery);
   if (hit && Date.now() - hit.at < 45_000) return hit.promise;
   const p = (async () => {
@@ -177,7 +177,7 @@ function expandMultiQualityWorkerUrl(url: string, providerId: string, providerNa
   return out;
 }
 
-function parseGenericPayload(
+export function parseGenericPayload(
   payload: any,
   providerId: string,
   providerName: string,

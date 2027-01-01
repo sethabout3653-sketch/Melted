@@ -323,6 +323,161 @@ async function resolveVsSrcChain(
   return { urls: tokenized, origin, quality };
 }
 
+export interface VideasyChainResult {
+  urls: string[];
+  subtitles: string[];
+  quality?: string;
+  origin: string;
+}
+
+// Resolves a Videasy-style embed (player.videasy.ws/embed/..., stellarconductornexus.com/embed/...)
+// all the way to direct HLS/MP4 URLs + subtitle files. Never returns an embed iframe URL.
+export async function resolveVideasyEmbedChain(
+  embedUrl: string,
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season?: number | string,
+  episode?: number | string
+): Promise<VideasyChainResult> {
+  const subtitles = new Set<string>();
+  const empty: VideasyChainResult = { urls: [], subtitles: [], origin: '' };
+  try {
+    const first = await httpGet(
+      embedUrl,
+      apiBrowserHeaders(new URL(embedUrl).origin + '/', {
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      }),
+      9000
+    );
+    if (!first.ok) return empty;
+    const firstHtml = await first.text();
+    let origin = new URL(first.url || embedUrl).origin;
+    let landHtml = firstHtml;
+    let landUrl = first.url || embedUrl;
+
+    // Hop 1: player embed -> data-api="/vs_src.php?..." -> { src: landingUrl }
+    let src = '';
+    const dataApi = firstHtml.match(/data-api=["']([^"']+)["']/i)?.[1];
+    if (dataApi) {
+      const apiUrl = new URL(decodeHtmlEntities(dataApi), landUrl).href;
+      const ar = await httpGet(apiUrl, apiBrowserHeaders(landUrl, { Accept: 'application/json, text/plain, */*' }), 8000);
+      if (ar.ok) {
+        try {
+          src = String((await ar.json())?.src || '');
+        } catch {}
+      }
+    }
+    if (src) {
+      const lr = await httpGet(
+        src,
+        apiBrowserHeaders(origin + '/', { Accept: 'text/html,application/xhtml+xml,*/*;q=0.9' }),
+        8000
+      );
+      if (!lr.ok) return empty;
+      landHtml = await lr.text();
+      landUrl = lr.url || src;
+      origin = new URL(landUrl).origin;
+      for (const s of extractSubtitlesFromText(landHtml, landUrl)) subtitles.add(s);
+    }
+
+    // Hop 2: landing page -> window.CFG.playerUrl (gated player shell)
+    let playerHtml = landHtml;
+    let playerBase = origin;
+    const cfgMatch = landHtml.match(/window\.CFG\s*=\s*(\{[^}]+\})/);
+    if (cfgMatch) {
+      try {
+        const cfg = JSON.parse(cfgMatch[1]) as { playerUrl?: string };
+        if (cfg.playerUrl) {
+          const playerUrl = new URL(cfg.playerUrl, origin).href;
+          const pr = await httpGet(
+            playerUrl,
+            apiBrowserHeaders(origin + '/', { Accept: 'text/html,application/xhtml+xml,*/*;q=0.9' }),
+            8000
+          );
+          if (!pr.ok) return empty;
+          playerHtml = await pr.text();
+          playerBase = new URL(pr.url || playerUrl).origin;
+        }
+      } catch {}
+    }
+
+    for (const s of extractSubtitlesFromText(playerHtml, playerBase + '/')) subtitles.add(s);
+
+    const configMatch = playerHtml.match(/window\.CONFIG\s*=\s*(\{.*?\});/s);
+    if (!configMatch) return { urls: [], subtitles: [...subtitles], origin: playerBase };
+    const config = JSON.parse(configMatch[1]) as {
+      rateLimited?: boolean;
+      apiToken?: string;
+      mediaType?: string;
+      tmdb?: string;
+      season?: number | string | null;
+      episode?: number | string | null;
+      api?: string;
+    };
+    if (config.rateLimited || !config.apiToken) return { urls: [], subtitles: [...subtitles], origin: playerBase };
+
+    const isTV = config.mediaType === 'tv';
+    const tmdb = encodeURIComponent(String(config.tmdb || tmdbId || ''));
+    const streamApiBase = config.api
+      ? config.api
+      : isTV
+        ? `https://data.vidsrc.sh/api.php?type=tv&tmdb=${tmdb}&season=${config.season ?? season ?? 1}&episode=${config.episode ?? episode ?? 1}&stream_urls`
+        : `https://data.vidsrc.sh/api.php?type=movie&tmdb=${tmdb}&stream_urls`;
+    const streamApiUrl = `${streamApiBase}${streamApiBase.includes('?') ? '&' : '?'}api_token=${encodeURIComponent(config.apiToken)}`;
+
+    const streamJson = (await httpGet(streamApiUrl, apiBrowserHeaders(playerBase + '/', { Accept: 'application/json' }), 9000).then(
+      (r) => (r.ok ? r.json() : null)
+    )) as any;
+    if (String(streamJson?.status_code) !== '200' || !streamJson?.data) {
+      return { urls: [], subtitles: [...subtitles], origin: playerBase };
+    }
+
+    let rawUrls: string[] = [];
+    if (typeof streamJson.data.stream_urls === 'string' && streamJson.vs) {
+      rawUrls = await decryptWasmUrls(streamJson.data.stream_urls, streamJson.vs);
+    } else if (Array.isArray(streamJson.data.stream_urls)) {
+      rawUrls = streamJson.data.stream_urls;
+    }
+    if (Array.isArray(streamJson.data.subtitles)) {
+      for (const sub of streamJson.data.subtitles) {
+        const subUrl = typeof sub === 'string' ? sub : sub?.url || sub?.file || sub?.src;
+        if (typeof subUrl === 'string' && isSubtitleUrl(subUrl)) subtitles.add(subUrl);
+      }
+    }
+
+    const validUrls = rawUrls.filter(isValidMediaUrl);
+    if (!validUrls.length) return { urls: [], subtitles: [...subtitles], origin: playerBase };
+
+    const hostHeaders = apiBrowserHeaders(playerBase + '/', { Accept: 'application/json' });
+    const hostTokens = new Map<string, Promise<string>>();
+    for (const u of validUrls) {
+      const host = new URL(u).origin;
+      if (!hostTokens.has(host)) {
+        hostTokens.set(
+          host,
+          httpGet(`${host}/generate.php?api_token=${encodeURIComponent(config.apiToken)}`, hostHeaders, 5000)
+            .then((r) => (r.ok ? r.text() : ''))
+            .then(parseTokenResponse)
+            .catch(() => '')
+        );
+      }
+    }
+    const tokenized = await Promise.all(
+      validUrls.map(async (u) => {
+        const tk = await (hostTokens.get(new URL(u).origin) || Promise.resolve(''));
+        if (!tk) return u;
+        return u.includes('__TOKEN__')
+          ? u.split('__TOKEN__').join(tk)
+          : `${u}${u.includes('?') ? '&' : '?'}token=${tk}`;
+      })
+    );
+    const quality = streamJson.data.file_name?.match(/\b(2160|1080|720|480)p\b/)?.[0];
+    return { urls: tokenized, subtitles: [...subtitles], quality, origin: playerBase };
+  } catch {
+    return { ...empty, subtitles: [...subtitles] };
+  }
+}
+
 export function buildVidsrcScraperUrl(
   domain: string,
   type: 'movie' | 'tv',

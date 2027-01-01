@@ -822,6 +822,7 @@ function ensureWave1Registered(): Promise<void> {
         { load: () => import('../vidsrcScraper'), pick: (m) => (m.VIDSRC_SCRAPER_PROVIDER ? [m.VIDSRC_SCRAPER_PROVIDER] : []) },
         { load: () => import('../vidsrcTsScraper'), pick: (m) => (m.VIDSRC_TS_PROVIDER ? [m.VIDSRC_TS_PROVIDER] : []) },
         { load: () => import('../vidlinkExtractor'), pick: (m) => (m.VIDLINK_PROVIDER ? [m.VIDLINK_PROVIDER] : []) },
+        { load: () => import('../videasyVidnestServers'), pick: (m) => m.VIDEOASY_VIDNEST_PROVIDERS || [] },
       ];
       await Promise.all(
         modules.map(async (mod) => {
@@ -931,7 +932,14 @@ export function listMovieProviders(): Array<{ id: string; name: string; sourcePr
   const seen = new Set<string>();
   const out: Array<{ id: string; name: string; sourceProvider: string }> = [];
   const edge = isEdgeRuntime();
+  const allowedIds = new Set([
+    'zxcstream-orion', 'zxcstream-atlas', 'zxcstream-daedalus',
+    'zxcstream-icarus', 'zxcstream-berkas', 'zxcstream-athena',
+    'zxcstream', 'vidstuck',
+    'vidfastvc', 'vidboltst', 'playercinezo', 'playercinezo-embed',
+  ]);
   for (const p of getAllTasks('movie')) {
+    if (!allowedIds.has(p.id)) continue;
     if (seen.has(p.id) || DEAD_PROVIDER_REGEX.test(p.id) || SERVER_BLACKLIST.has(p.id)) continue;
     if (NON_ENGLISH_NAME_REGEX.test(`${p.id} ${p.name}`)) continue;
     if (edge && (p.id === 'cinesrc' || p.id === 'vidlink')) continue;
@@ -1991,6 +1999,71 @@ export async function scrapeMovieCaptions(
   if (!imdbId && cleanTitle) imdbId = await resolveImdbIdByTitle(type, cleanTitle);
   if (!imdbId && numericTmdb) imdbId = await resolveImdbIdFromTmdb(type === 'tv' ? 'movie' : 'tv', numericTmdb);
 
+  // Direct OpenSubtitles REST API (api.opensubtitles.com is the opensubtitles.org service)
+  // when an API key is configured. Falls back to the OpenSubtitles mirror below.
+  const openSubtitlesRestPromise: Promise<MovieCaption[]> = (async () => {
+    const apiKey = (typeof process !== 'undefined' && (process.env.OPENSUBTITLES_API_KEY || process.env.OPENSUBTITLES_KEY)) || '';
+    if (!apiKey) return [];
+    const headers: Record<string, string> = {
+      'Api-Key': apiKey,
+      'User-Agent': 'MeltedPlayer v1.0',
+      Accept: 'application/json',
+    };
+    try {
+      const params = new URLSearchParams({ languages: 'en', order_by: 'download_count', order_direction: 'desc' });
+      if (imdbId) params.set('imdb_id', imdbId.replace(/^tt/i, ''));
+      else if (numericTmdb) params.set('tmdb_id', numericTmdb);
+      else if (cleanTitle) params.set('query', cleanTitle);
+      else return [];
+      if (type === 'tv') {
+        params.set('season_number', String(Math.max(1, Number(season) || 1)));
+        params.set('episode_number', String(Math.max(1, Number(episode) || 1)));
+      }
+      const r = await fetch(`https://api.opensubtitles.com/api/v1/subtitles?${params.toString()}`, {
+        headers,
+        signal: AbortSignal.timeout(7000),
+      });
+      if (!r.ok) return [];
+      const json = (await r.json().catch(() => null)) as any;
+      const rows: any[] = Array.isArray(json?.data) ? json.data : [];
+      const out: MovieCaption[] = [];
+      for (const row of rows) {
+        if (out.length >= 6) break;
+        const attr = row?.attributes;
+        if (!attr) continue;
+        const lang = String(attr.language || '').toLowerCase();
+        if (lang && lang !== 'en' && lang !== 'eng') continue;
+        const fileId = attr?.files?.[0]?.file_id ?? attr?.files?.[0]?.fileId;
+        if (!fileId) continue;
+        const release = String(attr.release || attr.feature_details?.title || attr.feature_details?.movie_name || 'OpenSubtitles');
+        try {
+          const dl = await fetch('https://api.opensubtitles.com/api/v1/download', {
+            method: 'POST',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ file_id: fileId }),
+            signal: AbortSignal.timeout(6000),
+          });
+          if (!dl.ok) continue;
+          const dj = (await dl.json().catch(() => null)) as any;
+          const link = typeof dj?.link === 'string' ? dj.link.replace(/^http:/i, 'https:') : '';
+          if (!/^https?:\/\//i.test(link)) continue;
+          const tag = /\b(web[-._]?dl|webrip)\b/i.test(release) ? 'WEB-DL' : /\b(bluray|blu[-._]?ray|remux)\b/i.test(release) ? 'BluRay' : '';
+          out.push({
+            id: `os-${String(row.id ?? fileId)}`,
+            url: link,
+            label: `English${tag ? ` (${tag})` : ''} · OpenSubtitles.org`,
+            lang: 'en',
+            release,
+            source: 'opensubtitles',
+          });
+        } catch {}
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  })();
+
   let openSubCaptions: MovieCaption[] = [];
   if (imdbId) {
     const target =
@@ -2035,19 +2108,20 @@ export async function scrapeMovieCaptions(
           return {
             id: String(item.id || `sub-${idx}`),
             url: String(item.url),
-            label: tag ? `${baseName} (${tag})` : baseName,
+            label: tag ? `${baseName} (${tag}) · OpenSubtitles` : `${baseName} · OpenSubtitles`,
             lang: isEn(code) ? 'en' : code,
-            release: tag || 'Standard captions',
+            release: tag || 'OpenSubtitles captions',
+            source: 'opensubtitles',
           };
         });
       }
     } catch {}
   }
 
-  const [flixHqCaps, wyzieCaps] = await Promise.all([flixHqPromise, wyziePromise]);
+  const [flixHqCaps, wyzieCaps, openSubRestCaps] = await Promise.all([flixHqPromise, wyziePromise, openSubtitlesRestPromise]);
   const seenMerged = new Set<string>();
   const captions: MovieCaption[] = [];
-  for (const c of [...flixHqCaps, ...wyzieCaps, ...openSubCaptions]) {
+  for (const c of [...openSubRestCaps, ...openSubCaptions, ...flixHqCaps, ...wyzieCaps]) {
     if (!c?.url || seenMerged.has(c.url)) continue;
     seenMerged.add(c.url);
     captions.push(c);

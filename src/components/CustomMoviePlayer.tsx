@@ -843,12 +843,14 @@ function isStreamSyncedCaption(cap: MovieCaption): boolean {
 function sortCaptionsStreamSyncedFirst(list: MovieCaption[]): MovieCaption[] {
   return [...list].sort((a, b) => {
     const rank = (c: MovieCaption) => {
-      if (isFlixHqStreamSynced(c) && !/forced/i.test(c.label || '')) return 0;
-      if (c.source === 'hls' && !/forced/i.test(c.label || '')) return 1;
-      if (isStreamSyncedCaption(c) && !/forced/i.test(c.label || '')) return 2;
-      if (isStreamSyncedCaption(c)) return 3;
-      if (/^(en|eng|english)$/i.test(c.lang || '') || /\benglish\b/i.test(c.label || '')) return 4;
-      return 5;
+      const isOpenSub = c.source === 'opensubtitles' || /opensubtitles/i.test(c.label || '') || /opensubtitles/i.test(c.release || '');
+      if (isOpenSub && !/forced/i.test(c.label || '')) return 0;
+      if (isFlixHqStreamSynced(c) && !/forced/i.test(c.label || '')) return 1;
+      if (c.source === 'hls' && !/forced/i.test(c.label || '')) return 2;
+      if (isStreamSyncedCaption(c) && !/forced/i.test(c.label || '')) return 3;
+      if (isStreamSyncedCaption(c)) return 4;
+      if (/^(en|eng|english)$/i.test(c.lang || '') || /\benglish\b/i.test(c.label || '')) return 5;
+      return 6;
     };
     return rank(a) - rank(b);
   });
@@ -2309,6 +2311,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
           const currId = selectedCaptionIdRef.current;
           const pickBest = () =>
+            merged.find((c) => /opensubtitles/i.test(`${c.source || ''} ${c.label || ''} ${c.release || ''}`) && !/forced/i.test(c.label || '')) ||
             merged.find((c) => isFlixHqStreamSynced(c) && !/forced/i.test(c.label || '')) ||
             merged.find((c) => c.source === 'hls' && !/forced/i.test(c.label || '')) ||
             merged.find((c) => isStreamSyncedCaption(c) && !/forced/i.test(c.label || '')) ||
@@ -5216,7 +5219,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     let cancelled = false;
     const ctrl = new AbortController();
     setBrowserEmbedUrl(null);
-    const embedFallback = getBrowserServerUrl(srv, isTV, media.id, season, episode) || null;
     (async () => {
       const path = isTV
         ? `/api/movie-server/stream/tv/${encodeURIComponent(media.id)}/${season}/${episode}`
@@ -5237,8 +5239,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         }
         if (cancelled) return;
         if (!list.length) {
-          // Backend unavailable or no direct stream: always fall back to the
-          // provider's own embed player so the movie still plays.
+          // No direct stream: never fall back to a third-party embed iframe.
           setFailedServerIds((prev) => {
             if (prev.has(srv.id)) return prev;
             const next = new Set(prev);
@@ -5247,8 +5248,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           });
           browserAutoSkipCountRef.current = 0;
           setVideojsSource(null);
-          setBrowserEmbedUrl(embedFallback);
-          setStatus('playing');
+          setBrowserEmbedUrl(null);
+          setStatus('error');
           return;
         }
         browserAutoSkipCountRef.current = 0;
@@ -5274,10 +5275,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         setStatus('playing');
       } catch {
         if (cancelled) return;
-        // Network / static-host failure: use the embed iframe player directly.
+        // Network / static-host failure: no embed iframe fallback.
         setVideojsSource(null);
-        setBrowserEmbedUrl(embedFallback);
-        setStatus('playing');
+        setBrowserEmbedUrl(null);
+        setStatus('error');
       }
     })();
     return () => {
@@ -6163,20 +6164,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         />
         </div>
 
-        {/* Direct embed iframe fallback (always connects even with no backend) */}
-        {browserOnlyMode && browserEmbedUrl && (
-          <iframe
-            key={`embed-${browserServerIndex}-${browserEmbedUrl}`}
-            data-frosthub-embed="true"
-            src={browserEmbedUrl}
-            title={ALL_BROWSER_SERVERS[browserServerIndex]?.name || 'Movie server'}
-            allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
-            allowFullScreen
-            referrerPolicy="origin-when-cross-origin"
-            onClick={(e) => e.stopPropagation()}
-            className="absolute inset-0 z-10 w-full h-full border-0 bg-black"
-          />
-        )}
+        {/* Direct embeds are intentionally disabled: streams are resolved server-side. */}
 
         {/* Preroll Video Player Overlay */}
         {isPrerollActive && activePreroll && (
