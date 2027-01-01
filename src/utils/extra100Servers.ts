@@ -50,6 +50,7 @@ const RAW_100_MORE: RawDef[] = [
   ['plus-vidstuck-ursa', 'VidStuck Ursa', 'VidStuck', 'https://vidstuck.st/embed/movie/{id}/ursa', 'https://vidstuck.st/embed/tv/{id}/{season}/{episode}/ursa'],
   ['plus-vidstuck-aquarius', 'VidStuck Aquarius', 'VidStuck', 'https://vidstuck.st/embed/movie/{id}/aquarius', 'https://vidstuck.st/embed/tv/{id}/{season}/{episode}/aquarius'],
   ['plus-vidstuck-cc', 'VidStuck.cc', 'VidStuck', 'https://vidstuck.cc/embed/movie/{id}', 'https://vidstuck.cc/embed/tv/{id}/{season}/{episode}'],
+  ['plus-zxc-vidstuckcc-orion', 'ZXCStream Orion (VidStuck.cc)', 'VidStuck', 'https://vidstuck.cc/embed/movie/{id}/orion', 'https://vidstuck.cc/embed/tv/{id}/{season}/{episode}/orion'],
   ['plus-zxc-milkyway', 'ZXCStream Milky Way', 'VidStuck', 'https://zxcstream.cc/embed/movie/{id}/milkyway', 'https://zxcstream.cc/embed/tv/{id}/{season}/{episode}/milkyway'],
   ['plus-zxc-orion', 'ZXCStream Orion', 'VidStuck', 'https://zxcstream.cc/embed/movie/{id}/orion', 'https://zxcstream.cc/embed/tv/{id}/{season}/{episode}/orion'],
   ['plus-zxc-atlas', 'ZXCStream Atlas', 'VidStuck', 'https://zxcstream.cc/embed/movie/{id}/atlas', 'https://zxcstream.cc/embed/tv/{id}/{season}/{episode}/atlas'],

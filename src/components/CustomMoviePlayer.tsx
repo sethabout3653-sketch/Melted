@@ -17,7 +17,7 @@ import { ULTRA_MOVIE_SERVERS } from '../utils/ultraServers';
 import { EXTRA_100_SERVERS } from '../utils/extra100Servers';
 
 const PRIORITY_SERVER_IDS = [
-  'plus-bingeapi', 'plus-cinesrc-nebula', 'plus-vidstuck-milkyway', 'plus-vidcore-org',
+  'plus-zxc-vidstuckcc-orion', 'plus-bingeapi', 'plus-cinesrc-nebula', 'plus-vidstuck-milkyway', 'plus-vidcore-org',
   'plus-2embed-cc', 'plus-vidfast-pro', 'plus-vidlink-pro', 'plus-embedmaster',
   'ultra-vidsrc-zone', 'ultra-vidsrc-direct', 'ultra-autoembed-vip', 'ultra-vidlink-vip',
   'ultra-embedsu-cdn', 'ultra-smashy-f1', 'ultra-vidrock-fast', 'ultra-moviesapi-vip',
