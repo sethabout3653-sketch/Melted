@@ -30,50 +30,21 @@ const PRIORITY_SERVER_IDS = [
   'zxcstreamcc-milkyway', 'vidboltst', 'vidfastvc', 'stellarconductornexus', 'playercinezo',
   'vixsrc-server1', 'vixsrc-server2', 'cinesrc-main', 'vidfast-pro', 'vidlink',
 ];
+// Server catalog temporarily restricted to ZXCStream Orion (VidStuck.cc) only for testing.
 const ALL_BROWSER_SERVERS: BrowserMovieServer[] = (() => {
-  const seenIds = new Set<string>();
-  const seenUrls = new Set<string>();
-  const all: BrowserMovieServer[] = [];
-  const normUrl = (u: string) =>
-    u
-      .trim()
-      .toLowerCase()
-      .replace(/^https?:\/\//, '')
-      .replace(/^www\./, '')
-      .replace(/\/+$/, '')
-      .replace(/([?&])autoplay=1&?/g, '$1')
-      .replace(/[?&]$/, '');
-  for (const s of [
-    ...ULTRA_MOVIE_SERVERS,
-    ...EXTRACTED_LIVE_SERVERS,
-    ...ADDITIONAL_MOVIE_SERVERS,
-    ...BROWSER_MOVIE_SERVERS,
-    ...MORE_MOVIE_SERVERS,
-    ...EXPANDED_MOVIE_SERVERS,
-    ...MEGA_MOVIE_SERVERS,
-    ...EXTRA_100_SERVERS,
-  ]) {
-    if (seenIds.has(s.id)) continue;
-    // Remove duplicate servers/copies (same movie+TV URL templates under a different id).
-    let movieSig = '';
-    let tvSig = '';
-    try {
-      movieSig = normUrl(s.movie('1'));
-      tvSig = normUrl(s.tv('1', 1, 1));
-    } catch {
-      continue;
-    }
-    const urlKey = `${movieSig}|${tvSig}`;
-    if (!movieSig || seenUrls.has(urlKey)) continue;
-    seenIds.add(s.id);
-    seenUrls.add(urlKey);
-    all.push(s);
-  }
-  const rank = (s: BrowserMovieServer) => {
-    const i = PRIORITY_SERVER_IDS.indexOf(s.id);
-    return i < 0 ? 999 : i;
-  };
-  return all.sort((a, b) => rank(a) - rank(b));
+  const orion =
+    EXTRA_100_SERVERS.find((s) => s.id === 'plus-zxc-vidstuckcc-orion') ||
+    BROWSER_MOVIE_SERVERS.find((s) => s.id === 'vidstuck-orion');
+  if (orion) return [orion];
+  return [
+    {
+      id: 'plus-zxc-vidstuckcc-orion',
+      name: 'ZXCStream Orion (VidStuck.cc)',
+      family: 'VidStuck',
+      movie: (id) => `https://vidstuck.cc/embed/movie/${id}/orion`,
+      tv: (id, s, e) => `https://vidstuck.cc/embed/tv/${id}/${s}/${e}/orion`,
+    },
+  ];
 })();
 import { popoverVariants } from '../utils/animations';
 import {
@@ -432,6 +403,10 @@ function getPrettyServerName(id: string): string {
 }
 
 const DEFAULT_PRESET_SERVERS: Array<{ id: string; name: string }> = [
+  { id: 'zxcstream-orion', name: 'ZXCStream Orion (VidStuck.cc)' },
+];
+
+const _REMOVED_DEFAULT_PRESET_SERVERS: Array<{ id: string; name: string }> = [
   { id: 'vidstuck', name: 'VidStuck (Main 4K/1080p)' },
   { id: 'vidstuck-orion', name: 'VidStuck Orion (4K/1080p)' },
   { id: 'vidstuck-daedalus', name: 'VidStuck Daedalus' },
@@ -5107,7 +5082,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const loadingCopy = friendlyLoadingCopy(connectionPhase, searchElapsedSec);
   const unavailableSourceCount = serverAttempts.filter((a) => a.state === 'unavailable').length;
   const liveAttempts = serverAttempts.filter((a) => a.state !== 'idle');
-  const recentAttempts = [...liveAttempts].reverse().slice(0, 4);
+  const recentAttempts = [...liveAttempts]
+    .reverse()
+    .filter((a, i, arr) => arr.findIndex((x) => (x.name || x.id) === (a.name || a.id)) === i)
+    .slice(0, 4);
 
   const availablePreviewImages = useMemo(() => {
     const list: string[] = [];
@@ -6300,41 +6278,34 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 </p>
               </div>
 
-              {/* Simple live server list */}
-              <div className="w-full max-w-xs rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-md p-2.5 shadow-2xl text-left">
+              {/* Simple live server list — fixed width, no layout movement */}
+              <div className="w-80 max-w-[85vw] shrink-0 rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-md p-2.5 shadow-2xl text-left">
                 <div className="space-y-1">
-                  <AnimatePresence initial={false} mode="popLayout">
-                    {recentAttempts.slice(0, 4).map((attempt) => {
-                      const isGood = attempt.state === 'connected';
-                      const isBad = attempt.state === 'unavailable';
-                      return (
-                        <motion.div
-                          key={`${attempt.id}-${attempt.state}`}
-                          layout
-                          initial={{ opacity: 0, y: 5 }}
-                          animate={{ opacity: isBad ? 0.45 : 1, y: 0 }}
-                          exit={{ opacity: 0, y: -4 }}
-                          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-                          className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 bg-white/[0.035]"
+                  {recentAttempts.map((attempt) => {
+                    const isGood = attempt.state === 'connected';
+                    const isBad = attempt.state === 'unavailable';
+                    return (
+                      <div
+                        key={attempt.id}
+                        className="flex items-center gap-2.5 h-10 min-w-0 rounded-xl px-2.5 bg-white/[0.035] overflow-hidden"
+                      >
+                        {isGood ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        ) : isBad ? (
+                          <span className="w-1.5 h-1.5 rounded-full bg-white/25 shrink-0 mx-1" />
+                        ) : (
+                          <span className="w-3.5 h-3.5 rounded-full border-2 border-white/20 border-t-sky-400 animate-spin shrink-0" />
+                        )}
+                        <span
+                          className={`text-xs truncate ${
+                            isGood ? 'text-emerald-100/90' : isBad ? 'text-white/50' : 'text-white/85'
+                          }`}
                         >
-                          {isGood ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                          ) : isBad ? (
-                            <span className="w-1.5 h-1.5 rounded-full bg-white/25 shrink-0 mx-1" />
-                          ) : (
-                            <span className="w-3.5 h-3.5 rounded-full border-2 border-white/20 border-t-sky-400 animate-spin shrink-0" />
-                          )}
-                          <span
-                            className={`text-xs truncate ${
-                              isGood ? 'text-emerald-100/90' : isBad ? 'text-white/50' : 'text-white/85'
-                            }`}
-                          >
-                            {attempt.name || attempt.id}
-                          </span>
-                        </motion.div>
-                      );
-                    })}
-                  </AnimatePresence>
+                          {attempt.name || attempt.id}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>

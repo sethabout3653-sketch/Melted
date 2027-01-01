@@ -903,6 +903,10 @@ function getActiveProviders(type: 'movie' | 'tv', requestedProvider?: string): P
       return rankA - rankB;
     });
 
+  // Testing mode: only allow ZXCStream Orion (resolved via VidStuck.cc).
+  const orionOnly = ordered.filter((p) => p.id === 'zxcstream-orion');
+  if (orionOnly.length > 0) return orionOnly;
+
   let filter = (requestedProvider || '').trim().toLowerCase();
   if (filter === 'plus-zxc-vidstuckcc-orion') filter = 'zxcstream-orion';
   if (filter && filter !== 'auto' && filter !== 'all') {
