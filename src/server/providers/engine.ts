@@ -570,6 +570,8 @@ export const ALLOWED_MOVIE_SERVERS: AllowedMovieServer[] = [
   { id: 'cursed-edge', name: 'CursedEdge', match: /cursed-edge/i },
   { id: 'streamflux', name: 'StreamFlux', match: /streamflux/i },
   { id: 'novacore', name: 'NovaCore', match: /novacore/i },
+  { id: 'vidnest', name: 'VidNest', match: /vidnest/i },
+  { id: 'videasy', name: 'Videasy', match: /videasy/i },
 ];
 
 export function matchAllowedMovieServer(p: { id: string; name?: string }): AllowedMovieServer | null {
@@ -1393,7 +1395,10 @@ export async function scrapeMovieStreams(
   const firstTask = allProviders[0];
   emit({ phase: 'pstream', providerId: firstTask.id, providerName: firstTask.name, state: 'connecting', message: 'Loading stream...' });
 
-  const isFastWave1 = (provider: ProviderTask) => FAST_WAVE1_IDS.has(provider.id);
+  const isFastWave1 = (provider: ProviderTask) => {
+    if (FAST_WAVE1_IDS.has(provider.id)) return true;
+    return /^(?:videasy|vidnest)/i.test(String(provider.id || ''));
+  };
 
   const isSrvAlias = /^srv-\d+$/i.test(cleanProvider);
   const runWaves = async () => {
