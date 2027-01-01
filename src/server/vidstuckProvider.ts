@@ -446,6 +446,9 @@ async function scrapeVidstuckMain(
     ['ursa', 'vidstuck-ursa', 'VidStuck Ursa'],
     ['daedalus', 'vidstuck-daedalus', 'VidStuck Daedalus'],
     ['andromeda', 'vidstuck-andromeda', 'VidStuck Andromeda'],
+    ['icarus', 'vidstuck-icarus', 'ZXCStream Icarus'],
+    ['berkas', 'vidstuck-berkas', 'ZXCStream Berkas'],
+    ['athena', 'vidstuck-athena', 'ZXCStream Athena'],
   ];
 
   const batches = await Promise.all(
@@ -538,5 +541,26 @@ export const VIDSTUCK_PROVIDERS: ProviderTask[] = [
     timeout: 11000,
     extract: (type, tmdbId, season, episode) =>
       scrapeVidstuckSingleServer('daedalus', 'zxcstream-daedalus', 'ZXCStream Daedalus', type, tmdbId, season, episode),
+  },
+  {
+    id: 'zxcstream-icarus',
+    name: 'ZXCStream Icarus',
+    timeout: 11000,
+    extract: (type, tmdbId, season, episode) =>
+      scrapeVidstuckSingleServer('icarus', 'zxcstream-icarus', 'ZXCStream Icarus', type, tmdbId, season, episode),
+  },
+  {
+    id: 'zxcstream-berkas',
+    name: 'ZXCStream Berkas',
+    timeout: 11000,
+    extract: (type, tmdbId, season, episode) =>
+      scrapeVidstuckSingleServer('berkas', 'zxcstream-berkas', 'ZXCStream Berkas', type, tmdbId, season, episode),
+  },
+  {
+    id: 'zxcstream-athena',
+    name: 'ZXCStream Athena',
+    timeout: 11000,
+    extract: (type, tmdbId, season, episode) =>
+      scrapeVidstuckSingleServer('athena', 'zxcstream-athena', 'ZXCStream Athena', type, tmdbId, season, episode),
   },
 ];

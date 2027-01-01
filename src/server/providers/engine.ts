@@ -903,9 +903,13 @@ function getActiveProviders(type: 'movie' | 'tv', requestedProvider?: string): P
       return rankA - rankB;
     });
 
-  // Testing mode: only allow ZXCStream Orion (resolved via VidStuck.cc).
-  const orionOnly = ordered.filter((p) => p.id === 'zxcstream-orion');
-  if (orionOnly.length > 0) return orionOnly;
+  // Testing mode: VidStuck family only (Orion, Atlas, Daedalus).
+  const vidstuckAllowed = new Set([
+    'zxcstream-orion', 'zxcstream-atlas', 'zxcstream-daedalus',
+    'zxcstream-icarus', 'zxcstream-berkas', 'zxcstream-athena',
+  ]);
+  const vidstuckOnly = ordered.filter((p) => vidstuckAllowed.has(p.id));
+  if (vidstuckOnly.length > 0) return vidstuckOnly;
 
   let filter = (requestedProvider || '').trim().toLowerCase();
   if (filter === 'plus-zxc-vidstuckcc-orion') filter = 'zxcstream-orion';
@@ -994,6 +998,9 @@ const FAST_WAVE1_IDS = new Set([
   'zxcstream-orion',
   'zxcstream-atlas',
   'zxcstream-daedalus',
+  'zxcstream-icarus',
+  'zxcstream-berkas',
+  'zxcstream-athena',
   'cinesrc',
   'cinesrc-nebula',
   'cinesrc-thunder',

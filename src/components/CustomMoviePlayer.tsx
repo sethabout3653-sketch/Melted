@@ -30,22 +30,24 @@ const PRIORITY_SERVER_IDS = [
   'zxcstreamcc-milkyway', 'vidboltst', 'vidfastvc', 'stellarconductornexus', 'playercinezo',
   'vixsrc-server1', 'vixsrc-server2', 'cinesrc-main', 'vidfast-pro', 'vidlink',
 ];
-// Server catalog temporarily restricted to ZXCStream Orion (VidStuck.cc) only for testing.
-const ALL_BROWSER_SERVERS: BrowserMovieServer[] = (() => {
-  const orion =
-    EXTRA_100_SERVERS.find((s) => s.id === 'plus-zxc-vidstuckcc-orion') ||
-    BROWSER_MOVIE_SERVERS.find((s) => s.id === 'vidstuck-orion');
-  if (orion) return [orion];
-  return [
-    {
-      id: 'plus-zxc-vidstuckcc-orion',
-      name: 'ZXCStream Orion (VidStuck.cc)',
-      family: 'VidStuck',
-      movie: (id) => `https://vidstuck.cc/embed/movie/${id}/orion`,
-      tv: (id, s, e) => `https://vidstuck.cc/embed/tv/${id}/${s}/${e}/orion`,
-    },
-  ];
-})();
+// VidStuck.cc family — Orion + two more (Atlas, Daedalus), no copies.
+const VIDSTUCK_TEST_SERVERS: Array<[string, string, string]> = [
+  ['zxcstream-orion', 'ZXCStream Orion (VidStuck.cc)', 'orion'],
+  ['zxcstream-atlas', 'ZXCStream Atlas (VidStuck.cc)', 'atlas'],
+  ['zxcstream-daedalus', 'ZXCStream Daedalus (VidStuck.cc)', 'daedalus'],
+  ['zxcstream-icarus', 'ZXCStream Icarus (VidStuck.cc)', 'icarus'],
+  ['zxcstream-berkas', 'ZXCStream Berkas (VidStuck.cc)', 'berkas'],
+  ['zxcstream-athena', 'ZXCStream Athena (VidStuck.cc)', 'athena'],
+];
+const ALL_BROWSER_SERVERS: BrowserMovieServer[] = VIDSTUCK_TEST_SERVERS.map(
+  ([id, name, slug]) => ({
+    id,
+    name,
+    family: 'VidStuck',
+    movie: (tmdb: string) => `https://vidstuck.cc/embed/movie/${tmdb}/${slug}`,
+    tv: (tmdb: string, s: number, e: number) => `https://vidstuck.cc/embed/tv/${tmdb}/${s}/${e}/${slug}`,
+  })
+);
 import { popoverVariants } from '../utils/animations';
 import {
   Play,
@@ -294,6 +296,9 @@ const FRIENDLY_SERVER_NAMES: Record<string, string> = {
   'plus-zxc-vidstuckcc-orion': 'ZXCStream Orion (VidStuck.cc)',
   'zxcstream-atlas': 'ZXCStream Atlas',
   'zxcstream-daedalus': 'ZXCStream Daedalus',
+  'zxcstream-icarus': 'ZXCStream Icarus (VidStuck.cc)',
+  'zxcstream-berkas': 'ZXCStream Berkas (VidStuck.cc)',
+  'zxcstream-athena': 'ZXCStream Athena (VidStuck.cc)',
   'vedge-direct': 'Vedge Direct (4K/HD)',
   'vedge-4k': 'Vedge 4K Ultra',
   'vedge-1080p': 'Vedge 1080p HD',
@@ -404,6 +409,11 @@ function getPrettyServerName(id: string): string {
 
 const DEFAULT_PRESET_SERVERS: Array<{ id: string; name: string }> = [
   { id: 'zxcstream-orion', name: 'ZXCStream Orion (VidStuck.cc)' },
+  { id: 'zxcstream-atlas', name: 'ZXCStream Atlas (VidStuck.cc)' },
+  { id: 'zxcstream-daedalus', name: 'ZXCStream Daedalus (VidStuck.cc)' },
+  { id: 'zxcstream-icarus', name: 'ZXCStream Icarus (VidStuck.cc)' },
+  { id: 'zxcstream-berkas', name: 'ZXCStream Berkas (VidStuck.cc)' },
+  { id: 'zxcstream-athena', name: 'ZXCStream Athena (VidStuck.cc)' },
 ];
 
 const _REMOVED_DEFAULT_PRESET_SERVERS: Array<{ id: string; name: string }> = [
@@ -1822,6 +1832,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const [browserVisibleLimit, setBrowserVisibleLimit] = useState(80);
   const [failedServerIds, setFailedServerIds] = useState<Set<string>>(() => new Set());
   const browserAutoSkipCountRef = useRef(0);
+  const isResolutionSwitchRef = useRef(false);
   useEffect(() => {
     setFailedServerIds(new Set());
     setBrowserVisibleLimit(80);
@@ -2662,6 +2673,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       setCurrentStreamIndex(targetIndex);
       harvestCaptions(incomingList);
       setConnectionPhase('player');
+      window.setTimeout(() => {
+        const v = videoRef.current;
+        if (v && v.readyState >= 2 && v.paused && !hasUserPausedRef.current) {
+          void v.play().catch(() => {});
+        }
+      }, 0);
       if (!hasStartedPlayingRef.current) {
         setStatusMessage('Starting your show…');
       }
@@ -2703,6 +2720,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         const detail = evt.message ? ` — ${evt.message}` : '';
         if (st === 'connected') {
           console.info(`${tag} -> CONNECTED${detail}`);
+          const v = videoRef.current;
+          if (v && v.readyState >= 2 && v.paused && !hasUserPausedRef.current) {
+            void v.play().catch(() => {});
+          }
         } else if (st === 'unavailable') {
           console.debug(`${tag} -> unavailable${detail}`);
         } else if (st === 'checking') {
@@ -3355,6 +3376,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     const stream = currentList[currentStreamIndex];
     if (!video || !activeStreamUrl || !stream) return;
 
+    const isResolutionSwitch = isResolutionSwitchRef.current;
+    isResolutionSwitchRef.current = false;
     let cancelled = false;
     let streamStarted = false;
     let stallTimer: number | null = null;
@@ -3402,9 +3425,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     setDetectedHeight(null);
     setSelectedQuality(null);
     const connectingMsg = 'Switching to a smoother source…';
-    setConnectionPhase('player');
-    setStatusMessage('Starting your show…');
-    setServerAttempts((prev) => {
+    if (!isResolutionSwitch) {
+      setConnectionPhase('player');
+      setStatusMessage('Starting your show…');
+    }
+    if (!isResolutionSwitch) setServerAttempts((prev) => {
       const rest = prev.filter((item) => item.id !== stream.provider);
       const attemptPhase: 'pstream' | 'fallback' = stream.provider.startsWith('pstream-') ? 'pstream' : 'fallback';
       return [
@@ -3418,13 +3443,15 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       ].slice(-8);
     });
 
-    if (!hasStartedPlayingRef.current) {
-      setStatus('loading');
-    } else {
-      setSwitchingServerLabel(connectingMsg);
-      if (desiredResume && desiredResume > 5) {
-        setResumeToast({ time: desiredResume });
-        window.setTimeout(() => setResumeToast(null), 3000);
+    if (!isResolutionSwitch) {
+      if (!hasStartedPlayingRef.current) {
+        setStatus('loading');
+      } else {
+        setSwitchingServerLabel(connectingMsg);
+        if (desiredResume && desiredResume > 5) {
+          setResumeToast({ time: desiredResume });
+          window.setTimeout(() => setResumeToast(null), 3000);
+        }
       }
     }
 
@@ -4925,7 +4952,21 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       handleQualityChange(levelId);
       return;
     }
-    // No adaptive level available: keep playing the same stream unchanged.
+    const list = streamsRef.current.length ? streamsRef.current : streams;
+    const cur = list[currentStreamIndex];
+    const idx = list.findIndex((s) => s !== cur && streamMatchesSameServer(s, cur) && getStreamResolutionHeight(s) === height);
+    if (idx >= 0) {
+      const preserved = getPreservedResumeTime();
+      if (preserved && preserved > 5) {
+        pendingSeekTimeRef.current = preserved;
+        resumeTargetRef.current = preserved;
+        initialResumeHandled.current = false;
+      }
+      failedStreamUrlsRef.current.delete(list[idx].url);
+      activePlaybackUrlRef.current = '';
+      isResolutionSwitchRef.current = true;
+      setCurrentStreamIndex(idx);
+    }
     setShowSettingsMenu(false);
   };
 
@@ -5079,6 +5120,16 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     toImgUrl(enrichedMedia.poster_path) ||
     toImgUrl(media.poster_path) ||
     null;
+  const activeServerGroups = useMemo(() => {
+    const map = new Map<string, { key: string; name: string; idxs: number[] }>();
+    streams.forEach((s, idx) => {
+      const key = String(s.sourceProvider || s.provider || s.providerName || idx).toLowerCase().replace(/-(4k|2160p|1080p|720p|480p)$/i, '');
+      const g = map.get(key);
+      if (g) g.idxs.push(idx);
+      else map.set(key, { key, name: formatNormalSourceName(s), idxs: [idx] });
+    });
+    return [...map.values()];
+  }, [streams]);
   const loadingCopy = friendlyLoadingCopy(connectionPhase, searchElapsedSec);
   const unavailableSourceCount = serverAttempts.filter((a) => a.state === 'unavailable').length;
   const liveAttempts = serverAttempts.filter((a) => a.state !== 'idle');
@@ -5841,76 +5892,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     };
   }, [isTV, canGoNextEpisode, activeSeasonEpisodes, episode, season, resolvedEpisodeCount, resolvedSeasons, media.backdrop_path, media.poster_path]);
 
-  const activeSkipAction = useMemo<{
-    kind: 'recap' | 'intro' | 'preview' | 'credits' | 'post-credits';
-    label: string;
-    start: number;
-    target: number;
-    progress: number;
-  } | null>(() => {
-    // Never show during studio preroll; show immediately once main video enters a real segment (exact Paramount+ / Disney+ timing)
-    if (isPrerollActive || status !== 'playing' || isAtRealEnd) return null;
-    const t = effectiveCurrentTime;
-    const build = (
-      kind: 'recap' | 'intro' | 'preview' | 'credits' | 'post-credits',
-      label: string,
-      start: number,
-      target: number
-    ) => {
-      const span = Math.max(0.5, target - start);
-      const progress = Math.min(1, Math.max(0, (t - start) / span));
-      return { kind, label, start, target, progress };
-    };
-    if (skipSegments.recap && t >= Math.max(0, skipSegments.recap.start - 0.15) && t < skipSegments.recap.end - 0.15) {
-      return build('recap', 'Skip Recap', skipSegments.recap.start, skipSegments.recap.end);
-    }
-    if (skipSegments.intro && t >= Math.max(0, skipSegments.intro.start - 0.15) && t < skipSegments.intro.end - 0.15) {
-      return build('intro', 'Skip Intro', skipSegments.intro.start, skipSegments.intro.end);
-    }
-    if (skipSegments.preview && t >= Math.max(0, skipSegments.preview.start - 0.15) && t < skipSegments.preview.end - 0.15) {
-      return build('preview', 'Skip Preview', skipSegments.preview.start, skipSegments.preview.end);
-    }
-    if (skipSegments.credits && t >= Math.max(0, skipSegments.credits.start - 0.15)) {
-      const target = postCreditsTarget ?? skipSegments.credits.end;
-      // If a post-credits scene follows (e.g. Disney/Pixar/Marvel stinger), always show Skip Credits to jump right to it!
-      if (hasPostCreditsScene && t < target - 0.15) {
-        return build('post-credits', 'Skip Credits', skipSegments.credits.start, target);
-      }
-      if (!hasPostCreditsScene) {
-        if (canGoNextEpisode) {
-          return build('credits', 'Next Episode', skipSegments.credits.start, target);
-        }
-        if (t < target - 0.15) {
-          return build('credits', 'Skip Credits', skipSegments.credits.start, target);
-        }
-      }
-    }
-    return null;
-  }, [isPrerollActive, status, isAtRealEnd, effectiveCurrentTime, skipSegments, postCreditsTarget, hasPostCreditsScene, canGoNextEpisode]);
+  const activeSkipAction: { kind: string; label: string; start: number; target: number; progress: number } | null = null;
 
-  const executeActiveSkip = useCallback(() => {
-    if (!activeSkipAction) return;
-    if (activeSkipAction.kind === 'credits' && canGoNextEpisode) {
-      triggerNextEpisodeNow();
-      return;
-    }
-    const v = videoRef.current;
-    if (!v) return;
-    const maxTarget =
-      isFinite(v.duration) && v.duration > 0
-        ? Math.min(activeSkipAction.target, v.duration - 0.5)
-        : activeSkipAction.target;
-    const now = Date.now();
-    initialResumeHandled.current = true;
-    pendingSeekTimeRef.current = null;
-    resumeTargetRef.current = null;
-    lastManualSeekRef.current = { time: maxTarget, at: now };
-    lastSeekAtRef.current = now;
-    isSeekingMainRef.current = true;
-    v.currentTime = maxTarget;
-    setCurrentTime(maxTarget);
-    if (!hasUserPausedRef.current && v.paused) void v.play().catch(() => {});
-  }, [activeSkipAction, canGoNextEpisode, triggerNextEpisodeNow]);
+  const executeActiveSkip = useCallback(() => {}, []);
 
   // Press 'S' while a Skip button is visible for instant Paramount+/Disney+ style skipping
   useEffect(() => {
@@ -5926,16 +5910,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [activeSkipAction, executeActiveSkip]);
 
-  const inCreditsForAutoplay = Boolean(
-    !isPrerollActive &&
-      status === 'playing' &&
-      !isAtRealEnd &&
-      !hasPostCreditsScene &&
-      canGoNextEpisode &&
-      skipSegments.credits &&
-      effectiveCurrentTime >= skipSegments.credits.start &&
-      (effectiveDuration <= 0 || effectiveCurrentTime <= effectiveDuration)
-  );
+  const inCreditsForAutoplay = false;
 
   // Start a 5-second countdown to auto-play the next episode when entering real credits (only if NO post-credits scene follows)
   useEffect(() => {
@@ -6531,80 +6506,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           )}
         </AnimatePresence>
 
-        {/* Skip Intro / Skip Recap / Skip Credits & Auto-Play Next Episode (never shown during preroll) */}
-        <AnimatePresence>
-        {!isPrerollActive && status === 'playing' && !showEndedUpNextOverlay && (creditsCountdown !== null && canGoNextEpisode ? (
-          <motion.div
-            key="skip-next-ep-countdown"
-            initial={{ opacity: 0, y: 12, scale: 0.94 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.94 }}
-            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className={`overflow-hidden absolute right-4 sm:right-6 z-40 flex items-center gap-2.5 rounded-2xl bg-black/85 border border-white/15 pl-4 pr-2.5 py-2 shadow-2xl transition-[bottom] duration-200 ${
-              showControls ? 'bottom-28 sm:bottom-24' : 'bottom-8 sm:bottom-10'
-            }`}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <ShineBorder borderWidth={1} duration={8} shineColor={['#38bdf8', '#ffffff']} />
-            <span className="text-xs sm:text-sm font-medium text-white whitespace-nowrap inline-flex items-center gap-1">
-              Next episode in <SlidingNumber number={creditsCountdown} className="font-bold text-sky-300" />s
-            </span>
-            <ShimmerButton
-              type="button"
-              onClick={() => triggerNextEpisodeNow()}
-              shimmerColor="rgba(56, 189, 248, 0.35)"
-              className="px-3.5 h-8 rounded-xl bg-white text-black hover:bg-white/90 text-xs font-bold"
-            >
-              Play now
-            </ShimmerButton>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setDismissedCreditsAutoplayKey(activeEpisodeKey);
-                setCreditsCountdown(null);
-              }}
-              className="h-8 px-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white/90 text-xs font-medium"
-            >
-              Stay
-            </Button>
-          </motion.div>
-        ) : activeSkipAction ? (
-          <motion.div
-            key={`skip-btn-${activeSkipAction.kind}`}
-            initial={{ opacity: 0, y: 12, scale: 0.92 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.92 }}
-            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className={`absolute right-4 sm:right-6 z-40 transition-[bottom] duration-200 ${
-              showControls ? 'bottom-28 sm:bottom-24' : 'bottom-8 sm:bottom-10'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                executeActiveSkip();
-              }}
-              className="group relative overflow-hidden inline-flex items-center gap-2.5 rounded-xl bg-zinc-950/80 hover:bg-zinc-900/95 backdrop-blur-xl border border-white/25 hover:border-white/50 text-white px-5 h-11 text-xs sm:text-sm font-semibold tracking-wide shadow-[0_12px_32px_rgba(0,0,0,0.55)] cursor-pointer transition-all duration-150 active:scale-95"
-            >
-              {/* Paramount+ / Disney+ style live progress fill across the active segment */}
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 left-0 bg-white/18 transition-[width] duration-200 ease-linear"
-                style={{ width: `${Math.round(activeSkipAction.progress * 100)}%` }}
-              />
-              <SkipForward className="relative z-10 w-4 h-4 text-white" />
-              <span className="relative z-10 uppercase tracking-[0.06em]">{activeSkipAction.label}</span>
-              <span className="relative z-10 hidden sm:inline-flex items-center justify-center rounded-md bg-white/15 border border-white/15 px-1.5 py-0.5 text-[10px] font-bold text-white/85 leading-none">
-                S
-              </span>
-            </button>
-          </motion.div>
-        ) : null)}
-        </AnimatePresence>
-
       </div>
 
       {/* 3. Bottom Control Bar */}
@@ -6878,7 +6779,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                         <CardHeader className="p-3 pb-2 space-y-2">
                           <div className="flex items-center justify-between gap-2">
                             <CardTitle className="text-sm font-semibold text-white">
-                              Servers ({browserOnlyMode || serverMenuTab === 'all' ? ALL_BROWSER_SERVERS.length : streams.length + DEFAULT_PRESET_SERVERS.length})
+                              Servers ({browserOnlyMode || serverMenuTab === 'all' ? ALL_BROWSER_SERVERS.length : activeServerGroups.length})
                             </CardTitle>
                             {(streams.length > 1 || browserOnlyMode) && (
                               <button
@@ -6907,7 +6808,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                                     : 'text-white/55 hover:text-white'
                                 }`}
                               >
-                                Active ({streams.length})
+                                Active ({activeServerGroups.length})
                               </button>
                               <button
                                 type="button"
@@ -6936,22 +6837,21 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                         </CardHeader>
                         <Separator className="bg-white/10" />
                         <CardContent className="p-1.5 max-h-72 overflow-y-auto overscroll-contain space-y-0.5 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/20">
-                          {!browserOnlyMode && serverMenuTab === 'active' && streams.map((s, idx) => {
-                            const displayName = formatNormalSourceName(s);
-                            const isActive = idx === currentStreamIndex;
+                          {!browserOnlyMode && serverMenuTab === 'active' && activeServerGroups.map((group) => {
+                            const isActive = group.idxs.includes(currentStreamIndex);
                             return (
                               <Button
-                                key={`${s.provider}-${idx}`}
+                                key={group.key}
                                 type="button"
                                 variant="ghost"
-                                onClick={() => selectServerAtIndex(idx)}
+                                onClick={() => selectServerAtIndex(isActive ? currentStreamIndex : group.idxs[0])}
                                 className={`w-full h-auto justify-between px-3 py-2 rounded-xl text-xs font-normal ${
                                   isActive
                                     ? 'bg-white/14 text-white font-semibold hover:bg-white/18'
                                     : 'text-white/80 hover:bg-white/10 hover:text-white'
                                 }`}
                               >
-                                <span className="truncate">{displayName}</span>
+                                <span className="truncate">{group.name}</span>
                                 {isActive && <Check className="w-3.5 h-3.5 shrink-0 text-white" />}
                               </Button>
                             );
@@ -7317,7 +7217,24 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                               });
                             }
 
-                            // 2. Actual current video resolution (only if not already represented).
+                            // 2. Same-server stream variants (real resolutions from this server).
+                            if (activeStream && !browserOnlyMode) {
+                              const group = activeServerGroups.find((g) => g.idxs.includes(currentStreamIndex));
+                              for (const idx of group?.idxs || []) {
+                                const h = getStreamResolutionHeight(streams[idx]);
+                                if (!h || seenHeights.some((x) => Math.abs(x - h) <= 40)) continue;
+                                seenHeights.push(h);
+                                picks.push({
+                                  key: `var-${h}`,
+                                  height: h,
+                                  label: `${h}p · ${dimsFor(h)}`,
+                                  badge: 'This server',
+                                  onClick: () => handleResolutionHeightChange(h),
+                                });
+                              }
+                            }
+
+                            // 3. Actual current video resolution (only if not already represented).
                             const actualH = videoRef.current?.videoHeight || detectedHeight || getStreamResolutionHeight(activeStream) || 0;
                             if (actualH > 0 && !seenHeights.some((x) => Math.abs(x - actualH) <= 40)) {
                               const vw = videoRef.current?.videoWidth;
