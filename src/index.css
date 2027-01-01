@@ -1,7 +1,7 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
 
-/* Self-hosted static Google Sans Regular (400) & Medium (500) TrueType fonts */
+/* Self-hosted static Google Sans TTF (Regular 400, Medium 500, Bold 700 — no 17pt variable optical size) */
 @font-face {
   font-family: 'Google Sans';
   font-style: normal;
@@ -11,10 +11,38 @@
 }
 @font-face {
   font-family: 'Google Sans';
+  font-style: italic;
+  font-display: swap;
+  font-weight: 400;
+  src: url('./assets/fonts/GoogleSans-Italic.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans';
   font-style: normal;
   font-display: swap;
   font-weight: 500;
   src: url('./assets/fonts/GoogleSans-Medium.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans';
+  font-style: italic;
+  font-display: swap;
+  font-weight: 500;
+  src: url('./assets/fonts/GoogleSans-MediumItalic.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src: url('./assets/fonts/GoogleSans-Bold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans';
+  font-style: italic;
+  font-display: swap;
+  font-weight: 700;
+  src: url('./assets/fonts/GoogleSans-BoldItalic.ttf') format('truetype');
 }
 
 @variant dark (&:where(.dark, .dark *));

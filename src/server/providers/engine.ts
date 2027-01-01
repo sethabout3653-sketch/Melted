@@ -1563,6 +1563,7 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
     'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
     'Access-Control-Allow-Headers': '*',
     'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges',
+    'Cross-Origin-Resource-Policy': 'cross-origin',
   };
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders });
 
@@ -1604,7 +1605,10 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
   if (request.signal?.aborted) controller.abort();
   else request.signal?.addEventListener('abort', onClientAbort, { once: true });
 
-  const isVidnestTarget = parsed.hostname.toLowerCase().endsWith('vidnest.fun');
+  const hostLower = parsed.hostname.toLowerCase();
+  const isVidnestTarget = hostLower.endsWith('vidnest.fun');
+  const isWorkersDevTarget = hostLower.endsWith('workers.dev');
+  const isHakunaTarget = hostLower.endsWith('hakunaymatata.com');
   const timer = setTimeout(() => controller.abort(), isVidnestTarget ? 14000 : 15000);
   let activeHeaders = headers;
 
@@ -1616,9 +1620,10 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
     const primaryIsMediaProfile = headers.Referer === mediaOrigin + '/' && headers.Origin === mediaOrigin;
     const headerPlan: Array<Record<string, string>> = [
       headers,
-      ...(primaryIsMediaProfile ? [] : [{ ...headers, Referer: mediaOrigin + '/', Origin: mediaOrigin }]),
+      ...((primaryIsMediaProfile || isHakunaTarget) ? [] : [{ ...headers, Referer: mediaOrigin + '/', Origin: mediaOrigin }]),
       bareHeaders,
       ...(isVidnestTarget ? [{ ...bareHeaders, Referer: 'https://vidnest.fun/', Origin: 'https://vidnest.fun' }] : []),
+      ...(isWorkersDevTarget ? [{ ...bareHeaders, Referer: 'https://vidstuck.cc/', Origin: 'https://vidstuck.cc' }] : []),
     ];
     for (let attempt = 0; attempt < headerPlan.length; attempt++) {
       if (controller.signal.aborted) break;
@@ -1644,7 +1649,7 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
           }
         }
         if (!r) {
-          if (attempt === 2 || controller.signal.aborted) throw fetchErr;
+          if (attempt === headerPlan.length - 1 || controller.signal.aborted) throw fetchErr;
           await new Promise((resolve) => setTimeout(resolve, 200));
           continue;
         }
@@ -1652,11 +1657,11 @@ export async function handleMovieStreamProxy(request: Request): Promise<Response
       if (!r || r.ok) break;
       const status = r.status;
       r.body?.cancel().catch(() => {});
-      if (status === 401 || status === 403 || status === 407) {
+      if (status === 401 || status === 403 || status === 407 || status === 429) {
         if (attempt + 1 < headerPlan.length) continue;
         break;
       }
-      if ((status === 429 || status === 502 || status === 503 || status === 504) && attempt === 0) {
+      if ((status === 502 || status === 503 || status === 504) && attempt === 0) {
         await new Promise((resolve) => setTimeout(resolve, 250));
         continue;
       }

@@ -2835,6 +2835,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         'zxcstream',
         'zxcstream-orion',
         'zxcstream-atlas',
+        'zxcstream-milkyway',
+        'zxcstream-aquarius',
         'vedge-direct',
         'vedge-4k',
         'vedge-1080p',

@@ -114,6 +114,14 @@ export function upstreamHeaders(url: string, extra: Record<string, string | null
     }
     return out;
   }
+  if (hostname.endsWith('hakunaymatata.com')) {
+    for (const have of Object.keys(out)) {
+      const low = have.toLowerCase();
+      if (low === 'referer' || low === 'origin' || low.startsWith('sec-fetch-')) delete out[have];
+    }
+    out['User-Agent'] = 'okhttp/4.12.0';
+    return out;
+  }
   const hasOrigin = Object.keys(out).some((k) => k.toLowerCase() === 'origin');
   const refKey = Object.keys(out).find((k) => k.toLowerCase() === 'referer');
   if (!hasOrigin && !originDropped && refKey) {

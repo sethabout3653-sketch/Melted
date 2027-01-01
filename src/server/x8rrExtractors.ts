@@ -554,13 +554,10 @@ export async function vixsrcAttempt(
   season?: number | string,
   episode?: number | string
 ): Promise<MovieStream[]> {
-  const BASE = 'https://vixsrc.to';
+  const VIXSRC_BASES = ['https://vixsrc.to', 'https://vixsrc.cc', 'https://vixsrc.xyz'];
   const path = isTV ? `/tv/${pathId}/${season ?? 1}/${episode ?? 1}` : `/movie/${pathId}`;
-  const htmlHeaders = apiBrowserHeaders(BASE + path, {
-    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-  });
 
-  const parsePlaylistFromHtml = (html: string): MovieStream[] => {
+  const parsePlaylistFromHtml = (html: string, baseOrigin: string): MovieStream[] => {
     try {
       const masterBlock = html.match(/window\.masterPlaylist\s*=\s*\{([\s\S]*?)\};/i)?.[1] || '';
       const token =
@@ -581,8 +578,6 @@ export async function vixsrcAttempt(
       if (!rawUrl) return [];
 
       const fhd = /window\.canPlayFHD\s*=\s*true/i.test(html) || /1080p|fhd/i.test(html);
-      // VixSrc exposes multiple CDN servers in window.streams (Server1 cf=1, Server2 cf=0).
-      // Build each exact playlist URL with masterPlaylist.params so none hit a 403.
       let streamDefs: Array<{ name: string; url: string }> = [];
       const streamsRaw = html.match(/window\.streams\s*=\s*(\[[\s\S]*?\]);/i)?.[1];
       if (streamsRaw) {
@@ -599,7 +594,7 @@ export async function vixsrcAttempt(
       for (let idx = 0; idx < streamDefs.length; idx++) {
         const def = streamDefs[idx];
         let u: URL;
-        try { u = new URL(String(def.url || rawUrl).replace(/\\\//g, '/'), BASE); } catch { continue; }
+        try { u = new URL(String(def.url || rawUrl).replace(/\\\//g, '/'), baseOrigin); } catch { continue; }
         if (token) u.searchParams.set('token', token);
         if (expires) u.searchParams.set('expires', expires);
         if (asn) u.searchParams.set('asn', asn);
@@ -614,7 +609,7 @@ export async function vixsrcAttempt(
           quality: fhd ? '1080p' : '720p',
           provider: `vixsrc-${name}`,
           providerName: `VixSrc ${def.name || `Server ${idx + 1}`}`,
-          headers: { Referer: BASE + '/', Origin: BASE },
+          headers: { Referer: baseOrigin + '/', Origin: baseOrigin },
         });
       }
       return out;
@@ -626,39 +621,45 @@ export async function vixsrcAttempt(
   try {
     const vixFetch = await getVixsrcFetcher();
 
-    // 1. Primary API flow: /api/movie/{id} or /api/tv/{id}/{s}/{ep}
-    const apiResp = await vixFetch(`${BASE}/api${path}`, {
-      headers: apiBrowserHeaders(BASE + path, { Accept: 'application/json' }),
-      signal: AbortSignal.timeout(10000),
-    }).catch(() => null);
+    for (const BASE of VIXSRC_BASES) {
+      const htmlHeaders = apiBrowserHeaders(BASE + path, {
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      });
 
-    if (apiResp?.ok) {
-      const text = await apiResp.text().catch(() => '');
-      try {
-        const data = JSON.parse(text);
-        const srcVal = data?.src || data?.url || data?.playlist;
-        if (srcVal && typeof srcVal === 'string') {
-          const srcUrl = srcVal.startsWith('http') ? srcVal : `${BASE}${srcVal.startsWith('/') ? '' : '/'}${srcVal}`;
-          const embedResp = await vixFetch(srcUrl, {
-            headers: htmlHeaders,
-            signal: AbortSignal.timeout(12000),
-          }).catch(() => null);
-          if (embedResp?.ok) {
-            const parsed = parsePlaylistFromHtml(await embedResp.text().catch(() => ''));
-            if (parsed.length) return parsed;
+      // 1. Primary API flow: /api/movie/{id} or /api/tv/{id}/{s}/{ep}
+      const apiResp = await vixFetch(`${BASE}/api${path}`, {
+        headers: apiBrowserHeaders(BASE + path, { Accept: 'application/json' }),
+        signal: AbortSignal.timeout(8000),
+      }).catch(() => null);
+
+      if (apiResp?.ok) {
+        const text = await apiResp.text().catch(() => '');
+        try {
+          const data = JSON.parse(text);
+          const srcVal = data?.src || data?.url || data?.playlist;
+          if (srcVal && typeof srcVal === 'string') {
+            const srcUrl = srcVal.startsWith('http') ? srcVal : `${BASE}${srcVal.startsWith('/') ? '' : '/'}${srcVal}`;
+            const embedResp = await vixFetch(srcUrl, {
+              headers: htmlHeaders,
+              signal: AbortSignal.timeout(10000),
+            }).catch(() => null);
+            if (embedResp?.ok) {
+              const parsed = parsePlaylistFromHtml(await embedResp.text().catch(() => ''), BASE);
+              if (parsed.length) return parsed;
+            }
           }
-        }
-      } catch {}
-    }
+        } catch {}
+      }
 
-    // 2. Direct page fallback: https://vixsrc.to/movie/{id} or /tv/{id}/{s}/{ep}
-    const directResp = await vixFetch(`${BASE}${path}`, {
-      headers: htmlHeaders,
-      signal: AbortSignal.timeout(12000),
-    }).catch(() => null);
-    if (directResp?.ok) {
-      const parsed = parsePlaylistFromHtml(await directResp.text().catch(() => ''));
-      if (parsed.length) return parsed;
+      // 2. Direct page fallback: /movie/{id} or /tv/{id}/{s}/{ep}
+      const directResp = await vixFetch(`${BASE}${path}`, {
+        headers: htmlHeaders,
+        signal: AbortSignal.timeout(10000),
+      }).catch(() => null);
+      if (directResp?.ok) {
+        const parsed = parsePlaylistFromHtml(await directResp.text().catch(() => ''), BASE);
+        if (parsed.length) return parsed;
+      }
     }
 
     return [];

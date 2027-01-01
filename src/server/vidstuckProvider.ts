@@ -425,12 +425,16 @@ async function scrapeVidstuckSingleServer(
     return [];
   })();
 
-  serverResultCache.set(cacheKey, { at: Date.now(), promise: work });
+  const guardedWork = work.then((res) => {
+    if (!res.length) serverResultCache.delete(cacheKey);
+    return res;
+  });
+  serverResultCache.set(cacheKey, { at: Date.now(), promise: guardedWork });
   if (serverResultCache.size > 200) {
     const oldest = serverResultCache.keys().next().value;
     if (oldest) serverResultCache.delete(oldest);
   }
-  return work;
+  return guardedWork;
 }
 
 async function scrapeVidstuckMain(
@@ -562,5 +566,19 @@ export const VIDSTUCK_PROVIDERS: ProviderTask[] = [
     timeout: 11000,
     extract: (type, tmdbId, season, episode) =>
       scrapeVidstuckSingleServer('athena', 'zxcstream-athena', 'ZXCStream Athena', type, tmdbId, season, episode),
+  },
+  {
+    id: 'zxcstream-milkyway',
+    name: 'ZXCStream Milky Way 4K',
+    timeout: 11000,
+    extract: (type, tmdbId, season, episode) =>
+      scrapeVidstuckSingleServer('milkyway', 'zxcstream-milkyway', 'ZXCStream Milky Way 4K', type, tmdbId, season, episode),
+  },
+  {
+    id: 'zxcstream-aquarius',
+    name: 'ZXCStream Aquarius',
+    timeout: 11000,
+    extract: (type, tmdbId, season, episode) =>
+      scrapeVidstuckSingleServer('aquarius', 'zxcstream-aquarius', 'ZXCStream Aquarius', type, tmdbId, season, episode),
   },
 ];
