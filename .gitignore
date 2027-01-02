@@ -2,6 +2,7 @@ node_modules/
 build/
 dist/
 coverage/
+cloudflared.exe
 .DS_Store
 *.log
 .env*
