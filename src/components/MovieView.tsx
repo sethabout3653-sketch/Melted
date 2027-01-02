@@ -1,3 +1,4 @@
+/* Cinema-style browse UI refresh. Existing data, navigation, playback, watchlist, and modal logic are preserved. */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
@@ -394,7 +395,7 @@ const CinemaHero = React.memo(function CinemaHero({
   return (
     <section
       aria-label="Featured showcase"
-      className="relative w-full min-h-[310px] sm:min-h-[450px] lg:min-h-[530px] xl:min-h-[580px] overflow-hidden bg-[#0a0a0c] cursor-pointer group"
+      className="relative w-full min-h-[390px] sm:min-h-[560px] lg:min-h-[650px] xl:min-h-[720px] overflow-hidden bg-[#080809] cursor-pointer group"
       onClick={() => onOpenDetails(featuredItem)}
       onMouseEnter={() => {
         setIsPaused(true);
@@ -466,8 +467,8 @@ const CinemaHero = React.memo(function CinemaHero({
       )}
 
       {/* Foreground Focal Stack */}
-      <div className="relative z-10 h-full min-h-[310px] sm:min-h-[450px] lg:min-h-[530px] xl:min-h-[580px] flex flex-col justify-end pl-4 pr-11 sm:px-9 lg:px-14 pb-6 sm:pb-12 pt-10 sm:pt-14">
-        <div className="max-w-md sm:max-w-lg space-y-2.5 sm:space-y-3">
+      <div className="relative z-10 h-full min-h-[390px] sm:min-h-[560px] lg:min-h-[650px] xl:min-h-[720px] flex flex-col justify-end pl-5 pr-12 sm:px-10 lg:px-16 xl:px-20 pb-10 sm:pb-16 lg:pb-20 pt-12 sm:pt-16">
+        <div className="max-w-md sm:max-w-xl space-y-3 sm:space-y-4">
           <MovieTitleLogo
             title={title}
             logoUrl={heroLogoUrl}
@@ -478,7 +479,7 @@ const CinemaHero = React.memo(function CinemaHero({
           />
 
           {/* Unboxed typographic metadata strip matching clean cinema rhythm */}
-          <div className="flex flex-wrap items-center gap-2.5 text-xs sm:text-[13px] text-zinc-300 tabular-nums">
+          <div className="flex flex-wrap items-center gap-3.5 text-xs sm:text-sm text-zinc-300 tabular-nums">
             {rating && (
               <span className="inline-flex items-center gap-1">
                 <span className="text-sm sm:text-[15px] font-bold text-white">{rating}</span>
@@ -493,7 +494,7 @@ const CinemaHero = React.memo(function CinemaHero({
           </div>
 
           {featuredItem.overview && (
-            <p className="text-[13px] sm:text-sm text-zinc-300/85 leading-relaxed line-clamp-2 sm:line-clamp-3 max-w-md">
+            <p className="text-sm sm:text-[15px] text-zinc-300/85 leading-relaxed line-clamp-2 sm:line-clamp-3 max-w-xl">
               {featuredItem.overview}
             </p>
           )}
@@ -747,10 +748,10 @@ const GenrePosterRow = React.memo(function GenrePosterRow({
   if (!items.length) return null;
 
   return (
-    <section aria-label={title} className="space-y-3 perf-section-cv">
+    <section aria-label={title} className="space-y-4 sm:space-y-5 perf-section-cv">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <h2 className="text-sm sm:text-[15px] font-semibold tracking-tight text-white">
+          <h2 className="text-base sm:text-lg font-semibold tracking-tight text-white">
             {title}
           </h2>
           {onSeeAll && (
@@ -785,12 +786,12 @@ const GenrePosterRow = React.memo(function GenrePosterRow({
 
       <div
         ref={scrollRef}
-        className="flex items-start gap-2.5 sm:gap-3.5 overflow-x-auto pb-1 pr-2 cinema-rail-scroll"
+        className="flex items-start gap-3 sm:gap-4 overflow-x-auto pb-2 pr-2 cinema-rail-scroll"
       >
         {items.slice(0, 18).map((item, idx) => {
           const mType = item.media_type || (item.first_air_date && !item.title ? 'tv' : 'movie');
           return (
-            <div key={`${title}-${mType}-${item.id}`} className="shrink-0 snap-start w-[134px] sm:w-[162px] lg:w-[184px]">
+            <div key={`${title}-${mType}-${item.id}`} className="shrink-0 snap-start w-[148px] sm:w-[174px] lg:w-[198px] xl:w-[210px]">
               <PosterCard
                 item={item}
                 index={idx + 12}
@@ -1642,7 +1643,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
   return (
     <div
       ref={genieContainerRef}
-      className="flex flex-col sm:flex-row h-full w-full min-h-0 bg-[#0a0a0c] text-zinc-100 font-sans overflow-hidden relative selection:bg-white/20 origin-bottom"
+      className="flex flex-col sm:flex-row h-full w-full min-h-0 bg-[#080809] text-zinc-100 font-sans overflow-hidden relative selection:bg-white/20 origin-bottom"
     >
       {/* Mobile Compact Horizontal Navigation & Search Bar (replaces left rail on phones) */}
       <nav
@@ -1774,7 +1775,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
       {/* Desktop / Tablet Full-Height Icon-Only Left Navigation Rail */}
       <aside
         aria-label="Movies, Shows, Anime, Manga and Live TV navigation"
-        className="hidden sm:flex shrink-0 w-[62px] h-full flex-col items-center gap-2 pt-3.5 pb-4 border-r border-white/[0.06] bg-[#0b0b0e] z-40"
+        className="hidden sm:flex shrink-0 w-[76px] lg:w-[82px] h-full flex-col items-center gap-3 pt-5 pb-5 border-r border-white/[0.07] bg-[#09090b] z-40"
       >
         {/* Inline GooeyInput pinned at the top of the rail */}
         <div className="relative w-10 h-10 mb-2 shrink-0 z-50 flex items-center justify-center">
@@ -2006,7 +2007,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
           const nextTop = el.scrollTop > 420;
           setShowScrollTop((prev) => (prev === nextTop ? prev : nextTop));
         }}
-        className="flex-1 min-w-0 min-h-0 h-full overflow-y-auto overflow-x-hidden [overflow-anchor:none] bg-[#0a0a0c] pb-6 sm:pb-14 relative"
+        className="flex-1 min-w-0 min-h-0 h-full overflow-y-auto overflow-x-hidden [overflow-anchor:none] bg-[#080809] pb-8 sm:pb-16 relative"
       >
         {/* Full-Bleed Hero Spotlight (only on browse home/tabs, hidden in search or My List) */}
         {enhancedFeaturedItem && !isSearchActive && !showMyListView && !selectedProviderId && !selectedGenreId && (
@@ -2030,7 +2031,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
 
         {/* Vertical Poster Shelves Column */}
         <div
-          className={`px-3.5 sm:px-7 lg:px-10 space-y-7 sm:space-y-10 ${
+          className={`px-4 sm:px-8 lg:px-12 xl:px-14 space-y-9 sm:space-y-12 ${
             enhancedFeaturedItem && !isSearchActive && !showMyListView && !selectedProviderId && !selectedGenreId
               ? 'pt-4 sm:pt-6'
               : showSearchBar && !isSearchActive
@@ -2163,14 +2164,14 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
               ) : (
                 <div
                   ref={trendingScrollRef}
-                  className="flex items-start gap-4 sm:gap-5 overflow-x-auto pb-2 pl-2 sm:pl-3 pr-2 cinema-rail-scroll"
+                  className="flex items-start gap-4 sm:gap-5 overflow-x-auto pb-3 pl-2 sm:pl-3 pr-3 cinema-rail-scroll"
                 >
                   {displayedTopTen.map((item, idx) => {
                     const mType = item.media_type || (item.first_air_date && !item.title ? 'tv' : 'movie');
                     return (
                       <div
                         key={`top10-${topTenFilter}-${mType}-${item.id}`}
-                        className="shrink-0 snap-start w-[154px] sm:w-[194px] lg:w-[222px]"
+                        className="shrink-0 snap-start w-[166px] sm:w-[204px] lg:w-[226px] xl:w-[238px]"
                       >
                         <PosterCard
                           item={item}
@@ -2298,7 +2299,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
               className="space-y-3 perf-section-cv overflow-hidden"
             >
               <div className="flex items-center justify-between">
-                <h2 className="text-sm sm:text-[15px] font-semibold tracking-tight text-white">
+                <h2 className="text-base sm:text-lg font-semibold tracking-tight text-white">
                   Continue Watching
                 </h2>
                 {continueWatchingList.length > 1 && (
@@ -2542,7 +2543,7 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
               {sectionHeading && (
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-baseline gap-2.5">
-                    <h2 className="text-sm sm:text-[15px] font-semibold tracking-tight text-white">
+                    <h2 className="text-base sm:text-lg font-semibold tracking-tight text-white">
                       {sectionHeading}
                     </h2>
                     {isSearchActive && !isFindingSearchResults && enhancedItems.length > 0 && (
@@ -2694,6 +2695,8 @@ export const MovieView: React.FC<MovieViewProps> = React.memo(({
               setSelectedMedia(null);
             }}
             onSelectMedia={(media) => setSelectedMedia(applyArtOverride(media))}
+            isSaved={watchlistIds.has(String(selectedMedia.id))}
+            onToggleSave={toggleWatchlist}
           />
         )}
       </AnimatePresence>

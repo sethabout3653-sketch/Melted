@@ -1131,6 +1131,204 @@ async function xpassExtractRaw(type: 'movie' | 'tv', tmdbId: string, season?: nu
   }
 }
 
+// ---------- Direct iframe/embed providers ----------
+// These return player-page URLs (not extracted HLS/MP4 files). The caller's
+// existing embed scraper/player should consume MovieStream.type === 'embed'.
+// Every endpoint below follows the provider's published movie/TV URL format.
+
+type EmbedUrlBuilder = (
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season?: number | string,
+  episode?: number | string
+) => string | null;
+
+function embedEpisodeParts(
+  season?: number | string,
+  episode?: number | string
+): { season: string; episode: string } | null {
+  const s = Number(season);
+  const e = Number(episode);
+  if (!Number.isInteger(s) || s < 0 || !Number.isInteger(e) || e < 1) return null;
+  return { season: String(s), episode: String(e) };
+}
+
+function standardEmbedUrl(
+  base: string,
+  type: 'movie' | 'tv',
+  tmdbId: string,
+  season?: number | string,
+  episode?: number | string,
+  route = '/embed'
+): string | null {
+  const id = encodeURIComponent(tmdbId);
+  if (type === 'movie') return `${base}${route}/movie/${id}`;
+  const ep = embedEpisodeParts(season, episode);
+  return ep ? `${base}${route}/tv/${id}/${ep.season}/${ep.episode}` : null;
+}
+
+function makeEmbedProvider(id: string, name: string, buildUrl: EmbedUrlBuilder): ProviderTask {
+  return {
+    id,
+    name,
+    timeout: 15000,
+    extract: async (
+      type: 'movie' | 'tv',
+      tmdbId: string,
+      season?: number | string,
+      episode?: number | string
+    ): Promise<MovieStream[]> => {
+      const cleanId = String(tmdbId || '').trim();
+      if (!cleanId) return [];
+
+      try {
+        const url = buildUrl(type, cleanId, season, episode);
+        if (!isValidMediaUrl(url)) return [];
+        const origin = new URL(url).origin;
+        // The project already has an iframe/embed scraper. Preserve the full
+        // iframe URL here rather than trying to turn it into an HLS/MP4 URL.
+        const stream = {
+          url,
+          type: 'embed',
+          provider: id,
+          providerName: name,
+          headers: { Referer: origin + '/', Origin: origin },
+        } as unknown as MovieStream;
+        return [stream];
+      } catch {
+        return [];
+      }
+    },
+  };
+}
+
+const EMBED_PROVIDER_TASKS: ProviderTask[] = [
+  makeEmbedProvider('cinesrc-embed', 'CineSRC Embed', (type, id, season, episode) => {
+    const movieId = encodeURIComponent(id);
+    if (type === 'movie') return `https://cinesrc.st/embed/movie/${movieId}`;
+    const ep = embedEpisodeParts(season, episode);
+    return ep ? `https://cinesrc.st/embed/tv/${movieId}?s=${ep.season}&e=${ep.episode}` : null;
+  }),
+
+  // VidSrc currently lists .sh, .ir and .ru mirrors; .me is retained as a
+  // legacy mirror. .mov, .fyi and .link publish the same documented URL shape.
+  ...[
+    ['vidsrc-sh-embed', 'VidSrc .sh Embed', 'https://vidsrc.sh'],
+    ['vidsrc2-ru-embed', 'VidSrc 2.ru Embed', 'https://vidsrc2.ru'],
+    ['vidsrc-ir-embed', 'VidSrc .ir Embed', 'https://vidsrc.ir'],
+    ['vidsrc-mov-embed', 'VidSrc .mov Embed', 'https://vidsrc.mov'],
+    ['vidsrc-fyi-embed', 'VidSrc .fyi Embed', 'https://vidsrc.fyi'],
+    ['vidsrc-link-embed', 'VidSrc .link Embed', 'https://vidsrc.link'],
+  ].map(([id, name, base]) =>
+    makeEmbedProvider(id, name, (type, tmdbId, season, episode) =>
+      standardEmbedUrl(base, type, tmdbId, season, episode)
+    )
+  ),
+
+  makeEmbedProvider('autoembed-me-embed', 'AutoEmbed.me', (type, id, season, episode) => {
+    const encodedId = encodeURIComponent(id);
+    if (type === 'movie') return `https://autoembed.me/movie/tmdb/${encodedId}`;
+    const ep = embedEpisodeParts(season, episode);
+    return ep ? `https://autoembed.me/tv/tmdb/${encodedId}-${ep.season}-${ep.episode}` : null;
+  }),
+
+  makeEmbedProvider('vidzee-iframe', 'VidZee Iframe', (type, id, season, episode) =>
+    standardEmbedUrl('https://player.vidzee.wtf', type, id, season, episode)
+  ),
+  makeEmbedProvider('vidzee-v2-iframe', 'VidZee V2 Iframe', (type, id, season, episode) =>
+    standardEmbedUrl('https://player.vidzee.wtf', type, id, season, episode, '/v2/embed')
+  ),
+  makeEmbedProvider('embedmaster-iframe', 'EmbedMaster', (type, id, season, episode) =>
+    standardEmbedUrl('https://embedmaster.link', type, id, season, episode, '')
+  ),
+  makeEmbedProvider('bingeapi-iframe', 'BingeAPI', (type, id, season, episode) =>
+    standardEmbedUrl('https://bingeapi.st', type, id, season, episode)
+  ),
+  makeEmbedProvider('embedwave-iframe', 'EmbedWave', (type, id, season, episode) =>
+    standardEmbedUrl('https://embedwave.cc', type, id, season, episode)
+  ),
+  makeEmbedProvider('vidphantom-iframe', 'VidPhantom', (type, id, season, episode) =>
+    standardEmbedUrl('https://vidphantom.com', type, id, season, episode, '')
+  ),
+  makeEmbedProvider('vidcore-iframe', 'VidCore', (type, id, season, episode) =>
+    standardEmbedUrl('https://vidcore.org', type, id, season, episode)
+  ),
+  makeEmbedProvider('hnvid-iframe', 'HNVID', (type, id, season, episode) =>
+    standardEmbedUrl('https://hnvid.cc', type, id, season, episode)
+  ),
+
+  ...[
+    ['rivestream-pro-iframe', 'RiveStream.pro', 'https://rivestream.pro'],
+    ['rivestream-watch-iframe', 'RiveStream Watch', 'https://watch.rivestream.app'],
+    ['rivestream-app-iframe', 'RiveStream App', 'https://www.rivestream.app'],
+  ].map(([id, name, base]) =>
+    makeEmbedProvider(id, name, (type, tmdbId, season, episode) => {
+      const params = new URLSearchParams({ type, id: tmdbId });
+      if (type === 'tv') {
+        const ep = embedEpisodeParts(season, episode);
+        if (!ep) return null;
+        params.set('season', ep.season);
+        params.set('episode', ep.episode);
+      }
+      return `${base}/embed?${params.toString()}`;
+    })
+  ),
+
+  makeEmbedProvider('playapi-iframe', 'PlayAPI', (type, id, season, episode) =>
+    standardEmbedUrl('https://playapi.cyou', type, id, season, episode)
+  ),
+  makeEmbedProvider('nhdapi-iframe', 'NHDAPI', (type, id, season, episode) =>
+    standardEmbedUrl('https://nhdapi.st', type, id, season, episode)
+  ),
+  makeEmbedProvider('screenscape-iframe', 'ScreenScape', (type, id, season, episode) => {
+    const params = new URLSearchParams({ tmdb: id, type });
+    if (type === 'tv') {
+      const ep = embedEpisodeParts(season, episode);
+      if (!ep) return null;
+      params.set('s', ep.season);
+      params.set('e', ep.episode);
+    }
+    return `https://flix.screenscape.me/embed?${params.toString()}`;
+  }),
+  makeEmbedProvider('vidlink-iframe', 'VidLink', (type, id, season, episode) =>
+    standardEmbedUrl('https://vidlink.pro', type, id, season, episode, '')
+  ),
+  makeEmbedProvider('vsembed-path-iframe', 'VSEmbed Path Embed', (type, id, season, episode) =>
+    standardEmbedUrl('https://vsembed.su', type, id, season, episode)
+  ),
+  makeEmbedProvider('vsembed-query-iframe', 'VSEmbed Query Embed', (type, id, season, episode) => {
+    const params = new URLSearchParams({ tmdb: id });
+    if (type === 'tv') {
+      const ep = embedEpisodeParts(season, episode);
+      if (!ep) return null;
+      params.set('season', ep.season);
+      params.set('episode', ep.episode);
+      return `https://vsembed.su/embed/tv?${params.toString()}`;
+    }
+    return `https://vsembed.su/embed/movie?${params.toString()}`;
+  }),
+  makeEmbedProvider('vidapi-iframe', 'VidApi', (type, id, season, episode) =>
+    standardEmbedUrl('https://vidapi.qzz.io', type, id, season, episode, '')
+  ),
+  makeEmbedProvider('vidora-ac-iframe', 'Vidora.ac', (type, id, season, episode) =>
+    standardEmbedUrl('https://vidora.ac', type, id, season, episode, '')
+  ),
+  makeEmbedProvider('cinezo-iframe', 'Cinezo', (type, id, season, episode) =>
+    standardEmbedUrl('https://player.cinezo.live', type, id, season, episode)
+  ),
+  makeEmbedProvider('embed-api-stream-iframe', 'Embed API Stream', (type, id, season, episode) =>
+    standardEmbedUrl('https://watch.embed-api.stream', type, id, season, episode)
+  ),
+  makeEmbedProvider('twoembed-iframe', '2Embed Iframe', (type, id, season, episode) =>
+    standardEmbedUrl('https://www.2embed.cc', type, id, season, episode)
+  ),
+];
+
+// Safety check: this list is intentionally exactly 30 entries.
+if (EMBED_PROVIDER_TASKS.length !== 30) {
+  throw new Error(`Expected 30 iframe providers, received ${EMBED_PROVIDER_TASKS.length}`);
+}
+
 // Movies: VidSrc (isg32/vidsrc flow: vs_src.php -> landing CFG -> player
 // CONFIG -> stream API -> WASM decrypt -> source URLs via our proxy) plus
 // the other own extractors. VidLink (4texas4/movie-scraper protocol:
@@ -1259,6 +1457,7 @@ export const OWN_PROVIDERS: ProviderTask[] = [
   { id: 'vidspark', name: 'VidSpark', timeout: 100000, extract: vidsparkExtractRaw },
   { id: 'xpass', name: 'XPass English', timeout: 100000, extract: xpassExtractRaw },
   { id: 'twoembed', name: '2Embed English', timeout: 100000, extract: (type, tmdbId, season, episode) => twoembedAttempt(tmdbId, type !== 'movie', season, episode) },
+  ...EMBED_PROVIDER_TASKS,
 ];
 
-export { vidsrcExtractRaw, autoembedExtractRaw, vidrockExtractRaw, vidzeeExtractRaw, vidprimeExtractRaw, twoembedAttempt, xpassExtractRaw };
+export { vidsrcExtractRaw, autoembedExtractRaw, vidrockExtractRaw, vidzeeExtractRaw, vidprimeExtractRaw, twoembedAttempt, xpassExtractRaw, EMBED_PROVIDER_TASKS };

@@ -23,7 +23,6 @@ import { ShimmerButton } from './magicui/shimmer-button';
 import { SpotlightCard, BlurFade } from './aceternity';
 import { MotionHighlight, RippleButton, SlidingNumber } from './animate-ui';
 import { Button } from './ui/button';
-import { Card } from './ui/card';
 import { Separator } from './ui/separator';
 
 interface MediaDetailModalProps {
@@ -31,9 +30,18 @@ interface MediaDetailModalProps {
   onClose: () => void;
   onPlay: (season: number, episode: number, enrichedMedia?: WatchmodeMedia) => void;
   onSelectMedia?: (media: WatchmodeMedia) => void;
+  isSaved?: boolean;
+  onToggleSave?: (media: WatchmodeMedia) => void;
 }
 
-export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClose, onPlay, onSelectMedia }) => {
+export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
+  media,
+  onClose,
+  onPlay,
+  onSelectMedia,
+  isSaved = false,
+  onToggleSave,
+}) => {
   const [detailedMedia, setDetailedMedia] = useState<WatchmodeMedia>(media);
   const [cast, setCast] = useState<{ id: number; name: string; character: string; profile_path: string | null }[]>([]);
   const [contentRating, setContentRating] = useState<string | null>(media.content_rating || null);
@@ -49,6 +57,8 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
     return saved?.episode || 1;
   });
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [overviewExpanded, setOverviewExpanded] = useState(false);
+  const [showAllCast, setShowAllCast] = useState(false);
 
   const isTV =
     detailedMedia.media_type === 'tv' ||
@@ -89,6 +99,8 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
     setRecommendations([]);
     setWatchSources(media.sources || []);
     setSeasonEpisodes([]);
+    setOverviewExpanded(false);
+    setShowAllCast(false);
     const saved = watchHistoryService.getLatest(media.id, 'tv');
     setSelectedSeason(saved?.season || 1);
     setSelectedEpisode(saved?.episode || 1);
@@ -203,6 +215,16 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
     ? nonEmptyRegularSeasons
     : (detailedMedia.seasons || []).filter((s) => s.episode_count > 0).sort((a, b) => a.season_number - b.season_number);
   const runtimeMinutes = detailedMedia.runtime || detailedMedia.episode_run_time?.[0] || 0;
+  const releaseYear = String(
+    detailedMedia.release_date ||
+    detailedMedia.first_air_date ||
+    detailedMedia.digital_release_date ||
+    detailedMedia.theatrical_release_date ||
+    ''
+  ).slice(0, 4);
+  const runtimeLabel = runtimeMinutes > 0
+    ? `${Math.floor(runtimeMinutes / 60) > 0 ? `${Math.floor(runtimeMinutes / 60)}H ` : ''}${runtimeMinutes % 60 > 0 ? `${runtimeMinutes % 60}M` : Math.floor(runtimeMinutes / 60) > 0 ? '' : `${runtimeMinutes}M`}`
+    : '';
   const safeExternalUrl = (raw?: string | null): string | null => {
     if (!raw) return null;
     try {
@@ -232,13 +254,13 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
       initial="hidden"
       animate="visible"
       exit="exit"
-      className="fixed inset-0 z-[99999] bg-black/80 overflow-y-auto overscroll-contain"
+      className="fixed inset-0 z-[99999] overflow-y-auto overscroll-contain bg-black/75 backdrop-blur-[5px]"
       role="dialog"
       aria-modal="true"
       aria-label={detailedMedia.title || detailedMedia.name || 'Media details'}
     >
       <div
-        className="min-h-full w-full flex items-end sm:items-center justify-center p-0 sm:p-6"
+        className="min-h-full w-full flex items-start justify-center px-0 py-0 sm:px-5 sm:py-8 lg:px-8"
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();
         }}
@@ -248,24 +270,24 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
           initial="hidden"
           animate="visible"
           exit="exit"
-          className="frost-modal-dark relative w-full max-w-5xl text-white rounded-t-3xl sm:rounded-3xl overflow-hidden mt-8 sm:my-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-0"
+          className="frost-modal-dark relative my-0 sm:my-2 w-full max-w-[1220px] overflow-hidden rounded-none sm:rounded-xl border border-white/[0.10] bg-[#080809] text-white shadow-[0_28px_100px_rgba(0,0,0,0.72)]"
         >
-          <BorderBeam size={170} duration={14} borderWidth={1.2} />
-          {/* Close Button */}
+          <BorderBeam size={190} duration={16} borderWidth={1} />
+
           <Button
             type="button"
             variant="ghost"
             size="icon"
             onClick={onClose}
             aria-label="Close modal"
-            className="absolute top-3 right-3 sm:top-4 sm:right-4 z-30 w-10 h-10 sm:w-9 sm:h-9 rounded-full bg-black/60 hover:bg-black/85 backdrop-blur-md text-white/90 hover:text-white border border-white/15 touch-manipulation"
+            className="absolute right-4 top-4 z-40 h-10 w-10 rounded-full border border-white/20 bg-black/65 text-white backdrop-blur-md hover:bg-black/90 hover:text-white"
           >
-            <X className="w-4 h-4" />
+            <X className="h-4 w-4" />
           </Button>
 
-          {/* Hero Backdrop Preview Header */}
-          <div className="relative w-full bg-[#0a0a0c]">
-            <div className="relative w-full aspect-video overflow-hidden bg-[#0a0a0c] flex items-end">
+          {/* Wide cinematic artwork header */}
+          <section className="relative isolate w-full overflow-hidden bg-[#09090b]">
+            <div className="relative aspect-[16/10] min-h-[360px] max-h-[720px] w-full sm:aspect-[16/9]">
               <img
                 src={
                   getTextlessArtworkUrl(detailedMedia, 'backdrop', detailedMedia.backdrop_path || detailedMedia.poster_path) ||
@@ -273,83 +295,45 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                 }
                 alt={detailedMedia.title || detailedMedia.name || 'Preview'}
                 referrerPolicy="no-referrer"
-                className="absolute inset-0 w-full h-full object-cover object-center"
+                loading="eager"
+                decoding="async"
+                className="absolute inset-0 h-full w-full object-cover object-center"
                 onError={(e) => handleWatchmodeImgError(e, detailedMedia.backdrop_path || detailedMedia.poster_path)}
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#111114] via-[#111114]/25 to-transparent" />
-              <div className="absolute inset-0 bg-gradient-to-r from-[#111114]/65 via-transparent to-transparent" />
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#080809] via-[#080809]/35 to-black/10" />
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#080809]/80 via-[#080809]/25 to-transparent" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#080809] to-transparent" />
 
-              {/* Mobile: keep only the clean title logo overlaid on top of the textless backdrop */}
-              <div className="relative z-10 w-full p-4 sm:hidden">
-                <MovieTitleLogo
-                  title={detailedMedia.title || detailedMedia.name || 'Title'}
-                  logoUrl={getTitleLogoUrl(detailedMedia)}
-                  imdbId={detailedMedia.imdb_id}
-                  tmdbId={detailedMedia.tmdb_id ?? detailedMedia.id}
-                  mediaType={isTV ? 'tv' : 'movie'}
-                  size="modal"
-                />
-              </div>
-
-              {/* Desktop / tablet: full overlay layout */}
-              <div className="hidden sm:flex relative z-10 w-full p-8 items-end justify-between gap-5">
-                <div className="max-w-2xl">
-                  <div className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-white/85 mb-2 tabular-nums">
-                    <span className="text-[var(--brand-accent-tint)] font-semibold">
-                      {isTV ? 'Series' : 'Movie'}
-                    </span>
-                    {contentRating && (
-                      <>
-                        <span aria-hidden="true" className="text-white/40">·</span>
-                        <span className="text-white/95 font-semibold">{contentRating}</span>
-                      </>
-                    )}
-                    {runtimeMinutes > 0 && (
-                      <>
-                        <span aria-hidden="true" className="text-white/40">·</span>
-                        <span>{runtimeMinutes} min</span>
-                      </>
-                    )}
-                    {detailedMedia.vote_average !== undefined && detailedMedia.vote_average > 0 && (
-                      <>
-                        <span aria-hidden="true" className="text-white/40">·</span>
-                        <span className="inline-flex items-center gap-1 text-amber-400 font-semibold">
-                          ★ {detailedMedia.vote_average.toFixed(1)}
-                        </span>
-                      </>
-                    )}
-                  </div>
-
-                  <MovieTitleLogo
-                    title={detailedMedia.title || detailedMedia.name || 'Title'}
-                    logoUrl={getTitleLogoUrl(detailedMedia)}
-                    imdbId={detailedMedia.imdb_id}
-                    tmdbId={detailedMedia.tmdb_id ?? detailedMedia.id}
-                    mediaType={isTV ? 'tv' : 'movie'}
-                    size="hero"
-                  />
+              <div className="absolute inset-x-0 bottom-0 z-10 flex items-end">
+                <div className="w-full max-w-3xl space-y-3 px-5 pb-6 pt-20 sm:px-9 sm:pb-9 sm:pt-28">
                   {detailedMedia.tagline && (
-                    <p className="mt-1.5 text-sm text-white/75 italic">
+                    <p className="max-w-xl text-xs italic text-white/85 drop-shadow sm:text-[15px]">
                       {detailedMedia.tagline}
                     </p>
                   )}
-                </div>
 
-                {/* Play / Release Gate & Trailer Buttons */}
-                <div className="flex flex-col items-end gap-2.5 shrink-0">
-                  <div className="flex items-center gap-3">
+                  <div className="max-w-[520px]">
+                    <MovieTitleLogo
+                      title={detailedMedia.title || detailedMedia.name || 'Title'}
+                      logoUrl={getTitleLogoUrl(detailedMedia)}
+                      imdbId={detailedMedia.imdb_id}
+                      tmdbId={detailedMedia.tmdb_id ?? detailedMedia.id}
+                      mediaType={isTV ? 'tv' : 'movie'}
+                      size="hero"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5 pt-1">
                     {releaseAvailability.unavailable ? (
                       <button
                         type="button"
                         disabled
-                        className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-white/10 text-white/60 border border-white/15 font-semibold text-sm cursor-not-allowed shrink-0 min-h-[44px]"
+                        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/10 px-5 text-sm font-semibold text-white/65"
                       >
-                        <Clock className="w-4 h-4 text-amber-300" />
-                        <span>
-                          {releaseAvailability.waitDateLabel && releaseAvailability.waitDateLabel !== 'TBA'
-                            ? `Wait till ${releaseAvailability.waitDateLabel}`
-                            : 'Not released yet'}
-                        </span>
+                        <Clock className="h-4 w-4 text-amber-300" />
+                        {releaseAvailability.waitDateLabel && releaseAvailability.waitDateLabel !== 'TBA'
+                          ? `Wait till ${releaseAvailability.waitDateLabel}`
+                          : 'Not released yet'}
                       </button>
                     ) : (
                       <ShimmerButton
@@ -364,43 +348,58 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                             }
                           )
                         }
-                        className="px-6 py-3 h-auto rounded-xl bg-white hover:bg-slate-100 text-slate-950 font-semibold text-[15px] shadow-xl min-h-[44px]"
+                        className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-white px-6 py-3 text-sm font-semibold text-black shadow-xl hover:bg-zinc-200"
                       >
-                        <Play className="w-4 h-4 fill-current" />
-                        <span>
-                          {hasContinueProgress
-                            ? isTV
-                              ? `${isUpNextEpisode ? 'Play next' : 'Continue'} S${continueSeason} E${continueEpisode}`
-                              : 'Continue watching'
-                            : isTV
-                              ? `Play S${selectedSeason} E${selectedEpisode}`
-                              : 'Watch now'}
-                        </span>
+                        <Play className="h-4 w-4 fill-current" />
+                        {hasContinueProgress
+                          ? isTV
+                            ? `${isUpNextEpisode ? 'Play next' : 'Continue'} S${continueSeason} E${continueEpisode}`
+                            : 'Continue watching'
+                          : isTV
+                            ? `Play S${selectedSeason} E${selectedEpisode}`
+                            : 'Play Now'}
                       </ShimmerButton>
                     )}
+
+                    {onToggleSave && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleSave(detailedMedia)}
+                        className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border px-4 py-3 text-sm font-semibold backdrop-blur-md transition-colors ${
+                          isSaved
+                            ? 'border-red-500/45 bg-red-600/25 text-red-100 hover:bg-red-600/35'
+                            : 'border-white/20 bg-white/[0.09] text-white hover:bg-white/[0.16]'
+                        }`}
+                      >
+                        <span aria-hidden="true">{isSaved ? '✓' : '＋'}</span>
+                        {isSaved ? 'In My List' : 'Add to List'}
+                      </button>
+                    )}
+
                     {safeTrailerUrl && (
                       <a
                         href={safeTrailerUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="press inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-md text-white font-semibold text-sm border border-white/15 transition-colors cursor-pointer shrink-0 min-h-[44px]"
+                        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-white/20 bg-white/[0.09] px-4 py-3 text-sm font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/[0.16]"
                       >
-                        <ExternalLink className="w-4 h-4" />
+                        <ExternalLink className="h-4 w-4" />
                         Trailer
                       </a>
                     )}
                   </div>
+
                   {hasContinueProgress && !releaseAvailability.unavailable && (
-                    <div className="w-full max-w-[260px] space-y-1">
-                      <div className="h-1.5 w-full rounded-full bg-white/20 overflow-hidden">
+                    <div className="max-w-[340px] space-y-1.5 pt-1">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/25">
                         <motion.div
                           initial={{ scaleX: 0 }}
                           animate={{ scaleX: continuePct / 100 }}
-                          transition={{ duration: 0.36, ease: smoothEase, delay: 0.1 }}
-                          className="h-full w-full origin-left rounded-full bg-[var(--brand-blue)]"
+                          transition={{ duration: 0.4, ease: smoothEase, delay: 0.1 }}
+                          className="h-full w-full origin-left rounded-full bg-white"
                         />
                       </div>
-                      <p className="text-[11px] font-medium text-white/75 text-right tabular-nums">
+                      <p className="text-[11px] font-medium text-white/75 tabular-nums">
                         {isTV ? `Continue S${continueSeason} E${continueEpisode} · ` : ''}
                         {continuePct}% watched
                         {continueRemainingLabel ? ` · ${continueRemainingLabel}` : ''}
@@ -410,190 +409,97 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                 </div>
               </div>
             </div>
+          </section>
 
-            {releaseAvailability.unavailable && (
-              <div className="hidden sm:flex items-start gap-3 mx-8 mt-1 mb-2 px-4 py-3 rounded-xl bg-amber-500/12 border border-amber-400/30 text-amber-100">
-                <Clock className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-white">{releaseAvailability.message}</p>
-                  {releaseAvailability.subMessage && (
-                    <p className="text-xs text-white/65 mt-0.5">{releaseAvailability.subMessage}</p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Mobile metadata & action buttons beneath the clean artwork */}
-            <div className="sm:hidden bg-[#111114] px-4 pt-3 pb-1 space-y-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-white/85 tabular-nums">
-                <span className="text-[var(--brand-accent-tint)] font-semibold">
-                  {isTV ? 'Series' : 'Movie'}
-                </span>
-                {contentRating && (
-                  <>
-                    <span aria-hidden="true" className="text-white/40">·</span>
-                    <span className="text-white/95 font-semibold">{contentRating}</span>
-                  </>
-                )}
-                {runtimeMinutes > 0 && (
-                  <>
-                    <span aria-hidden="true" className="text-white/40">·</span>
-                    <span>{runtimeMinutes} min</span>
-                  </>
-                )}
-                {detailedMedia.vote_average !== undefined && detailedMedia.vote_average > 0 && (
-                  <>
-                    <span aria-hidden="true" className="text-white/40">·</span>
-                    <span className="inline-flex items-center gap-1 text-amber-400 font-semibold">
-                      ★ {detailedMedia.vote_average.toFixed(1)}
-                    </span>
-                  </>
-                )}
-              </div>
-              {detailedMedia.tagline && (
-                <p className="text-xs text-white/75 italic">{detailedMedia.tagline}</p>
-              )}
-              {releaseAvailability.unavailable && (
-                <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-amber-500/12 border border-amber-400/30 text-amber-100">
-                  <Clock className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-white">{releaseAvailability.message}</p>
-                    {releaseAvailability.subMessage && (
-                      <p className="text-[11px] text-white/65 mt-0.5">{releaseAvailability.subMessage}</p>
-                    )}
-                  </div>
+          {/* Score and release metadata, directly below the artwork */}
+          <div className="px-5 pt-5 sm:px-9 sm:pt-6">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-white/[0.13] pb-5 text-sm text-zinc-400">
+              {Number(detailedMedia.vote_average) > 0 && (
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-[28px] font-semibold leading-none tracking-tight text-[#f04452] tabular-nums">
+                    {Number(detailedMedia.vote_average).toFixed(1)}
+                  </span>
+                  <span className="text-xs text-zinc-400">/ 10</span>
+                  <Star className="ml-1 h-4 w-4 fill-amber-400 text-amber-400" />
                 </div>
               )}
-              <div className="flex items-center gap-3 w-full">
-                {releaseAvailability.unavailable ? (
-                  <button
-                    type="button"
-                    disabled
-                    className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-white/10 text-white/60 border border-white/15 font-semibold text-sm cursor-not-allowed shrink-0 flex-1 min-h-[44px]"
-                  >
-                    <Clock className="w-4 h-4 text-amber-300" />
-                    <span>
-                      {releaseAvailability.waitDateLabel && releaseAvailability.waitDateLabel !== 'TBA'
-                        ? `Wait till ${releaseAvailability.waitDateLabel}`
-                        : 'Not released yet'}
-                    </span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onPlay(
-                        hasContinueProgress && isTV ? continueSeason : selectedSeason,
-                        hasContinueProgress && isTV ? continueEpisode : selectedEpisode,
-                        {
-                          ...detailedMedia,
-                          sources: watchSources.length > 0 ? watchSources : detailedMedia.sources,
-                        }
-                      )
-                    }
-                    className="press inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl bg-white hover:bg-slate-200 text-slate-950 font-semibold text-sm shadow-xl transition-colors cursor-pointer shrink-0 flex-1 min-h-[44px]"
-                  >
-                    <Play className="w-4 h-4 fill-current" />
-                    {hasContinueProgress
-                      ? isTV
-                        ? `${isUpNextEpisode ? 'Play next' : 'Continue'} S${continueSeason} E${continueEpisode}`
-                        : 'Continue watching'
-                      : isTV
-                        ? `Play S${selectedSeason} E${selectedEpisode}`
-                        : 'Watch now'}
-                  </button>
-                )}
-                {safeTrailerUrl && (
-                  <a
-                    href={safeTrailerUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="press inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-sm border border-white/15 transition-colors cursor-pointer shrink-0 min-h-[44px]"
-                  >
-                    <ExternalLink className="w-4 h-4" />
-                    Trailer
-                  </a>
-                )}
-              </div>
-              {hasContinueProgress && !releaseAvailability.unavailable && (
-                <div className="space-y-1">
-                  <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
-                    <motion.div
-                      initial={{ scaleX: 0 }}
-                      animate={{ scaleX: continuePct / 100 }}
-                      transition={{ duration: 0.36, ease: smoothEase, delay: 0.1 }}
-                      className="h-full w-full origin-left rounded-full bg-[var(--brand-blue)]"
-                    />
-                  </div>
-                  <p className="text-[11px] font-medium text-white/70 tabular-nums">
-                    {isTV ? `Continue S${continueSeason} E${continueEpisode} · ` : ''}
-                    {continuePct}% watched
-                    {continueRemainingLabel ? ` · ${continueRemainingLabel}` : ''}
-                  </p>
-                </div>
+              {releaseYear && (
+                <span className="border-l border-white/15 pl-5 tabular-nums">{releaseYear}</span>
+              )}
+              {runtimeLabel && (
+                <span className="border-l border-white/15 pl-5 tabular-nums">{runtimeLabel}</span>
+              )}
+              <span className="border-l border-white/15 pl-5">{isTV ? 'Series' : 'Movie'}</span>
+              {contentRating && (
+                <span className="border-l border-white/15 pl-5">{contentRating}</span>
               )}
             </div>
           </div>
 
-          {/* Modal Body Content */}
-          <div className="p-5 sm:p-8 space-y-8">
-            {/* Overview & Genres */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              <div className="lg:col-span-2 space-y-3">
-                <h3 className="text-sm font-semibold text-white/90">Overview</h3>
-                <p className="text-sm sm:text-[15px] text-white/75 leading-relaxed">
+          {/* Overview and facts */}
+          <div className="px-5 py-6 sm:px-9 sm:py-7">
+            <div className="grid grid-cols-1 gap-7 lg:grid-cols-[minmax(0,1fr)_280px]">
+              <section className="min-w-0">
+                <h3 className="mb-3 text-base font-semibold text-white">Overview</h3>
+                <p className={`max-w-4xl text-sm leading-7 text-zinc-300 sm:text-[15px] ${overviewExpanded ? '' : 'line-clamp-3'}`}>
                   {detailedMedia.overview || (isLoading ? 'Loading synopsis...' : 'No synopsis available for this title.')}
                 </p>
-
+                {(detailedMedia.overview?.length || 0) > 220 && (
+                  <button
+                    type="button"
+                    onClick={() => setOverviewExpanded((value) => !value)}
+                    className="mt-2 text-sm font-medium text-[#f04452] transition-colors hover:text-red-300"
+                  >
+                    {overviewExpanded ? 'See less' : '...see more'}
+                  </button>
+                )}
                 {detailedMedia.genres && detailedMedia.genres.length > 0 && (
-                  <p className="text-xs text-white/55 pt-1">
+                  <p className="mt-4 text-xs text-zinc-500">
                     {detailedMedia.genres.map((g) => g.name).join(' · ')}
                   </p>
                 )}
-
                 {detailedMedia.will_you_like_this && (
-                  <p className="text-xs text-white/60 leading-relaxed pt-1 border-t border-white/10">
+                  <p className="mt-4 border-t border-white/10 pt-3 text-xs leading-relaxed text-zinc-400">
                     {detailedMedia.will_you_like_this}
                   </p>
                 )}
-              </div>
+              </section>
 
-              {/* Meta Details Card */}
-              <SpotlightCard className="bg-white/[0.045] rounded-2xl p-4 border border-white/[0.09] space-y-2.5 text-xs">
-                <h3 className="text-xs font-medium text-white/60 mb-2">Details</h3>
+              <SpotlightCard className="h-fit space-y-3 rounded-lg border border-white/[0.10] bg-white/[0.035] p-4 text-xs">
+                <h3 className="mb-1 text-sm font-semibold text-white">Details</h3>
                 {contentRating && (
-                  <div className="flex items-center justify-between">
-                    <span className="text-white/50">Rating</span>
-                    <span className="font-semibold text-white">{contentRating}</span>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-zinc-500">Rating</span>
+                    <span className="font-semibold text-zinc-200">{contentRating}</span>
                   </div>
                 )}
-                {detailedMedia.vote_average > 0 && (
-                  <div className="flex items-center justify-between">
-                    <span className="text-white/50">User Score</span>
-                    <span className="font-bold text-amber-400 flex items-center gap-1 tabular-nums">
-                      <Star className="w-3.5 h-3.5 fill-current" />
-                      {detailedMedia.vote_average.toFixed(1)} / 10
+                {Number(detailedMedia.vote_average) > 0 && (
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-zinc-500">User Score</span>
+                    <span className="inline-flex items-center gap-1 font-semibold text-amber-400 tabular-nums">
+                      <Star className="h-3 w-3 fill-current" />
+                      {Number(detailedMedia.vote_average).toFixed(1)} / 10
                     </span>
                   </div>
                 )}
                 {typeof detailedMedia.critic_score === 'number' && detailedMedia.critic_score > 0 && (
-                  <div className="flex items-center justify-between">
-                    <span className="text-white/50">Critic Score</span>
-                    <span className="font-bold text-emerald-400 tabular-nums">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-zinc-500">Critic Score</span>
+                    <span className="font-semibold text-emerald-400 tabular-nums">
                       <SlidingNumber number={detailedMedia.critic_score} />%
                     </span>
                   </div>
                 )}
                 {detailedMedia.networks && detailedMedia.networks.length > 0 && (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-white/50">Network</span>
-                    <span className="font-semibold text-white truncate">{detailedMedia.networks.join(', ')}</span>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-zinc-500">Network</span>
+                    <span className="truncate font-semibold text-zinc-200">{detailedMedia.networks.join(', ')}</span>
                   </div>
                 )}
                 {isTV && detailedMedia.number_of_seasons && (
-                  <div className="flex items-center justify-between">
-                    <span className="text-white/50">Seasons</span>
-                    <span className="font-semibold text-white tabular-nums">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-zinc-500">Seasons</span>
+                    <span className="font-semibold text-zinc-200 tabular-nums">
                       {detailedMedia.number_of_seasons}
                       {detailedMedia.number_of_episodes ? ` · ${detailedMedia.number_of_episodes} ep` : ''}
                     </span>
@@ -601,268 +507,277 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({ media, onClo
                 )}
               </SpotlightCard>
             </div>
+          </div>
 
-            <Separator className="bg-white/[0.08]" />
-
-            {/* Streaming Availability (TMDB) */}
-            {watchSources.length > 0 && (
-              <div className="space-y-3">
-                <h3 className="text-xs font-medium text-white/60">Where to watch</h3>
-                <div className="flex flex-wrap gap-2.5">
-                  {watchSources.slice(0, 12).map((src) => {
-                    const href = safeExternalUrl(src.web_url);
-                    const inner = (
-                      <>
-                        {src.logo_100px && (
-                          <img
-                            src={src.logo_100px}
-                            alt={src.name}
-                            className="w-6 h-6 rounded-md object-contain bg-white/10 shrink-0"
-                            loading="eager"
-                          />
-                        )}
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold text-white truncate">{src.name}</div>
-                          <div className="text-[10px] text-white/55 flex items-center gap-1.5">
-                            <span>{formatSourceType(src.type)}</span>
-                            {src.format ? <span>· {src.format}</span> : null}
-                            {typeof src.price === 'number' ? <span>· ${src.price.toFixed(2)}</span> : null}
-                          </div>
+          {/* Where to watch */}
+          {watchSources.length > 0 && (
+            <section className="mx-5 border-t border-white/[0.12] py-6 sm:mx-9">
+              <h3 className="mb-3 text-sm font-semibold text-white">Where to watch</h3>
+              <div className="flex flex-wrap gap-2.5">
+                {watchSources.slice(0, 12).map((src) => {
+                  const href = safeExternalUrl(src.web_url);
+                  const inner = (
+                    <>
+                      {src.logo_100px && (
+                        <img
+                          src={src.logo_100px}
+                          alt={src.name}
+                          className="h-7 w-7 shrink-0 rounded-md bg-white/10 object-contain"
+                          loading="lazy"
+                        />
+                      )}
+                      <div className="min-w-0 text-left">
+                        <div className="truncate text-xs font-semibold text-white">{src.name}</div>
+                        <div className="flex items-center gap-1.5 text-[10px] text-zinc-400">
+                          <span>{formatSourceType(src.type)}</span>
+                          {src.format ? <span>· {src.format}</span> : null}
+                          {typeof src.price === 'number' ? <span>· ${src.price.toFixed(2)}</span> : null}
                         </div>
-                        {href && <ExternalLink className="w-3 h-3 text-white/40 ml-1 shrink-0" />}
-                      </>
-                    );
-                    const key = `${src.source_id}-${src.type}-${src.region}`;
-                    if (href) {
-                      return (
-                        <motion.a
-                          key={key}
-                          href={href}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          whileHover={{ y: -2, scale: 1.02 }}
-                          whileTap={{ scale: 0.97 }}
-                          transition={{ type: 'spring', stiffness: 480, damping: 30, mass: 0.5 }}
-                          className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 hover:border-white/25 transition-colors cursor-pointer"
-                        >
-                          {inner}
-                        </motion.a>
-                      );
-                    }
-                    return (
-                      <motion.div
-                        key={key}
-                        whileHover={{ y: -2, scale: 1.02 }}
-                        transition={{ type: 'spring', stiffness: 480, damping: 30, mass: 0.5 }}
-                        className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/5 border border-white/10"
+                      </div>
+                      {href && <ExternalLink className="ml-1 h-3 w-3 shrink-0 text-zinc-500" />}
+                    </>
+                  );
+                  const key = `${src.source_id}-${src.type}-${src.region}`;
+                  return href ? (
+                    <motion.a
+                      key={key}
+                      href={href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      whileHover={{ y: -2 }}
+                      className="inline-flex items-center gap-2.5 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 transition-colors hover:border-white/25 hover:bg-white/[0.08]"
+                    >
+                      {inner}
+                    </motion.a>
+                  ) : (
+                    <div key={key} className="inline-flex items-center gap-2.5 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2">
+                      {inner}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* TV episode picker remains available for series */}
+          {isTV && (
+            <section className="mx-5 border-t border-white/[0.12] py-6 sm:mx-9">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                  Episodes
+                  <span className="text-xs font-normal text-zinc-500 tabular-nums">
+                    <SlidingNumber number={seasonEpisodes.length} /> in Season {selectedSeason}
+                  </span>
+                </h3>
+                <div className="max-w-full overflow-x-auto scrollbar-none">
+                  <MotionHighlight
+                    activeId={String(selectedSeason)}
+                    onActiveChange={(v) => {
+                      setSelectedSeason(Number(v));
+                      setSelectedEpisode(1);
+                    }}
+                    className="flex items-center gap-1 rounded-lg border border-white/[0.09] bg-white/[0.04] p-1"
+                    itemClassName="whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium text-white/65 hover:text-white"
+                    highlightClassName="rounded-md bg-[#f04452]/90 shadow-sm"
+                    items={(validSeasons.length > 0
+                      ? validSeasons
+                      : [{ season_number: selectedSeason, episode_count: seasonEpisodes.length || 1 }]
+                    ).map((s) => ({
+                      id: String(s.season_number),
+                      label: (
+                        <span className={selectedSeason === s.season_number ? 'font-semibold text-white' : ''}>
+                          Season {s.season_number}
+                        </span>
+                      ),
+                    }))}
+                  />
+                </div>
+              </div>
+
+              <div className="grid max-h-[380px] grid-cols-1 gap-3 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
+                {seasonEpisodes.map((ep, epIdx) => {
+                  const isSelected = selectedEpisode === ep.episode_number;
+                  return (
+                    <BlurFade key={ep.id} delay={Math.min(epIdx, 8) * 0.025} inView>
+                      <RippleButton
+                        type="button"
+                        bare
+                        rippleColor="rgba(240, 68, 82, 0.20)"
+                        contentClassName="flex w-full flex-col text-left"
+                        onClick={() => {
+                          setSelectedEpisode(ep.episode_number);
+                          onPlay(selectedSeason, ep.episode_number, {
+                            ...detailedMedia,
+                            sources: watchSources.length > 0 ? watchSources : detailedMedia.sources,
+                          });
+                        }}
+                        className={`group flex w-full cursor-pointer flex-col overflow-hidden rounded-lg border text-left transition-colors ${
+                          isSelected
+                            ? 'border-[#f04452]/70 bg-[#f04452]/10'
+                            : 'border-white/[0.09] bg-white/[0.035] hover:border-white/20 hover:bg-white/[0.07]'
+                        }`}
                       >
-                        {inner}
-                      </motion.div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Streaming-Style Episodes Grid with Magnetic Season Tabs */}
-            {isTV && (
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                    <span>Episodes</span>
-                    <span className="text-xs text-white/50 font-normal tabular-nums inline-flex items-center gap-1">
-                      <SlidingNumber number={seasonEpisodes.length} /> in Season {selectedSeason}
-                    </span>
-                  </h3>
-                  <div className="overflow-x-auto scrollbar-none max-w-full">
-                    <MotionHighlight
-                      activeId={String(selectedSeason)}
-                      onActiveChange={(v) => {
-                        setSelectedSeason(Number(v));
-                        setSelectedEpisode(1);
-                      }}
-                      className="flex items-center gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/[0.08]"
-                      itemClassName="px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap text-white/65 hover:text-white"
-                      highlightClassName="rounded-lg bg-[var(--brand-blue)] shadow-sm"
-                      items={(validSeasons.length > 0
-                        ? validSeasons
-                        : [{ season_number: selectedSeason, episode_count: seasonEpisodes.length || 1 }]
-                      ).map((s) => ({
-                        id: String(s.season_number),
-                        label: (
-                          <span className={selectedSeason === s.season_number ? 'text-white font-semibold' : ''}>
-                            S{s.season_number}
-                          </span>
-                        ),
-                      }))}
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[380px] overflow-y-auto pr-1">
-                  {seasonEpisodes.map((ep, epIdx) => {
-                    const isSelected = selectedEpisode === ep.episode_number;
-                    return (
-                      <BlurFade key={ep.id} delay={Math.min(epIdx, 8) * 0.025} inView>
-                        <RippleButton
-                          type="button"
-                          bare
-                          rippleColor="rgba(56, 189, 248, 0.24)"
-                          contentClassName="flex flex-col w-full text-left"
-                          onClick={() => {
-                            setSelectedEpisode(ep.episode_number);
-                            onPlay(selectedSeason, ep.episode_number, {
-                              ...detailedMedia,
-                              sources: watchSources.length > 0 ? watchSources : detailedMedia.sources,
-                            });
-                          }}
-                          className={`group w-full text-left rounded-xl overflow-hidden border transition-[border-color,background-color,transform] duration-200 hover:-translate-y-0.5 cursor-pointer flex flex-col ${
-                            isSelected
-                              ? 'bg-[var(--brand-blue)]/18 border-[var(--brand-blue)]/70 shadow-lg'
-                              : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.09] hover:border-white/20'
-                          }`}
-                        >
-                          <div className="relative aspect-video bg-black/50 w-full overflow-hidden">
-                            <img
-                              src={
-                                ep.still_path
-                                  ? getBackdropUrl(ep.still_path, 'w780')
-                                  : getBackdropUrl(detailedMedia.backdrop_path || detailedMedia.poster_path, 'w780')
-                              }
-                              alt={ep.name}
-                              loading="eager"
-                              decoding="async"
-                              referrerPolicy="no-referrer"
-                              onError={(e) =>
-                                handleWatchmodeImgError(
-                                  e,
-                                  ep.still_path || detailedMedia.backdrop_path || detailedMedia.poster_path
-                                )
-                              }
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
-                            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
-                            <span className="absolute bottom-2 left-2 bg-black/75 text-white text-[10px] font-semibold px-2 py-0.5 rounded-md tabular-nums">
-                              E{ep.episode_number}
-                            </span>
-                            <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                              <div className="w-10 h-10 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg">
-                                <Play className="w-4 h-4 fill-current translate-x-0.5" />
-                              </div>
-                            </div>
-                          </div>
-                          <div className="p-3 space-y-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <h4 className="text-xs font-semibold text-white truncate">
-                                {ep.episode_number}. {ep.name}
-                              </h4>
-                              {ep.is_aired === false && ep.air_date ? (
-                                <span className="text-[10px] text-amber-300/85 shrink-0 tabular-nums">Airs {ep.air_date}</span>
-                              ) : ep.runtime ? (
-                                <span className="text-[10px] text-white/45 shrink-0 tabular-nums">{ep.runtime}m</span>
-                              ) : null}
-                            </div>
-                            <p className="text-[11px] text-white/60 line-clamp-2 leading-snug">
-                              {ep.overview || (ep.is_aired === false ? 'Not aired yet' : 'Tap to start watching')}
-                            </p>
-                          </div>
-                        </RippleButton>
-                      </BlurFade>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Cast Members Section */}
-            {cast.length > 0 && (
-              <div>
-                <h3 className="text-xs font-medium text-white/60 mb-3">Top cast</h3>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
-                  {cast.map((actor) => (
-                    <Card key={actor.id} className="flex flex-row items-center gap-2.5 bg-white/[0.045] hover:bg-white/[0.08] rounded-xl p-2 border-white/[0.08] transition-colors">
-                      <div className="w-12 h-12 rounded-lg overflow-hidden bg-white/10 shrink-0 flex items-center justify-center text-white/70 font-semibold text-sm">
-                        {actor.profile_path ? (
+                        <div className="relative aspect-video w-full overflow-hidden bg-black/50">
                           <img
-                            src={getPosterUrl(actor.profile_path, 'w185')}
-                            alt={actor.name}
-                            loading="eager"
+                            src={
+                              ep.still_path
+                                ? getBackdropUrl(ep.still_path, 'w780')
+                                : getBackdropUrl(detailedMedia.backdrop_path || detailedMedia.poster_path, 'w780')
+                            }
+                            alt={ep.name}
+                            loading="lazy"
                             decoding="async"
                             referrerPolicy="no-referrer"
-                            onError={(e) => handleWatchmodeImgError(e, actor.profile_path)}
-                            className="w-full h-full object-cover"
+                            onError={(e) =>
+                              handleWatchmodeImgError(
+                                e,
+                                ep.still_path || detailedMedia.backdrop_path || detailedMedia.poster_path
+                              )
+                            }
+                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                           />
-                        ) : (
-                          <span>{(actor.name || '?').slice(0, 1).toUpperCase()}</span>
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <h4 className="text-xs font-bold text-white truncate">{actor.name}</h4>
-                        <p className="text-[10px] text-white/55 truncate">{actor.character}</p>
-                      </div>
-                    </Card>
-                  ))}
-                </div>
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
+                          <span className="absolute bottom-2 left-2 rounded bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-white tabular-nums">
+                            E{ep.episode_number}
+                          </span>
+                          <div className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100">
+                            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-zinc-950 shadow-lg">
+                              <Play className="h-4 w-4 translate-x-0.5 fill-current" />
+                            </div>
+                          </div>
+                        </div>
+                        <div className="space-y-1 p-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <h4 className="truncate text-xs font-semibold text-white">
+                              {ep.episode_number}. {ep.name}
+                            </h4>
+                            {ep.is_aired === false && ep.air_date ? (
+                              <span className="shrink-0 text-[10px] text-amber-300/85">Airs {ep.air_date}</span>
+                            ) : ep.runtime ? (
+                              <span className="shrink-0 text-[10px] text-zinc-500">{ep.runtime}m</span>
+                            ) : null}
+                          </div>
+                          <p className="line-clamp-2 text-[11px] leading-snug text-zinc-400">
+                            {ep.overview || (ep.is_aired === false ? 'Not aired yet' : 'Tap to start watching')}
+                          </p>
+                        </div>
+                      </RippleButton>
+                    </BlurFade>
+                  );
+                })}
               </div>
-            )}
+            </section>
+          )}
 
-            {/* Recommendations Carousel */}
-            {recommendations.length > 0 && (
-              <div>
-                <h3 className="text-xs font-medium text-white/60 mb-3">More like this</h3>
-                <div className="flex items-stretch gap-3 overflow-x-auto pb-2 scrollbar-none">
-                  {recommendations.map((rec) => (
+          {/* Cast portraits in a horizontal strip */}
+          {cast.length > 0 && (
+            <section className="mx-5 border-t border-white/[0.12] py-6 sm:mx-9">
+              <h3 className="mb-4 text-sm font-semibold text-white">Casts</h3>
+              <div className="flex items-start gap-4 overflow-x-auto pb-3 scrollbar-none sm:gap-5">
+                {(showAllCast ? cast : cast.slice(0, 6)).map((actor) => (
+                  <div key={actor.id} className="flex w-[88px] shrink-0 flex-col items-center gap-2 text-center sm:w-[96px]">
+                    <div className="flex h-[82px] w-[82px] items-center justify-center overflow-hidden rounded-full border border-white/10 bg-zinc-800 text-lg font-semibold text-white/75 sm:h-[92px] sm:w-[92px]">
+                      {actor.profile_path ? (
+                        <img
+                          src={getPosterUrl(actor.profile_path, 'w185')}
+                          alt={actor.name}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => handleWatchmodeImgError(e, actor.profile_path)}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <span>{(actor.name || '?').slice(0, 1).toUpperCase()}</span>
+                      )}
+                    </div>
+                    <span className="max-w-full truncate text-xs text-zinc-400">{actor.name}</span>
+                    {actor.character && (
+                      <span className="max-w-full truncate text-[10px] text-zinc-600">{actor.character}</span>
+                    )}
+                  </div>
+                ))}
+                {!showAllCast && cast.length > 6 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllCast(true)}
+                    className="mt-7 flex h-10 min-w-12 shrink-0 items-center justify-center rounded-full px-2 text-lg font-semibold text-[#f04452] transition-colors hover:bg-white/[0.06]"
+                    aria-label={`Show ${cast.length - 6} more cast members`}
+                  >
+                    +{cast.length - 6}
+                  </button>
+                )}
+                {showAllCast && cast.length > 6 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllCast(false)}
+                    className="mt-7 shrink-0 px-2 text-xs font-semibold text-[#f04452] hover:text-red-300"
+                  >
+                    Show less
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* Recommendation shelf uses portrait poster cards like the browse page */}
+          {recommendations.length > 0 && (
+            <section className="mx-5 border-t border-white/[0.12] py-6 sm:mx-9">
+              <h3 className="mb-4 text-sm font-semibold text-white">You may also like</h3>
+              <div className="flex items-start gap-3 overflow-x-auto pb-4 scrollbar-none sm:gap-4">
+                {recommendations.map((rec) => {
+                  const recIsTV = rec.media_type === 'tv' || (!rec.title && !!rec.first_air_date);
+                  const recTitle = rec.title || rec.name || 'Untitled';
+                  const recPoster = getTextlessArtworkUrl(rec, 'poster', rec.poster_path || rec.backdrop_path) ||
+                    getPosterUrl(rec.poster_path || rec.backdrop_path, 'w500');
+                  const recYear = String(rec.release_date || rec.first_air_date || '').slice(0, 4);
+                  return (
                     <button
                       key={rec.id}
                       type="button"
                       onClick={() => onSelectMedia?.(rec)}
-                      className="press text-left flex-none w-44 sm:w-52 bg-white/5 hover:bg-white/10 rounded-xl overflow-hidden border border-white/10 hover:border-white/25 transition-colors cursor-pointer"
+                      className="group w-[132px] shrink-0 cursor-pointer text-left sm:w-[160px]"
                     >
-                      <div className="relative aspect-video bg-black/40">
-                        <img
-                          src={
-                            getTextlessArtworkUrl(rec, 'backdrop', rec.backdrop_path || rec.poster_path) ||
-                            getBackdropUrl(rec.backdrop_path || rec.poster_path, 'w780')
-                          }
-                          alt={rec.title || rec.name}
-                          loading="eager"
-                          decoding="async"
-                          referrerPolicy="no-referrer"
-                          onError={(e) => handleWatchmodeImgError(e, rec.backdrop_path || rec.poster_path)}
-                          className="w-full h-full object-cover object-center"
-                        />
-                        <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black/80 via-black/25 to-transparent pointer-events-none" />
-                        <div className="absolute inset-x-2 bottom-2 flex items-end justify-center pointer-events-none">
-                          <MovieTitleLogo
-                            title={rec.title || rec.name || ''}
-                            logoUrl={getTitleLogoUrl(rec)}
-                            imdbId={rec.imdb_id}
-                            tmdbId={rec.tmdb_id ?? rec.id}
-                            mediaType={rec.media_type === 'tv' || (!rec.title && !!rec.first_air_date) ? 'tv' : 'movie'}
-                            size="compact"
+                      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-lg border border-white/[0.08] bg-zinc-900 transition-colors group-hover:border-white/25">
+                        {recPoster ? (
+                          <img
+                            src={recPoster}
+                            alt={recTitle}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            onError={(e) => handleWatchmodeImgError(e, rec.poster_path || rec.backdrop_path)}
+                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
                           />
-                        </div>
-                        {rec.content_rating && (
-                          <span className="absolute top-1.5 left-1.5 bg-black/80 text-white text-[9px] font-bold px-1.5 py-0.5 rounded border border-white/20">
-                            {rec.content_rating}
-                          </span>
-                        )}
-                        {rec.vote_average > 0 && (
-                          <span className="absolute top-1.5 right-1.5 bg-black/80 text-amber-400 text-[9px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5 tabular-nums">
-                            <Star className="w-2.5 h-2.5 fill-current" />
-                            {rec.vote_average.toFixed(1)}
-                          </span>
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center bg-zinc-900 px-3 text-center text-xs text-zinc-500">
+                            {recTitle}
+                          </div>
                         )}
                       </div>
-                      <div className="p-2">
-                        <h4 className="text-xs font-bold truncate text-white">{rec.title || rec.name}</h4>
+                      <div className="space-y-1.5 px-0.5 pt-2.5">
+                        <h4 className="line-clamp-2 min-h-8 text-xs font-semibold leading-snug text-white transition-colors group-hover:text-red-300">
+                          {recTitle}
+                        </h4>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-zinc-500 tabular-nums">
+                          {Number(rec.vote_average) > 0 && (
+                            <span className="inline-flex items-center gap-1 font-semibold text-amber-400">
+                              <Star className="h-3 w-3 fill-current" />
+                              {Number(rec.vote_average).toFixed(1)}
+                            </span>
+                          )}
+                          {recYear && <span>{recYear}</span>}
+                          <span>{recIsTV ? 'Series' : 'Movie'}</span>
+                        </div>
                       </div>
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
-            )}
-          </div>
+            </section>
+          )}
+
+          <div className="h-4" />
         </motion.div>
       </div>
     </motion.div>

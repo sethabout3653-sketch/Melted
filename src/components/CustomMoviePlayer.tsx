@@ -15,10 +15,6 @@ import { ADDITIONAL_MOVIE_SERVERS } from '../utils/additionalServers';
 import { MEGA_MOVIE_SERVERS } from '../utils/megaServers';
 import { ULTRA_MOVIE_SERVERS } from '../utils/ultraServers';
 import { EXTRA_100_SERVERS } from '../utils/extra100Servers';
-import { VIDROCK_VIDZEE_50_SERVERS } from '../utils/vidrockVidzee50Servers';
-import { EVERYWHERE_59_SERVERS } from '../utils/everywhere59Servers';
-import { SERVERS_500_EVERYWHERE } from '../utils/servers500Everywhere';
-import { SERVERS_5000_EVERYWHERE } from '../utils/servers5000Everywhere';
 
 const PRIORITY_SERVER_IDS = [
   'plus-zxc-vidstuckcc-orion', 'plus-bingeapi', 'plus-cinesrc-nebula', 'plus-vidstuck-milkyway', 'plus-vidcore-org',
@@ -63,82 +59,39 @@ const NEW_VDN_SERVERS: BrowserMovieServer[] = NEW_VDN_IDS.map((id) => {
     tv: (tmdb: string, s: number, e: number) => `/api/movie-server/stream/tv/${encodeURIComponent(tmdb)}/${s}/${e}?provider=${encodeURIComponent(id)}`,
   };
 });
-
-function dedupeBrowserServers(lists: BrowserMovieServer[][]): BrowserMovieServer[] {
-  const map = new Map<string, BrowserMovieServer>();
-  for (const list of lists) {
-    for (const srv of list) {
-      if (!srv?.id || map.has(srv.id)) continue;
-      map.set(srv.id, srv);
-    }
-  }
-  return [...map.values()];
-}
-
-const ALL_BROWSER_SERVERS: BrowserMovieServer[] = dedupeBrowserServers([
-  VIDSTUCK_TEST_SERVERS.map(([id, name, slug]) => ({
+const ALL_BROWSER_SERVERS: BrowserMovieServer[] = [
+  ...NEW_VDN_SERVERS,
+  ...VIDSTUCK_TEST_SERVERS.map(([id, name, slug]) => ({
     id, name, family: 'VidStuck',
     movie: (tmdb: string) => `https://vidstuck.cc/embed/movie/${tmdb}/${slug}`,
     tv: (tmdb: string, s: number, e: number) => `https://vidstuck.cc/embed/tv/${tmdb}/${s}/${e}/${slug}`,
   })),
-  VIDROCK_VIDZEE_50_SERVERS,
-  EVERYWHERE_59_SERVERS,
-  SERVERS_500_EVERYWHERE,
-  SERVERS_5000_EVERYWHERE,
-  NEW_VDN_SERVERS,
-  EXTRA_100_SERVERS,
-  ULTRA_MOVIE_SERVERS,
-  MEGA_MOVIE_SERVERS,
-  ADDITIONAL_MOVIE_SERVERS,
-  EXTRACTED_LIVE_SERVERS,
-  MORE_MOVIE_SERVERS,
-  EXPANDED_MOVIE_SERVERS,
-  BROWSER_MOVIE_SERVERS,
-  VIDSTUCK_SLUGS.map(([slug, label]) => ({
+  ...VIDSTUCK_SLUGS.map(([slug, label]) => ({
     id: `zxccc-${slug}`, name: `ZXCStream ${label} (Backup)`, family: 'ZXCStream',
     movie: (tmdb: string) => `https://zxcstream.cc/embed/movie/${tmdb}/${slug}`,
     tv: (tmdb: string, s: number, e: number) => `https://zxcstream.cc/embed/tv/${tmdb}/${s}/${e}/${slug}`,
   })),
-  [
-    {
-      id: 'playercinezo', name: 'Player Cinezo', family: 'Cinezo',
-      movie: (tmdb: string) => `https://player.cinezo.live/movie/${tmdb}`,
-      tv: (tmdb: string, s: number, e: number) => `https://player.cinezo.live/tv/${tmdb}/${s}/${e}`,
-    },
-    {
-      id: 'playercinezo-embed', name: 'Player Cinezo Embed', family: 'Cinezo',
-      movie: (tmdb: string) => `https://player.cinezo.live/embed/movie/${tmdb}`,
-      tv: (tmdb: string, s: number, e: number) => `https://player.cinezo.live/embed/tv/${tmdb}/${s}/${e}`,
-    },
-    {
-      id: 'vidfastvc', name: 'VidFast.vc', family: 'VidFast',
-      movie: (tmdb: string) => `https://vidfast.vc/movie/${tmdb}`,
-      tv: (tmdb: string, s: number, e: number) => `https://vidfast.vc/tv/${tmdb}/${s}/${e}`,
-    },
-    {
-      id: 'vidboltst', name: 'VidBolt.st', family: 'VidBolt',
-      movie: (tmdb: string) => `https://vidbolt.st/movie/${tmdb}`,
-      tv: (tmdb: string, s: number, e: number) => `https://vidbolt.st/tv/${tmdb}/${s}/${e}`,
-    },
-  ],
-]);
-
-const SERVER_FAMILY_CHIPS = [
-  'All',
-  'ZXCStream',
-  'VidStuck',
-  'VidRock',
-  'VidZee',
-  'CineSrc',
-  'Videasy',
-  'VidNest',
-  'FlixHQ',
-  'VixSrc',
-  'VidSrc',
-  '2Embed',
-  'VidFast',
-  'VidLink',
-] as const;
+  {
+    id: 'playercinezo', name: 'Player Cinezo', family: 'Cinezo',
+    movie: (tmdb: string) => `https://player.cinezo.live/movie/${tmdb}`,
+    tv: (tmdb: string, s: number, e: number) => `https://player.cinezo.live/tv/${tmdb}/${s}/${e}`,
+  },
+  {
+    id: 'playercinezo-embed', name: 'Player Cinezo Embed', family: 'Cinezo',
+    movie: (tmdb: string) => `https://player.cinezo.live/embed/movie/${tmdb}`,
+    tv: (tmdb: string, s: number, e: number) => `https://player.cinezo.live/embed/tv/${tmdb}/${s}/${e}`,
+  },
+  {
+    id: 'vidfastvc', name: 'VidFast.vc', family: 'VidFast',
+    movie: (tmdb: string) => `https://vidfast.vc/movie/${tmdb}`,
+    tv: (tmdb: string, s: number, e: number) => `https://vidfast.vc/tv/${tmdb}/${s}/${e}`,
+  },
+  {
+    id: 'vidboltst', name: 'VidBolt.st', family: 'VidBolt',
+    movie: (tmdb: string) => `https://vidbolt.st/movie/${tmdb}`,
+    tv: (tmdb: string, s: number, e: number) => `https://vidbolt.st/tv/${tmdb}/${s}/${e}`,
+  },
+];
 import { popoverVariants } from '../utils/animations';
 import {
   Play,
@@ -165,6 +118,7 @@ import {
   Keyboard,
   Moon,
   PictureInPicture2,
+  ChevronDown,
 } from 'lucide-react';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -501,18 +455,14 @@ function getPrettyServerName(id: string): string {
 const DEFAULT_PRESET_SERVERS: Array<{ id: string; name: string }> = [
   { id: 'zxcstream-orion', name: 'ZXCStream Orion (VidStuck.cc)' },
   { id: 'zxcstream-atlas', name: 'ZXCStream Atlas (VidStuck.cc)' },
-  { id: 'vr50-titan', name: 'VidRock Titan 4K' },
-  { id: 'vr50-astra', name: 'VidRock Astra Ultra' },
-  { id: 'vz50-v6-en', name: 'VidZee V6 English' },
-  { id: 'ew59-cinesrc-nebula', name: 'CineSrc Nebula 4K' },
-  { id: 'ew59-cinesrc-thunder', name: 'CineSrc Thunder' },
-  { id: 'vedge-4k', name: 'Vedge 4K' },
-  { id: 'vn-flixhq', name: 'FlixHQ Direct' },
-  { id: 'vn-primesrc', name: 'PrimeSRC Direct' },
-  { id: 'videasy-neon', name: 'Videasy Neon' },
-  { id: 'ew59-vixsrc-1', name: 'VixSrc Node 1' },
-  { id: 'ew59-2embed-cc', name: '2Embed.cc' },
-  { id: 'ew59-vidprime-atlas', name: 'VidPrime Atlas 4K' },
+  { id: 'zxcstream-daedalus', name: 'ZXCStream Daedalus (VidStuck.cc)' },
+  { id: 'zxcstream-icarus', name: 'ZXCStream Icarus (VidStuck.cc)' },
+  { id: 'zxcstream-berkas', name: 'ZXCStream Berkas (VidStuck.cc)' },
+  { id: 'zxcstream-athena', name: 'ZXCStream Athena (VidStuck.cc)' },
+  { id: 'playercinezo', name: 'Player Cinezo' },
+  { id: 'vidfastvc', name: 'VidFast.vc' },
+  { id: 'vidboltst', name: 'VidBolt.st' },
+  ...VIDSTUCK_SLUGS.map(([slug, label]) => ({ id: `zxccc-${slug}`, name: `ZXCStream ${label} (Backup)` })),
 ];
 
 const _REMOVED_DEFAULT_PRESET_SERVERS: Array<{ id: string; name: string }> = [
@@ -594,7 +544,7 @@ function streamMatchesProvider(stream: ResolvedMovieStream, providerId: string):
   if (!stream || !providerId) return false;
   const pid = providerId.toLowerCase();
   const sp = String(stream.provider || '').toLowerCase();
-  return sp === pid || sp.startsWith(`${pid}-`);
+  return sp === pid;
 }
 
 function getStreamResolutionBadge(quality?: string, providerId?: string, providerName?: string): string {
@@ -1929,8 +1879,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   const [browserServerIndex, setBrowserServerIndex] = useState(0);
   const [browserEmbedUrl, setBrowserEmbedUrl] = useState<string | null>(null);
   const [browserServerQuery, setBrowserServerQuery] = useState('');
-  const [serverFamilyFilter, setServerFamilyFilter] = useState<string>('All');
-  const [showLoadingServerPicker, setShowLoadingServerPicker] = useState(false);
   const [browserVisibleLimit, setBrowserVisibleLimit] = useState(80);
   const [failedServerIds, setFailedServerIds] = useState<Set<string>>(() => new Set());
   const browserAutoSkipCountRef = useRef(0);
@@ -1938,7 +1886,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
   useEffect(() => {
     setFailedServerIds(new Set());
     setBrowserVisibleLimit(80);
-    setShowLoadingServerPicker(false);
     browserAutoSkipCountRef.current = 0;
   }, [activeEpisodeKey]);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -2599,14 +2546,23 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     setSelectedQuality(null);
     setStatus('loading');
     setConnectionPhase(scanMode === 'fallback' ? 'fallback' : 'pstream');
-    setServerAttempts(
-      DEFAULT_PRESET_SERVERS.map((s, idx) => ({
+    // Keep this title's discovery history when the same episode is rescanned.
+    // Only a real title/episode change starts a fresh server list.
+    setServerAttempts((prev) => {
+      const defaults = DEFAULT_PRESET_SERVERS.map((s, idx) => ({
         id: s.id,
         name: s.name,
-        phase: 'pstream',
-        state: idx === 0 ? 'connecting' : 'idle',
-      }))
-    );
+        phase: 'pstream' as const,
+        state: (idx === 0 ? 'connecting' : 'idle') as 'connecting' | 'idle',
+      }));
+      if (isEpisodeChanged) return defaults;
+
+      const byId = new Map(prev.map((item) => [item.id, item]));
+      for (const item of defaults) {
+        if (!byId.has(item.id)) byId.set(item.id, item);
+      }
+      return [...byId.values()];
+    });
     setSwitchingServerLabel(null);
     setStatusMessage('Finding the best source for you…');
 
@@ -2984,28 +2940,26 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         : DEFAULT_PRESET_SERVERS.map((s) => s.id).filter(
             (id) => !/^srv-\d+$/i.test(id) && !ordered.includes(id) && !cleanListedIds.includes(id)
           );
-      const jobs = [
+      const jobs = [...new Set([
         ...ordered,
         ...cleanListedIds.filter((id) => !ordered.includes(id) && !/^srv-\d+$/i.test(id)),
         ...presetFallbackIds,
-      ];
+      ])];
       if (!jobs.length) return false;
 
       const pretty = (id: string) => getPrettyServerName(id);
 
-      // Seed real servers into serverAttempts
+      // Seed every actual provider ID. Do not collapse distinct IDs just
+      // because their display names happen to be the same.
       setServerAttempts((prev) => {
         const existingMap = new Map(prev.map((item) => [item.id, item]));
-        const seenNames = new Set<string>();
         const list: typeof prev = [];
         for (let idx = 0; idx < jobs.length; idx++) {
           const pid = jobs[idx];
           const prevItem = existingMap.get(pid);
-          const name = prevItem?.name || pretty(pid);
-          if (seenNames.has(name)) continue;
-          seenNames.add(name);
+          const name = prevItem?.name || nameById.get(pid) || pretty(pid);
           if (prevItem) {
-            list.push(prevItem);
+            list.push({ ...prevItem, name });
           } else {
             list.push({
               id: pid,
@@ -3021,19 +2975,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       const collected: ResolvedMovieStream[] = [];
       const seenCollectedUrls = new Set<string>();
       let responded = false;
-      const jobCtrls = new Set<AbortController>();
-      let earlyStop = false;
-      const abortScanJobs = () => {
-        jobCtrls.forEach((c) => {
-          try { c.abort(); } catch {}
-        });
-      };
 
       const runJob = async (pid: string, phase: 'pstream' | 'fallback', perJobTimeoutMs: number) => {
-        if (cancelled || earlyStop) return;
+        if (cancelled) return;
         const pName = nameById.get(pid) || pretty(pid);
-        setConnectionPhase(phase);
         if (!activePlaybackUrlRef.current && collected.length === 0) {
+          setConnectionPhase(phase);
           setStatusMessage('Looking for a good source…');
         }
         setServerAttempts((prev) =>
@@ -3051,7 +2998,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         if (retryCount > 0) p.set('refresh', '1');
         if (scanMode === 'fallback') p.set('mode', 'fallback');
         const jobCtrl = new AbortController();
-        jobCtrls.add(jobCtrl);
         skipActiveJobRef.current = () => {
           try { jobCtrl.abort(); } catch {}
         };
@@ -3083,10 +3029,6 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 fresh.forEach((s) => seenCollectedUrls.add(s.url));
                 collected.push(...fresh);
                 applyResolvedStreams([...collected], false);
-                if (collected.length >= 16) {
-                  earlyStop = true;
-                  abortScanJobs();
-                }
               }
             } else {
               setServerAttempts((prev) =>
@@ -3101,17 +3043,20 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             prev.map((item) => (item.id === pid ? { ...item, state: 'unavailable' as const } : item))
           );
         } finally {
-          jobCtrls.delete(jobCtrl);
           window.clearTimeout(jobTimer);
           abortCtrl.signal.removeEventListener('abort', onParentAbort);
         }
       };
 
-      const runConcurrentPool = async (poolJobs: string[], phase: 'pstream' | 'fallback', timeoutMs: number, concurrency: number, stopAtCount: number) => {
+      const runConcurrentPool = async (
+        poolJobs: string[],
+        phase: 'pstream' | 'fallback',
+        timeoutMs: number,
+        concurrency: number
+      ) => {
         let cursor = 0;
         const workers = Array.from({ length: Math.min(concurrency, poolJobs.length) }, async () => {
-          while (!cancelled && !earlyStop) {
-            if (collected.length >= stopAtCount && hasStartedPlayingRef.current) break;
+          while (!cancelled) {
             const idx = cursor++;
             if (idx >= poolJobs.length) break;
             await runJob(poolJobs[idx], phase, timeoutMs);
@@ -3120,14 +3065,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         await Promise.all(workers);
       };
 
+      // Finish both waves even after playback has started. This keeps finding
+      // additional working providers while the selected stream stays pinned.
       const wave1Jobs = jobs.filter((id) => isWave1Id(id));
-      await runConcurrentPool(wave1Jobs, 'pstream', 8_500, 6, 12);
-
-      // If wave 1 already collected enough streams and a selection is pinned,
-      // do NOT run wave 2 — keep the pinned server active.
-      if (!cancelled && collected.length < 10 && !hasStartedPlayingRef.current) {
-        const wave2Jobs = jobs.filter((id) => !isWave1Id(id));
-        await runConcurrentPool(wave2Jobs, 'fallback', 11_000, 5, 10);
+      const wave2Jobs = jobs.filter((id) => !isWave1Id(id));
+      await runConcurrentPool(wave1Jobs, 'pstream', 8_500, 10);
+      if (!cancelled) {
+        await runConcurrentPool(wave2Jobs, 'fallback', 11_000, 8);
       }
 
       if (cancelled) return responded;
@@ -3139,7 +3083,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       return responded;
     };
 
-    const runSseStream = async () => {
+    const runSseStream = async (): Promise<boolean> => {
       const resp = await fetch(eventsUrl, { signal: abortCtrl.signal, cache: 'no-store' });
       if (!resp.ok || !resp.body) {
         throw new Error(`HTTP ${resp.status}`);
@@ -3208,6 +3152,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       if (!receivedFinalStreams && streamsRef.current.length === 0 && !cancelled) {
         handleEmptyResult();
       }
+      return receivedFinalStreams;
     };
 
     const verifyReleaseBeforeScan = async (): Promise<boolean> => {
@@ -3277,8 +3222,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           return undefined;
         }
         try {
-          await runSseStream();
-          if (!cancelled && streamsRef.current.length === 0) {
+          const sseCompletedFullScan = await runSseStream();
+          // An SSE connection can close after sending only partial results.
+          // In that case, query every listed provider before declaring discovery done.
+          if (!cancelled && (!sseCompletedFullScan || streamsRef.current.length === 0)) {
             await runProviderJobs();
           }
         } catch {
@@ -3414,11 +3361,14 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         const base = isTV
           ? `/api/movie-server/stream/tv/${media.id}/${season}/${episode}`
           : `/api/movie-server/stream/movie/${media.id}`;
-        const requestProvider = providerId.startsWith('zxccc-')
+        let requestProvider = providerId.startsWith('zxccc-')
           ? `zxcstream-${providerId.slice(6)}`
           : providerId === 'plus-zxc-vidstuckcc-orion'
             ? 'zxcstream-orion'
             : providerId;
+        if (['zxcstream-milkyway', 'zxcstream-ursa', 'zxcstream-andromeda', 'zxcstream-aquarius'].includes(requestProvider)) {
+          requestProvider = 'zxcstream';
+        }
         const r = await fetch(`${base}?provider=${encodeURIComponent(requestProvider)}&refresh=1`, { cache: 'no-store' });
         if (r.ok) {
           const data = (await r.json()) as { streams?: ResolvedMovieStream[] };
@@ -3539,17 +3489,30 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       setStatusMessage('Starting your show…');
     }
     if (!isResolutionSwitch) setServerAttempts((prev) => {
-      const rest = prev.filter((item) => item.id !== stream.provider);
-      const attemptPhase: 'pstream' | 'fallback' = stream.provider.startsWith('pstream-') ? 'pstream' : 'fallback';
+      const providerId = String(stream.provider || '').trim();
+      if (!providerId) return prev;
+      const attemptPhase: 'pstream' | 'fallback' = providerId.startsWith('pstream-') ? 'pstream' : 'fallback';
+      const existing = prev.find((item) => item.id === providerId);
+
+      // Switching playback must update one provider, never rebuild or truncate
+      // the discovery list. This keeps every server found earlier visible.
+      if (existing) {
+        return prev.map((item) =>
+          item.id === providerId
+            ? { ...item, name: stream.providerName || item.name, phase: attemptPhase, state: 'connecting' as const }
+            : item
+        );
+      }
+
       return [
-        ...rest,
+        ...prev,
         {
-          id: stream.provider,
-          name: stream.providerName,
+          id: providerId,
+          name: stream.providerName || providerId,
           phase: attemptPhase,
           state: 'connecting' as const,
         },
-      ].slice(-8);
+      ];
     });
 
     if (!isResolutionSwitch) {
@@ -3955,8 +3918,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         video.readyState < 3 &&
         (!hlsRef.current || now - lastHlsProgressAtRef.current > 12_000)
       ) {
-        // First nudge HLS/player before giving up on FlixHQ or any working server
-        if (hlsRef.current && now - stallNudgedAt > 15_000) {
+        // Keep nudging the connected server instead of disconnecting it
+        if (hlsRef.current && now - stallNudgedAt > 10_000) {
           stallNudgedAt = now;
           lastHlsProgressAtRef.current = now;
           try {
@@ -3965,8 +3928,8 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
           } catch {}
           return;
         }
-        if (now - lastProgressAt > 22_000) {
-          console.warn('[MovieServer] Playback stalled >22s without recovery on', stream.providerName);
+        if (now - lastProgressAt > 22_000 && !streamStarted && !hasStartedPlayingRef.current) {
+          console.warn('[MovieServer] Playback stalled >22s before connect on', stream.providerName);
           failoverToNext();
         }
       }
@@ -4118,6 +4081,18 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
     const onNativeError = () => {
       if (hlsRef.current && stream.type === 'hls') return;
+      if (streamStarted || hasStartedPlayingRef.current) {
+        const resumeAt = isFinite(video.currentTime) ? video.currentTime : 0;
+        window.setTimeout(() => {
+          if (cancelled) return;
+          try {
+            video.load();
+            if (resumeAt > 1) video.currentTime = resumeAt;
+            if (!hasUserPausedRef.current) safelyPlayVideo();
+          } catch {}
+        }, 600);
+        return;
+      }
       console.warn('[MovieServer] Native video element error on', stream.providerName);
       failoverToNext();
     };
@@ -5243,18 +5218,57 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     });
     return [...map.values()];
   }, [streams]);
+
+  // The server menu must contain only real connections for this title.
+  // A provider status of "connected" is accepted, and a resolved stream is
+  // also definitive proof of connection. Different IDs with the same label
+  // stay separate so one provider never hides another provider.
+  const connectedServerGroups = useMemo(() => {
+    type ConnectedGroup = { key: string; id: string; name: string; idxs: number[] };
+    const normalizeId = (value: string) =>
+      String(value || '').trim().toLowerCase().replace(/-(4k|2160p|1080p|720p|480p)$/i, '');
+    const byKey = new Map<string, ConnectedGroup>();
+
+    for (const attempt of serverAttempts) {
+      if (attempt.state !== 'connected') continue;
+      const key = normalizeId(attempt.id);
+      if (!key) continue;
+      const existing = byKey.get(key);
+      if (existing) {
+        existing.name = attempt.name || existing.name;
+      } else {
+        byKey.set(key, { key, id: attempt.id, name: attempt.name || attempt.id, idxs: [] });
+      }
+    }
+
+    streams.forEach((stream, idx) => {
+      if (!stream?.url) return;
+      const streamIds = [stream.sourceProvider, stream.provider]
+        .map((value) => normalizeId(String(value || '')))
+        .filter(Boolean);
+      if (!streamIds.length) return;
+
+      let group = streamIds.map((key) => byKey.get(key)).find(Boolean);
+      if (!group) {
+        const id = String(stream.provider || stream.sourceProvider || '');
+        const key = streamIds[0];
+        group = { key, id, name: formatNormalSourceName(stream), idxs: [] };
+      }
+      if (!group.id) group.id = String(stream.provider || stream.sourceProvider || group.key);
+      if (!group.name) group.name = formatNormalSourceName(stream);
+      if (!group.idxs.includes(idx)) group.idxs.push(idx);
+      for (const key of streamIds) byKey.set(key, group);
+    });
+
+    return [...new Set(byKey.values())].sort((a, b) => a.name.localeCompare(b.name));
+  }, [serverAttempts, streams]);
   const loadingCopy = friendlyLoadingCopy(connectionPhase, searchElapsedSec);
   const unavailableSourceCount = serverAttempts.filter((a) => a.state === 'unavailable').length;
-  const connectedSourceCount = serverAttempts.filter((a) => a.state === 'connected').length;
-  const checkedSourceCount = serverAttempts.filter((a) => a.state === 'connected' || a.state === 'unavailable').length;
   const liveAttempts = serverAttempts.filter((a) => a.state !== 'idle');
-  const recentAttempts = [
-    ...liveAttempts.filter((a) => a.state === 'connected'),
-    ...liveAttempts.filter((a) => a.state === 'connecting').reverse(),
-    ...liveAttempts.filter((a) => a.state === 'unavailable').reverse(),
-  ]
+  const recentAttempts = [...liveAttempts]
+    .reverse()
     .filter((a, i, arr) => arr.findIndex((x) => (x.name || x.id) === (a.name || a.id)) === i)
-    .slice(0, 5);
+    .slice(0, 4);
 
   const availablePreviewImages = useMemo(() => {
     const list: string[] = [];
@@ -5530,10 +5544,12 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
       try {
         const snap = document.createElement('canvas');
-        snap.width = 256;
-        snap.height = 144;
+        snap.width = 320;
+        snap.height = 180;
         const sctx = snap.getContext('2d');
         if (!sctx) return;
+        sctx.imageSmoothingEnabled = true;
+        sctx.imageSmoothingQuality = 'high';
         sctx.drawImage(source, 0, 0, snap.width, snap.height);
 
         const prevEntry = thumbnailCacheRef.current.get(bucket);
@@ -5553,9 +5569,9 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         }
 
         // Only update the visible preview canvas when hovering near this frame
-        if (isFromPreview && (wanted === null || Math.abs(t - wanted) <= 1.2)) {
+        if (isFromPreview && (wanted === null || Math.abs(t - wanted) <= 1.5)) {
           drawToPreviewCanvas(snap);
-        } else if (!isFromPreview && wanted !== null && Math.abs(t - wanted) <= 1.2) {
+        } else if (!isFromPreview && wanted !== null && Math.abs(t - wanted) <= 1.5) {
           drawToPreviewCanvas(snap);
         }
       } catch {}
@@ -5567,7 +5583,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
       const wanted = previewTargetTimeRef.current;
       const t = pv.currentTime;
       if (!isFinite(t)) return;
-      if (wanted !== null && Math.abs(t - wanted) > 0.75) {
+      if (wanted !== null && Math.abs(t - wanted) > 1.5) {
         // Seek was clamped to a buffer edge — immediately retry the exact target
         if (pending !== null && previewSeekRetryRef.current === null) {
           previewSeekRetryRef.current = window.setTimeout(() => {
@@ -6122,13 +6138,13 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
     >
       {/* 1. Top Header Bar */}
       <div
-        className={`absolute top-0 inset-x-0 z-40 bg-gradient-to-b from-black/80 via-black/40 to-transparent px-3 sm:px-6 py-3 sm:py-4 pt-[max(0.75rem,env(safe-area-inset-top))] flex items-center justify-between gap-2 sm:gap-4 transition-[opacity,transform] duration-250 ${
+        className={`absolute top-0 inset-x-0 z-40 bg-gradient-to-b from-black/80 via-black/40 to-transparent px-4 sm:px-6 py-4 pt-[max(1rem,env(safe-area-inset-top))] flex items-center justify-between gap-4 transition-[opacity,transform] duration-250 ${
           (status !== 'playing' && !isPrerollActive) || showControls || (isPrerollActive ? !isPrerollPlaying : !isPlaying)
             ? 'opacity-100 translate-y-0 pointer-events-auto'
             : 'opacity-0 -translate-y-2 pointer-events-none'
         }`}
       >
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={() => {
@@ -6136,17 +6152,17 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               onClose();
             }}
             aria-label="Go back"
-            className="w-10 h-10 rounded-full bg-black/55 hover:bg-black/75 active:scale-95 text-white flex items-center justify-center transition-[background-color,transform] duration-150 cursor-pointer shrink-0 touch-manipulation"
+            className="w-10 h-10 rounded-full bg-black/55 hover:bg-black/75 active:scale-95 text-white flex items-center justify-center transition-[background-color,transform] duration-150 cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
           <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
-              <h1 className="text-sm sm:text-lg font-semibold text-white truncate drop-shadow">{title}</h1>
+              <h1 className="text-base sm:text-lg font-semibold text-white truncate drop-shadow">{title}</h1>
             </div>
             {isTV && (
-              <p className="text-[11px] sm:text-[13px] text-white/70 truncate max-w-[165px] sm:max-w-md">
-                {`S${season} E${episode}`}
+              <p className="text-xs sm:text-[13px] text-white/70 truncate max-w-[200px] sm:max-w-md">
+                {`Season ${season}, Episode ${episode}`}
                 {currentEpMeta?.name ? ` · ${currentEpMeta.name}` : ''}
               </p>
             )}
@@ -6154,16 +6170,16 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
         </div>
 
         {/* Right Header Actions: TV episode navigation */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           {isTV && (
-            <div className="flex items-center gap-1 sm:gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={goToPrevEpisode}
                 disabled={season === (resolvedSeasons[0]?.season_number || 1) && episode === 1}
                 aria-label="Previous episode"
                 title="Previous episode"
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-black/55 hover:bg-black/75 disabled:opacity-30 disabled:hover:bg-black/55 text-white flex items-center justify-center cursor-pointer transition-colors touch-manipulation"
+                className="w-10 h-10 rounded-full bg-black/55 hover:bg-black/75 disabled:opacity-30 disabled:hover:bg-black/55 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
                 <SkipBack className="w-4 h-4" />
               </button>
@@ -6173,11 +6189,11 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 bare
                 onClick={() => setShowEpisodesModal(true)}
                 rippleColor="rgba(56, 189, 248, 0.35)"
-                contentClassName="inline-flex items-center gap-1.5 sm:gap-2"
-                className="h-9 sm:h-10 px-3 sm:px-4 rounded-full bg-black/65 hover:bg-black/80 border border-white/15 text-xs sm:text-sm font-medium text-white shadow-lg inline-flex items-center justify-center touch-manipulation"
+                contentClassName="inline-flex items-center gap-2"
+                className="h-10 px-4 rounded-full bg-black/65 hover:bg-black/80 border border-white/15 text-sm font-medium text-white shadow-lg inline-flex items-center justify-center"
               >
-                <Tv className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                <span className="hidden xs:inline sm:inline">Episodes</span>
+                <Tv className="w-4 h-4" />
+                <span>Episodes</span>
               </RippleButton>
 
               <button
@@ -6186,7 +6202,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 disabled={season === resolvedTotalSeasons && episode >= resolvedEpisodeCount}
                 aria-label="Next episode"
                 title="Next episode"
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-black/55 hover:bg-black/75 disabled:opacity-30 disabled:hover:bg-black/55 text-white flex items-center justify-center cursor-pointer transition-colors touch-manipulation"
+                className="w-10 h-10 rounded-full bg-black/55 hover:bg-black/75 disabled:opacity-30 disabled:hover:bg-black/55 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
                 <SkipForward className="w-4 h-4" />
               </button>
@@ -6328,7 +6344,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
 
         {/* Cinematic loading overlay */}
         {status === 'loading' && !isPrerollActive && (
-          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center px-4 sm:px-6 text-center overflow-hidden bg-black select-none">
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center px-6 text-center overflow-hidden bg-black pointer-events-none select-none">
             {loadingBackdropUrl && (
               <img
                 src={loadingBackdropUrl}
@@ -6336,225 +6352,55 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 aria-hidden="true"
                 referrerPolicy="no-referrer"
                 onError={(e) => handleWatchmodeImgError(e, loadingBackdropUrl)}
-                className="absolute inset-0 w-full h-full object-cover opacity-35 blur-md scale-105 transition-opacity duration-700 pointer-events-none"
+                className="absolute inset-0 w-full h-full object-cover opacity-35 blur-md scale-105 transition-opacity duration-700"
               />
             )}
-            <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(0,0,0,0.45)_0%,rgba(0,0,0,0.82)_65%,rgba(0,0,0,0.96)_100%)] pointer-events-none" />
+            <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(0,0,0,0.45)_0%,rgba(0,0,0,0.82)_65%,rgba(0,0,0,0.96)_100%)]" />
 
-            <div className="relative z-10 flex flex-col items-center gap-5 w-full max-w-md">
-              <div className="relative w-11 h-11">
+            <div className="relative z-10 flex flex-col items-center gap-6 max-w-lg">
+              <div className="relative w-12 h-12">
                 <div className="absolute inset-0 rounded-full border-2 border-white/15" />
                 <div className="absolute inset-0 rounded-full border-2 border-transparent border-t-white animate-spin" />
               </div>
 
-              <div className="space-y-1.5">
-                <h2 className="text-xl sm:text-3xl font-semibold text-white tracking-tight drop-shadow-lg line-clamp-1">
+              <div className="space-y-2">
+                <h2 className="text-2xl sm:text-3xl font-semibold text-white tracking-tight drop-shadow-lg">
                   {title}
                 </h2>
-                <p className="text-xs sm:text-sm font-medium text-white/65 tracking-wide">
+                <p className="text-sm font-medium text-white/60 tracking-wide">
                   {isTV ? `S${season} · E${episode}` : loadingCopy.sub || loadingCopy.headline}
                 </p>
               </div>
 
-              {/* Interactive live server scanner card */}
-              <div className="w-full max-w-[92vw] sm:max-w-sm rounded-2xl border border-white/12 bg-neutral-950/75 backdrop-blur-xl p-3 shadow-2xl text-left space-y-2.5">
-                <div className="flex items-center justify-between gap-2 px-1">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Server className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                    <span className="text-xs font-medium text-white/85 truncate">
-                      {connectedSourceCount > 0 || streams.length > 0
-                        ? `${Math.max(connectedSourceCount, activeServerGroups.length)} ready · ${checkedSourceCount} checked`
-                        : checkedSourceCount > 0
-                          ? `Scanning servers · ${checkedSourceCount} checked`
-                          : 'Finding fastest server…'}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        skipActiveJobRef.current?.();
-                      }}
-                      className="px-2.5 h-7 rounded-full bg-white/[0.08] hover:bg-white/[0.16] text-[11px] font-medium text-white/80 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      Skip
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setShowLoadingServerPicker((v) => !v);
-                      }}
-                      className="px-2.5 h-7 rounded-full bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-[11px] font-semibold text-sky-200 transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      {showLoadingServerPicker ? 'Close list' : `Browse ${ALL_BROWSER_SERVERS.length}`}
-                    </button>
-                  </div>
-                </div>
-
-                {showLoadingServerPicker ? (
-                  <div className="space-y-2 pt-1 border-t border-white/10">
-                    <div className="relative">
-                      <input
-                        type="text"
-                        value={browserServerQuery}
-                        onChange={(e) => {
-                          setBrowserServerQuery(e.target.value);
-                          setBrowserVisibleLimit(80);
-                        }}
-                        onClick={(e) => e.stopPropagation()}
-                        placeholder={`Search ${ALL_BROWSER_SERVERS.length} servers...`}
-                        className="w-full pl-2.5 pr-7 py-1.5 rounded-lg bg-white/10 border border-white/15 text-xs text-white placeholder-white/40 outline-none focus:border-sky-400"
-                      />
-                      {browserServerQuery && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setBrowserServerQuery('');
-                          }}
-                          className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 text-white/50 hover:text-white cursor-pointer"
-                          aria-label="Clear search"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden">
-                      {SERVER_FAMILY_CHIPS.map((fam) => {
-                        const active = serverFamilyFilter === fam;
-                        return (
-                          <button
-                            key={fam}
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setServerFamilyFilter(fam);
-                              setBrowserVisibleLimit(80);
-                            }}
-                            className={`px-2 py-1 rounded-full text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-sky-500/25 text-sky-200 border border-sky-400/40'
-                                : 'bg-white/[0.06] text-white/60 hover:text-white hover:bg-white/[0.12]'
-                            }`}
-                          >
-                            {fam}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <div className="max-h-52 overflow-y-auto space-y-1 pr-0.5 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/20">
-                      {(() => {
-                        const q = browserServerQuery.trim().toLowerCase();
-                        const fam = serverFamilyFilter === 'All' ? '' : serverFamilyFilter.toLowerCase();
-                        const matched = ALL_BROWSER_SERVERS.filter((item) => {
-                          if (failedServerIds.has(item.id)) return false;
-                          if (fam && item.family.toLowerCase() !== fam) return false;
-                          if (!q) return true;
-                          return `${item.name} ${item.family} ${item.note || ''}`.toLowerCase().includes(q);
-                        });
-                        const visible = matched.slice(0, browserVisibleLimit);
-                        const remaining = matched.length - visible.length;
-                        return (
-                          <>
-                            {visible.map((item) => {
-                              const isReady = streams.some((s) => streamMatchesProvider(s, item.id));
-                              return (
-                                <button
-                                  key={item.id}
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setShowLoadingServerPicker(false);
-                                    void selectPresetServer(item.id, item.name);
-                                  }}
-                                  className={`w-full flex items-center justify-between gap-2 px-2.5 h-9 rounded-xl text-xs transition-colors cursor-pointer ${
-                                    isReady
-                                      ? 'bg-emerald-500/15 border border-emerald-400/30 text-emerald-100'
-                                      : 'bg-white/[0.04] text-white/85 hover:bg-white/[0.12] hover:text-white'
-                                  }`}
-                                >
-                                  <span className="truncate">{item.name}</span>
-                                  <span className="text-[10px] text-white/50 shrink-0">
-                                    {isReady ? 'Ready' : item.family}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                            {remaining > 0 && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setBrowserVisibleLimit((prev) => prev + 100);
-                                }}
-                                className="w-full py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-medium text-white/75 cursor-pointer"
-                              >
-                                Show {Math.min(100, remaining)} more ({remaining} left)
-                              </button>
-                            )}
-                          </>
-                        );
-                      })()}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-1">
-                    {recentAttempts.map((attempt) => {
-                      const isGood = attempt.state === 'connected';
-                      const isBad = attempt.state === 'unavailable';
-                      const matchingIdx = isGood
-                        ? streams.findIndex((s) => streamMatchesProvider(s, attempt.id) || s.providerName === attempt.name)
-                        : -1;
-                      return (
-                        <button
-                          key={attempt.id}
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (matchingIdx >= 0) {
-                              selectServerAtIndex(matchingIdx);
-                            } else {
-                              void selectPresetServer(attempt.id, attempt.name);
-                            }
-                          }}
-                          className={`w-full flex items-center justify-between gap-2.5 h-10 min-w-0 rounded-xl px-2.5 text-left transition-colors cursor-pointer ${
-                            isGood
-                              ? 'bg-emerald-500/12 border border-emerald-400/25 hover:bg-emerald-500/20'
-                              : isBad
-                                ? 'bg-white/[0.025] hover:bg-white/[0.06]'
-                                : 'bg-white/[0.05] hover:bg-white/[0.09]'
+              {/* Simple live server list — fixed width, no layout movement */}
+              <div className="w-80 max-w-[85vw] shrink-0 rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-md p-2.5 shadow-2xl text-left">
+                <div className="space-y-1">
+                  {recentAttempts.map((attempt) => {
+                    const isGood = attempt.state === 'connected';
+                    const isBad = attempt.state === 'unavailable';
+                    return (
+                      <div
+                        key={attempt.id}
+                        className="flex items-center gap-2.5 h-10 min-w-0 rounded-xl px-2.5 bg-white/[0.035] overflow-hidden"
+                      >
+                        {isGood ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        ) : isBad ? (
+                          <span className="w-1.5 h-1.5 rounded-full bg-white/25 shrink-0 mx-1" />
+                        ) : (
+                          <span className="w-3.5 h-3.5 rounded-full border-2 border-white/20 border-t-sky-400 animate-spin shrink-0" />
+                        )}
+                        <span
+                          className={`text-xs truncate ${
+                            isGood ? 'text-emerald-100/90' : isBad ? 'text-white/50' : 'text-white/85'
                           }`}
                         >
-                          <span className="flex items-center gap-2.5 min-w-0">
-                            {isGood ? (
-                              <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                            ) : isBad ? (
-                              <X className="w-3 h-3 text-white/30 shrink-0" />
-                            ) : (
-                              <span className="w-3.5 h-3.5 rounded-full border-2 border-white/20 border-t-sky-400 animate-spin shrink-0" />
-                            )}
-                            <span
-                              className={`text-xs truncate ${
-                                isGood ? 'text-emerald-100 font-medium' : isBad ? 'text-white/45' : 'text-white/90'
-                              }`}
-                            >
-                              {attempt.name || attempt.id}
-                            </span>
-                          </span>
-                          <span
-                            className={`text-[10px] shrink-0 ${
-                              isGood ? 'text-emerald-300 font-medium' : isBad ? 'text-white/30' : 'text-sky-300/80'
-                            }`}
-                          >
-                            {isGood ? 'Play' : isBad ? 'Unavailable' : 'Checking'}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                          {attempt.name || attempt.id}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>
@@ -6817,10 +6663,10 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             <div
               className="absolute bottom-7 -translate-x-1/2 pointer-events-none z-50 flex flex-col items-center drop-shadow-2xl select-none"
               style={{
-                left: `clamp(100px, ${hoverPosition}%, calc(100% - 100px))`,
+                left: `clamp(116px, ${hoverPosition}%, calc(100% - 116px))`,
               }}
             >
-              <div className="w-44 sm:w-52 aspect-video bg-black rounded-xl overflow-hidden shadow-2xl ring-1 ring-white/20 relative flex items-center justify-center">
+              <div className="w-52 sm:w-64 aspect-video bg-black/95 rounded-xl overflow-hidden shadow-2xl ring-1 ring-white/25 relative flex items-center justify-center">
                 {/* Instant backdrop/still behind canvas so hover never shows a blank spinner */}
                 {!hasPreviewFrame && (
                   <div className="absolute inset-0 bg-slate-950 flex items-center justify-center overflow-hidden">
@@ -6839,16 +6685,16 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                 {/* Live Video Frame Canvas */}
                 <canvas
                   ref={previewCanvasRef}
-                  width={256}
-                  height={144}
+                  width={320}
+                  height={180}
                   className="absolute inset-0 w-full h-full object-cover"
                 />
 
-                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
 
                 {/* Time label */}
                 <div className="absolute bottom-1.5 inset-x-2 flex items-center justify-center">
-                  <span className="bg-black/70 text-white font-medium text-xs px-2.5 py-0.5 rounded-full tabular-nums">
+                  <span className="bg-black/75 backdrop-blur-sm border border-white/15 text-white font-medium text-xs px-2.5 py-0.5 rounded-full tabular-nums">
                     {formatTime(hoverTime)}
                   </span>
                 </div>
@@ -6967,7 +6813,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                         changeVolume(-0.05);
                       }
                     }}
-                    className="hidden sm:flex relative w-24 h-8 items-center cursor-pointer touch-none select-none focus:outline-none"
+                    className="relative w-14 sm:w-24 h-8 flex items-center cursor-pointer touch-none select-none focus:outline-none"
                   >
                     {activeVol && (
                       <div
@@ -7005,7 +6851,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
             </div>
 
             {/* Time Indicator */}
-            <div className="ml-0.5 sm:ml-1 text-xs sm:text-sm tabular-nums text-white/85 flex items-center gap-1 sm:gap-1.5 whitespace-nowrap">
+            <div className="ml-1 text-sm tabular-nums text-white/85 flex items-center gap-1.5">
               <span>{formatTime(effectiveCurrentTime)}</span>
               <span className="text-white/35">/</span>
               <span className="text-white/60">{formatTime(effectiveDuration)}</span>
@@ -7026,7 +6872,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   }}
                   aria-label="Servers"
                   title="Switch server"
-                  className={`press h-9 sm:h-9 px-2.5 sm:px-3 rounded-full flex items-center gap-1.5 transition-colors cursor-pointer text-xs font-medium whitespace-nowrap shrink-0 touch-manipulation ${
+                  className={`press h-9 px-3 rounded-full flex items-center gap-1.5 transition-colors cursor-pointer text-xs font-medium whitespace-nowrap shrink-0 ${
                     showServersMenu ? 'bg-white/25 text-white' : 'bg-white/10 hover:bg-white/20 text-white/90 hover:text-white'
                   }`}
                 >
@@ -7046,22 +6892,39 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                       initial="hidden"
                       animate="visible"
                       exit="exit"
-                      className="fixed sm:absolute bottom-20 sm:bottom-14 right-3 sm:right-0 w-[min(92vw,19rem)] sm:w-72 z-50 origin-bottom-right"
+                      className="absolute bottom-14 right-0 w-68 z-50 origin-bottom-right"
                     >
                       <Card className="bg-neutral-950/94 backdrop-blur-md border-white/12 text-white shadow-2xl rounded-2xl hover:translate-y-0 overflow-hidden">
                         <CardHeader className="p-3 pb-2 space-y-2">
                           <div className="flex items-center justify-between gap-2">
-                            <CardTitle className="text-sm font-semibold text-white">
-                              Servers ({ALL_BROWSER_SERVERS.length})
-                            </CardTitle>
-                            {(streams.length > 1 || browserOnlyMode) && (
+                            <div className="min-w-0">
+                              <CardTitle className="text-sm font-semibold text-white">
+                                Servers ({browserOnlyMode ? ALL_BROWSER_SERVERS.length : connectedServerGroups.length})
+                              </CardTitle>
+                              {!browserOnlyMode && (
+                                <p className="mt-0.5 text-[10px] text-white/45">Connected servers only</p>
+                              )}
+                            </div>
+                            {(browserOnlyMode ? ALL_BROWSER_SERVERS.length > 1 : connectedServerGroups.length > 1) && (
                               <button
                                 type="button"
                                 onClick={() => {
                                   if (browserOnlyMode) {
                                     setBrowserServerIndex((prev) => (prev + 1) % ALL_BROWSER_SERVERS.length);
-                                  } else if (streams.length > 1) {
-                                    selectServerAtIndex((currentStreamIndex + 1) % streams.length);
+                                    return;
+                                  }
+                                  if (connectedServerGroups.length > 1) {
+                                    const currentGroupIndex = connectedServerGroups.findIndex((group) =>
+                                      group.idxs.includes(currentStreamIndex)
+                                    );
+                                    const nextIndex = (currentGroupIndex + 1 + connectedServerGroups.length) % connectedServerGroups.length;
+                                    const nextGroup = connectedServerGroups[nextIndex];
+                                    const nextStreamIndex = nextGroup?.idxs[0];
+                                    if (nextGroup && nextStreamIndex !== undefined) {
+                                      selectServerAtIndex(nextStreamIndex);
+                                    } else if (nextGroup) {
+                                      void selectPresetServer(nextGroup.id, nextGroup.name);
+                                    }
                                   }
                                 }}
                                 className="text-[11px] font-medium text-sky-300 hover:text-sky-200 transition-colors cursor-pointer"
@@ -7070,151 +6933,120 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                               </button>
                             )}
                           </div>
+                          {browserOnlyMode && (
+                            <input
+                              type="text"
+                              value={browserServerQuery}
+                              onChange={(e) => {
+                                setBrowserServerQuery(e.target.value);
+                                setBrowserVisibleLimit(80);
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                              placeholder={`Search ${ALL_BROWSER_SERVERS.length} browser sources...`}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white/10 border border-white/15 text-xs text-white placeholder-white/40 outline-none focus:border-sky-400"
+                            />
+                          )}
                         </CardHeader>
                         <Separator className="bg-white/10" />
-                        <CardContent className="p-1.5 max-h-80 overflow-y-auto overscroll-contain space-y-0.5 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/20">
-                          <div className="sticky top-0 z-10 bg-neutral-950/95 pb-1.5 pt-0.5 space-y-1.5">
-                            <div className="relative">
-                              <input
-                                type="text"
-                                value={browserServerQuery}
-                                onChange={(e) => {
-                                  setBrowserServerQuery(e.target.value);
-                                  setBrowserVisibleLimit(80);
-                                }}
-                                onClick={(e) => e.stopPropagation()}
-                                placeholder={`Search ${ALL_BROWSER_SERVERS.length} servers...`}
-                                className="w-full pl-2.5 pr-7 py-1.5 rounded-lg bg-white/10 border border-white/15 text-xs text-white placeholder-white/40 outline-none focus:border-sky-400"
-                              />
-                              {browserServerQuery && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setBrowserServerQuery('');
-                                  }}
-                                  aria-label="Clear server search"
-                                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 text-white/50 hover:text-white cursor-pointer"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-1 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden">
-                              {SERVER_FAMILY_CHIPS.map((fam) => {
-                                const active = serverFamilyFilter === fam;
-                                return (
-                                  <button
-                                    key={fam}
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setServerFamilyFilter(fam);
-                                      setBrowserVisibleLimit(80);
-                                    }}
-                                    className={`px-2 py-1 rounded-full text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                                      active
-                                        ? 'bg-sky-500/25 text-sky-200 border border-sky-400/40'
-                                        : 'bg-white/[0.06] text-white/60 hover:text-white hover:bg-white/[0.12]'
-                                    }`}
-                                  >
-                                    {fam}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                          {!browserOnlyMode && !browserServerQuery.trim() && serverFamilyFilter === 'All' && activeServerGroups.map((group) => {
-                            const isActive = group.idxs.includes(currentStreamIndex);
-                            return (
-                              <Button
-                                key={group.key}
-                                type="button"
-                                variant="ghost"
-                                onClick={() => selectServerAtIndex(isActive ? currentStreamIndex : group.idxs[0])}
-                                className={`w-full h-auto justify-between px-3 py-2 rounded-xl text-xs font-normal ${
-                                  isActive
-                                    ? 'bg-white/14 text-white font-semibold hover:bg-white/18'
-                                    : 'text-white/85 hover:bg-white/10 hover:text-white'
-                                }`}
-                              >
-                                <span className="truncate">{group.name}</span>
-                                {isActive && <Check className="w-3.5 h-3.5 shrink-0 text-white" />}
-                              </Button>
-                            );
-                          })}
-
-                          {(() => {
-                            const q = browserServerQuery.trim().toLowerCase();
-                            const fam = serverFamilyFilter === 'All' ? '' : serverFamilyFilter.toLowerCase();
-                            const matched = ALL_BROWSER_SERVERS
-                              .map((item, idx) => ({ item, idx }))
-                              .filter(({ item }) => {
-                                if (failedServerIds.has(item.id)) return false;
-                                if (!browserOnlyMode && !q && !fam && streams.some((s) => streamMatchesProvider(s, item.id))) {
-                                  return false;
-                                }
-                                if (fam && item.family.toLowerCase() !== fam) return false;
-                                const text = `${item.name} ${item.family} ${item.note || ''}`.toLowerCase();
-                                return !q || text.includes(q);
-                              });
-                            const visible = matched.slice(0, browserVisibleLimit);
-                            const remaining = matched.length - visible.length;
-                            return (
-                              <>
-                                {visible.map(({ item, idx }) => {
-                                  const isActive = browserOnlyMode
-                                    ? idx === browserServerIndex
-                                    : streams.some((s) => streamMatchesProvider(s, item.id));
-                                  return (
-                                    <RippleButton
-                                      key={item.id}
-                                      type="button"
-                                      bare
-                                      rippleColor="rgba(56, 189, 248, 0.25)"
-                                      contentClassName="flex items-center justify-between w-full gap-2"
-                                      onClick={() => {
-                                        if (browserOnlyMode) {
+                        <CardContent className="p-1.5 max-h-72 overflow-y-auto overscroll-contain space-y-0.5 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/20">
+                          {browserOnlyMode ? (
+                            (() => {
+                              const q = browserServerQuery.trim().toLowerCase();
+                              const matched = ALL_BROWSER_SERVERS
+                                .map((item, idx) => ({ item, idx }))
+                                .filter(({ item }) => {
+                                  const label = `${item.name} ${item.family} ${item.note || ''}`.toLowerCase();
+                                  return !q || label.includes(q);
+                                })
+                                .sort((a, b) => Number(failedServerIds.has(a.item.id)) - Number(failedServerIds.has(b.item.id)));
+                              const visible = matched.slice(0, browserVisibleLimit);
+                              const remaining = matched.length - visible.length;
+                              return (
+                                <>
+                                  {visible.map(({ item, idx }) => {
+                                    const isActive = idx === browserServerIndex;
+                                    const isFailed = failedServerIds.has(item.id);
+                                    return (
+                                      <RippleButton
+                                        key={item.id}
+                                        type="button"
+                                        bare
+                                        rippleColor="rgba(56, 189, 248, 0.25)"
+                                        contentClassName="flex items-center justify-between w-full gap-2"
+                                        onClick={() => {
                                           setBrowserServerIndex(idx);
                                           setShowServersMenu(false);
-                                        } else {
-                                          void selectPresetServer(item.id, item.name);
-                                        }
+                                        }}
+                                        className={`w-full px-3 py-2 rounded-xl text-xs transition-colors cursor-pointer ${
+                                          isActive
+                                            ? 'bg-[var(--brand-blue)] text-white font-semibold'
+                                            : isFailed
+                                              ? 'text-white/30 hover:bg-white/5 hover:text-white/60 font-normal'
+                                              : 'text-white/80 hover:bg-white/10 hover:text-white font-normal'
+                                        }`}
+                                      >
+                                        <span className="truncate text-left">{item.name}</span>
+                                        <span className="text-[10px] text-white/45 shrink-0">
+                                          {isFailed ? 'No stream' : item.family}
+                                        </span>
+                                      </RippleButton>
+                                    );
+                                  })}
+                                  {matched.length === 0 && (
+                                    <p className="py-6 text-center text-xs text-white/45">
+                                      No sources match "{browserServerQuery}"
+                                    </p>
+                                  )}
+                                  {remaining > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setBrowserVisibleLimit((prev) => prev + 100);
                                       }}
-                                      className={`w-full px-3 py-2 rounded-xl text-xs transition-colors cursor-pointer ${
-                                        isActive
-                                          ? 'bg-[var(--brand-blue)] text-white font-semibold'
-                                          : 'text-white/80 hover:bg-white/10 hover:text-white font-normal'
-                                      }`}
+                                      className="w-full py-2 mt-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-medium text-white/75 transition-colors cursor-pointer"
                                     >
-                                      <span className="truncate text-left">{item.name}</span>
-                                      <span className="text-[10px] text-white/45 shrink-0">
-                                        {isActive ? 'Ready' : item.family}
-                                      </span>
-                                    </RippleButton>
-                                  );
-                                })}
-                                {matched.length === 0 && activeServerGroups.length === 0 && (
-                                  <p className="py-6 text-center text-xs text-white/45">
-                                    No servers match "{browserServerQuery || serverFamilyFilter}"
-                                  </p>
-                                )}
-                                {remaining > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setBrowserVisibleLimit((prev) => prev + 100);
-                                    }}
-                                    className="w-full py-2 mt-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-medium text-white/75 transition-colors cursor-pointer"
-                                  >
-                                    Show {Math.min(100, remaining)} more ({remaining} left)
-                                  </button>
-                                )}
-                              </>
-                            );
-                          })()}
+                                      Show {Math.min(100, remaining)} more ({remaining} left)
+                                    </button>
+                                  )}
+                                </>
+                              );
+                            })()
+                          ) : connectedServerGroups.length > 0 ? (
+                            connectedServerGroups.map((group) => {
+                              const isActive = group.idxs.includes(currentStreamIndex);
+                              const firstStreamIndex = group.idxs[0];
+                              return (
+                                <Button
+                                  key={group.key}
+                                  type="button"
+                                  variant="ghost"
+                                  onClick={() => {
+                                    if (firstStreamIndex !== undefined) {
+                                      selectServerAtIndex(isActive ? currentStreamIndex : firstStreamIndex);
+                                    } else {
+                                      void selectPresetServer(group.id, group.name);
+                                    }
+                                  }}
+                                  className={`w-full h-auto justify-between px-3 py-2 rounded-xl text-xs font-normal ${
+                                    isActive
+                                      ? 'bg-white/14 text-white font-semibold hover:bg-white/18'
+                                      : 'text-white/80 hover:bg-white/10 hover:text-white'
+                                  }`}
+                                >
+                                  <span className="truncate">{group.name}</span>
+                                  <span className="flex items-center gap-1.5 shrink-0">
+                                    <span className="text-[10px] text-emerald-300/80">Connected</span>
+                                    <Check className={`w-3.5 h-3.5 ${isActive ? 'text-white' : 'text-emerald-400'}`} />
+                                  </span>
+                                </Button>
+                              );
+                            })
+                          ) : (
+                            <p className="py-6 text-center text-xs text-white/45">
+                              No servers have connected for this title yet
+                            </p>
+                          )}
                         </CardContent>
                       </Card>
                     </motion.div>
@@ -7229,8 +7061,23 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
               )
             )}
 
-            {/* Subtitles Button & Menu */}
-            <div className="relative">
+            {/* Captions On/Off Toggle + Language Picker */}
+            <div className="relative flex items-center gap-1">
+              <button
+                type="button"
+                onClick={toggleCaptionsQuick}
+                aria-label={selectedCaptionId !== 'off' ? 'Turn captions off' : 'Turn English captions on'}
+                aria-pressed={selectedCaptionId !== 'off'}
+                title={selectedCaptionId !== 'off' ? 'Captions On (C)' : 'Captions Off (C)'}
+                className={`press h-10 px-3 rounded-full flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  selectedCaptionId !== 'off'
+                    ? 'bg-white text-black'
+                    : 'hover:bg-white/15 text-white/90 hover:text-white'
+                }`}
+              >
+                <Subtitles className="w-4 h-4 shrink-0" />
+                <span className="hidden sm:inline">{selectedCaptionId !== 'off' ? 'CC On' : 'CC Off'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -7238,17 +7085,15 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   setShowSettingsMenu(false);
                   setShowServersMenu(false);
                 }}
-                aria-label="Captions"
-                title="Captions (C)"
-                className={`press w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                  selectedCaptionId !== 'off'
-                    ? 'bg-white text-black'
-                    : showCaptionsMenu
-                      ? 'bg-white/20 text-white'
-                      : 'hover:bg-white/15 text-white/90 hover:text-white'
+                aria-label="Choose caption language"
+                title="Choose caption language"
+                className={`press w-8 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                  showCaptionsMenu
+                    ? 'bg-white/20 text-white'
+                    : 'hover:bg-white/15 text-white/75 hover:text-white'
                 }`}
               >
-                <Subtitles className="w-[18px] h-[18px]" />
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-150 ${showCaptionsMenu ? 'rotate-180' : ''}`} />
               </button>
 
               <AnimatePresence>
@@ -7259,7 +7104,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   initial="hidden"
                   animate="visible"
                   exit="exit"
-                  className="fixed sm:absolute bottom-20 sm:bottom-14 right-3 sm:right-0 w-[min(92vw,18rem)] sm:w-72 z-50 origin-bottom-right"
+                  className="absolute bottom-14 right-0 w-72 z-50 origin-bottom-right"
                 >
                   <Card className="bg-neutral-950/92 backdrop-blur-md border-white/12 text-white shadow-2xl rounded-2xl hover:translate-y-0 overflow-hidden">
                     <CardHeader className="p-3.5 pb-2.5 flex-row items-center justify-between space-y-0">
@@ -7380,7 +7225,7 @@ export const CustomMoviePlayer: React.FC<CustomMoviePlayerProps> = ({
                   initial="hidden"
                   animate="visible"
                   exit="exit"
-                  className="fixed sm:absolute bottom-20 sm:bottom-14 right-3 sm:right-0 w-[min(92vw,16.5rem)] sm:w-64 z-50 origin-bottom-right"
+                  className="absolute bottom-14 right-0 w-64 z-50 origin-bottom-right"
                 >
                   <Card className="bg-neutral-950/92 backdrop-blur-md border-white/12 text-white shadow-2xl rounded-2xl hover:translate-y-0 overflow-hidden">
                     <CardHeader className="p-3.5 pb-2.5 flex-row items-center gap-2 space-y-0">
