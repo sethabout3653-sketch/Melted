@@ -1,0 +1,4 @@
+# Do not upload local dependencies; Cloud Build installs them from package.json.
+node_modules/
+coverage/
+.git/
